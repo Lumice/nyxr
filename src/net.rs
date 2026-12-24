@@ -126,6 +126,28 @@ pub enum Ev {
     /// The own account, and what to say about it.
     Me(Res<Box<Account>>, &'static str),
     UserUp(Box<User>),
+    /// A friend, a request or a block, or None when that is over.
+    Bond(Id, Option<Relationship>),
+    Here(Box<Here>),
+    /// The active threads of a server, all of them at once.
+    ThreadSync(Box<ThreadSync>),
+    /// This account joined, left or changed how it follows a thread.
+    Joined(Id, Option<ThreadMember>),
+    ThreadPeople(Box<ThreadPeople>),
+    /// A channel that was asked for, to open at a message, if not 0.
+    Fetched(Box<Channel>, Id),
+    /// Threads that aren't active, or posts that were searched for.
+    Threads {
+        to: crate::threads::List,
+        append: bool,
+        res: Res<Box<ThreadPage>>,
+    },
+    /// The first messages of posts.
+    Posts {
+        forum: Id,
+        res: Res<Vec<Message>>,
+    },
+    Posted(Id, Res<Box<Channel>>),
     /// A direct message channel that was asked for by name.
     Direct(Box<Channel>),
     Image(u64, Option<Decoded>),
@@ -198,7 +220,9 @@ impl Http {
     fn run(&self, method: &str, path: &str, body: Body) -> Res<Vec<u8>> {
         let url = format!("{}/v1{path}", self.api);
         for attempt in 0..3 {
-            let mut b = ureq::http::Request::builder().method(method).uri(&url);
+            // Without this, Fluxer says that threads don't exist.
+            let (know, what) = ("X-Fluxer-Features", "channel_threads");
+            let mut b = ureq::http::Request::builder().method(method).uri(&url).header(know, what);
             let token = self.token.lock().unwrap().clone();
             if !token.is_empty() {
                 b = b.header("Authorization", token);
@@ -215,7 +239,7 @@ impl Http {
                     for (n, (name, data)) in names.iter().zip(files) {
                         form = form.part(n, ureq::unversioned::multipart::Part::bytes(data).file_name(name));
                     }
-                    let mut rq = self.agent.post(&url);
+                    let mut rq = self.agent.post(&url).header(know, what);
                     rq = rq.header("Authorization", self.token.lock().unwrap().clone());
                     rq.send(form)
                 }
@@ -419,10 +443,11 @@ enum End {
 struct Session {
     id: String,
     seq: Option<u64>,
+    me: Id,
 }
 
 fn gateway(url: String, token: String, rx: mpsc::Receiver<Value>, wake: UnixStream, tx: Tx) {
-    let mut ses = Session { id: String::new(), seq: None };
+    let mut ses = Session { id: String::new(), seq: None, me: 0 };
     let mut delay = 1;
     loop {
         let began = Instant::now();
@@ -524,7 +549,7 @@ fn run_gateway(
                         1 => beat = Instant::now(),
                         7 => return End::Retry("reconnecting".into()),
                         9 => {
-                            *ses = Session { id: String::new(), seq: None };
+                            *ses = Session { id: String::new(), seq: None, me: 0 };
                             let _ = ws.send(Ws::text(identify(token).to_string()));
                         }
                         0 => {
@@ -547,7 +572,7 @@ fn run_gateway(
                         return End::Fatal;
                     }
                     if code == 4007 {
-                        *ses = Session { id: String::new(), seq: None };
+                        *ses = Session { id: String::new(), seq: None, me: 0 };
                     }
                     return End::Retry(format!("connection closed ({code})"));
                 }
@@ -591,8 +616,8 @@ fn identify(token: &str) -> Value {
     json!({"op": 2, "d": {
         "token": token,
         "properties": {"os": "Linux", "browser": "nyxr", "device": "desktop"},
-        // Merged reactions, and the Favorites collection.
-        "flags": 1 << 1 | 1 << 5,
+        // Merged reactions, threads, and the Favorites collection.
+        "flags": 1 << 1 | 1 << 2 | 1 << 5,
         // Things this client doesn't show, so they never cross the network.
         "ignored_events": [
             "PRESENCE_UPDATE", "VOICE_STATE_UPDATE", "GUILD_AUDIT_LOG_ENTRY_CREATE",
@@ -648,6 +673,7 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
     let ev = match name {
         "READY" => p::<Ready>(d).map(|r| {
             ses.id = r.session_id.clone();
+            ses.me = r.user.id;
             Ev::Ready(Box::new(r))
         }),
         "RESUMED" => Some(Ev::Resumed),
@@ -657,8 +683,38 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
         "MESSAGE_REACTION_REMOVE" => p(d).map(|ev| Ev::Reaction { ev, add: false }),
         "GUILD_MEMBER_LIST_UPDATE" => p(d).map(|m| Ev::MemberList(Box::new(m))),
         "MESSAGE_ACK" => p(d).map(Ev::Ack),
-        "CHANNEL_CREATE" | "CHANNEL_UPDATE" => p(d).map(|c| Ev::ChannelUp(Box::new(c))),
+        "CHANNEL_CREATE" | "CHANNEL_UPDATE" | "THREAD_CREATE" | "THREAD_UPDATE" => {
+            p(d).map(|c| Ev::ChannelUp(Box::new(c)))
+        }
         "GUILD_CREATE" | "GUILD_SYNC" => p(d).map(|g| Ev::GuildUp(Box::new(g))),
+        "THREAD_LIST_SYNC" => p(d).map(|t| Ev::ThreadSync(Box::new(t))),
+        "THREAD_MEMBER_LIST_UPDATE" => p(d).map(|t| Ev::ThreadPeople(Box::new(t))),
+        "THREAD_MEMBER_UPDATE" => p::<Joined>(d).map(|j| Ev::Joined(j.id, Some(j.member))),
+        "THREAD_MEMBERS_UPDATE" => {
+            #[derive(serde::Deserialize)]
+            struct Change {
+                #[serde(deserialize_with = "id")]
+                id: Id,
+                #[serde(default)]
+                added_members: Vec<Added>,
+                #[serde(default, deserialize_with = "ids")]
+                removed_member_ids: Vec<Id>,
+            }
+            #[derive(serde::Deserialize)]
+            struct Added {
+                #[serde(default, deserialize_with = "oid")]
+                user_id: Id,
+                #[serde(flatten)]
+                member: ThreadMember,
+            }
+            p::<Change>(d).and_then(|c| {
+                let mine = c.added_members.iter().find(|a| a.user_id == ses.me).map(|a| a.member);
+                (mine.is_some() || c.removed_member_ids.contains(&ses.me)).then_some(Ev::Joined(c.id, mine))
+            })
+        }
+        "RELATIONSHIP_ADD" | "RELATIONSHIP_UPDATE" => p::<Relationship>(d).map(|r| Ev::Bond(r.id, Some(r))),
+        "RELATIONSHIP_REMOVE" => p::<Relationship>(d).map(|r| Ev::Bond(r.id, None)),
+        "PRESENCE_UPDATE" => p(d).map(|h| Ev::Here(Box::new(h))),
         "USER_UPDATE" => p(d).map(|u| Ev::UserUp(Box::new(u))),
         "USER_SETTINGS_UPDATE" => p(d).map(|s| Ev::Settings(Box::new(s))),
         "USER_GUILD_SETTINGS_UPDATE" => p(d).map(|s| Ev::GuildSettings(Box::new(s))),
@@ -679,6 +735,7 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
         | "MESSAGE_REACTION_REMOVE_EMOJI"
         | "TYPING_START"
         | "CHANNEL_DELETE"
+        | "THREAD_DELETE"
         | "CHANNEL_UPDATE_BULK"
         | "GUILD_DELETE"
         | "GUILD_UPDATE"
@@ -709,7 +766,7 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
                     Some(Ev::ReactionsCleared { channel: x.channel_id, message: x.message_id, emoji: Some(x.emoji) })
                 }
                 "TYPING_START" => Some(Ev::Typing { channel: x.channel_id, user: x.user_id }),
-                "CHANNEL_DELETE" => Some(Ev::ChannelDel(x.id)),
+                "CHANNEL_DELETE" | "THREAD_DELETE" => Some(Ev::ChannelDel(x.id)),
                 "CHANNEL_UPDATE_BULK" => {
                     for c in serde_json::from_value::<Vec<Channel>>(x.channels).unwrap_or_default() {
                         tx(Ev::ChannelUp(Box::new(c)));

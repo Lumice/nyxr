@@ -1,0 +1,52 @@
+size 1100 740
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 900
+press-right Profile(1004
+wait 100
+press Admin(*Person
+wait 200
+press Admin(*Roles
+wait 200
+press Do(*8001
+wait 400
+shot roleorder.png
+check roles
+press Admin(*Channels
+wait 200
+shot order.png
+press Do(*lock_permissions
+wait 400
+press Do(*lock_permissions
+wait 400
+shot order2.png
+check moved
+press Admin(*Access
+wait 200
+shot access.png
+press Admin(*Access
+wait 200
+press Do(*"deny": String("2048")
+wait 400
+shot denied.png
+press Do(*"allow": String("2048")
+wait 400
+check allowed
+press Do(*DELETE
+wait 400
+check reset
+press Admin(*Log
+wait 500
+shot log.png
+check log
+move 550 500
+wheel -9000
+press OlderLog
+wait 500
+wheel -9000
+shot oldlog.png
+check older

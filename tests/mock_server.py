@@ -5,7 +5,8 @@ Usage: mock_server.py [--port 8471] [--guilds 4]
 Serves discovery, the REST routes the client uses, pictures and the gateway on
 one port. Everything lives in memory. Needs Pillow for the pictures.
 Messages with special text trigger things: "!drop" closes the gateway,
-"!ping" makes someone mention you, "!fail" is rejected.
+"!ping" makes someone mention you, "!fail" is rejected, "!befriend" brings a
+friend request.
 """
 import argparse, base64, colorsys, functools, hashlib, io, json, math, random, re, socketserver, struct, sys, threading, time
 from http.server import BaseHTTPRequestHandler
@@ -39,6 +40,7 @@ USERS[4]["bot"] = True
 ME = USERS[0]
 MINE = {"bio": "Night shift at the relay.", "pronouns": None, "accent_color": 0x9cbfae, "banner": None}
 GUILDS, DMS, MSGS, READ = [], [], {}, {}
+THREADS, JOINED = [], {}
 
 
 def channel(gid, name, kind=0, parent=None, pos=0, topic=None):
@@ -179,6 +181,73 @@ READ[DMS[0]["id"]].update(last_message_id=MSGS[DMS[0]["id"]][-3]["id"], mention_
 READ[RELAY["id"]]["last_message_id"] = MSGS[RELAY["id"]][-2]["id"]
 
 
+def iso(ago=0.0):
+    return time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() - ago))
+
+
+def thread(parent, name, owner, texts, ago=0.0, kind=11, tid=None, archived=False, locked=False, member=None, tags=(), flags=0):
+    """A thread with messages, each of them (author, text)."""
+    t = channel(parent["guild_id"], name, kind, parent["id"])
+    t.update(id=tid or snow(ago), owner_id=owner["id"], message_count=0, member_count=2, applied_tags=list(tags), flags=flags, rate_limit_per_user=0,
+             thread_metadata={"archived": archived, "locked": locked, "auto_archive_duration": 4320, "archive_timestamp": iso(ago), "create_timestamp": iso(ago)})
+    MSGS[t["id"]] = []
+    for i, (who, text) in enumerate(texts):
+        m = message(t["id"], who, text, ago * (1 - (i + 1) / (len(texts) + 1)))
+        if i == 0 and parent["type"] == 15:
+            m["id"] = t["id"]
+        MSGS[t["id"]].append(m)
+        t["last_message_id"] = m["id"]
+        t["message_count"] += 1
+    if member is not None:
+        JOINED[t["id"]] = {"flags": member, "muted": False}
+    THREADS.append(t)
+    return t
+
+
+def seen(t):
+    """A thread the way this account gets it."""
+    return {**t, "member": {"id": t["id"], "user_id": "1000", **JOINED[t["id"]]}} if t["id"] in JOINED else t
+
+
+def threads_page(v, more=False, posts=False):
+    return {"threads": v, "members": [{"id": t["id"], "user_id": "1000", **JOINED[t["id"]]} for t in v if t["id"] in JOINED], "has_more": more,
+            "first_messages": [MSGS[t["id"]][0] for t in v if MSGS[t["id"]]] if posts else None}
+
+
+# The fourth server can't have threads.
+for g in GUILDS[:3]:
+    g["threads"] = []
+src = MSGS[RELAY["id"]][-4]
+FROM = thread(RELAY, "Cable or weather?", USERS[2], [(USERS[2], "Moving this out of the channel."), (USERS[1], "Weather, I would bet on it."), (USERS[5], "The cable is from 2019.")], 7000, tid=src["id"], member=0)
+MSGS[FROM["id"]][0].update(type=21, content="", referenced_message=src)
+src["thread"] = FROM
+SIDE = thread(RELAY, "Spare parts", USERS[1], [(USERS[1], "What do we still need?"), (USERS[3], "Fuses.")], 5000)
+MSGS[RELAY["id"]].append(message(RELAY["id"], USERS[1], "Spare parts", 4900, type=18, message_reference={"channel_id": SIDE["id"], "guild_id": G0["id"]}))
+RELAY["last_message_id"] = MSGS[RELAY["id"]][-1]["id"]
+READ[FROM["id"]] = {"id": FROM["id"], "last_message_id": MSGS[FROM["id"]][1]["id"], "mention_count": 0}
+for i in range(60):
+    thread(RELAY, f"Old matter {i + 1}", USERS[1 + i % 6], [(USERS[1], say())], 90000 + i * 4000, archived=True)
+thread(RELAY, "Keys to the hut", USERS[1], [(USERS[1], "Under the third stone.")], 80000, kind=12, archived=True, member=0)
+
+TAGS = [{"id": str(9000 + i), "name": n, "moderated": i == 3, "emoji_id": E[1]["id"] if i == 1 else None, "emoji_name": "🌧️" if i == 2 else None}
+        for i, n in enumerate(["repair", "idea", "weather", "solved"])]
+FORUM = channel(G0["id"], "field-reports", 15, next(c["id"] for c in G0["channels"] if c["name"] == "Projects"), 4, "One post for each trip. Say **where** and **when**.")
+FORUM.update(available_tags=TAGS, flags=16, default_sort_order=0, default_tag_setting="match_some")
+G0["channels"].append(FORUM)
+POSTS = [("Read this first", 5, "How to write a report others can use: weather, route, what you changed.", 400000, [], 2), ("East mast, new guy wires", 1, "Replaced all four. The old ones were rusted through at the bottom.", 90000, ["9000", "9003"], 0),
+         ("Move the night log to paper?", 3, "Batteries die, pencils don't. Thoughts?", 50000, ["9001"], 0), ("Fog on the ridge until noon", 6, "Could not see the mast from ten steps away.", 9000, ["9002"], 0)]
+for name, who, text, ago, tags, flags in POSTS:
+    p = thread(FORUM, name, USERS[who], [(USERS[who], text)] + [(USERS[1 + (who + i) % 6], say()) for i in range(who * 2)], ago, tags=tags, flags=flags, member=0 if who == 3 else None)
+    if who in (1, 6):
+        MSGS[p["id"]][0]["attachments"] = [{"id": snow(), "filename": "trip.png", "size": 1000, **pic(f"trip{who}", 1200, 800)}]
+    if who == 3:
+        MSGS[p["id"]][0]["reactions"] = [{"emoji": {"id": None, "name": "👍"}, "count": 5, "me": False}]
+for i in range(30):
+    thread(FORUM, f"Trip {i + 1}", USERS[1 + i % 6], [(USERS[1 + i % 6], say())], 500000 + i * 9000, archived=True, tags=[TAGS[i % 3]["id"]])
+FORUM["last_message_id"] = max((t["id"] for t in THREADS if t["parent_id"] == FORUM["id"]), key=int)
+READ[FORUM["id"]] = {"id": FORUM["id"], "last_message_id": next(t["id"] for t in THREADS if t["name"].startswith("Move the")), "mention_count": 0}
+
+
 def pb(no, data):
     data = data if isinstance(data, bytes) else data.encode()
     def var(n):
@@ -235,6 +304,28 @@ LIST = group(G0["roles"][0]["id"], [listed(USERS[2]), listed(USERS[4], doing="Wa
     group("offline", [listed(u, "offline") for u in USERS[5:6] + USERS[7:] + CROWD])
 
 INVITES, BANS = [], []
+BONDS = {"1002": {"id": "1002", "type": 1, "nickname": "Teddy", "user": USERS[2]}, "1001": {"id": "1001", "type": 1, "nickname": None, "user": USERS[1]}}
+
+
+def bond(uid, kind):
+    BONDS[uid] = {"id": uid, "type": kind, "nickname": None, "user": next(u for u in USERS + CROWD if u["id"] == uid)}
+    emit("RELATIONSHIP_ADD", BONDS[uid])
+    return BONDS[uid]
+
+
+def audit():
+    """Sixty entries of every sort, newest first."""
+    perms = {"added": ["KICK_MEMBERS"], "removed": ["MENTION_EVERYONE"]}
+    kinds = [(31, G0["roles"][0]["id"], {}, [{"key": "permissions_diff", "new_value": perms}]), (72, "1004", {"channel_id": GEN["id"], "count": 3}, []),
+             (12, "77", {}, [{"key": "name", "old_value": "old-stuff"}, {"key": "type", "old_value": 0}]), (22, "1005", {}, []), (24, "1003", {}, [{"key": "nick", "old_value": None, "new_value": "June"}]),
+             (11, GEN["id"], {}, [{"key": "topic", "old_value": "Everything", "new_value": "Everything that fits nowhere else, and then some more of it"}]), (999, None, {}, [])]
+    out = []
+    for i in range(60):
+        k, target, options, changes = kinds[i % len(kinds)]
+        out.append({"id": snow(600 + i * 9000), "action_type": k, "user_id": USERS[1 + i % 3]["id"], "target_id": target, "options": options, "changes": changes, **({"reason": "Spam"} if k == 22 else {})})
+    return out
+
+
 SOCKS = {}
 LOG = []
 
@@ -393,6 +484,8 @@ class H(BaseHTTPRequestHandler):
                 h = max(1, h * int(q["width"]) // w); w = int(q["width"])
             return self.out(picture(path, w, h, q.get("animated") == "true"), kind="image/webp")
         path = path[7:]
+        if self.headers.get("X-Fluxer-Features") != "channel_threads":
+            LOG.append("NO THREADS HEADER " + path)
         if method != "GET":
             LOG.append([method, path, b])
         with lock:
@@ -421,6 +514,8 @@ class H(BaseHTTPRequestHandler):
             if text == "!drop":
                 for s in list(SOCKS.values()):
                     s.close()
+            if text == "!befriend":
+                threading.Timer(.2, lambda: bond("1003", 3)).start()
             if text == "!ping":
                 threading.Timer(.2, lambda: self.post(message(m[1], USERS[1], "hey <@1000>", mentions=[ME]))).start()
             x = message(m[1], ME, text, nonce=b.get("nonce"))
@@ -457,7 +552,7 @@ class H(BaseHTTPRequestHandler):
             emit("MESSAGE_REACTION_" + ("ADD" if method == "PUT" else "REMOVE"), {"channel_id": m[1], "message_id": m[2], "user_id": ME["id"], "emoji": emoji})
             return self.out(b"", 204)
         if m := re.fullmatch(r"/channels/(\d+)/messages/(\d+)/ack", path):
-            READ[m[1]].update(last_message_id=m[2], mention_count=0)
+            READ.setdefault(m[1], {"id": m[1]}).update(last_message_id=m[2], mention_count=0)
             emit("MESSAGE_ACK", {"channel_id": m[1], "message_id": m[2], "mention_count": 0})
             return self.out(b"", 204)
         if path in ("/gifs/trending", "/gifs/search"):
@@ -508,6 +603,13 @@ class H(BaseHTTPRequestHandler):
             DMS.append(c)
             MSGS[c["id"]] = []
             return self.out(c)
+        if a := self.bonds(method, path, b):
+            return self.out(*a)
+        if m := re.fullmatch(r"/guilds/(\d+)/audit-logs", path):
+            v = [e for e in AUDIT if int(e["id"]) < int(q.get("before", 1 << 63))][:int(q["limit"])]
+            return self.out({"audit_log_entries": v, "users": USERS, "webhooks": []})
+        if a := self.threads(method, path, q, b):
+            return self.out(*a)
         if a := self.admin(method, path, b):
             return self.out(*a)
         if path == "/search/messages":
@@ -526,6 +628,116 @@ class H(BaseHTTPRequestHandler):
             return self.out(b"", 204)
         LOG.append(f"UNKNOWN ROUTE {method} {path}")
         self.out({"message": "Unknown route"}, 404)
+
+    def bonds(self, method, path, b):
+        """Friends, requests and blocks."""
+        m = re.fullmatch(r"/users/@me/relationships(?:/(\d+))?", path)
+        if not m:
+            return None
+        if not m[1]:
+            u = next((u for u in USERS + CROWD if (u["username"], u["discriminator"]) == (b.get("username"), b.get("discriminator"))), None)
+            return (bond(u["id"], 4),) if u else ({"message": "Nobody has that name"}, 400)
+        old = BONDS.get(m[1], {}).get("type")
+        if method == "DELETE":
+            BONDS.pop(m[1])
+            emit("RELATIONSHIP_REMOVE", {"id": m[1]})
+            return b"", 204
+        if method == "PATCH":
+            assert old == 1
+            BONDS[m[1]].update(b)
+            emit("RELATIONSHIP_UPDATE", BONDS[m[1]])
+            return (BONDS[m[1]],)
+        if method == "POST":
+            assert old is None
+            return (bond(m[1], 4),)
+        if b["type"] == 2:
+            return (bond(m[1], 2),)
+        assert old == 3
+        return (bond(m[1], 1),)
+
+    def join(self, t, on=True):
+        if on:
+            JOINED.setdefault(t["id"], {"flags": 0, "muted": False})
+        else:
+            JOINED.pop(t["id"], None)
+        emit("THREAD_MEMBERS_UPDATE", {"id": t["id"], "guild_id": t["guild_id"], "member_count": 2, **(
+            {"added_members": [{"id": t["id"], "user_id": "1000", **JOINED[t["id"]]}]} if on else {"removed_member_ids": ["1000"]})})
+
+    def threads(self, method, path, q, b):
+        """Threads and forums, by the rules of the real server where they matter."""
+        if m := re.fullmatch(r"/channels/(\d+)(?:/messages/(\d+))?/threads", path):
+            c = next(c for g in GUILDS for c in g["channels"] if c["id"] == m[1])
+            if not 1 <= len(b.get("name", "")) <= 100:
+                return {"message": "Bad name"}, 400
+            if c["type"] == 15:
+                if not b["message"].get("content") and not b.get("_files") or c["flags"] & 16 and not b.get("applied_tags"):
+                    return {"message": "A post needs text and a tag"}, 400
+                t = thread(c, b["name"], ME, [(ME, b["message"]["content"])], tags=b.get("applied_tags", []))
+                for name, n in b.get("_files", []):
+                    MSGS[t["id"]][0]["attachments"].append({"id": snow(), "filename": name, "size": n, **pic(name, 640, 360)})
+            elif m[2]:
+                src = next(x for x in MSGS[c["id"]] if x["id"] == m[2])
+                t = thread(c, b["name"], ME, [(ME, "")], tid=m[2])
+                MSGS[t["id"]][0].update(type=21, referenced_message=src)
+                src["thread"] = t
+                emit("MESSAGE_UPDATE", src)
+            else:
+                assert b["type"] in (11, 12)
+                t = thread(c, b["name"], ME, [], kind=b["type"])
+                self.post(message(c["id"], ME, b["name"], type=18, message_reference={"channel_id": t["id"], "guild_id": c["guild_id"]}))
+            emit("THREAD_CREATE", {**t, "newly_created": True})
+            self.join(t)
+            return seen(t), 201
+        if m := re.fullmatch(r"/channels/(\d+)/(users/@me/)?threads/archived/(public|private)", path):
+            v = [t for t in THREADS if t["parent_id"] == m[1] and t["thread_metadata"]["archived"] and (t["type"] == 12) == (m[3] == "private")]
+            v.sort(key=lambda t: t["thread_metadata"]["archive_timestamp"], reverse=True)
+            if "before" in q:
+                v = [t for t in v if t["thread_metadata"]["archive_timestamp"] < q["before"]]
+            n = int(q["limit"])
+            return (threads_page(v[:n], len(v) > n, True),)
+        if m := re.fullmatch(r"/channels/(\d+)/threads/search", path):
+            v = [t for t in THREADS if t["parent_id"] == m[1] and q.get("name", "").lower() in t["name"].lower() and (not q.get("tag") or q["tag"] in t["applied_tags"])]
+            n = int(q["offset"])
+            LOG.append(["GET", path, q])
+            return (threads_page(v[n:n + 25], len(v) > n + 25, True),)
+        if m := re.fullmatch(r"/channels/(\d+)/post-data", path):
+            return ({"threads": {i: {"owner": None, "first_message": MSGS[i][0]} for i in b["thread_ids"]}},)
+        if m := re.fullmatch(r"/channels/(\d+)/tags(?:/(\d+))?", path):
+            tag = next((t for t in TAGS if t["id"] == m[2]), None)
+            if method == "DELETE":
+                TAGS.remove(tag)
+            elif tag:
+                tag.update(b)
+            else:
+                TAGS.append({"id": snow(), "moderated": False, "emoji_id": None, "emoji_name": None, **b})
+            emit("CHANNEL_UPDATE", FORUM)
+            return (FORUM,)
+        m = re.fullmatch(r"/channels/(\d+)(/thread-members/@me(/settings)?)?", path)
+        t = m and next((t for t in THREADS if t["id"] == m[1]), None)
+        if not t:
+            return None
+        if m[3]:
+            JOINED[t["id"]].update({k: v for k, v in b.items() if k in ("flags", "muted")})
+            emit("THREAD_MEMBER_UPDATE", {"id": t["id"], "user_id": "1000", "guild_id": t["guild_id"], **JOINED[t["id"]]})
+        elif m[2]:
+            if t["thread_metadata"]["archived"]:
+                return {"message": "This thread is archived"}, 400
+            self.join(t, method == "PUT")
+        elif method == "GET":
+            return (seen(t),)
+        elif method == "DELETE":
+            THREADS.remove(t)
+            emit("THREAD_DELETE", {k: t[k] for k in ("id", "guild_id", "parent_id", "type")})
+        else:
+            meta = t["thread_metadata"]
+            if meta["archived"] and b.get("archived") is not False:
+                return {"message": "This thread is archived"}, 400
+            for k, v in b.items():
+                (meta if k in ("archived", "locked") else t)[k] = v
+            meta["archive_timestamp"] = iso()
+            emit("THREAD_UPDATE", t)
+            return (seen(t),)
+        return b"", 204
 
     def admin(self, method, path, b):
         """Server settings: applies a change and tells everyone about it."""
@@ -551,6 +763,24 @@ class H(BaseHTTPRequestHandler):
             c.update(b)
             emit("CHANNEL_UPDATE", c)
             return (c,)
+        if m := re.fullmatch(r"/channels/(\d+)/permissions/(\d+)", path):
+            c = next(c for g in GUILDS for c in g["channels"] if c["id"] == m[1])
+            c["permission_overwrites"] = [o for o in c.get("permission_overwrites", []) if o["id"] != m[2]]
+            if method == "PUT":
+                assert not int(b["allow"]) & int(b["deny"])
+                c["permission_overwrites"].append({"id": m[2], **b})
+            emit("CHANNEL_UPDATE", c)
+            return b"", 204
+        if (m := re.fullmatch(r"/guilds/(\d+)/channels", path)) and method == "PATCH":
+            self.reorder(next(g for g in GUILDS if g["id"] == m[1])["channels"], b[0])
+            emit("CHANNEL_UPDATE_BULK", {"guild_id": m[1], "channels": next(g for g in GUILDS if g["id"] == m[1])["channels"]})
+            return b"", 204
+        if (m := re.fullmatch(r"/guilds/(\d+)/roles", path)) and method == "PATCH":
+            g = next(g for g in GUILDS if g["id"] == m[1])
+            for r in g["roles"]:
+                r["position"] = next((x["position"] for x in b if x["id"] == r["id"]), r["position"])
+            emit("GUILD_ROLE_UPDATE_BULK", {"guild_id": m[1], "roles": g["roles"]})
+            return b"", 204
         m = re.fullmatch(r"/guilds/(\d+)(?:/(\w+)(?:/(@?\w+)(?:/roles/(\d+))?)?)?", path)
         if not m:
             return None
@@ -596,13 +826,46 @@ class H(BaseHTTPRequestHandler):
             emit("GUILD_MEMBER_UPDATE", {"guild_id": g["id"], **x})
         return b"", 204
 
+    def reorder(self, chans, op):
+        """Puts a channel behind another one in a category, like the real server."""
+        rank = lambda c: {2: 1, 4: 2}.get(c["type"], 0)
+        c = next(c for c in chans if c["id"] == op["id"])
+        root = sorted((x for x in chans if not x["parent_id"]), key=lambda x: (x["position"], int(x["id"])))
+        order = []
+        for r in root:
+            order += [r, *sorted((x for x in chans if x["parent_id"] == r["id"]), key=lambda x: (rank(x), x["position"], int(x["id"])))]
+        block = [x for x in order if x is c or x["parent_id"] == c["id"]]
+        rest = [x for x in order if x not in block]
+        c["parent_id"], at = op["parent_id"], 0
+        if p := op["preceding_sibling_id"]:
+            i = next(i for i, x in enumerate(rest) if x["id"] == p)
+            assert rest[i]["parent_id"] == c["parent_id"], "the channel before it is somewhere else"
+            at = i + 1
+            while rest[i]["type"] == 4 and at < len(rest) and rest[at]["parent_id"] == p:
+                at += 1
+        elif c["parent_id"]:
+            at = next(i for i, x in enumerate(rest) if x["id"] == c["parent_id"]) + 1
+        rest[at:at] = block
+        for i, x in enumerate(rest):
+            x["position"] = i
+        inside = [rank(x) for x in rest if x["parent_id"] == c["parent_id"] and c["parent_id"]]
+        assert inside == sorted(inside), "voice above text"
+
     def post(self, m):
         with lock:
             MSGS[m["channel_id"]].append(m)
-            for c in [c for g in GUILDS for c in g["channels"]] + DMS:
+            for c in [c for g in GUILDS for c in g["channels"]] + DMS + THREADS:
                 if c["id"] == m["channel_id"]:
+                    assert c["type"] != 15, "forums take no messages"
                     c["last_message_id"] = m["id"]
                     m["guild_id"] = c.get("guild_id")
+                    if c in THREADS:
+                        c["message_count"] += 1
+                        if c["thread_metadata"]["archived"]:
+                            c["thread_metadata"]["archived"] = False
+                            emit("THREAD_UPDATE", c)
+                        if m["author"] is ME and c["id"] not in JOINED:
+                            self.join(c)
         emit("MESSAGE_CREATE", m)
 
     # ---- gateway ----
@@ -643,11 +906,22 @@ class H(BaseHTTPRequestHandler):
                 SOCKS[id(self)] = self
                 if f["op"] == 6:
                     return self.event("RESUMED", {})
-                self.event("READY", {"session_id": "s1", "user": ME, "guilds": GUILDS, "private_channels": DMS, "users": USERS,
-                                     "relationships": [{"id": "1002", "type": 1, "nickname": "Teddy"}], "read_states": list(READ.values()),
+                if not f["d"].get("flags", 0) & 4:
+                    LOG.append("NO THREADS FLAG")
+                guilds = [{**g, "threads": [seen(t) for t in THREADS if t["guild_id"] == g["id"] and t["id"] in JOINED and not t["thread_metadata"]["archived"]]} if "threads" in g else g for g in GUILDS]
+                self.event("READY", {"session_id": "s1", "user": ME, "guilds": guilds, "private_channels": DMS, "users": USERS,
+                                     "relationships": [{k: v for k, v in r.items() if k != "user"} for r in BONDS.values()],
+                                     "presences": [{"user": {"id": "1002"}, "status": "idle", "custom_status": {"text": "soldering"}}], "read_states": list(READ.values()),
                                      "user_settings": SETTINGS, "user_guild_settings": []})
         elif f["op"] == 14:
             for gid, sub in f["d"]["subscriptions"].items():
+                if sub.get("threads"):
+                    v = [t for t in THREADS if t["guild_id"] == gid and not t["thread_metadata"]["archived"]]
+                    self.event("THREAD_LIST_SYNC", {"guild_id": gid, **threads_page(v)})
+                for tid in sub.get("thread_member_lists", []):
+                    v = [{"id": tid, "user_id": x["member"]["user"]["id"], "flags": 0, "member": x["member"], "presence": x["member"]["presence"]}
+                         for x in (listed(USERS[0]), listed(USERS[1], doing="on the mast"), listed(USERS[5], "offline"))]
+                    self.event("THREAD_MEMBER_LIST_UPDATE", {"guild_id": gid, "thread_id": tid, "members": v})
                 for cid, ranges in sub.get("member_list_channels", {}).items():
                     if ranges:
                         self.members(gid, cid, ranges)
@@ -693,5 +967,6 @@ class S(socketserver.ThreadingTCPServer):
             super().handle_error(request, client_address)
 
 
+AUDIT = audit()
 print("ready", flush=True)
 S(("127.0.0.1", opt.port), H).serve_forever()

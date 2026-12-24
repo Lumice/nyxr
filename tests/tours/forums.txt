@@ -1,0 +1,106 @@
+size 1100 740
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type field
+key enter
+wait 1500
+shot forum.png
+check forum
+press Tag(9001, false)
+wait 200
+check one tag
+press Tag(9001, false)
+type ridge
+wait 1200
+shot foundposts.png
+check found
+key esc
+wait 500
+press SortPosts
+wait 200
+move 500 400
+wheel -9000
+wait 700
+press MorePosts
+wait 700
+check older posts
+wheel 9000
+press WritePost(true)
+wait 200
+key enter
+type Nothing of this may be sent
+key enter
+wait 200
+shot untitled.png
+check no title
+press PostTitle
+type Hut roof
+press Tag(9000, true)
+key enter
+key ctrl+a
+type The roof leaks **again**, near the stove.
+attach a list of what is broken
+wait 200
+shot writing.png
+check writing
+key enter
+wait 1500
+shot post.png
+check post
+type I will bring tar on Friday
+key enter
+wait 700
+check answered
+press Open(
+wait 900
+shot back.png
+check back in the forum
+key ctrl+k
+type hut
+key enter
+wait 700
+press-right Open($chan
+wait 100
+press Threads(*Post
+wait 200
+shot tags.png
+press Do(*9001
+wait 400
+check post tags
+key esc
+key ctrl+k
+type field
+key enter
+wait 700
+press-right Open($chan
+wait 100
+press Threads(*Forum
+wait 200
+press Ask(*New tag
+type solar
+key enter
+wait 400
+press Do(*tags/9000
+wait 400
+shot forumtags.png
+check forum tags
+key esc
+press-right Profile(1004
+wait 100
+press Admin(*Person
+wait 200
+press Admin(*Channels
+wait 200
+press Ask(*New forum
+type trades
+key enter
+wait 500
+shot channels2.png
+check new forum
+key esc
+theme dusk
+wait 500
+shot forumdusk.png
+check dusk

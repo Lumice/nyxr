@@ -1,8 +1,9 @@
 //! State and behaviour. Nothing here knows about the window system, so the
 //! whole client can also be driven and drawn without a display.
 
-use crate::admin::{Admin, Ask, Page, Req};
+use crate::admin::{Admin, Ask, Page, Req, Rows};
 use crate::canvas::Rect;
+use crate::friends::Circle;
 use crate::images::Store;
 use crate::me;
 use crate::model::*;
@@ -10,6 +11,7 @@ use crate::net::{enc, At, Clip, Ev, Net, Tx};
 use crate::prefs::{self, Prefs};
 use crate::text::{self, Fonts, Span};
 use crate::theme::{self, Theme};
+use crate::threads::{self, Forum, Threads};
 use cosmic_text::{Action, Attrs, Buffer, Edit, Editor, Family, Metrics, Motion, Selection, Shaping, Wrap};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -129,6 +131,18 @@ pub enum Act {
     MarkGuild(Id),
     /// Changes how a guild notifies.
     GuildSet(Id, Value),
+    /// The threads of a channel, or tags.
+    Threads(Id, threads::Tab),
+    MoreThreads,
+    /// Shows posts with this tag, or puts it on the new one.
+    Tag(Id, bool),
+    SortPosts,
+    MorePosts,
+    /// Starts a post, or puts it aside.
+    WritePost(bool),
+    PostTitle,
+    Friends(Circle),
+    OlderLog(Id),
 }
 
 /// What a size setting changes.
@@ -153,6 +167,8 @@ pub enum Popup {
     Switcher { q: String, sel: usize },
     Ask(Ask),
     Admin(Admin),
+    Threads(Threads),
+    Friends { circle: Circle, scroll: f32 },
     Menu { x: i32, y: i32, items: Vec<(String, Act)> },
     Zoom(Zoom),
     Profile(Sheet),
@@ -161,7 +177,14 @@ pub enum Popup {
 impl Popup {
     /// Whether it is still there after a menu or question on top of it.
     pub fn stays(&self) -> bool {
-        matches!(self, Popup::Admin(_) | Popup::Settings { .. } | Popup::Profile(Sheet { full: true, .. }))
+        matches!(
+            self,
+            Popup::Admin(_)
+                | Popup::Threads(_)
+                | Popup::Friends { .. }
+                | Popup::Settings { .. }
+                | Popup::Profile(Sheet { full: true, .. })
+        )
     }
 }
 
@@ -200,6 +223,8 @@ pub struct Log {
 pub struct People {
     pub guild: Id,
     pub chan: Id,
+    /// A thread sends all of its members at once.
+    thread: bool,
     pub rows: HashMap<usize, MemberRow>,
     pub total: usize,
     pub scroll: f32,
@@ -251,7 +276,10 @@ pub struct Data {
     pub users: HashMap<Id, User>,
     pub reads: HashMap<Id, (Id, u32)>,
     pub gset: HashMap<Id, GuildSettings>,
-    pub friends: HashMap<Id, String>,
+    /// Friends, open requests and blocked people.
+    pub friends: HashMap<Id, Relationship>,
+    /// Which of them are here.
+    pub here: HashMap<Id, Presence>,
     pub prefs: Prefs,
     pub prefs_raw: String,
     pub set: Settings,
@@ -266,7 +294,7 @@ impl Data {
         if let Some(m) = self.guild(guild).and_then(|g| g.members.get(&u)).filter(|m| !m.nick.is_empty()) {
             return m.nick.clone();
         }
-        if let Some(n) = self.friends.get(&u).filter(|n| guild == 0 && !n.is_empty()) {
+        if let Some(n) = self.friends.get(&u).map(|r| &r.nickname).filter(|n| guild == 0 && !n.is_empty()) {
             return n.clone();
         }
         self.users.get(&u).map_or_else(|| "unknown user".into(), |u| u.display().to_string())
@@ -307,15 +335,25 @@ impl Data {
 
     pub fn muted(&self, id: Id) -> bool {
         let Some(c) = self.channels.get(&id) else { return false };
+        if c.is_thread() {
+            return c.member.is_some_and(|m| m.muted) || self.muted(c.parent_id);
+        }
         let parent = self.channels.get(&c.parent_id).and_then(|p| self.over(p)).is_some_and(|o| o.muted);
         let guild = c.guild_id != 0 && self.gset.get(&c.guild_id).is_some_and(|g| g.muted);
         guild || parent || self.over(c).is_some_and(|o| o.muted)
     }
 
     pub fn unread(&self, id: Id) -> bool {
+        // Threads only matter to those who follow them.
+        self.fresh(id) && !self.channels.get(&id).is_some_and(|c| c.is_thread() && c.member.is_none())
+    }
+
+    /// Whether something in a channel has not been read here.
+    pub fn fresh(&self, id: Id) -> bool {
         let Some(c) = self.channels.get(&id) else { return false };
         // A channel that never had a read state is new to this account.
-        c.has_text() && c.last_message_id > self.reads.get(&id).map_or(c.last_message_id, |r| r.0)
+        let none = if c.is_thread() { 0 } else { c.last_message_id };
+        (c.has_text() || c.is_forum()) && c.last_message_id > self.reads.get(&id).map_or(none, |r| r.0)
     }
 
     pub fn mentions(&self, id: Id) -> u32 {
@@ -339,6 +377,15 @@ impl Data {
 
     /// 0 all messages, 1 only mentions, 2 nothing.
     fn level(&self, c: &Channel) -> i32 {
+        if c.is_thread() {
+            return match (c.member.map_or(0, |m| m.flags), self.channels.get(&c.parent_id)) {
+                (f, _) if f & 2 != 0 => 0,
+                (f, _) if f & 4 != 0 => 1,
+                (f, _) if f & 8 != 0 => 2,
+                (_, Some(p)) => self.level(p),
+                _ => 1,
+            };
+        }
         let pick = |v: Option<i32>| v.filter(|l| (0..=2).contains(l));
         let parent = self.channels.get(&c.parent_id).and_then(|p| self.over(p));
         pick(self.over(c).and_then(|o| o.message_notifications))
@@ -494,6 +541,8 @@ pub struct App {
     pub edits: Option<me::Form>,
     pub people: Option<People>,
     pub search: Option<Search>,
+    /// The open forum, kept while one of its posts is open.
+    pub forum: Option<Forum>,
     /// Selected message text, from where the drag began to where it is.
     pub sel: Option<(Spot, Spot)>,
     /// The text on screen, for finding what the pointer is on.
@@ -612,6 +661,7 @@ impl App {
             hits: Vec::new(),
             people: None,
             search: None,
+            forum: None,
             sel: None,
             texts: Vec::new(),
             under: None,
@@ -789,7 +839,7 @@ impl App {
         self.ed.shape_as_needed(&mut self.fonts.fs, false);
         self.ed_text = self.ed_string();
         self.complete();
-        if !self.ed_text.trim().is_empty() && self.editing.is_none() && self.chan != 0 {
+        if !self.ed_text.trim().is_empty() && self.editing.is_none() && self.chan != 0 && !self.in_forum() {
             let now = Instant::now();
             if self.typed_at.is_none_or(|t| now > t + Duration::from_secs(8)) {
                 self.typed_at = Some(now);
@@ -875,7 +925,7 @@ impl App {
     }
 
     /// Turns what was typed into what Fluxer expects.
-    fn encode(&self, s: &str) -> String {
+    pub fn encode(&self, s: &str) -> String {
         let mut s = s.trim().to_string();
         let mut picked = self.picked.clone();
         picked.sort_by_key(|p| std::cmp::Reverse(p.0.len()));
@@ -890,7 +940,19 @@ impl App {
         })
     }
 
+    pub fn clear_editor(&mut self) {
+        self.set_editor("");
+        self.picked.clear();
+    }
+
+    pub fn drop_draft(&mut self, chan: Id) {
+        self.drafts.remove(&chan);
+    }
+
     fn send(&mut self) {
+        if self.in_forum() {
+            return self.submit_post();
+        }
         if self.d.silenced(self.chan).is_some() {
             return;
         }
@@ -918,6 +980,14 @@ impl App {
 
     fn post(&mut self, mut body: Value, files: Vec<(String, Vec<u8>)>, shown: String) {
         if self.chan == 0 {
+            return;
+        }
+        if self.in_forum() {
+            // In a post being written, a GIF is just its link.
+            match body["content"].as_str() {
+                Some(s) => self.insert(&format!("{s} ")),
+                None => self.say("Stickers can be sent once the post is there."),
+            }
             return;
         }
         if let Some(why) = self.d.silenced(self.chan) {
@@ -952,11 +1022,11 @@ impl App {
     }
 
     pub fn open(&mut self, id: Id) {
-        let Some(c) = self.d.channels.get(&id) else { return };
-        if !c.has_text() {
+        let Some(c) = self.d.channels.get(&id) else { return self.fetch_thread(id, 0, false) };
+        if !c.has_text() && !c.is_forum() {
             return;
         }
-        let guild = c.guild_id;
+        let (guild, forum, parent) = (c.guild_id, c.is_forum(), c.parent_id);
         (self.popup, self.under) = (None, None);
         if self.place != Place::Favs || !self.d.prefs.channels.iter().any(|f| f.channel == id) {
             self.place = if guild == 0 { Place::Dms } else { Place::Guild(guild) };
@@ -1000,21 +1070,33 @@ impl App {
                 // would silently fall behind.
                 let d = &self.d;
                 self.logs.retain(|c, _| d.channels.get(c).is_none_or(|c| c.guild_id != left));
+                // Only followed threads are kept up to date from now on.
+                self.d.channels.retain(|_, c| !c.is_thread() || c.guild_id != left || c.member.is_some());
                 subs.insert(left.to_string(), json!({"active": false, "typing": false, "member_list_channels": {}}));
             }
             if guild != 0 {
-                subs.insert(guild.to_string(), json!({"active": true, "typing": true}));
+                let mut sub = json!({"active": true, "typing": true});
+                if self.d.guild(guild).is_some_and(|g| g.threads) {
+                    sub["threads"] = json!(true);
+                }
+                subs.insert(guild.to_string(), sub);
             }
             self.net.gateway(14, json!({"subscriptions": subs}));
         }
         let frame = self.imgs.frame;
         let mark = self.d.reads.get(&id).map_or(0, |r| r.0);
-        let log = self.log();
-        log.used = frame;
-        log.mark = mark;
-        log.scroll = 0.0;
-        if !log.loaded {
-            self.load(At::Newest);
+        if forum {
+            let none = self.d.channels.get(&id).map_or(0, |c| c.last_message_id);
+            self.enter_forum(id, if mark == 0 { none } else { mark });
+        } else {
+            self.forum = self.forum.take().filter(|f| f.id == parent);
+            let log = self.log();
+            log.used = frame;
+            log.mark = mark;
+            log.scroll = 0.0;
+            if !log.loaded {
+                self.load(At::Newest);
+            }
         }
         if self.logs.len() > 4 {
             if let Some(k) = self.logs.iter().filter(|(k, _)| **k != id).min_by_key(|(_, l)| l.used).map(|(k, _)| *k) {
@@ -1048,7 +1130,7 @@ impl App {
     }
 
     /// Shows one message of the open channel, fetching its surroundings if needed.
-    fn jump(&mut self, id: Id) {
+    pub fn jump(&mut self, id: Id) {
         self.flash = Some((id, Instant::now() + Duration::from_secs(3)));
         if self.log().msgs.iter().any(|m| m.id == id) {
             self.lay.jump = Some(id);
@@ -1063,12 +1145,21 @@ impl App {
         let (guild, chan) = (self.guild_of(self.chan), self.chan);
         let Some((a, b)) = rows.filter(|_| guild != 0) else {
             if let Some(p) = self.people.take() {
-                let mut lists = serde_json::Map::new();
-                lists.insert(p.chan.to_string(), json!([]));
-                self.subscribe_people(p.guild, lists);
+                self.unfollow_people(&p);
             }
             return;
         };
+        if self.d.channels.get(&chan).is_some_and(|c| c.is_thread()) {
+            if self.people.as_ref().is_some_and(|p| p.chan == chan) {
+                return;
+            }
+            if let Some(p) = self.people.take().filter(|p| p.guild == guild) {
+                self.unfollow_people(&p);
+            }
+            let new = People { guild, chan, thread: true, rows: HashMap::new(), total: 0, scroll: 0.0, asked: vec![] };
+            self.people = Some(new);
+            return self.subscribe_people(guild, "thread_member_lists", json!([chan.to_string()]));
+        }
         let mut want = vec![0, a / 100 * 100, b / 100 * 100];
         want.dedup();
         let mut lists = serde_json::Map::new();
@@ -1081,21 +1172,66 @@ impl App {
                 p.asked = want.clone();
             }
             old => {
-                if let Some(p) = old.take().filter(|p| p.guild == guild) {
-                    lists.insert(p.chan.to_string(), json!([]));
-                }
+                let left = old.take().filter(|p| p.guild == guild);
                 want = vec![0];
                 let rows = HashMap::new();
-                *old = Some(People { guild, chan, rows, total: 0, scroll: 0.0, asked: want.clone() });
+                *old = Some(People { guild, chan, thread: false, rows, total: 0, scroll: 0.0, asked: want.clone() });
+                match left {
+                    Some(p) if p.thread => self.unfollow_people(&p),
+                    Some(p) => drop(lists.insert(p.chan.to_string(), json!([]))),
+                    None => {}
+                }
             }
         }
         let ranges: Vec<[usize; 2]> = want.iter().map(|w| [*w, w + 99]).collect();
         lists.insert(chan.to_string(), json!(ranges));
-        self.subscribe_people(guild, lists);
+        self.subscribe_people(guild, "member_list_channels", lists.into());
     }
 
-    fn subscribe_people(&self, guild: Id, lists: serde_json::Map<String, Value>) {
-        let sub = json!({"active": self.guild_of(self.chan) == guild, "member_list_channels": lists});
+    fn unfollow_people(&self, p: &People) {
+        if p.thread {
+            return self.subscribe_people(p.guild, "thread_member_lists", json!([]));
+        }
+        let mut lists = serde_json::Map::new();
+        lists.insert(p.chan.to_string(), json!([]));
+        self.subscribe_people(p.guild, "member_list_channels", lists.into());
+    }
+
+    /// Everyone in the open thread, those who are here first.
+    fn thread_people(&mut self, t: ThreadPeople) {
+        let Some(p) = self.people.as_mut().filter(|p| p.chan == t.thread_id) else { return };
+        let Some(g) = self.d.guilds.iter_mut().find(|g| g.id == p.guild) else { return };
+        let (mut here, mut away) = (Vec::new(), Vec::new());
+        for m in t.members {
+            let pr = m.presence.unwrap_or_default();
+            if let Some(x) = m.member.filter(|x| x.user.id != 0) {
+                self.d.users.insert(m.user_id, x.user.clone());
+                g.members.insert(m.user_id, x.into());
+            }
+            let on = !matches!(pr.status.as_str(), "" | "offline" | "invisible");
+            let row = (m.user_id, pr.custom_status.map(|c| c.text).unwrap_or_default());
+            if on { &mut here } else { &mut away }.push(row);
+        }
+        let guild = p.guild;
+        let mut rows = Vec::new();
+        for (name, on, mut v) in [("Online", true, here), ("Offline", false, away)] {
+            if v.is_empty() {
+                continue;
+            }
+            v.sort_by_key(|r| self.d.user_name(r.0, guild).to_lowercase());
+            rows.push(MemberRow::Group(name.into(), v.len() as u32));
+            rows.extend(v.into_iter().map(|(u, s)| MemberRow::Person(u, on, s)));
+        }
+        if let Some(p) = &mut self.people {
+            p.total = rows.len();
+            p.rows = rows.into_iter().enumerate().collect();
+        }
+        self.dirty = self.dirty.union(&self.area_right);
+    }
+
+    fn subscribe_people(&self, guild: Id, what: &str, lists: Value) {
+        let mut sub = json!({"active": self.guild_of(self.chan) == guild});
+        sub[what] = lists;
         let mut subs = serde_json::Map::new();
         subs.insert(guild.to_string(), sub);
         self.net.gateway(14, json!({"subscriptions": subs}));
@@ -1185,7 +1321,7 @@ impl App {
     }
 
     fn want_ack(&mut self) {
-        if self.focused && self.d.unread(self.chan) || self.d.mentions(self.chan) > 0 && self.focused {
+        if self.focused && self.d.fresh(self.chan) || self.d.mentions(self.chan) > 0 && self.focused {
             self.ack_at.get_or_insert(Instant::now() + Duration::from_millis(700));
         }
     }
@@ -1193,6 +1329,15 @@ impl App {
     fn ack(&mut self, chan: Id) {
         let Some(last) = self.d.channels.get(&chan).map(|c| c.last_message_id).filter(|l| *l != 0) else { return };
         self.d.reads.insert(chan, (last, 0));
+        // Reading the only new post of a forum leaves nothing new there.
+        let d = &self.d;
+        let forum = d.channels.get(&chan).map_or(0, |c| c.parent_id);
+        if d.unread(forum) && d.channels.get(&forum).is_some_and(|f| f.is_forum() && f.last_message_id == chan) {
+            let read = d.reads.get(&forum).map_or(0, |r| r.0);
+            if !d.channels.values().any(|c| c.is_thread() && c.parent_id == forum && c.id != chan && c.id > read) {
+                self.ack(forum);
+            }
+        }
         self.net.fire("POST", format!("/channels/{chan}/messages/{last}/ack"), Some(json!({"mention_count": 0})));
         self.all();
     }
@@ -1218,7 +1363,7 @@ impl App {
         }
     }
 
-    fn learn(&mut self, m: &Message) {
+    pub fn learn(&mut self, m: &Message) {
         let mut put = |u: &User| {
             if u.id != 0 && m.webhook_id == 0 {
                 self.d.users.insert(u.id, u.clone());
@@ -1272,7 +1417,12 @@ impl App {
                 self.all();
             }
             Ev::Create(m) => self.created(*m),
-            Ev::Update(p) => {
+            Ev::Update(mut p) => {
+                if let Some(mut t) = p.thread.take() {
+                    t.guild_id = self.guild_of(p.channel_id);
+                    self.put_channel(*t);
+                    self.all();
+                }
                 self.lay.forget(p.id);
                 if let Some(m) = self.logs.get_mut(&p.channel_id).and_then(|l| l.msgs.iter_mut().find(|m| m.id == p.id))
                 {
@@ -1299,6 +1449,10 @@ impl App {
                 }
             }
             Ev::Delete { channel, ids } => {
+                if let Some(c) = self.d.channels.get_mut(&channel).filter(|c| c.is_thread()) {
+                    c.message_count = c.message_count.saturating_sub(ids.len() as u32);
+                    self.lay.forget(channel);
+                }
                 if let Some(l) = self.logs.get_mut(&channel) {
                     l.msgs.retain(|m| !ids.contains(&m.id));
                     self.all();
@@ -1326,7 +1480,7 @@ impl App {
                 self.all();
             }
             Ev::Typing { channel, user } => {
-                if user != self.d.me.id {
+                if user != self.d.me.id && !self.d.blocked(user) {
                     self.typing.retain(|t| (t.0, t.1) != (channel, user));
                     self.typing.push((channel, user, Instant::now() + Duration::from_secs(10)));
                     if channel == self.chan {
@@ -1338,17 +1492,45 @@ impl App {
                 for u in &c.recipients {
                     self.d.users.entry(u.id).or_insert_with(|| u.clone());
                 }
-                let mut c = *c;
-                let last = self.d.channels.get(&c.id).map_or(0, |o| o.last_message_id);
-                c.last_message_id = c.last_message_id.max(last);
-                self.d.channels.insert(c.id, c);
+                self.put_channel(*c);
                 self.all();
             }
+            Ev::Bond(id, r) => self.bonded(id, r),
+            Ev::Here(h) => {
+                if self.d.friends.contains_key(&h.user.id) {
+                    self.d.here.insert(h.user.id, h.presence);
+                    if matches!(self.popup, Some(Popup::Friends { .. })) {
+                        self.all();
+                    }
+                }
+            }
+            Ev::ThreadSync(t) => self.sync_threads(*t),
+            Ev::Joined(id, m) => self.joined(id, m),
+            Ev::ThreadPeople(t) => self.thread_people(*t),
+            Ev::Fetched(c, msg) => self.fetched(*c, msg),
+            Ev::Threads { to, append, res } => self.threads_came(to, append, res),
+            Ev::Posts { forum, res } => {
+                if self.forum.as_ref().is_some_and(|f| f.id == forum) {
+                    match res {
+                        Ok(v) => self.took_posts(v),
+                        Err(e) => self.say(e),
+                    }
+                    self.all();
+                }
+            }
+            Ev::Posted(forum, res) => self.posted(forum, res),
             Ev::ChannelDel(id) => {
-                self.d.channels.remove(&id);
+                let gone = self.d.channels.remove(&id);
+                self.d.channels.retain(|_, c| !c.is_thread() || c.parent_id != id);
                 self.logs.remove(&id);
-                if self.chan == id {
+                self.lay.forget(id);
+                if self.chan != 0 && !self.d.channels.contains_key(&self.chan) {
+                    // From a thread, back to where it was.
+                    let up = gone.filter(|c| c.is_thread()).map_or(0, |c| c.parent_id);
                     self.chan = 0;
+                    if self.d.channels.contains_key(&up) {
+                        self.open(up);
+                    }
                 }
                 self.all();
             }
@@ -1460,7 +1642,10 @@ impl App {
                 let top = self.popup.as_mut().filter(|p| p.stays());
                 if let Some(Popup::Admin(a)) = top.or(self.under.as_deref_mut()) {
                     if (a.guild, a.page) == (guild, page) {
-                        a.rows = Some(rows);
+                        a.rows = Some(match (a.rows.take(), rows) {
+                            (Some(Ok(Rows::Log(old))), Ok(Rows::Log(new))) => Ok(Rows::Log(old.join(new))),
+                            (_, rows) => rows,
+                        });
                         self.all();
                     }
                 }
@@ -1486,6 +1671,10 @@ impl App {
                         s.total = f.total;
                         let have: HashSet<Id> = s.hits.iter().map(|m| m.id).collect();
                         s.hits.extend(f.messages.into_iter().filter(|m| !have.contains(&m.id)));
+                        s.hits.iter_mut().for_each(|m| m.thread = None);
+                        for t in f.threads {
+                            self.put_channel(t);
+                        }
                     }
                     Err(e) => s.error = Some(e),
                 }
@@ -1557,7 +1746,9 @@ impl App {
             }
             Ev::Clipboard(Clip::Text(t)) => self.pasted(&t),
             Ev::Clipboard(Clip::File { name, data }) => {
-                if let Some(why) = self.d.silenced(self.chan) {
+                if self.forum.as_ref().is_some_and(|f| f.id == self.chan && !f.writing) {
+                    self.say("Start a post first, then add files to it.");
+                } else if let Some(why) = self.d.silenced(self.chan) {
                     self.say(why);
                 } else if !self.d.can_attach(self.chan) {
                     self.say("You can't attach files in this channel.");
@@ -1574,8 +1765,16 @@ impl App {
         if g.unavailable {
             return;
         }
-        self.d.channels.retain(|_, c| c.guild_id != g.id);
-        for mut c in g.channels {
+        let threads = g.threads.is_some();
+        let mut channels = g.channels;
+        channels.extend(g.threads.into_iter().flatten());
+        let new: HashSet<Id> = channels.iter().map(|c| c.id).collect();
+        // Threads this doesn't mention are either archived or not followed.
+        self.d.channels.retain(|_, c| c.guild_id != g.id || threads && c.is_thread() && new.contains(&c.parent_id));
+        for c in self.d.channels.values_mut().filter(|c| c.guild_id == g.id && !c.archived()) {
+            c.member = None;
+        }
+        for mut c in channels {
             c.guild_id = g.id;
             self.d.channels.insert(c.id, c);
         }
@@ -1596,6 +1795,7 @@ impl App {
             emojis: g.emojis,
             stickers: g.stickers,
             members,
+            threads,
         };
         match old {
             Some(i) => self.d.guilds[i] = g,
@@ -1628,7 +1828,9 @@ impl App {
             }
             self.d.channels.insert(c.id, c);
         }
-        self.d.friends = r.relationships.into_iter().filter(|r| r.kind == 1).map(|r| (r.id, r.nickname)).collect();
+        self.d.friends = r.relationships.into_iter().map(|r| (r.id, r)).collect();
+        let near = r.presences.into_iter().filter(|h| self.d.friends.contains_key(&h.user.id));
+        self.d.here = near.map(|h| (h.user.id, h.presence)).collect();
         self.d.reads = r.read_states.into_iter().map(|r| (r.id, (r.last_message_id, r.mention_count))).collect();
         self.d.gset = r.user_guild_settings.into_iter().map(|s| (s.guild_id, s)).collect();
         self.settings(r.user_settings);
@@ -1646,6 +1848,10 @@ impl App {
             if !draft.is_empty() {
                 self.set_editor(&draft);
             }
+        } else if want != 0 {
+            // Perhaps a thread that isn't followed.
+            self.drafts.insert(want, draft);
+            self.fetch_thread(want, 0, true);
         }
         self.all();
         crate::give_back_memory();
@@ -1658,8 +1864,9 @@ impl App {
         match res {
             Ok(mut v) => {
                 v.sort_by_key(|m| m.id);
-                let full = v.len() >= PAGE;
                 let mut log = std::mem::take(log);
+                self.take_threads(channel, v.iter_mut());
+                let full = v.len() >= PAGE;
                 log.loaded = true;
                 for m in &v {
                     self.learn(m);
@@ -1711,8 +1918,9 @@ impl App {
         self.all();
     }
 
-    fn created(&mut self, m: Message) {
+    fn created(&mut self, mut m: Message) {
         self.learn(&m);
+        self.take_threads(m.channel_id, std::iter::once(&mut m));
         let (id, chan) = (m.id, m.channel_id);
         let mine = m.author.id == self.d.me.id;
         self.typing.retain(|t| (t.0, t.1) != (chan, m.author.id));
@@ -1722,6 +1930,10 @@ impl App {
         let ping = !mine && self.d.pings_me(&m);
         let Some(c) = self.d.channels.get_mut(&chan) else { return };
         c.last_message_id = c.last_message_id.max(id);
+        if c.is_thread() && id != chan {
+            c.message_count += 1;
+            self.lay.forget(chan);
+        }
         let c = c.clone();
         let muted = self.d.muted(chan);
         let read = self.d.reads.entry(chan).or_insert((0, 0));
@@ -1731,13 +1943,23 @@ impl App {
             read.1 += 1;
         }
         let looking = self.focused && self.chan == chan;
+        // Besides followed threads, new posts of a forum are worth telling.
+        let near = !c.is_thread() || c.member.is_some() || id == chan || ping;
         let loud = c.is_dm()
-            || match self.d.level(&c) {
-                0 => true,
-                1 => ping,
-                _ => false,
-            };
-        if !mine && !looking && !muted && loud && m.flags & (1 << 12) == 0 && self.d.set.status != "dnd" {
+            || near
+                && match self.d.level(&c) {
+                    0 => true,
+                    1 => ping,
+                    _ => false,
+                };
+        if !mine
+            && !looking
+            && !muted
+            && loud
+            && !self.d.blocked(m.author.id)
+            && m.flags & (1 << 12) == 0
+            && self.d.set.status != "dnd"
+        {
             self.notify(&m, &c);
         }
         let mut back = false;
@@ -1767,10 +1989,14 @@ impl App {
         self.all();
     }
 
-    fn notify(&self, m: &Message, c: &Channel) {
-        if self.headless || !self.cfg.notify {
-            return;
+    /// Tells about something that is not a message.
+    pub fn tell(&self, title: &str, body: &str) {
+        if self.d.set.status != "dnd" {
+            self.toast(title.into(), body, 0);
         }
+    }
+
+    fn notify(&self, m: &Message, c: &Channel) {
         let who = self.d.user_name(m.author.id, m.guild_id);
         let title = match self.d.guild(c.guild_id) {
             Some(g) => format!("{who} in #{} ({})", c.name, g.name),
@@ -1784,15 +2010,23 @@ impl App {
         if body.is_empty() {
             body = if m.stickers.is_empty() { "Sent an attachment" } else { "Sent a sticker" }.into();
         }
+        self.toast(title, &body, c.id);
+    }
+
+    /// A desktop notification. A click opens the channel, if there is one.
+    fn toast(&self, title: String, body: &str, chan: Id) {
+        if self.headless || !self.cfg.notify {
+            return;
+        }
         let body: String = body.chars().take(200).collect();
         // Notification bodies may be read as markup.
         let body = body.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
-        let (tx, chan): (Tx, Id) = (self.net.tx.clone(), c.id);
+        let tx: Tx = self.net.tx.clone();
         crate::net::spawn("notify", move || {
             let out = std::process::Command::new("notify-send")
                 .args(["-a", "nyxr", "-t", "8000", "-A", "default=Open", "--", &title, &body])
                 .output();
-            if out.is_ok_and(|o| o.stdout.starts_with(b"default")) {
+            if chan != 0 && out.is_ok_and(|o| o.stdout.starts_with(b"default")) {
                 tx(Ev::OpenChannel(chan));
             }
         });
@@ -1833,6 +2067,7 @@ impl App {
             Act::Zoom(z) => self.over(Popup::Zoom(*z)),
             Act::Spoiler(m) => {
                 self.revealed.insert(m);
+                self.lay.forget(m);
             }
             Act::React(id, e) => {
                 let me = self.d.me.id;
@@ -1894,7 +2129,9 @@ impl App {
             Act::ChanMenu(id) => {
                 let fav = self.d.prefs.channels.iter().any(|c| c.channel == id);
                 let mut items = Vec::new();
-                if self.d.channels.get(&id).is_some_and(|c| c.has_text()) {
+                if self.d.channels.get(&id).is_some_and(|c| c.is_thread() || c.is_forum()) {
+                    items.push(("Mark as read".into(), Act::MarkRead(id)));
+                } else if self.d.channels.get(&id).is_some_and(|c| c.has_text()) {
                     let l = if fav { "Remove from favourites" } else { "Add to favourites" };
                     items.push((l.into(), Act::FavChan(id)));
                     items.push(("Mark as read".into(), Act::MarkRead(id)));
@@ -1903,6 +2140,7 @@ impl App {
                     items.insert(0, ("View profile".into(), Act::FullProfile(u.id)));
                     items.push(("Copy user ID".into(), Act::CopyText(u.id.to_string())));
                 }
+                items.extend(self.thread_items(id));
                 items.extend(self.invite_items(id));
                 items.extend(self.channel_items(id));
                 items.push(("Copy channel ID".into(), Act::CopyText(id.to_string())));
@@ -2039,8 +2277,12 @@ impl App {
             }
             Act::Jump(id) => self.jump(id),
             Act::Goto(c, id) => {
-                if !self.d.channels.get(&c).is_some_and(|c| c.has_text()) {
-                    return self.say("That message is somewhere nyxr can't open yet.");
+                match self.d.channels.get(&c) {
+                    None => return self.fetch_thread(c, id, false),
+                    Some(c) if !c.has_text() => {
+                        return self.say("That message is somewhere nyxr can't open yet.");
+                    }
+                    _ => {}
                 }
                 if c != self.chan {
                     self.open(c);
@@ -2077,7 +2319,7 @@ impl App {
                 self.net.side(move |h| {
                     let res = h.get::<Pins>(&path).map(|p| {
                         let messages: Vec<Message> = p.items.into_iter().map(|i| i.message).collect();
-                        Box::new(Found { total: messages.len() as u32, messages, indexing: false })
+                        Box::new(Found { total: messages.len() as u32, messages, ..Default::default() })
                     });
                     Some(Ev::Found { q, page: 1, res })
                 });
@@ -2130,6 +2372,20 @@ impl App {
                 self.d.reads.extend(all.into_iter().map(|(c, m)| (c, (m, 0))));
             }
             Act::Size(s, by) => self.set_size(s, by),
+            Act::Threads(c, tab) => self.open_threads(c, tab),
+            Act::MoreThreads => self.more_threads(),
+            Act::Tag(t, new) => self.toggle_tag(t, new),
+            Act::SortPosts => self.sort_posts(),
+            Act::MorePosts => self.fetch_posts(true),
+            Act::WritePost(on) => {
+                if let Some(s) = &mut self.search {
+                    s.focus = false;
+                }
+                self.write_post(on);
+            }
+            Act::Friends(c) => self.open_friends(c),
+            Act::OlderLog(g) => self.fetch_log(g, true),
+            Act::PostTitle => self.write_post(true),
             Act::ProfileTab(n) => {
                 if let Some(Popup::Profile(s)) = &mut self.popup {
                     (s.tab, s.scroll) = (n, 0.0);
@@ -2182,6 +2438,9 @@ impl App {
                 if let Some(s) = &mut self.search {
                     s.focus = false;
                 }
+                if let Some(f) = &mut self.forum {
+                    f.in_title = false;
+                }
                 self.ed.action(&mut self.fonts.fs, Action::Click { x, y });
                 self.comp = None;
             }
@@ -2193,9 +2452,9 @@ impl App {
     }
 
     pub fn first_channel(&self, g: Id) -> Option<Id> {
-        crate::view::guild_rows(&self.d, g, &HashSet::new())
-            .into_iter()
-            .find(|c| self.d.channels.get(c).is_some_and(|c| c.has_text() && c.kind != 2))
+        let all = crate::view::guild_rows(&self.d, g, &HashSet::new(), 0);
+        let first = |f: fn(&Channel) -> bool| all.iter().copied().find(|c| self.d.channels.get(c).is_some_and(f));
+        first(|c| c.has_text() && c.kind != 2).or_else(|| first(|c| c.is_forum()))
     }
 
     fn close(&mut self) {
@@ -2218,9 +2477,10 @@ impl App {
         let Some(m) = self.log().msgs.iter().find(|m| m.id == id).cloned() else { return };
         let mut items = Vec::new();
         let open = self.d.silenced(chan).is_none();
-        if open {
+        if open && !matches!(m.kind, 18 | 21) {
             items.push(("Reply".into(), Act::Reply(id)));
         }
+        items.extend(self.start_items(&m));
         if self.d.can_react(chan) {
             items.push(("Add reaction".into(), Act::Picker(Tab::Emoji, Some(id))));
         }
@@ -2446,6 +2706,8 @@ impl App {
                 Popup::Picker { scroll, .. }
                 | Popup::Profile(Sheet { scroll, .. })
                 | Popup::Settings { scroll, .. }
+                | Popup::Threads(Threads { scroll, .. })
+                | Popup::Friends { scroll, .. }
                 | Popup::Admin(Admin { scroll, .. }),
             ) => {
                 *scroll = (*scroll - dy).max(0.0);
@@ -2465,6 +2727,9 @@ impl App {
         } else if self.area_msgs.contains(x, y) {
             let l = self.log();
             l.scroll = (l.scroll + dy).max(0.0);
+            self.all();
+        } else if let Some(f) = self.forum.as_mut().filter(|f| f.id == self.chan && f.area.contains(x, y)) {
+            f.scroll = (f.scroll - dy).max(0.0);
             self.all();
         } else if self.area_side.contains(x, y) {
             self.side_scroll = (self.side_scroll - dy).max(0.0);
@@ -2544,6 +2809,9 @@ impl App {
                 _ => {}
             }
         }
+        if self.in_forum() && self.forum_key(&e) {
+            return;
+        }
         let page = self.area_msgs.h as f32 * 0.85;
         // Where nothing can be written, keys only scroll and copy.
         let shut = self.d.silenced(self.chan).is_some();
@@ -2596,7 +2864,7 @@ impl App {
         }
     }
 
-    fn paste(&self) {
+    pub fn paste(&self) {
         if !self.headless {
             crate::paste(self.net.tx.clone());
         }
@@ -2622,11 +2890,13 @@ impl App {
                     f.insert(&t);
                 }
             }
-            None => match self.search.as_mut().filter(|s| s.focus) {
-                Some(s) => s.q += &line,
-                None if self.d.silenced(self.chan).is_none() => self.insert(&t),
-                None => {}
-            },
+            None => {
+                if let Some(s) = self.search.as_mut().filter(|s| s.focus) {
+                    s.q += &line;
+                } else if !self.forum_text(&line) && self.d.silenced(self.chan).is_none() {
+                    self.insert(&t);
+                }
+            }
         }
         self.all();
     }
@@ -2705,7 +2975,7 @@ impl App {
             .d
             .channels
             .values()
-            .filter(|c| c.has_text())
+            .filter(|c| c.has_text() || c.is_forum())
             .filter_map(|c| {
                 let n = self.d.chan_name(c.id).to_lowercase();
                 let g = self.d.guild(c.guild_id).map(|g| g.name.to_lowercase()).unwrap_or_default();
@@ -2728,6 +2998,7 @@ impl App {
             self.search_at,
             self.tidy_at,
             self.hush,
+            self.forum.as_ref().and_then(|f| f.at),
         ]
         .into_iter()
         .flatten()
@@ -2759,9 +3030,12 @@ impl App {
             self.ack_at = None;
             let c = self.chan;
             let at_end = self.logs.get(&c).is_some_and(|l| l.loaded && !l.newer && l.scroll < 40.0);
-            if self.focused && at_end && (self.d.unread(c) || self.d.mentions(c) > 0) {
+            if self.focused && (at_end || self.in_forum()) && (self.d.fresh(c) || self.d.mentions(c) > 0) {
                 self.ack(c);
             }
+        }
+        if self.forum.as_ref().and_then(|f| f.at).is_some_and(|t| t <= now) {
+            self.search_posts();
         }
         if self.hush.is_some_and(|t| t <= now) {
             self.hush = None;
@@ -2936,7 +3210,7 @@ pub fn edit_key(ed: &mut Editor<'static>, fonts: &mut Fonts, e: &KeyIn, many: bo
     Edited::Moved
 }
 
-fn edit_line(q: &mut String, e: &KeyIn) -> bool {
+pub fn edit_line(q: &mut String, e: &KeyIn) -> bool {
     match e.k {
         K::Back if e.ctrl => q.clear(),
         K::Back => {

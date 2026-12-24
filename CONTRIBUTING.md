@@ -30,6 +30,10 @@ test with a script on a real account.
 | `src/app.rs` | State, input, and what each click does |
 | `src/view.rs` | Layout and drawing |
 | `src/admin.rs` | Server settings and moderation |
+| `src/order.rs`, `src/log.rs` | Moving channels and roles, channel permissions, the audit log |
+| `src/threads.rs` | Threads and forums |
+| `src/friends.rs` | Friends, requests and blocks |
+| `src/me.rs` | Your own settings and profile |
 | `src/text.rs` | Message formatting, text shaping and fonts |
 | `src/net.rs` | REST calls and the gateway |
 | `src/images.rs` | Picture cache and animation |

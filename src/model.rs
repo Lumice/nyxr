@@ -131,6 +131,66 @@ pub struct Channel {
     pub recipients: Vec<User>,
     #[serde(deserialize_with = "nul")]
     pub permission_overwrites: Vec<Overwrite>,
+    #[serde(deserialize_with = "oid")]
+    pub owner_id: Id,
+    /// Bit 1: a pinned post. Bit 4: a forum whose posts need a tag.
+    #[serde(deserialize_with = "nul")]
+    pub flags: u32,
+    /// Slow mode, in seconds.
+    #[serde(deserialize_with = "nul")]
+    pub rate_limit_per_user: u32,
+    /// Threads only, from here on.
+    #[serde(deserialize_with = "nul")]
+    pub thread_metadata: Option<Box<ThreadMeta>>,
+    #[serde(deserialize_with = "nul")]
+    pub message_count: u32,
+    #[serde(deserialize_with = "ids")]
+    pub applied_tags: Vec<Id>,
+    /// Present in a thread this account joined.
+    #[serde(deserialize_with = "nul")]
+    pub member: Option<ThreadMember>,
+    /// Forums only, from here on.
+    #[serde(deserialize_with = "nul")]
+    pub available_tags: Vec<Tag>,
+    /// 0 latest activity, 1 newest post.
+    #[serde(deserialize_with = "nul")]
+    pub default_sort_order: u32,
+    #[serde(deserialize_with = "nul")]
+    pub default_tag_setting: String,
+}
+
+#[derive(Deserialize, Clone, Default)]
+#[serde(default)]
+pub struct ThreadMeta {
+    pub archived: bool,
+    pub locked: bool,
+    #[serde(deserialize_with = "nul")]
+    pub archive_timestamp: String,
+}
+
+/// How this account follows a thread.
+#[derive(Deserialize, Clone, Copy, Default)]
+#[serde(default)]
+pub struct ThreadMember {
+    /// Bits 1, 2 and 3: notify for everything, mentions, nothing.
+    #[serde(deserialize_with = "nul")]
+    pub flags: u32,
+    #[serde(deserialize_with = "nul")]
+    pub muted: bool,
+}
+
+#[derive(Deserialize, Clone, Default)]
+#[serde(default)]
+pub struct Tag {
+    #[serde(deserialize_with = "oid")]
+    pub id: Id,
+    #[serde(deserialize_with = "nul")]
+    pub name: String,
+    pub moderated: bool,
+    #[serde(deserialize_with = "oid")]
+    pub emoji_id: Id,
+    #[serde(deserialize_with = "nul")]
+    pub emoji_name: String,
 }
 
 /// What a channel changes for one role or person.
@@ -151,7 +211,40 @@ impl Channel {
     }
     /// Channels that hold messages and that this client can open.
     pub fn has_text(&self) -> bool {
-        matches!(self.kind, 0 | 1 | 2 | 3 | 5 | 999)
+        matches!(self.kind, 0 | 1 | 2 | 3 | 5 | 999) || self.is_thread()
+    }
+    pub fn is_thread(&self) -> bool {
+        matches!(self.kind, 10..=12)
+    }
+    /// Channels that hold posts, each of them a thread.
+    pub fn is_forum(&self) -> bool {
+        matches!(self.kind, 15 | 16)
+    }
+    pub fn archived(&self) -> bool {
+        self.thread_metadata.as_ref().is_some_and(|m| m.archived)
+    }
+    pub fn locked(&self) -> bool {
+        self.thread_metadata.as_ref().is_some_and(|m| m.locked)
+    }
+    pub fn pinned(&self) -> bool {
+        self.is_thread() && self.flags & 2 != 0
+    }
+    /// The last thing that happened in a thread, as an ID to sort by.
+    pub fn latest(&self) -> Id {
+        self.last_message_id.max(self.id)
+    }
+    /// What stands before its name.
+    pub fn mark(&self) -> &'static str {
+        match self.kind {
+            1 | 3 | 999 => "@",
+            2 => "~",
+            4 => "",
+            5 => "!",
+            10..=12 => "/",
+            15 | 16 => "=",
+            998 => ">",
+            _ => "#",
+        }
     }
 }
 
@@ -193,6 +286,9 @@ pub struct GuildIn {
     pub emojis: Vec<Emoji>,
     pub stickers: Vec<Emoji>,
     pub members: Vec<Member>,
+    /// Missing where a server can't have threads.
+    #[serde(deserialize_with = "nul")]
+    pub threads: Option<Vec<Channel>>,
     pub unavailable: bool,
 }
 
@@ -316,9 +412,21 @@ pub struct Message {
     pub stickers: Vec<Emoji>,
     pub reactions: Vec<Reaction>,
     pub referenced_message: Option<Box<Message>>,
+    #[serde(deserialize_with = "nul")]
+    pub message_reference: Option<Reference>,
+    /// The thread started from it. Kept with the channels, not here.
+    #[serde(deserialize_with = "nul")]
+    pub thread: Option<Box<Channel>>,
     pub message_snapshots: Vec<Snapshot>,
     #[serde(deserialize_with = "nul")]
     pub nonce: serde_json::Value,
+}
+
+#[derive(Deserialize, Clone, Copy, Default)]
+#[serde(default)]
+pub struct Reference {
+    #[serde(deserialize_with = "oid")]
+    pub channel_id: Id,
 }
 
 /// Message Update may leave fields out, so it is applied over the old message.
@@ -335,6 +443,7 @@ pub struct MessagePatch {
     pub attachments: Option<Vec<Attachment>>,
     pub mentions: Option<Vec<User>>,
     pub pinned: Option<bool>,
+    pub thread: Option<Box<Channel>>,
 }
 
 #[derive(Deserialize, Default)]
@@ -403,10 +512,21 @@ pub struct GuildSettings {
 pub struct Relationship {
     #[serde(deserialize_with = "id")]
     pub id: Id,
+    /// 1 friend, 2 blocked, 3 asked by them, 4 asked by me.
     #[serde(rename = "type")]
     pub kind: u8,
     #[serde(deserialize_with = "nul")]
     pub nickname: String,
+    pub user: Option<Box<User>>,
+}
+
+/// Whether someone is here, outside of any member list.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct Here {
+    pub user: User,
+    #[serde(flatten)]
+    pub presence: Presence,
 }
 
 #[derive(Deserialize, Default)]
@@ -417,6 +537,8 @@ pub struct Ready {
     pub guilds: Vec<GuildIn>,
     pub private_channels: Vec<Channel>,
     pub relationships: Vec<Relationship>,
+    #[serde(deserialize_with = "nul")]
+    pub presences: Vec<Here>,
     pub users: Vec<User>,
     pub read_states: Vec<ReadState>,
     #[serde(deserialize_with = "nul")]
@@ -679,6 +801,64 @@ pub struct Found {
     pub total: u32,
     /// The server is still reading old messages.
     pub indexing: bool,
+    /// The threads some of them are in.
+    #[serde(deserialize_with = "nul")]
+    pub threads: Vec<Channel>,
+}
+
+/// A membership, sent apart from its thread.
+#[derive(Deserialize, Clone, Copy, Default)]
+#[serde(default)]
+pub struct Joined {
+    #[serde(deserialize_with = "oid")]
+    pub id: Id,
+    #[serde(flatten)]
+    pub member: ThreadMember,
+}
+
+/// Older threads of a channel, or found ones.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct ThreadPage {
+    pub threads: Vec<Channel>,
+    #[serde(deserialize_with = "nul")]
+    pub members: Vec<Joined>,
+    pub has_more: bool,
+    #[serde(deserialize_with = "nul")]
+    pub first_messages: Vec<Message>,
+    /// Set instead of everything else while the server is still indexing.
+    #[serde(deserialize_with = "nul")]
+    pub code: String,
+}
+
+/// The active threads of a server, or of some of its channels.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct ThreadSync {
+    #[serde(deserialize_with = "id")]
+    pub guild_id: Id,
+    #[serde(deserialize_with = "nul")]
+    pub channel_ids: Option<Vec<Snow>>,
+    pub threads: Vec<Channel>,
+    pub members: Vec<Joined>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct ThreadPeople {
+    #[serde(deserialize_with = "id")]
+    pub thread_id: Id,
+    #[serde(deserialize_with = "nul")]
+    pub members: Vec<ThreadPerson>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct ThreadPerson {
+    #[serde(deserialize_with = "oid")]
+    pub user_id: Id,
+    pub member: Option<Member>,
+    pub presence: Option<Presence>,
 }
 
 pub struct Guild {
@@ -690,6 +870,8 @@ pub struct Guild {
     pub emojis: Vec<Emoji>,
     pub stickers: Vec<Emoji>,
     pub members: HashMap<Id, Mem>,
+    /// Whether it can have threads and forums.
+    pub threads: bool,
 }
 impl Guild {
     pub fn color_of(&self, user: Id) -> Option<u32> {

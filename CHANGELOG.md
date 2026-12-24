@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Threads: start them from a message or on their own, follow, mute, rename,
+  archive, lock and delete them, and find archived ones.
+- Forums: posts with tags and pictures, sorting, search, and writing new posts.
+- Friends: add, accept, nickname and remove, with who is online. Messages of
+  blocked people are folded away and never notify.
+- Channels and roles can be moved, and each channel can allow or deny what a
+  role may do there.
+- The audit log.
+- Slow mode is shown where it applies.
 - Member list with roles, who is online and what they are doing.
 - Message search with `from:`, `in:` and `has:`. A result opens the
   conversation at that message, and history now loads in both directions.

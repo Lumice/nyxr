@@ -1,0 +1,93 @@
+size 1100 740
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type relay
+key enter
+wait 1200
+shot relay.png
+check chips
+press Threads(
+wait 700
+shot active.png
+check active
+press Threads(*Old
+wait 900
+shot old.png
+check old
+wheel -3000
+press MoreThreads
+wait 900
+check more
+wheel 9000
+key esc
+key ctrl+k
+type cable
+key enter
+wait 1200
+shot thread.png
+check thread
+key ctrl+k
+type general
+key enter
+wait 900
+press-right Row
+wait 100
+press Ask(*Start a thread
+type Weather log
+key enter
+wait 1200
+type First entry
+key enter
+wait 500
+shot started.png
+check started
+press-right Open($chan
+wait 100
+shot menu.png
+press Ask(*Rename
+type  2
+key enter
+wait 500
+press-right Open($chan
+wait 100
+press Do(*"flags": Number(2)
+wait 300
+press-right Open($chan
+wait 100
+press Do(*DELETE*@me
+wait 300
+press Do(*PUT*@me
+wait 300
+check followed
+press-right Open($chan
+wait 100
+press Do(*"archived": Bool(true)
+wait 400
+shot archived.png
+press-right Open($chan
+wait 100
+press Do(*"archived": Bool(false)
+wait 400
+press-right Open($chan
+wait 100
+press Do(*"locked": Bool(true)
+wait 400
+check locked
+press-right Open($chan
+wait 100
+press Sure("Delete
+wait 100
+press Do(
+wait 700
+shot deleted.png
+check deleted
+press Threads(
+wait 300
+press Ask(*private
+type Just us
+key enter
+wait 1000
+shot private.png
+check private

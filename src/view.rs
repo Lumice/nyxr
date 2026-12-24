@@ -4,6 +4,7 @@
 
 use crate::app::*;
 use crate::canvas::{with_alpha, Canvas, Color, Rect};
+use crate::friends::Circle;
 use crate::images::{ImgReq, Pic};
 use crate::model::*;
 use crate::net::At;
@@ -94,10 +95,11 @@ impl Face {
     }
 }
 
-/// A guild's channels in sidebar order: loose ones, then each category.
-pub fn guild_rows(d: &Data, g: Id, collapsed: &HashSet<Id>) -> Vec<Id> {
-    let mut all: Vec<&Channel> =
-        d.channels.values().filter(|c| c.guild_id == g && matches!(c.kind, 0 | 2 | 4 | 5 | 998)).collect();
+/// A guild's channels in sidebar order: loose ones, then each category. Every
+/// channel is followed by the threads in it that matter here.
+pub fn guild_rows(d: &Data, g: Id, collapsed: &HashSet<Id>, open: Id) -> Vec<Id> {
+    let shown = |c: &&Channel| c.guild_id == g && (matches!(c.kind, 0 | 2 | 4 | 5 | 998) || c.is_forum());
+    let mut all: Vec<&Channel> = d.channels.values().filter(shown).collect();
     all.sort_by_key(|c| (c.kind == 2, c.position, c.id));
     let cats: HashSet<Id> = all.iter().filter(|c| c.kind == 4).map(|c| c.id).collect();
     let mut out: Vec<Id> = all.iter().filter(|c| c.kind != 4 && !cats.contains(&c.parent_id)).map(|c| c.id).collect();
@@ -107,11 +109,16 @@ pub fn guild_rows(d: &Data, g: Id, collapsed: &HashSet<Id>) -> Vec<Id> {
             out.extend(all.iter().filter(|c| c.kind != 4 && c.parent_id == cat.id).map(|c| c.id));
         }
     }
-    out
+    let threads = d.followed(g, open);
+    if threads.is_empty() {
+        return out;
+    }
+    let under = |id: Id| threads.iter().filter(move |t| t.parent_id == id).map(|t| t.id);
+    out.into_iter().flat_map(|id| std::iter::once(id).chain(under(id))).collect()
 }
 
 /// Asks the media proxy for a picture at the size it is drawn.
-fn sized(url: &str, w: u32, anim: bool) -> String {
+pub fn sized(url: &str, w: u32, anim: bool) -> String {
     // Fluxer's own avatars and banners already say how large they come.
     if url.contains("?size=") {
         return url.into();
@@ -124,10 +131,20 @@ fn is_anim(m: &Media) -> bool {
     m.flags & 32 != 0 || m.content_type == "image/gif"
 }
 
-fn fit(w: u32, h: u32, mw: i32, mh: i32, scale: f32) -> (i32, i32) {
+pub fn fit(w: u32, h: u32, mw: i32, mh: i32, scale: f32) -> (i32, i32) {
     let (w, h) = if w == 0 || h == 0 { (320.0, 200.0) } else { (w as f32 * scale, h as f32 * scale) };
     let k = (mw as f32 / w).min(mh as f32 / h).min(1.0);
     (((w * k) as i32).max(24), ((h * k) as i32).max(24))
+}
+
+/// A length of time in the largest unit that fits it.
+fn span(secs: u32) -> String {
+    let (n, unit) = match secs {
+        0..=59 => (secs, "second"),
+        60..=3599 => (secs / 60, "minute"),
+        _ => (secs / 3600, "hour"),
+    };
+    format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
 }
 
 fn bytes(n: u64) -> String {
@@ -465,7 +482,10 @@ impl App {
             }
             let (n, unread) = match p {
                 Place::Favs => (0, false),
-                Place::Dms => pings.get(&0).copied().unwrap_or_default(),
+                Place::Dms => {
+                    let (n, new) = pings.get(&0).copied().unwrap_or_default();
+                    (n + self.d.requests(), new)
+                }
                 Place::Guild(g) => pings.get(&g).copied().unwrap_or_default(),
             };
             let bar = self.px(3.0);
@@ -498,10 +518,25 @@ impl App {
         let hh = self.px(48.0);
         let title = match place {
             Place::Favs => "Favourites".into(),
-            Place::Dms => "Direct messages".into(),
+            Place::Dms => "Messages".into(),
             Place::Guild(g) => self.d.guild(g).map(|g| g.name.clone()).unwrap_or_default(),
         };
-        self.txt(cv, &title, area.x + self.px(14.0), hh / 2, area.w - self.px(28.0), Face::Name, c.bright);
+        let mut tw = area.w - self.px(28.0);
+        if place == Place::Dms {
+            let n = self.d.requests();
+            let s = if n > 0 { format!("friends ({n})") } else { "friends".into() };
+            let w = self.tw(&s, Face::Small);
+            let r = Rect::new(area.right() - w - self.px(22.0), self.px(10.0), w + self.px(14.0), hh - self.px(20.0));
+            let col = match (self.hot(&r), n) {
+                (true, _) => c.bright,
+                (_, 0) => c.muted,
+                _ => c.accent,
+            };
+            self.centre(cv, &s, r, Face::Small, col);
+            self.on(r, Act::Friends(if n > 0 { Circle::Requests } else { Circle::Friends }));
+            tw -= r.w;
+        }
+        self.txt(cv, &title, area.x + self.px(14.0), hh / 2, tw, Face::Name, c.bright);
         self.rule(cv, area.x, hh, area.w - line);
 
         let rows: Vec<Id> = match place {
@@ -514,7 +549,7 @@ impl App {
                 v.sort_by_key(|c| std::cmp::Reverse((c.last_message_id.max(1), c.id)));
                 v.iter().map(|c| c.id).collect()
             }
-            Place::Guild(g) => guild_rows(&self.d, g, &self.cfg.collapsed),
+            Place::Guild(g) => guild_rows(&self.d, g, &self.cfg.collapsed, self.chan),
         };
         let foot = self.px(44.0);
         let list = Rect::new(area.x, hh + line, area.w - line, area.h - hh - line - foot);
@@ -589,13 +624,10 @@ impl App {
                 }
                 x += s + self.px(8.0);
             } else {
-                let mark = match ch.kind {
-                    2 => "~",
-                    5 => "!",
-                    998 => ">",
-                    _ => "#",
-                };
-                x += self.txt(cv, mark, x, cy, r.w, Face::Name, if on { col } else { c.faint }) + self.px(5.0);
+                if ch.is_thread() && place != Place::Favs {
+                    x += self.px(14.0);
+                }
+                x += self.txt(cv, ch.mark(), x, cy, r.w, Face::Name, if on { col } else { c.faint }) + self.px(5.0);
             }
             if place == Place::Favs {
                 if let Some(f) = self.d.prefs.channels.iter().find(|f| f.channel == id && !f.nickname.is_empty()) {
@@ -657,17 +689,31 @@ impl App {
         let hh = self.px(48.0);
         let mut tool_hits = Vec::new();
         let ch = self.d.channels.get(&self.chan).cloned().unwrap_or_default();
-        let mark = if ch.is_dm() { "@" } else { "#" };
-        let name = format!("{mark}{}", self.d.chan_name(ch.id));
-        let x = area.x + self.px(16.0);
+        let name = format!("{}{}", ch.mark(), self.d.chan_name(ch.id));
+        let mut x = area.x + self.px(16.0);
         let end = area.right() - self.px(16.0);
+        if let Some(p) = self.d.channels.get(&ch.parent_id).filter(|_| ch.is_thread()) {
+            let (s, id) = (format!("{}{}", p.mark(), p.name), p.id);
+            let r = Rect::new(x, 0, self.tw(&s, Face::Name).min(area.w / 4), hh);
+            let col = if self.hot(&r) { c.bright } else { c.muted };
+            self.txt(cv, &s, x, hh / 2, r.w, Face::Name, col);
+            tool_hits.push(Hit { r, act: Act::Open(id), alt: Some(Act::ChanMenu(id)) });
+            x = r.right() + self.px(8.0);
+        }
         let nw = self.txt(cv, &name, x, hh / 2, end - x, Face::Name, c.bright);
         let topic = text::plain(&ch.topic, &|s| self.d.mention(s, ch.guild_id).0);
         let mut right = end;
-        let mut tools = vec![
-            ("search", Act::Search, self.search.as_ref().is_some_and(|s| !s.pins)),
-            ("pins", Act::Pins, self.search.as_ref().is_some_and(|s| s.pins)),
-        ];
+        let mut tools = vec![("search", Act::Search, self.search.as_ref().is_some_and(|s| !s.pins))];
+        if self.can_follow(&ch) {
+            tools.insert(0, ("follow", self.follow(ch.id), false));
+        }
+        if matches!(ch.kind, 0 | 5) && self.d.guild(ch.guild_id).is_some_and(|g| g.threads) {
+            let on = matches!(&self.popup, Some(Popup::Threads(_)));
+            tools.push(("threads", Act::Threads(ch.id, crate::threads::Tab::Active), on));
+        }
+        if !ch.is_forum() {
+            tools.push(("pins", Act::Pins, self.search.as_ref().is_some_and(|s| s.pins)));
+        }
         if ch.guild_id != 0 || ch.kind == 3 {
             tools.push(("people", Act::People, self.cfg.people && self.search.is_none()));
         }
@@ -693,6 +739,19 @@ impl App {
         self.rule(cv, area.x, hh, area.w);
         self.hits.push(Hit { r: Rect::new(area.x, 0, area.w, hh), act: Act::Row, alt: Some(Act::ChanMenu(ch.id)) });
         self.hits.extend(tool_hits);
+        let below = hh + self.px(1.0);
+        if ch.is_forum() {
+            let writing = self.forum.as_ref().is_some_and(|f| f.writing);
+            // Drawn after the list, which may reach under it.
+            self.forum_view(cv, Rect::new(area.x, below, area.w, area.h - below));
+            if writing {
+                let top = self.composer(cv, area);
+                self.post_head(cv, area, top);
+                let top = self.composer(cv, area);
+                self.complete_view(cv, area, top);
+            }
+            return;
+        }
 
         let top = self.composer(cv, area);
         let list = Rect::new(area.x, hh + self.px(1.0), area.w, top - hh - self.px(1.0));
@@ -792,10 +851,15 @@ impl App {
         self.area_ed = Rect::new(vis.x, vis.y - off, vis.w, lines * lh);
         let old = cv.push_clip(vis);
         if self.ed_text.is_empty() {
-            let s = format!("Message {}", self.d.chan_name(self.chan));
+            let s = if self.in_forum() {
+                "What do you want to say?".into()
+            } else {
+                format!("Message {}", self.d.chan_name(self.chan))
+            };
             self.txt(cv, &s, ex, vis.y + lh / 2, ew, Face::Ui, c.faint);
         }
-        let typing = !self.search.as_ref().is_some_and(|s| s.focus);
+        let typing = !self.search.as_ref().is_some_and(|s| s.focus)
+            && !self.forum.as_ref().is_some_and(|f| f.id == self.chan && f.in_title);
         let caret = self.focused && self.popup.is_none() && typing;
         let ed = std::mem::replace(&mut self.ed, Editor::new(Buffer::new_empty(Metrics::new(14.0, 20.0))));
         self.draw_editor(cv, &ed, (ex, vis.y - off), caret);
@@ -812,6 +876,13 @@ impl App {
             2 | 3 => format!("{} are typing", who.join(", ")),
             _ => "Several people are typing".into(),
         };
+        let slow = self.d.channels.get(&self.chan).map_or(0, |c| c.rate_limit_per_user);
+        if slow > 0 && !self.d.can_in(self.chan, crate::admin::HURRY) {
+            let s = format!("slow mode, one message every {}", span(slow));
+            let w = self.tw(&s, Face::Small);
+            let x = outer.right() - w - self.px(4.0);
+            self.txt(cv, &s, x, area.bottom() - foot / 2, w + 1, Face::Small, c.faint);
+        }
         if !s.is_empty() {
             self.txt(cv, &s, outer.x + self.px(4.0), area.bottom() - foot / 2, outer.w, Face::Small, c.muted);
         }
@@ -1056,7 +1127,7 @@ impl App {
             if self.d.can_react(m.channel_id) {
                 acts.push((":)", Act::Picker(Tab::Emoji, Some(m.id))));
             }
-            if self.d.silenced(m.channel_id).is_none() {
+            if self.d.silenced(m.channel_id).is_none() && !matches!(m.kind, 18 | 21) {
                 acts.push(("reply", Act::Reply(m.id)));
             }
             acts.push(("more", Act::MsgMenu(m.id)));
@@ -1120,11 +1191,13 @@ impl App {
         let t = self.theme.clone();
         let c = &t.colors;
         let shown = self.revealed.contains(&msg);
+        // An unknown one may be a thread that can be asked for.
+        let guild_threads = self.d.guild(self.guild_of(self.chan)).is_some_and(|g| g.threads);
         let rects = text::span_rects(b, r.x, r.y);
         for (i, sr) in &rects {
             let act = match &b.spans[*i] {
                 Span::Link(u) => Some(Act::Url(u.clone())),
-                Span::Channel(c) if self.d.channels.contains_key(c) => Some(Act::Open(*c)),
+                Span::Channel(c) if self.d.channels.contains_key(c) || guild_threads => Some(Act::Open(*c)),
                 Span::User(u) => Some(Act::Profile(*u)),
                 Span::Spoiler if !shown => Some(Act::Spoiler(msg)),
                 _ => None,
@@ -1533,6 +1606,26 @@ impl App {
             y += self.px(10.0);
         }
         let when = crate::clock(unix_secs(m.id));
+        if m.webhook_id == 0 && self.d.blocked(m.author.id) && !self.revealed.contains(&m.id) {
+            let r = Rect::new(x, y, w, self.px(24.0));
+            let s = "A message from someone you blocked. Click to read it.".to_string();
+            out.push(Part { r, k: Pk::Label(s, Face::Small, c.faint), act: Some(Act::Spoiler(m.id)) });
+            return Lay { h: y + self.px(26.0), parts: out };
+        }
+        if let (21, Some(r)) = (m.kind, &m.referenced_message) {
+            // A thread begins with the message it was started from.
+            let h = self.px(20.0);
+            let s = format!("Started from a message in {}{}", "#", self.d.chan_name(r.channel_id));
+            let act = Some(Act::Goto(r.channel_id, r.id));
+            out.push(Part { r: Rect::new(x, y, w, h), k: Pk::Label(s, Face::Small, c.muted), act });
+            let mut first = (**r).clone();
+            first.kind = 0;
+            first.reactions.clear();
+            let l = self.lay_message(&first, HEAD, width);
+            let dy = y + h - self.px(6.0);
+            out.extend(l.parts.into_iter().map(|p| Part { r: Rect { y: p.r.y + dy, ..p.r }, ..p }));
+            return Lay { h: l.h + dy, parts: out };
+        }
         if !matches!(m.kind, 0 | 19) {
             let who = self.d.user_name(m.author.id, guild);
             let s = match m.kind {
@@ -1545,16 +1638,22 @@ impl App {
                 7 => format!("{who} joined"),
                 12 => format!("{who} followed an announcement channel"),
                 18 => format!("{who} started a thread: {}", m.content),
+                21 => "The message this thread started from is gone.".into(),
                 _ if m.content.is_empty() => format!("{who} did something this version can't show"),
                 _ => m.content.clone(),
             };
             let r = Rect::new(x, y, w, self.px(24.0));
-            out.push(Part { r, k: Pk::Label(format!("{s}  {when}"), Face::Ui, c.muted), act: None });
+            let to = m.message_reference.map_or(0, |r| r.channel_id);
+            let act = (m.kind == 18 && to != 0).then_some(Act::Open(to));
+            out.push(Part { r, k: Pk::Label(format!("{s}  {when}"), Face::Ui, c.muted), act });
             return Lay { h: y + self.px(26.0), parts: out };
         }
         if m.kind == 19 {
             let h = self.px(20.0);
             let (s, act) = match &m.referenced_message {
+                Some(r) if r.webhook_id == 0 && self.d.blocked(r.author.id) => {
+                    ("re someone you blocked".into(), Some(Act::Jump(r.id)))
+                }
                 Some(r) => {
                     let who = if r.webhook_id != 0 {
                         r.author.display().into()
@@ -1669,6 +1768,26 @@ impl App {
                 out.push(Part { r: nr, k: Pk::Mark(count, fg), act: None });
                 rx += cw + gap;
             }
+            y += h + self.px(4.0);
+        }
+        // The thread started from it has the same ID.
+        if let Some(th) =
+            self.d.channels.get(&m.id).filter(|t| t.is_thread() && t.id != m.channel_id && t.id != self.chan)
+        {
+            let n = th.message_count;
+            let name = format!("/{}", th.name);
+            let sub = if n == 1 { "1 message".to_string() } else { format!("{n} messages") };
+            let (h, gap) = (self.px(30.0), self.px(10.0));
+            let sw = self.tw(&sub, Face::Small);
+            let nw = self.tw(&name, Face::Name).min(w.min(self.px(420.0)) - sw - 3 * gap);
+            y += self.px(2.0);
+            let r = Rect::new(x, y, nw + sw + 3 * gap, h);
+            let rad = self.px(t.shape.radius as f32);
+            out.push(Part { r, k: Pk::Box(c.border, c.raised, rad), act: Some(Act::Open(m.id)) });
+            let nr = Rect::new(x + gap, y, nw + 1, h);
+            out.push(Part { r: nr, k: Pk::Label(name, Face::Name, c.link), act: None });
+            let sr = Rect::new(nr.right() + gap, y, sw + 1, h);
+            out.push(Part { r: sr, k: Pk::Label(sub, Face::Small, c.muted), act: None });
             y += h + self.px(4.0);
         }
         Lay { h: y.max(self.px(4.0)), parts: out }
@@ -1998,6 +2117,8 @@ impl App {
             Popup::Profile(s) => s.scroll = self.profile_view(cv, s),
             Popup::Settings { page, scroll } => *scroll = self.settings_view(cv, *page, *scroll),
             Popup::Admin(a) => self.admin_view(cv, a),
+            Popup::Threads(t) => self.threads_view(cv, t),
+            Popup::Friends { circle, scroll } => *scroll = self.friends_view(cv, *circle, *scroll),
         }
         p
     }
@@ -2284,6 +2405,16 @@ impl App {
             acts.push(("Full profile", Act::FullProfile(user)));
         }
         acts.push(("Copy ID", Act::CopyText(user.to_string())));
+        if s.full {
+            // Asking, or answering, is worth a button. The rest is in the menu.
+            let first = self.bond_items(user).into_iter().next();
+            acts.extend(first.and_then(|(label, act)| match label.as_str() {
+                "Add friend" => Some(("Add friend", act)),
+                "Accept friend request" => Some(("Accept request", act)),
+                "Unblock" => Some(("Unblock", act)),
+                _ => None,
+            }));
+        }
         if s.full && user != self.d.me.id {
             acts.push(("More", Act::PersonMenu(user)));
         }
@@ -2392,7 +2523,7 @@ impl App {
                 cv.rrect(row, self.px(t.shape.radius as f32), if on { c.selected } else { c.hover });
             }
             let ch = self.d.channels.get(&id).cloned().unwrap_or_default();
-            let s = format!("{}{}", if ch.is_dm() { "@" } else { "#" }, self.d.chan_name(id));
+            let s = format!("{}{}", ch.mark(), self.d.chan_name(id));
             let col = if on { c.selected_text } else { c.text };
             let g = self.d.guild(ch.guild_id).map(|g| g.name.clone()).unwrap_or_default();
             let gw = self.tw(&g, Face::Small).min(w / 3);
@@ -2707,8 +2838,8 @@ mod tests {
         {
             d.channels.insert(id, Channel { id, kind, position, parent_id, guild_id: 9, ..Default::default() });
         }
-        assert_eq!(guild_rows(&d, 9, &HashSet::new()), [5, 6, 1, 2, 4, 3]);
-        assert_eq!(guild_rows(&d, 9, &HashSet::from([1])), [5, 6, 1]);
+        assert_eq!(guild_rows(&d, 9, &HashSet::new(), 0), [5, 6, 1, 2, 4, 3]);
+        assert_eq!(guild_rows(&d, 9, &HashSet::from([1]), 0), [5, 6, 1]);
     }
 
     #[test]

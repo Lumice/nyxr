@@ -1,6 +1,7 @@
 //! Drives the client without a window, for tests and screenshots.
 //! One command per line: size W H, wait MS, move X Y, click X Y, right X Y,
-//! press ACTION and press-right ACTION (the start of an `Act`, such as `Open(12)` or `Admin(*Bans`),
+//! press ACTION and press-right ACTION (the start of an `Act`, such as `Open(12)` or `Admin(*Bans`;
+//! `$chan` stands for the open channel),
 //! drag-text TEXT (selects the message text containing it), wheel N, travel -1|1, type TEXT, key NAME, theme NAME, focus 0|1, attach TEXT,
 //! check NAME (partial repaints match a full one), shot FILE, text, log, speed, mem.
 
@@ -22,6 +23,7 @@ pub fn run(path: &str) {
     for line in std::fs::read_to_string(path).expect("script").lines() {
         let mut it = line.splitn(2, ' ');
         let (cmd, arg) = (it.next().unwrap_or(""), it.next().unwrap_or(""));
+        let arg = &arg.replace("$chan", &a.chan.to_string());
         let n: Vec<i32> = arg.split(' ').filter_map(|s| s.parse().ok()).collect();
         let mut wait = 60;
         match cmd {
@@ -108,7 +110,9 @@ pub fn run(path: &str) {
                 let bad = part.iter().zip(&buf).filter(|(a, b)| a != b).count();
                 println!("check {arg}: {bad} stale pixels");
             }
-            "attach" => a.on_ev(Ev::Clipboard(crate::net::Clip::File { name: "note.txt".into(), data: arg.into() })),
+            "attach" => {
+                a.on_ev(Ev::Clipboard(crate::net::Clip::File { name: "note.txt".into(), data: arg.as_bytes().into() }))
+            }
             "log" => {
                 let l = a.log();
                 println!(

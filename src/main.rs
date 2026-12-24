@@ -3,14 +3,18 @@
 mod admin;
 mod app;
 mod canvas;
+mod friends;
 mod images;
+mod log;
 mod me;
 mod model;
 mod net;
+mod order;
 mod prefs;
 mod script;
 mod text;
 mod theme;
+mod threads;
 mod view;
 mod window;
 

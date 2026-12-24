@@ -5,7 +5,7 @@
 ![The Wired theme](docs/wired.png)
 
 nyxr draws on the CPU, so it uses no graphics memory of its own, and it sleeps
-when nothing happens. It is a single 10 MB program with no browser
+when nothing happens. It is a single 11 MB program with no browser
 inside.
 
 | | nyxr | Official desktop app |
@@ -25,6 +25,8 @@ Unofficial. Not made or endorsed by Fluxer.
 
 - Servers and direct messages: send, reply, edit, delete, react
 - Pictures, files, GIFs, stickers and emoji, including animated ones
+- Threads and forums: posts with tags, search, archived ones, and who follows
+- Friends, friend requests and blocking
 - Favourite channels and saved media, in sync with your account
 - Message formatting, spoilers, link previews, mentions, notifications
 - Member list, message search with filters, and pinned messages
@@ -32,12 +34,12 @@ Unofficial. Not made or endorsed by Fluxer.
 - Full profiles, and a clear tag on bots and webhooks
 - Your own profile, status, notifications and privacy settings
 - Notification settings for each server
-- Server administration: roles and permissions, channels, invites, bans, emoji,
-  nicknames, timeouts and kicks. You only see what your roles allow
+- Server administration: roles, channels and who can use them, invites, bans,
+  emoji, nicknames, timeouts, kicks and the audit log. You only see what your
+  roles allow
 - Your own themes, and separate sizes for text, emoji and reactions
 
-Not yet: voice, video, threads, forums, editing permissions of single channels, moving
-channels and roles, and the audit log.
+Not yet: voice and video.
 
 | | |
 | --- | --- |
