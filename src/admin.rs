@@ -1,0 +1,945 @@
+//! Running a server: the settings window and the moderation menus. Every
+//! change is one request; what it did comes back over the gateway.
+
+use crate::app::*;
+use crate::canvas::{Canvas, Color, Rect};
+use crate::model::*;
+use crate::net::Ev;
+use crate::view::Face;
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+const INVITE: u8 = 0;
+const KICK: u8 = 1;
+const BAN: u8 = 2;
+const ADMIN: u8 = 3;
+const CHANNELS: u8 = 4;
+const GUILD: u8 = 5;
+const REACT: u8 = 6;
+const SEND: u8 = 11;
+const MESSAGES: u8 = 13;
+const ATTACH: u8 = 15;
+const OWN_NICK: u8 = 26;
+const NICKS: u8 = 27;
+const ROLES: u8 = 28;
+const EXPRESSIONS: u8 = 30;
+const TIMEOUT: u8 = 40;
+const PINS: u8 = 51;
+
+/// The permissions a role page lists, by bit.
+const PERMS: [(u8, &str); 32] = [
+    (ADMIN, "Administrator: may do everything"),
+    (10, "See channels"),
+    (54, "See the member list"),
+    (11, "Send messages"),
+    (16, "Read older messages"),
+    (14, "Show link previews"),
+    (15, "Attach files"),
+    (6, "Add reactions"),
+    (18, "Use emoji from other servers"),
+    (37, "Use stickers from other servers"),
+    (49, "Create polls"),
+    (17, "Mention everyone"),
+    (52, "Ignore slow mode"),
+    (INVITE, "Create invites"),
+    (OWN_NICK, "Change their own nickname"),
+    (43, "Add emoji and stickers"),
+    (20, "Join voice channels"),
+    (21, "Speak"),
+    (9, "Share video"),
+    (MESSAGES, "Delete messages of others"),
+    (PINS, "Pin messages"),
+    (NICKS, "Change nicknames of others"),
+    (TIMEOUT, "Time people out"),
+    (KICK, "Kick people"),
+    (BAN, "Ban people"),
+    (22, "Mute people in voice"),
+    (24, "Move people in voice"),
+    (EXPRESSIONS, "Manage emoji and stickers"),
+    (29, "Manage webhooks"),
+    (CHANNELS, "Manage channels"),
+    (ROLES, "Manage roles"),
+    (GUILD, "Manage the server"),
+];
+
+/// One change to ask Fluxer for.
+#[derive(Clone, Debug)]
+pub struct Req {
+    method: &'static str,
+    path: String,
+    body: Value,
+    /// Shown when it worked. Empty when the result is plain to see.
+    done: &'static str,
+}
+
+pub fn req(method: &'static str, path: String, body: Value, done: &'static str) -> Req {
+    Req { method, path, body, done }
+}
+
+/// A question with a one-line answer that completes a request.
+#[derive(Clone, Debug)]
+pub struct Ask {
+    pub title: String,
+    pub q: String,
+    pub hint: &'static str,
+    field: &'static str,
+    req: Req,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Page {
+    Roles,
+    Role(Id),
+    /// The roles of one person.
+    Person(Id),
+    Channels,
+    Invites,
+    Bans,
+    Emoji,
+}
+
+pub struct Admin {
+    pub guild: Id,
+    pub page: Page,
+    pub scroll: f32,
+    /// Invites or bans, which only exist on the server.
+    pub rows: Option<Result<Rows, String>>,
+}
+
+pub enum Rows {
+    Invites(Vec<Invite>),
+    Bans(Vec<Ban>),
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct Invite {
+    code: String,
+    inviter: Option<User>,
+    channel: Channel,
+    uses: u32,
+    max_uses: u32,
+    #[serde(deserialize_with = "nul")]
+    expires_at: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct Ban {
+    user: User,
+    #[serde(deserialize_with = "nul")]
+    reason: String,
+}
+
+/// One row of a page.
+#[derive(Default)]
+pub struct Line {
+    pub text: String,
+    pub sub: String,
+    /// A heading over the rows that follow.
+    pub head: bool,
+    pub col: Option<Color>,
+    pub swatch: Vec<Color>,
+    pub emoji: Option<Emoji>,
+    /// Present for a switch.
+    pub on: Option<bool>,
+    pub main: Option<Act>,
+    pub acts: Vec<(&'static str, Act)>,
+}
+
+/// A page: what it says first, its buttons, its rows.
+pub type Listing = (String, Vec<(&'static str, Act)>, Vec<Line>);
+
+pub fn sure(what: String, r: Req) -> Act {
+    Act::Sure(what, Box::new(r))
+}
+
+pub fn ask(title: String, q: &str, hint: &'static str, field: &'static str, req: Req) -> Act {
+    Act::Ask(Box::new(Ask { title, q: q.into(), hint, field, req }))
+}
+
+impl Data {
+    /// What this account may do in a whole server, as bits.
+    fn powers(&self, guild: Id) -> u64 {
+        let Some(g) = self.guild(guild) else { return 0 };
+        if g.owner == self.me.id {
+            return u64::MAX;
+        }
+        let mine = g.members.get(&self.me.id).map(|m| m.roles.as_slice()).unwrap_or_default();
+        // The role everyone has shares the server's ID.
+        let all = mine.iter().chain([&guild]).filter_map(|r| g.roles.get(r)).fold(0, |a, r| a | r.permissions);
+        if all & (1 << ADMIN) != 0 {
+            u64::MAX
+        } else {
+            all
+        }
+    }
+
+    fn can(&self, guild: Id, bit: u8) -> bool {
+        self.powers(guild) & (1 << bit) != 0
+    }
+
+    /// What this account may do in one channel, which can differ from the rest
+    /// of its server. None where that isn't known, or in a direct message.
+    fn powers_in(&self, chan: Id) -> Option<u64> {
+        let c = self.channels.get(&chan).filter(|c| c.guild_id != 0)?;
+        let g = self.guild(c.guild_id)?;
+        let all = self.powers(g.id);
+        if all == u64::MAX {
+            return Some(all);
+        }
+        let mine = &g.members.get(&self.me.id)?.roles;
+        // Everyone first, then all roles together, then the person.
+        let has = |o: &&Overwrite| o.id != g.id && mine.contains(&o.id);
+        let mut p = all;
+        for step in [
+            c.permission_overwrites.iter().filter(|o| o.id == g.id).collect::<Vec<_>>(),
+            c.permission_overwrites.iter().filter(has).collect(),
+            c.permission_overwrites.iter().filter(|o| o.id == self.me.id).collect(),
+        ] {
+            p &= !step.iter().fold(0, |a, o| a | o.deny);
+            p |= step.iter().fold(0, |a, o| a | o.allow);
+        }
+        Some(p)
+    }
+
+    fn can_in(&self, chan: Id, bit: u8) -> bool {
+        self.powers_in(chan).is_none_or(|p| p & (1 << bit) != 0)
+    }
+
+    pub fn can_react(&self, chan: Id) -> bool {
+        self.quiet_until(chan) == 0 && self.can_in(chan, REACT)
+    }
+
+    pub fn can_attach(&self, chan: Id) -> bool {
+        self.can_in(chan, ATTACH)
+    }
+
+    /// When a timeout in this channel's server ends, or 0.
+    pub fn quiet_until(&self, chan: Id) -> i64 {
+        let g = self.channels.get(&chan).and_then(|c| self.guild(c.guild_id));
+        let t = g.and_then(|g| g.members.get(&self.me.id)).map_or(0, |m| m.quiet);
+        if t > crate::now() {
+            t
+        } else {
+            0
+        }
+    }
+
+    /// Why nothing can be written in a channel, if that is so.
+    pub fn silenced(&self, chan: Id) -> Option<String> {
+        match self.quiet_until(chan) {
+            0 => (!self.can_in(chan, SEND)).then(|| "You can't write in this channel.".into()),
+            t => Some(format!("You are timed out here until {}.", crate::full_time(t))),
+        }
+    }
+
+    /// The highest role position of someone. The owner is above every role.
+    fn rank(&self, guild: Id, user: Id) -> i32 {
+        let Some(g) = self.guild(guild) else { return -1 };
+        if g.owner == user {
+            return i32::MAX;
+        }
+        let roles = g.members.get(&user).map(|m| m.roles.as_slice()).unwrap_or_default();
+        roles.iter().filter_map(|r| g.roles.get(r)).map(|r| r.position).max().unwrap_or(0)
+    }
+
+    fn outranks(&self, guild: Id, user: Id) -> bool {
+        user != self.me.id && self.rank(guild, self.me.id) > self.rank(guild, user)
+    }
+
+    /// The settings pages this account can use.
+    fn pages(&self, g: Id) -> Vec<(&'static str, Page)> {
+        [
+            ("Roles", Page::Roles, ROLES),
+            ("Channels", Page::Channels, CHANNELS),
+            ("Invites", Page::Invites, GUILD),
+            ("Bans", Page::Bans, BAN),
+            ("Emoji", Page::Emoji, EXPRESSIONS),
+        ]
+        .into_iter()
+        .filter(|p| self.can(g, p.2))
+        .map(|p| (p.0, p.1))
+        .collect()
+    }
+}
+
+/// `#rrggbb` as a number; nothing means no colour.
+pub fn colour(s: &str) -> Option<u32> {
+    let s = s.trim().trim_start_matches('#');
+    match s.len() {
+        0 => Some(0),
+        6 => u32::from_str_radix(s, 16).ok(),
+        _ => None,
+    }
+}
+
+/// A picture in the form Fluxer takes it.
+pub fn data_url(file: &str, data: &[u8]) -> Result<String, String> {
+    let kind = image::guess_format(data).map_err(|_| format!("{file} is not a picture nyxr knows."))?;
+    Ok(format!("data:{};base64,{}", kind.to_mime_type(), crate::prefs::base64(data)))
+}
+
+impl App {
+    pub fn invite_items(&self, chan: Id) -> Vec<(String, Act)> {
+        let g = self.guild_of(chan);
+        let ok = g != 0 && self.d.can_in(chan, INVITE);
+        ok.then(|| ("Create invite".into(), Act::Invite(chan))).into_iter().collect()
+    }
+
+    pub fn guild_items(&self, g: Id) -> Vec<(String, Act)> {
+        let mut v = Vec::new();
+        if let Some(p) = self.d.pages(g).first() {
+            v.push(("Server settings".into(), Act::Admin(g, p.1)));
+        }
+        let name = self.d.guild(g).map(|g| g.name.clone()).unwrap_or_default();
+        if self.d.can(g, GUILD) {
+            let r = req("PATCH", format!("/guilds/{g}"), json!({}), "");
+            v.push(("Rename server".into(), ask("Rename server".into(), &name, "Server name", "name", r)));
+        }
+        if self.d.can(g, OWN_NICK) {
+            let nick = self.d.guild(g).and_then(|x| x.members.get(&self.d.me.id)).map(|m| m.nick.clone());
+            let r = req("PATCH", format!("/guilds/{g}/members/@me"), json!({}), "Nickname changed.");
+            let a = ask("My nickname here".into(), &nick.unwrap_or_default(), "Empty for none", "nick", r);
+            v.push(("Change my nickname".into(), a));
+        }
+        if self.d.guild(g).is_some_and(|x| x.owner != self.d.me.id) {
+            let r = req("DELETE", format!("/users/@me/guilds/{g}"), json!({}), "You left the server.");
+            v.push(("Leave server".into(), sure(format!("Leave {name}"), r)));
+        }
+        v
+    }
+
+    pub fn channel_items(&self, id: Id) -> Vec<(String, Act)> {
+        let Some(c) = self.d.channels.get(&id).filter(|c| self.d.can(c.guild_id, CHANNELS)) else { return vec![] };
+        let edit = || req("PATCH", format!("/channels/{id}"), json!({}), "");
+        let mut v: Vec<(String, Act)> = Vec::new();
+        if c.kind == 4 {
+            let r = req(
+                "POST",
+                format!("/guilds/{}/channels", c.guild_id),
+                json!({"type": 0, "parent_id": id.to_string()}),
+                "",
+            );
+            v.push((
+                "New channel here".into(),
+                ask(format!("New channel in {}", c.name), "", "Channel name", "name", r),
+            ));
+        }
+        v.push(("Rename".into(), ask(format!("Rename {}", c.name), &c.name, "Channel name", "name", edit())));
+        if matches!(c.kind, 0 | 5) {
+            v.push((
+                "Change topic".into(),
+                ask(format!("Topic of {}", c.name), &c.topic, "Empty for none", "topic", edit()),
+            ));
+        }
+        let r = req("DELETE", format!("/channels/{id}"), json!({}), "");
+        v.push((
+            if c.kind == 4 { "Delete category" } else { "Delete channel" }.into(),
+            sure(format!("Delete {} for everyone", c.name), r),
+        ));
+        v
+    }
+
+    /// What can be done to someone else's message.
+    pub fn message_items(&self, m: &Message) -> Vec<(String, Act)> {
+        let g = self.guild_of(m.channel_id);
+        let mut v = Vec::new();
+        if self.d.can_in(m.channel_id, PINS) {
+            let path = format!("/channels/{}/pins/{}", m.channel_id, m.id);
+            v.push(if m.pinned {
+                ("Unpin".into(), Act::Do(Box::new(req("DELETE", path, Value::Null, "Unpinned."))))
+            } else {
+                ("Pin".into(), Act::Do(Box::new(req("PUT", path, Value::Null, "Pinned."))))
+            });
+        }
+        if g != 0 && m.author.id != self.d.me.id && self.d.can_in(m.channel_id, MESSAGES) {
+            v.push(("Delete".into(), Act::AskDelete(m.id)));
+        }
+        v
+    }
+
+    pub fn person_items(&self, u: Id) -> Vec<(String, Act)> {
+        let g = self.guild_of(self.chan);
+        let me = u == self.d.me.id;
+        let mut v: Vec<(String, Act)> = vec![("View profile".into(), Act::FullProfile(u))];
+        if !me {
+            v.push(("Message".into(), Act::Message(u)));
+        }
+        let name = self.d.user_name(u, g);
+        let above = g != 0 && self.d.outranks(g, u);
+        let path = format!("/guilds/{g}/members/{u}");
+        if above && self.d.can(g, NICKS) {
+            let nick = self.d.guild(g).and_then(|x| x.members.get(&u)).map(|m| m.nick.clone()).unwrap_or_default();
+            let r = req("PATCH", path.clone(), json!({}), "Nickname changed.");
+            v.push(("Change nickname".into(), ask(format!("Nickname of {name}"), &nick, "Empty for none", "nick", r)));
+        }
+        if g != 0 && (above || me) && self.d.can(g, ROLES) {
+            v.push(("Roles".into(), Act::Admin(g, Page::Person(u))));
+        }
+        if above && self.d.can(g, TIMEOUT) {
+            for (label, secs) in [("Time out for 10 minutes", 600), ("Time out for a day", 86400)] {
+                let until = iso(crate::now() + secs);
+                let r = req("PATCH", path.clone(), json!({"communication_disabled_until": until}), "Timed out.");
+                v.push((label.into(), sure(format!("{label}: {name}"), r)));
+            }
+            let r = req("PATCH", path.clone(), json!({"communication_disabled_until": null}), "The timeout is over.");
+            v.push(("End timeout".into(), Act::Do(Box::new(r))));
+        }
+        if above && self.d.can(g, KICK) {
+            v.push(("Kick".into(), sure(format!("Kick {name}"), req("DELETE", path, Value::Null, "Kicked."))));
+        }
+        if above && self.d.can(g, BAN) {
+            let r = req("PUT", format!("/guilds/{g}/bans/{u}"), json!({"delete_message_seconds": 0}), "Banned.");
+            v.push(("Ban".into(), sure(format!("Ban {name}"), r)));
+        }
+        v.push(("Copy user ID".into(), Act::CopyText(u.to_string())));
+        v
+    }
+
+    /// Opens a settings page, fetching what only the server knows.
+    pub fn admin(&mut self, guild: Id, page: Page) {
+        let same = matches!(&self.popup, Some(Popup::Admin(a)) if a.page == page);
+        if !same {
+            self.under = None;
+            self.popup = Some(Popup::Admin(Admin { guild, page, scroll: 0.0, rows: None }));
+        }
+        let bans = match page {
+            Page::Bans => true,
+            Page::Invites => false,
+            _ => return,
+        };
+        self.net.side(move |h| {
+            let rows = if bans {
+                h.get(&format!("/guilds/{guild}/bans")).map(Rows::Bans)
+            } else {
+                h.get(&format!("/guilds/{guild}/invites")).map(Rows::Invites)
+            };
+            Some(Ev::AdminRows { guild, page, rows })
+        });
+    }
+
+    /// Puts a question on top of what is open.
+    pub fn over(&mut self, p: Popup) {
+        let old = self.popup.take();
+        if old.as_ref().is_some_and(Popup::stays) {
+            self.under = old.map(Box::new);
+        }
+        self.popup = Some(p);
+    }
+
+    pub fn request(&mut self, r: Req) {
+        // Questions are answered now; a settings page stays.
+        if !self.popup.as_ref().is_some_and(Popup::stays) {
+            self.popup = self.under.take().map(|p| *p);
+        }
+        self.net.side(move |h| {
+            let body = (!r.body.is_null()).then_some(r.body);
+            Some(Ev::Done(h.call(r.method, &r.path, body).map(|_| r.done)))
+        });
+    }
+
+    pub fn done(&mut self, r: Result<&'static str, String>) {
+        match r {
+            Ok(s) if !s.is_empty() => self.say(s),
+            Ok(_) => {}
+            Err(e) => self.say(e),
+        }
+        if let Some(Popup::Admin(a)) = &self.popup {
+            let (g, p) = (a.guild, a.page);
+            self.admin(g, p);
+        }
+        self.all();
+    }
+
+    pub fn answer(&mut self) {
+        let Some(Popup::Ask(a)) = &self.popup else { return };
+        let mut r = a.req.clone();
+        let q = a.q.trim();
+        let v = match a.field {
+            "color" => match colour(q) {
+                Some(c) => json!(c),
+                None => return self.say("Write a colour like #9cbfae."),
+            },
+            "nick" | "topic" | "custom_status" if q.is_empty() => Value::Null,
+            "custom_status" => CustomStatus { text: q.into(), ..self.d.set.custom_status.clone() }.wire(),
+            _ if q.is_empty() => return,
+            _ => json!(q),
+        };
+        r.body[a.field] = v;
+        self.request(r);
+        self.all();
+    }
+
+    pub fn create_invite(&mut self, chan: Id) {
+        self.net.side(move |h| {
+            let r =
+                h.call("POST", &format!("/channels/{chan}/invites"), Some(json!({"max_age": 604800, "max_uses": 0})));
+            Some(match r.and_then(|b| serde_json::from_slice::<Invite>(&b).map_err(|e| e.to_string())) {
+                Ok(i) => Ev::Invited(format!("{}/{}", h.invite, i.code)),
+                Err(e) => Ev::Failed(e),
+            })
+        });
+    }
+
+    pub fn add_emoji(&mut self, file: String, data: Vec<u8>) {
+        let Some(Popup::Admin(Admin { guild, .. })) = &self.popup else { return };
+        let guild = *guild;
+        let stem = file.rsplit_once('.').map_or(file.as_str(), |f| f.0);
+        let mut name: String = stem.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).take(32).collect();
+        while name.len() < 2 {
+            name.push('_');
+        }
+        let image = match data_url(&file, &data) {
+            Ok(i) => i,
+            Err(e) => return self.say(e),
+        };
+        self.request(req(
+            "POST",
+            format!("/guilds/{guild}/emojis"),
+            json!({"name": name, "image": image}),
+            "Emoji added.",
+        ));
+    }
+
+    // ---- drawing ----
+
+    fn lines(&self, a: &Admin) -> Listing {
+        let g = a.guild;
+        let Some(guild) = self.d.guild(g) else { return (String::new(), vec![], vec![]) };
+        let rank = self.d.rank(g, self.d.me.id);
+        let mut roles: Vec<&Role> = guild.roles.values().collect();
+        roles.sort_by_key(|r| (r.id == g, -r.position, r.id));
+        let tint = |r: &Role| (r.color != 0).then_some(0xff00_0000 | r.color);
+        match a.page {
+            Page::Roles => {
+                let new = req("POST", format!("/guilds/{g}/roles"), json!({}), "");
+                let rows = roles.iter().map(|r| Line {
+                    text: r.name.clone(),
+                    col: tint(r),
+                    main: Some(Act::Admin(g, Page::Role(r.id))),
+                    ..Default::default()
+                });
+                let top = vec![("New role", ask("New role".into(), "", "Role name", "name", new))];
+                (String::new(), top, rows.collect())
+            }
+            Page::Role(id) => {
+                let Some(r) = guild.roles.get(&id) else { return ("This role is gone.".into(), vec![], vec![]) };
+                let edit = |b: Value| req("PATCH", format!("/guilds/{g}/roles/{id}"), b, "");
+                let mine = r.position < rank;
+                let toggle = |b: Value| mine.then(|| Act::Do(Box::new(edit(b))));
+                let mut v = Vec::new();
+                let mut top = vec![("Back", Act::Admin(g, Page::Roles))];
+                if id != g {
+                    if mine {
+                        top.push((
+                            "Rename",
+                            ask(format!("Rename {}", r.name), &r.name, "Role name", "name", edit(json!({}))),
+                        ));
+                        let hex = if r.color == 0 { String::new() } else { format!("#{:06x}", r.color) };
+                        top.push((
+                            "Colour",
+                            ask(format!("Colour of {}", r.name), &hex, "#rrggbb, or empty", "color", edit(json!({}))),
+                        ));
+                        if !r.managed {
+                            let del = req("DELETE", format!("/guilds/{g}/roles/{id}"), Value::Null, "");
+                            top.push(("Delete", sure(format!("Delete the role {}", r.name), del)));
+                        }
+                    }
+                    v.push(Line {
+                        text: "Show separately in the member list".into(),
+                        on: Some(r.hoist),
+                        main: toggle(json!({"hoist": !r.hoist})),
+                        ..Default::default()
+                    });
+                    v.push(Line {
+                        text: "Anyone can mention it".into(),
+                        on: Some(r.mentionable),
+                        main: toggle(json!({"mentionable": !r.mentionable})),
+                        ..Default::default()
+                    });
+                }
+                for (bit, name) in PERMS {
+                    let to = (r.permissions ^ (1 << bit)).to_string();
+                    v.push(Line {
+                        text: name.into(),
+                        on: Some(r.permissions & (1 << bit) != 0),
+                        main: toggle(json!({"permissions": to})).filter(|_| self.d.can(g, bit)),
+                        ..Default::default()
+                    });
+                }
+                (if mine { r.name.clone() } else { format!("{} is above your own role.", r.name) }, top, v)
+            }
+            Page::Person(u) => {
+                let has = guild.members.get(&u).map(|m| m.roles.as_slice()).unwrap_or_default();
+                let rows = roles.iter().filter(|r| r.id != g).map(|r| {
+                    let on = has.contains(&r.id);
+                    let path = format!("/guilds/{g}/members/{u}/roles/{}", r.id);
+                    let act = Act::Do(Box::new(req(if on { "DELETE" } else { "PUT" }, path, Value::Null, "")));
+                    Line {
+                        text: r.name.clone(),
+                        col: tint(r),
+                        on: Some(on),
+                        main: (r.position < rank && !r.managed).then_some(act),
+                        ..Default::default()
+                    }
+                });
+                (format!("Roles of {}", self.d.user_name(u, g)), vec![], rows.collect())
+            }
+            Page::Channels => {
+                let make = |kind: u8| req("POST", format!("/guilds/{g}/channels"), json!({"type": kind}), "");
+                let top = vec![
+                    ("New channel", ask("New channel".into(), "", "Channel name", "name", make(0))),
+                    ("New voice", ask("New voice channel".into(), "", "Channel name", "name", make(2))),
+                    ("New category", ask("New category".into(), "", "Category name", "name", make(4))),
+                ];
+                let rows = crate::view::guild_rows(&self.d, g, &Default::default()).into_iter().map(|id| {
+                    let c = &self.d.channels[&id];
+                    let mark = match c.kind {
+                        4 => "",
+                        2 => "  ~ ",
+                        5 => "  ! ",
+                        _ => "  # ",
+                    };
+                    let mut acts = Vec::new();
+                    for (label, act) in self.channel_items(id) {
+                        match label.as_str() {
+                            "Rename" => acts.push(("Rename", act)),
+                            "Change topic" => acts.push(("Topic", act)),
+                            "New channel here" => acts.push(("Add", act)),
+                            _ => acts.push(("Delete", act)),
+                        }
+                    }
+                    Line {
+                        text: format!("{mark}{}", c.name),
+                        sub: crate::text::plain(&c.topic, &|s| self.d.mention(s, g).0),
+                        acts,
+                        ..Default::default()
+                    }
+                });
+                (String::new(), top, rows.collect())
+            }
+            Page::Emoji => {
+                let rows = guild.emojis.iter().map(|e| {
+                    let path = format!("/guilds/{g}/emojis/{}", e.id);
+                    let name = ask(
+                        format!("Rename {}", e.name),
+                        &e.name,
+                        "Letters, digits and _",
+                        "name",
+                        req("PATCH", path.clone(), json!({}), ""),
+                    );
+                    let del = sure(format!("Delete {} for everyone", e.name), req("DELETE", path, Value::Null, ""));
+                    let acts = vec![("Rename", name), ("Delete", del)];
+                    Line { text: e.name.clone(), emoji: Some(e.clone()), acts, ..Default::default() }
+                });
+                (String::new(), vec![("Add emoji", Act::PickEmoji)], rows.collect())
+            }
+            Page::Invites | Page::Bans => {
+                let mut top = Vec::new();
+                if a.page == Page::Invites {
+                    if let Some(c) = self.first_channel(g) {
+                        top.push(("New invite", Act::Invite(c)));
+                    }
+                }
+                let rows: Vec<Line> = match &a.rows {
+                    None => return ("Loading".into(), top, vec![]),
+                    Some(Err(e)) => return (e.clone(), top, vec![]),
+                    Some(Ok(Rows::Invites(v))) => v.iter().map(|i| self.invite_line(i)).collect(),
+                    Some(Ok(Rows::Bans(v))) => v
+                        .iter()
+                        .map(|b| {
+                            let r = req("DELETE", format!("/guilds/{g}/bans/{}", b.user.id), Value::Null, "Unbanned.");
+                            let act = sure(format!("Unban {}", b.user.display()), r);
+                            Line {
+                                text: b.user.display().into(),
+                                sub: b.reason.clone(),
+                                acts: vec![("Unban", act)],
+                                ..Default::default()
+                            }
+                        })
+                        .collect(),
+                };
+                let note = match (rows.is_empty(), a.page) {
+                    (false, _) => String::new(),
+                    (_, Page::Bans) => "Nobody is banned.".into(),
+                    _ => "There are no invites.".into(),
+                };
+                (note, top, rows)
+            }
+        }
+    }
+
+    fn invite_line(&self, i: &Invite) -> Line {
+        let mut sub = format!("#{}, used {}", i.channel.name, i.uses);
+        if i.max_uses > 0 {
+            sub += &format!(" of {}", i.max_uses);
+        }
+        if let Some(u) = &i.inviter {
+            sub += &format!(", by {}", u.display());
+        }
+        if let Some(t) = iso_secs(&i.expires_at) {
+            sub += &format!(", until {}", crate::full_time(t));
+        }
+        let link = format!("{}/{}", self.net.http.invite, i.code);
+        let del = sure(format!("Revoke {}", i.code), req("DELETE", format!("/invites/{}", i.code), Value::Null, ""));
+        Line {
+            text: i.code.clone(),
+            sub,
+            acts: vec![("Copy", Act::CopyText(link)), ("Revoke", del)],
+            ..Default::default()
+        }
+    }
+
+    /// A settings window: a title, tabs, and the space below them.
+    pub fn shell(&mut self, cv: &mut Canvas, title: &str, tabs: Vec<(&str, Act, bool)>) -> Rect {
+        let t = self.theme.clone();
+        let c = &t.colors;
+        let pad = self.px(14.0);
+        let (w, h) = (self.px(780.0).min(self.size.0 - 2 * pad), self.px(600.0).min(self.size.1 - 2 * pad));
+        let r = Rect::new((self.size.0 - w) / 2, (self.size.1 - h) / 2, w, h);
+        self.panel(cv, r);
+        self.txt(cv, title, r.x + pad, r.y + self.px(26.0), w - 2 * pad, Face::Name, c.bright);
+        let close = Rect::new(r.right() - self.px(42.0), r.y + self.px(12.0), self.px(28.0), self.px(28.0));
+        self.button(cv, close, "x", Act::Close, false);
+        let mut x = r.x + pad;
+        let mut y = r.y + self.px(48.0);
+        for (s, act, on) in tabs {
+            let tw = self.tw(s, Face::Ui) + self.px(24.0);
+            // Narrow windows get a second row.
+            if x + tw > r.right() - pad && x > r.x + pad {
+                x = r.x + pad;
+                y += self.px(34.0);
+            }
+            self.tab(cv, Rect::new(x, y, tw, self.px(30.0)), s, act, on);
+            x += tw + self.px(4.0);
+        }
+        y += self.px(38.0);
+        self.rule(cv, r.x + pad, y, w - 2 * pad);
+        y += self.px(8.0);
+        Rect::new(r.x + pad, y, w - 2 * pad, r.bottom() - y - pad / 2)
+    }
+
+    pub fn tab(&mut self, cv: &mut Canvas, r: Rect, s: &str, act: Act, on: bool) {
+        let t = self.theme.clone();
+        if on {
+            cv.rrect(r, self.px(t.shape.radius as f32), t.colors.selected);
+            self.centre(cv, s, r, Face::Ui, t.colors.selected_text);
+            self.on(r, act);
+        } else {
+            self.button(cv, r, s, act, false);
+        }
+    }
+
+    /// Draws a note, buttons, and the rows below, and returns how far they are scrolled.
+    pub fn rows_view(&mut self, cv: &mut Canvas, area: Rect, list: Listing, scroll: f32) -> f32 {
+        let t = self.theme.clone();
+        let c = &t.colors;
+        let (pad, rh) = (self.px(14.0), self.px(34.0));
+        let rad = self.px(t.shape.radius as f32);
+        let (note, top, rows) = list;
+        let mut y = area.y;
+        let mut x = area.right();
+        if !note.is_empty() || !top.is_empty() {
+            for (s, act) in top.into_iter().rev() {
+                let tw = self.tw(s, Face::Ui) + self.px(24.0);
+                x -= tw;
+                self.button(cv, Rect::new(x, y, tw, self.px(30.0)), s, act, false);
+            }
+            self.txt(cv, &note, area.x, y + self.px(15.0), x - area.x - pad, Face::Ui, c.muted);
+            y += self.px(38.0);
+        }
+        let view = Rect::new(area.x - pad / 2, y, area.w + pad, area.bottom() - y);
+        let scroll = scroll.min((rows.len() as i32 * rh - view.h).max(0) as f32);
+        let inner = cv.push_clip(view);
+        for (i, l) in rows.into_iter().enumerate() {
+            let row = Rect::new(view.x, y + i as i32 * rh - scroll as i32, view.w, rh);
+            let seen = row.intersect(&view);
+            if seen.empty() {
+                continue;
+            }
+            let hot = self.hot(&seen);
+            if hot && (l.main.is_some() || !l.acts.is_empty()) {
+                cv.rrect(row, rad, c.hover);
+            }
+            if let Some(m) = &l.main {
+                self.on(seen, m.clone());
+            }
+            let mid = row.y + rh / 2;
+            if l.head {
+                self.txt(cv, &l.text, row.x + pad / 2, mid + self.px(4.0), row.w - pad, Face::Small, c.muted);
+                continue;
+            }
+            let mut x = row.x + pad / 2;
+            if let Some(e) = &l.emoji {
+                let s = self.px(24.0);
+                let q = self.emoji_req(e, s);
+                self.pic(cv, Rect::new(x, mid - s / 2, s, s), &q, 0);
+                x += s + self.px(10.0);
+            }
+            let mut right = row.right() - pad / 2;
+            for col in l.swatch.iter().rev() {
+                let s = self.px(14.0);
+                right -= s;
+                cv.boxed(Rect::new(right, mid - s / 2, s, s), 0, 1, c.border, *col);
+                right -= self.px(2.0);
+            }
+            if let Some(on) = l.on {
+                let s = self.px(16.0);
+                right -= s;
+                let b = Rect::new(right, mid - s / 2, s, s);
+                let edge = if l.main.is_some() { c.accent } else { c.faint };
+                cv.boxed(b, rad.min(self.px(4.0)), self.px(1.0), edge, c.bg);
+                if on {
+                    cv.rrect(b.inset(self.px(4.0)), 0, edge);
+                }
+                right -= self.px(10.0);
+            }
+            for (s, act) in l.acts.into_iter().rev() {
+                let tw = self.tw(s, Face::Small) + self.px(16.0);
+                right -= tw;
+                let b = Rect::new(right, row.y + self.px(4.0), tw, rh - self.px(8.0));
+                let over = self.hot(&b.intersect(&view));
+                if over {
+                    cv.rrect(b, rad, c.hover);
+                }
+                let danger = matches!(act, Act::Sure(..));
+                let col = if danger {
+                    c.danger
+                } else if over {
+                    c.bright
+                } else {
+                    c.muted
+                };
+                self.centre(cv, s, b, Face::Small, col);
+                self.on(b.intersect(&view), act);
+            }
+            let dim = l.on.is_some() && l.main.is_none();
+            let col = l.col.unwrap_or(if dim { c.muted } else { c.text });
+            let tw = self.txt(cv, &l.text, x, mid, right - x - pad / 2, Face::Ui, col);
+            let sx = x + tw + pad;
+            if !l.sub.is_empty() && right - sx > self.px(40.0) {
+                self.txt(cv, &l.sub, sx, mid, right - sx - pad / 2, Face::Small, c.muted);
+            }
+        }
+        cv.clip = inner;
+        scroll
+    }
+
+    pub fn admin_view(&mut self, cv: &mut Canvas, a: &mut Admin) {
+        let name = self.d.guild(a.guild).map(|g| g.name.clone()).unwrap_or_default();
+        let tabs = self.d.pages(a.guild).into_iter().map(|(s, page)| {
+            let on = page == a.page || page == Page::Roles && matches!(a.page, Page::Role(_));
+            (s, Act::Admin(a.guild, page), on)
+        });
+        let area = self.shell(cv, &name, tabs.collect());
+        let list = self.lines(a);
+        a.scroll = self.rows_view(cv, area, list, a.scroll);
+    }
+
+    pub fn ask_view(&mut self, cv: &mut Canvas, a: &Ask) {
+        let c = self.theme.colors.clone();
+        let p = self.px(16.0);
+        let w = self.px(420.0).min(self.size.0 - 2 * p);
+        let h = self.px(142.0);
+        let r = Rect::new((self.size.0 - w) / 2, (self.size.1 - h) / 3, w, h);
+        self.panel(cv, r);
+        self.txt(cv, &a.title, r.x + p, r.y + self.px(24.0), w - 2 * p, Face::Name, c.bright);
+        self.field(cv, Rect::new(r.x + p, r.y + self.px(44.0), w - 2 * p, self.px(38.0)), &a.q, a.hint);
+        let bw = self.px(90.0);
+        let y = r.y + self.px(96.0);
+        self.button(cv, Rect::new(r.right() - p - bw, y, bw, self.px(32.0)), "Save", Act::Answer, true);
+        self.button(cv, Rect::new(r.right() - p - 2 * bw, y, bw, self.px(32.0)), "Cancel", Act::Close, false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn data(roles: &[Id]) -> Data {
+        let mut d = Data { me: User { id: 1, ..Default::default() }, ..Default::default() };
+        let role = |id, permissions, position| (id, Role { id, permissions, position, ..Default::default() });
+        let member = |r: &[Id]| Mem {
+            nick: String::new(),
+            roles: r.to_vec(),
+            avatar: String::new(),
+            no_avatar: false,
+            quiet: 0,
+        };
+        d.guilds.push(Guild {
+            id: 9,
+            owner: 2,
+            name: "g".into(),
+            icon: String::new(),
+            roles: [role(9, 1 << 11, 0), role(20, 1 << KICK, 1), role(21, 1 << ADMIN, 2)].into(),
+            emojis: vec![],
+            stickers: vec![],
+            members: [(1, member(roles)), (3, member(&[20]))].into(),
+        });
+        d
+    }
+
+    #[test]
+    fn powers_follow_roles_and_ownership() {
+        let d = data(&[]);
+        assert!(d.can(9, 11) && !d.can(9, KICK) && d.pages(9).is_empty());
+        let d = data(&[20]);
+        assert!(d.can(9, KICK) && !d.can(9, BAN));
+        assert!(!d.outranks(9, 3) && !d.outranks(9, 2) && !d.outranks(9, 1));
+        let mut d = data(&[21]);
+        assert!(d.can(9, BAN) && d.outranks(9, 3) && !d.outranks(9, 2));
+        d.guilds[0].owner = 1;
+        d.guilds[0].members.clear();
+        assert!(d.can(9, GUILD) && d.outranks(9, 3));
+        assert!(!d.can(8, GUILD));
+    }
+
+    #[test]
+    fn channels_can_differ_from_their_server() {
+        let mut d = data(&[20]);
+        let over = |v: &[(Id, u64, u64)]| {
+            let v = v.iter().map(|&(id, allow, deny)| Overwrite { id, allow, deny }).collect();
+            Channel { id: 5, guild_id: 9, permission_overwrites: v, ..Default::default() }
+        };
+        let send = 1 << SEND;
+        d.channels.insert(5, over(&[]));
+        assert_eq!(d.silenced(5), None);
+        d.channels.insert(5, over(&[(9, 0, send)]));
+        assert!(d.silenced(5).is_some());
+        // A role lets them back in; other roles don't; the person comes last.
+        d.channels.insert(5, over(&[(20, send, 0), (9, 0, send)]));
+        assert_eq!(d.silenced(5), None);
+        d.channels.insert(5, over(&[(21, send, 0), (9, 0, send)]));
+        assert!(d.silenced(5).is_some());
+        d.channels.insert(5, over(&[(1, 0, send), (20, send, 0)]));
+        assert!(d.silenced(5).is_some());
+        // Unknown membership must not lock anyone out, and owners pass.
+        d.guilds[0].members.remove(&1);
+        assert_eq!(d.silenced(5), None);
+        d.guilds[0].owner = 1;
+        assert_eq!(d.silenced(5), None);
+        assert_eq!(d.silenced(77), None);
+        d.guilds[0].owner = 2;
+        d.guilds[0].members.insert(
+            1,
+            Mem {
+                nick: String::new(),
+                roles: vec![],
+                avatar: String::new(),
+                no_avatar: false,
+                quiet: crate::now() + 60,
+            },
+        );
+        d.channels.insert(5, over(&[]));
+        assert!(d.silenced(5).unwrap().contains("timed out"));
+    }
+
+    #[test]
+    fn colours() {
+        assert_eq!(colour("#9cbfae"), Some(0x9cbfae));
+        assert_eq!(colour(""), Some(0));
+        assert_eq!(colour("red"), None);
+        assert_eq!(colour("#zzzzzz"), None);
+    }
+}

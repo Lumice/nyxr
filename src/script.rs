@@ -1,7 +1,7 @@
 //! Drives the client without a window, for tests and screenshots.
 //! One command per line: size W H, wait MS, move X Y, click X Y, right X Y,
-//! press ACTION and press-right ACTION (the start of an `Act`, such as `Open(12)`),
-//! wheel N, travel -1|1, type TEXT, key NAME, theme NAME, focus 0|1, attach TEXT,
+//! press ACTION and press-right ACTION (the start of an `Act`, such as `Open(12)` or `Admin(*Bans`),
+//! drag-text TEXT (selects the message text containing it), wheel N, travel -1|1, type TEXT, key NAME, theme NAME, focus 0|1, attach TEXT,
 //! check NAME (partial repaints match a full one), shot FILE, text, log, speed, mem.
 
 use crate::app::{App, Config, KeyIn, K};
@@ -39,8 +39,7 @@ pub fn run(path: &str) {
                 let mid = |r: &Rect| (r.x + r.w / 2, r.y + r.h / 2);
                 let found = a.hits.iter().enumerate().rev().find(|(i, h)| {
                     let (x, y) = mid(&h.r);
-                    format!("{:?}", h.act).starts_with(arg)
-                        && a.hits.iter().rposition(|o| o.r.contains(x, y)) == Some(*i)
+                    named(&h.act, arg) && a.hits.iter().rposition(|o| o.r.contains(x, y)) == Some(*i)
                 });
                 let Some((x, y)) = found.map(|(_, h)| mid(&h.r)) else {
                     eprintln!("nothing to press for {arg}");
@@ -49,6 +48,22 @@ pub fn run(path: &str) {
                 a.pointer(x, y);
                 paint(&mut a, &mut buf);
                 a.click(cmd == "press-right");
+            }
+            "drag-text" => {
+                // Selects one whole piece of text the way a hand would.
+                paint(&mut a, &mut buf);
+                let Some(r) = a.find_text(arg) else {
+                    eprintln!("no text on screen like {arg}");
+                    std::process::exit(1);
+                };
+                a.pointer(r.x, r.y + 2);
+                a.down();
+                for (x, y) in [(r.x + r.w / 2, r.y + r.h / 2), (r.right() + 40, r.bottom() - 2)] {
+                    a.pointer(x, y);
+                    a.pull();
+                    paint(&mut a, &mut buf);
+                }
+                a.up();
             }
             "wheel" => a.wheel(n[0] as f32),
             "type" => arg.chars().for_each(|c| a.typed(c.encode_utf8(&mut [0; 4]))),
@@ -140,6 +155,13 @@ pub fn run(path: &str) {
             }
         }
     }
+}
+
+/// Whether an action is the one a script means: `Admin(*Bans` starts and goes on like that.
+fn named(a: &crate::app::Act, arg: &str) -> bool {
+    let s = format!("{a:?}");
+    let mut parts = arg.split('*');
+    s.starts_with(parts.next().unwrap_or("")) && parts.all(|p| s.contains(p))
 }
 
 fn paint(a: &mut App, buf: &mut Vec<u32>) {

@@ -30,13 +30,14 @@ def snow(ago=0.0):
 
 
 def user(i, name, avatar=True):
-    return {"id": str(1000 + i), "username": name.lower(), "global_name": name, "avatar": f"a{i}" if avatar else None, "bot": False}
+    return {"id": str(1000 + i), "username": name.lower(), "global_name": name, "avatar": f"a{i}" if avatar else None, "bot": False, "discriminator": f"{i % 10000:04}"}
 
 
 NAMES = ["You", "Mira", "Theo", "Juniper", "Okonkwo", "Sasha", "Beatriz", "Kaito"]
 USERS = [user(i, n, i % 3 != 2) for i, n in enumerate(NAMES)]
 USERS[4]["bot"] = True
 ME = USERS[0]
+MINE = {"bio": "Night shift at the relay.", "pronouns": None, "accent_color": 0x9cbfae, "banner": None}
 GUILDS, DMS, MSGS, READ = [], [], {}, {}
 
 
@@ -101,10 +102,11 @@ for g in range(opt.guilds):
              channel(gid, "general", 0, cat["id"], 0, "Everything that fits **nowhere else**"), channel(gid, "off-topic", 0, cat["id"], 1),
              channel(gid, "news", 5, cat["id"], 2), channel(gid, "Lounge", 2, cat["id"], 3), cat2] + \
             [channel(gid, n, 0, cat2["id"], i) for i, n in enumerate(["relay", "antennas", "a-channel-with-a-really-long-name-here", "logs"])]
-    roles = [{"id": str(8000 + g * 10), "name": "Operators", "color": 0x9cbfae, "position": 2},
-             {"id": str(8001 + g * 10), "name": "Listeners", "color": 0xe0907c, "position": 1}]
+    roles = [{"id": str(8000 + g * 10), "name": "Operators", "color": 0x9cbfae, "position": 2, "permissions": "268435462", "hoist": True},
+             {"id": str(8001 + g * 10), "name": "Listeners", "color": 0xe0907c, "position": 1, "permissions": "0"},
+             {"id": gid, "name": "@everyone", "color": 0, "position": 0, "permissions": "70368745245760"}]
     GUILDS.append({"id": gid, "properties": {"name": ["Night Relay", "Tiny Museum", "Kernel Garden", "Rain Club"][g % 4] + (f" {g}" if g > 3 else ""),
-                   "icon": f"g{g}" if g % 2 == 0 else None}, "roles": roles, "channels": chans, "emojis": emo, "stickers": stk,
+                   "icon": f"g{g}" if g % 2 == 0 else None, "owner_id": "1000" if g == 0 else "1002"}, "roles": roles, "channels": chans, "emojis": emo, "stickers": stk,
                    "members": [{"user": u, "nick": None, "avatar": "own" if i == 6 else None, "joined_at": "2025-03-04T10:00:00Z", "roles": [roles[i % 2]["id"]]} for i, u in enumerate(USERS)]})
 for i in (1, 2, 3):
     DMS.append({"id": snow(8e6), "type": 1, "recipients": [USERS[i]], "last_message_id": None})
@@ -121,6 +123,11 @@ for c in [c for g in GUILDS for c in g["channels"] if c["type"] in (0, 5, 2)] + 
     READ[c["id"]] = {"id": c["id"], "last_message_id": out[-1]["id"], "mention_count": 0}
 
 G0 = GUILDS[0]
+# Nobody may write in the third server's "news", and "logs" there is only for Operators.
+for name, over in [("news", [(0, 1 << 11, 0)]), ("logs", [(0, 1 << 11, 0), (1, 0, 1 << 11)])]:
+    g = GUILDS[2]
+    c = next(c for c in g["channels"] if c["name"] == name)
+    c["permission_overwrites"] = [{"id": g["id"] if n == 0 else g["roles"][0]["id"], "type": 0, "allow": str(allow), "deny": str(deny)} for n, deny, allow in over]
 GEN = next(c for c in G0["channels"] if c["name"] == "general")
 RELAY = next(c for c in G0["channels"] if c["name"] == "relay")
 E = G0["emojis"]
@@ -164,6 +171,7 @@ MSGS[OFF["id"]] += scene(OFF["id"])
 OFF["last_message_id"] = MSGS[OFF["id"]][-1]["id"]
 READ[OFF["id"]]["last_message_id"] = OFF["last_message_id"]
 extra = rich(GEN["id"])
+MSGS[GEN["id"]][0]["content"] = "First post"
 MSGS[GEN["id"]] += extra
 GEN["last_message_id"] = extra[-1]["id"]
 READ[GEN["id"]].update(last_message_id=extra[3]["id"], mention_count=1)
@@ -183,7 +191,8 @@ def pb(no, data):
 
 prefs = pb(20, b"".join(pb(2, s) for s in ["unicode:thumbsup", "unicode:heart", f"custom:{G0['id']}:{E[1]['id']}"])) + \
     pb(40, pb(1, pb(1, RELAY["id"]) + pb(2, G0["id"])) + pb(1, pb(1, DMS[0]["id"]) + pb(2, "@me")))
-SETTINGS = {"status": "online", "guild_folders": [], "synced_preferences": base64.b64encode(prefs).decode()}
+SETTINGS = {"status": "online", "custom_status": None, "profile_privacy": 0, "friend_source_flags": 4, "default_guilds_restricted": False,
+            "bot_default_guilds_restricted": False, "restricted_guilds": [], "guild_folders": [], "synced_preferences": base64.b64encode(prefs).decode()}
 
 
 def gif(i):
@@ -209,6 +218,23 @@ p = pic("saved", 500, 400)
 FAVS.insert(2, {"id": snow(), "kind": "image", "name": "saved picture", "url": p["url"], "proxy_url": p["proxy_url"], "width": 500, "height": 400,
                 "content_type": "image/png", "media": {}, "source": {"type": "url", "url": p["url"]}, "is_gifv": False})
 
+def listed(u, status="online", doing=None):
+    role = G0["roles"][int(u["id"]) % 2]["id"]
+    return {"member": {"user": u, "nick": None, "roles": [role], "joined_at": "2025-03-04T10:00:00Z",
+                       "presence": {"status": status, "custom_status": {"text": doing} if doing else None}}}
+
+
+def group(gid, people):
+    return [{"group": {"id": gid, "count": len(people)}}, *people]
+
+
+CROWD = [user(100 + i, f"{a} {b}", i % 4 != 0) for i, (a, b) in enumerate((a, b) for b in ["Vale", "Marsh", "Holt", "Reyes", "Lind", "Okafor", "Sato", "Brandt", "Moss", "Quill", "Ferro", "Dahl"]
+         for a in ["Ada", "Ben", "Cleo", "Dov", "Esme", "Finn", "Gus", "Hana", "Ivo", "Jun", "Kit", "Lou"])]
+LIST = group(G0["roles"][0]["id"], [listed(USERS[2]), listed(USERS[4], doing="Watching 14 relays"), listed(USERS[6])]) + \
+    group("online", [listed(USERS[1], doing="on the mast, back at 6"), listed(USERS[3], "idle"), listed(USERS[0])]) + \
+    group("offline", [listed(u, "offline") for u in USERS[5:6] + USERS[7:] + CROWD])
+
+INVITES, BANS = [], []
 SOCKS = {}
 LOG = []
 
@@ -353,7 +379,7 @@ class H(BaseHTTPRequestHandler):
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         path = unquote(u.path)
         if path == "/.well-known/fluxer":
-            return self.out({"endpoints": {"api_public": f"{BASE}/api", "gateway": BASE.replace("http", "ws") + "/gw", "media": BASE, "webapp": BASE}})
+            return self.out({"endpoints": {"api_public": f"{BASE}/api", "gateway": BASE.replace("http", "ws") + "/gw", "media": BASE, "webapp": BASE, "invite": "https://fluxer.example"}})
         if not path.startswith("/api/v1"):
             if self.headers.get("Authorization"):
                 LOG.append("TOKEN LEAKED TO MEDIA " + path)
@@ -386,6 +412,8 @@ class H(BaseHTTPRequestHandler):
                 if "around" in q:
                     i = next((i for i, x in enumerate(msgs) if x["id"] == q["around"]), 0)
                     v = msgs[max(0, i - 25):i + 25]
+                if "after" in q:
+                    v = [x for x in msgs if int(x["id"]) > int(q["after"])][:int(q.get("limit", 50))]
                 return self.out(v[-int(q.get("limit", 50)):][::-1])
             text = b.get("content", "")
             if text == "!fail":
@@ -452,20 +480,44 @@ class H(BaseHTTPRequestHandler):
                 SETTINGS.update(b)
                 emit("USER_SETTINGS_UPDATE", SETTINGS)
             return self.out(SETTINGS)
+        if path == "/users/@me":
+            if method == "PATCH":
+                if len(b.get("global_name") or "") > 32:
+                    return self.out({"message": "Input Validation Error", "errors": [{"path": "global_name", "message": "Display name is too long"}]}, 400)
+                for k, v in b.items():
+                    if k in ("avatar", "banner"):
+                        assert v is None or v.startswith("data:image/png;base64,iVBOR")
+                        v = v and f"new{k}"
+                    (ME if k in ("avatar", "global_name") else MINE)[k] = v
+                emit("USER_UPDATE", {**ME, **MINE, "email": "you@example.org"})
+            return self.out({**ME, **MINE, "email": "you@example.org"})
         if m := re.fullmatch(r"/users/(\d+)/profile", path):
             u = next((u for u in USERS if u["id"] == m[1]), None)
             if not u:
                 return self.out({"message": "Unknown user"}, 404)
+            if u is ME:
+                return self.out({"user": u, "user_profile": MINE, "timezone_offset": None})
             return self.out({"user": u, "user_profile": {"bio": "Keeps the **relay** running. Ask me about <#%s> or https://example.org" % RELAY["id"], "pronouns": "they/them",
                 "banner": "b1" if int(m[1]) % 2 else None, "accent_color": 0x3355aa}, "guild_member": {"user": u, "roles": [], "joined_at": "2025-03-04T10:00:00Z"},
                 "guild_member_profile": None, "profile_badges": [{"key": "x", "label": "Staff"}], "mutual_friends": [USERS[2], USERS[3]],
-                "mutual_guilds": [{"id": g["id"], "nick": None} for g in GUILDS], "timezone_offset": 540})
+                "mutual_guilds": [{"id": g["id"], "nick": "Relay keeper" if g is G0 else None} for g in GUILDS],
+                "connected_accounts": [{"id": "1", "type": "domain", "name": "example.org", "verified": True, "url": "https://example.org"}, {"id": "2", "type": "bluesky", "name": "relay.example", "verified": True, "url": None}], "timezone_offset": 540})
         if path == "/users/@me/channels":
             u = next(u for u in USERS if u["id"] == b["recipient_id"])
             c = {"id": snow(), "type": 1, "recipients": [u], "last_message_id": None}
             DMS.append(c)
             MSGS[c["id"]] = []
             return self.out(c)
+        if a := self.admin(method, path, b):
+            return self.out(*a)
+        if path == "/search/messages":
+            chans = [c for g in GUILDS if g["id"] == b.get("context_guild_id") for c in g["channels"]] or [{"id": b["context_channel_id"]}]
+            ids = b.get("channel_ids") or [c["id"] for c in chans]
+            v = [x for c in ids for x in MSGS.get(c, []) if b.get("content", "").lower() in x["content"].lower()
+                 and ("author_id" not in b or x["author"]["id"] in b["author_id"]) and ("image" not in b.get("has", []) or x["attachments"])]
+            v.sort(key=lambda x: -int(x["id"]))
+            n = b["page"] * 25
+            return self.out({"messages": v[n - 25:n], "channels": [], "total": len(v), "hits_per_page": 25, "page": b["page"]})
         if path == "/read-states/ack":
             return self.out({"read_states": []})
         if m := re.fullmatch(r"/users/@me/guilds/(\d+)/settings", path):
@@ -474,6 +526,75 @@ class H(BaseHTTPRequestHandler):
             return self.out(b"", 204)
         LOG.append(f"UNKNOWN ROUTE {method} {path}")
         self.out({"message": "Unknown route"}, 404)
+
+    def admin(self, method, path, b):
+        """Server settings: applies a change and tells everyone about it."""
+        if m := re.fullmatch(r"/channels/(\d+)/messages/pins", path):
+            return ({"items": [{"message": x, "pinned_at": "2026-01-01T00:00:00Z"} for x in MSGS[m[1]] if x.get("pinned")], "has_more": False},)
+        if m := re.fullmatch(r"/channels/(\d+)/pins/(\d+)", path):
+            x = next(x for x in MSGS[m[1]] if x["id"] == m[2])
+            x["pinned"] = method == "PUT"
+            emit("MESSAGE_UPDATE", x)
+            return b"", 204
+        if m := re.fullmatch(r"/channels/(\d+)/invites", path):
+            INVITES.append({"code": f"relay{len(INVITES)}", "inviter": ME, "channel": {"id": m[1], "name": "general", "type": 0}, "uses": 0, "max_uses": 0, "expires_at": "2026-12-31T12:00:00.000Z"})
+            return (INVITES[-1],)
+        if m := re.fullmatch(r"/invites/(\w+)", path):
+            INVITES[:] = [i for i in INVITES if i["code"] != m[1]]
+            return b"", 204
+        if m := re.fullmatch(r"/channels/(\d+)", path):
+            c = next(c for g in GUILDS for c in g["channels"] if c["id"] == m[1])
+            if method == "DELETE":
+                next(g for g in GUILDS if g["id"] == c["guild_id"])["channels"].remove(c)
+                emit("CHANNEL_DELETE", c)
+                return b"", 204
+            c.update(b)
+            emit("CHANNEL_UPDATE", c)
+            return (c,)
+        m = re.fullmatch(r"/guilds/(\d+)(?:/(\w+)(?:/(@?\w+)(?:/roles/(\d+))?)?)?", path)
+        if not m:
+            return None
+        g = next(g for g in GUILDS if g["id"] == m[1])
+        kind, i, rid = m[2], m[3], m[4]
+        if not kind:
+            g["properties"].update(b)
+            emit("GUILD_UPDATE", {"id": g["id"], **g["properties"]})
+        elif kind == "invites":
+            return (INVITES,)
+        elif kind == "bans":
+            if method == "GET":
+                return (BANS,)
+            BANS[:] = [x for x in BANS if x["user"]["id"] != i]
+            if method == "PUT":
+                BANS.append({"user": next(u for u in USERS if u["id"] == i), "reason": None})
+        elif kind == "channels":
+            c = channel(g["id"], b["name"], b["type"], b.get("parent_id"), 9)
+            g["channels"].append(c)
+            MSGS[c["id"]] = []
+            emit("CHANNEL_CREATE", c)
+        elif kind == "roles":
+            r = next((r for r in g["roles"] if r["id"] == i), None)
+            if method == "DELETE":
+                g["roles"].remove(r)
+                emit("GUILD_ROLE_DELETE", {"guild_id": g["id"], "role_id": i})
+                return b"", 204
+            if not r:
+                r = {"id": snow(), "color": 0, "position": 1, "permissions": "0", "hoist": False, "mentionable": False}
+                g["roles"].append(r)
+            r.update(b)
+            emit("GUILD_ROLE_UPDATE", {"guild_id": g["id"], "role": r})
+        elif kind == "emojis":
+            e = next(e for e in g["emojis"] if e["id"] == i)
+            g["emojis"].remove(e) if method == "DELETE" else e.update(b)
+            emit("GUILD_EMOJIS_UPDATE", {"guild_id": g["id"], "emojis": g["emojis"]})
+        elif kind == "members":
+            x = next(x for x in g["members"] if x["user"]["id"] == (ME["id"] if i == "@me" else i))
+            if rid:
+                x["roles"] = [r for r in x["roles"] if r != rid] + ([rid] if method == "PUT" else [])
+            elif method == "PATCH":
+                x.update(b)
+            emit("GUILD_MEMBER_UPDATE", {"guild_id": g["id"], **x})
+        return b"", 204
 
     def post(self, m):
         with lock:
@@ -525,8 +646,21 @@ class H(BaseHTTPRequestHandler):
                 self.event("READY", {"session_id": "s1", "user": ME, "guilds": GUILDS, "private_channels": DMS, "users": USERS,
                                      "relationships": [{"id": "1002", "type": 1, "nickname": "Teddy"}], "read_states": list(READ.values()),
                                      "user_settings": SETTINGS, "user_guild_settings": []})
-        elif f["op"] == 8:
-            pass
+        elif f["op"] == 14:
+            for gid, sub in f["d"]["subscriptions"].items():
+                for cid, ranges in sub.get("member_list_channels", {}).items():
+                    if ranges:
+                        self.members(gid, cid, ranges)
+
+    def members(self, gid, cid, ranges):
+        ops = [{"op": "SYNC", "range": [a, b], "items": LIST[a:b + 1]} for a, b in ranges if a < len(LIST)]
+        groups = [x["group"] for x in LIST if "group" in x]
+        # Each server has roles of its own.
+        n = next(i for i, g in enumerate(GUILDS) if g["id"] == gid)
+        ops = json.loads(re.sub(r'"800([01])"', lambda m: f'"{8000 + n * 10 + int(m[1])}"', json.dumps(ops)))
+        # The first server's roles are the only ones used as headings.
+        self.event("GUILD_MEMBER_LIST_UPDATE", {"guild_id": gid, "id": "everyone", "channel_id": cid, "member_count": len(LIST) - len(groups),
+                                                "online_count": 9, "groups": groups, "ops": ops})
 
     def event(self, t, d):
         self.seq += 1

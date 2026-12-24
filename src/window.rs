@@ -176,6 +176,7 @@ impl ApplicationHandler<Ev> for Win {
                 if self.down {
                     a.drag(x, y);
                 }
+                a.pull();
                 if hand != self.hand {
                     self.hand = hand;
                     if let Some((w, _)) = &self.win {
@@ -187,15 +188,18 @@ impl ApplicationHandler<Ev> for Win {
             WindowEvent::MouseInput { state, button, .. } => {
                 let press = state == ElementState::Pressed;
                 if button == MouseButton::Left {
-                    self.down = press && a.popup.is_none() && a.area_ed.contains(a.mouse.0, a.mouse.1);
+                    self.down = press && a.on_text();
                 }
                 match button {
                     MouseButton::Back if press => a.travel(-1),
                     MouseButton::Forward if press => a.travel(1),
                     _ => {}
                 }
-                if press && matches!(button, MouseButton::Left | MouseButton::Right) {
-                    a.click(button == MouseButton::Right);
+                match (button, press) {
+                    (MouseButton::Left, true) => a.down(),
+                    (MouseButton::Left, false) => a.up(),
+                    (MouseButton::Right, true) => a.click(true),
+                    _ => {}
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {

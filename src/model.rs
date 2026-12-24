@@ -1,7 +1,7 @@
 //! Only the fields the interface uses are deserialised; everything else in a
 //! payload is skipped without being stored.
 
-use serde::{de, Deserialize, Deserializer};
+use serde::{de, Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;
 
 pub type Id = u64;
@@ -49,6 +49,9 @@ pub struct User {
     #[serde(deserialize_with = "nul")]
     pub avatar: String,
     pub bot: bool,
+    /// The digits after the name, or 0 where there are none.
+    #[serde(rename = "discriminator", deserialize_with = "oid")]
+    pub tag: Id,
 }
 impl User {
     pub fn display(&self) -> &str {
@@ -56,6 +59,14 @@ impl User {
             &self.username
         } else {
             &self.global_name
+        }
+    }
+    /// The name to add someone by.
+    pub fn handle(&self) -> String {
+        if self.tag == 0 {
+            self.username.clone()
+        } else {
+            format!("{}#{:04}", self.username, self.tag)
         }
     }
 }
@@ -76,6 +87,8 @@ pub struct Member {
     /// Bit 0: show the default picture in this guild.
     #[serde(deserialize_with = "nul")]
     pub profile_flags: u32,
+    #[serde(deserialize_with = "nul")]
+    pub communication_disabled_until: String,
 }
 
 #[derive(Deserialize, Clone, Default)]
@@ -87,6 +100,12 @@ pub struct Role {
     #[serde(deserialize_with = "nul")]
     pub color: u32,
     pub position: i32,
+    /// A bit field, sent as text. Bots' own roles are managed.
+    #[serde(deserialize_with = "oid")]
+    pub permissions: u64,
+    pub hoist: bool,
+    pub mentionable: bool,
+    pub managed: bool,
 }
 
 #[derive(Deserialize, Clone, Default)]
@@ -110,7 +129,22 @@ pub struct Channel {
     #[serde(deserialize_with = "oid")]
     pub last_message_id: Id,
     pub recipients: Vec<User>,
+    #[serde(deserialize_with = "nul")]
+    pub permission_overwrites: Vec<Overwrite>,
 }
+
+/// What a channel changes for one role or person.
+#[derive(Deserialize, Clone, Default)]
+#[serde(default)]
+pub struct Overwrite {
+    #[serde(deserialize_with = "id")]
+    pub id: Id,
+    #[serde(deserialize_with = "oid")]
+    pub allow: u64,
+    #[serde(deserialize_with = "oid")]
+    pub deny: u64,
+}
+
 impl Channel {
     pub fn is_dm(&self) -> bool {
         matches!(self.kind, 1 | 3 | 999)
@@ -144,6 +178,8 @@ pub struct GuildProps {
     pub name: String,
     #[serde(deserialize_with = "nul")]
     pub icon: String,
+    #[serde(deserialize_with = "oid")]
+    pub owner_id: Id,
 }
 
 #[derive(Deserialize, Default)]
@@ -267,6 +303,7 @@ pub struct Message {
     #[serde(deserialize_with = "nul")]
     pub content: String,
     pub edited_timestamp: Option<String>,
+    pub pinned: bool,
     #[serde(deserialize_with = "oid")]
     pub webhook_id: Id,
     pub mention_everyone: bool,
@@ -297,6 +334,7 @@ pub struct MessagePatch {
     pub embeds: Option<Vec<Embed>>,
     pub attachments: Option<Vec<Attachment>>,
     pub mentions: Option<Vec<User>>,
+    pub pinned: Option<bool>,
 }
 
 #[derive(Deserialize, Default)]
@@ -324,6 +362,18 @@ pub struct Settings {
     pub guild_folders: Vec<Folder>,
     #[serde(deserialize_with = "nul")]
     pub synced_preferences: String,
+    #[serde(deserialize_with = "nul")]
+    pub custom_status: CustomStatus,
+    /// Who sees the full profile: 0 shared servers, 1 small ones, 2 friends.
+    pub profile_privacy: u32,
+    /// Who may send friend requests, as bits: friends of friends, people from
+    /// shared servers, everyone.
+    pub friend_source_flags: u32,
+    pub default_guilds_restricted: bool,
+    pub bot_default_guilds_restricted: bool,
+    /// Servers whose members can't start a direct message.
+    #[serde(deserialize_with = "ids")]
+    pub restricted_guilds: Vec<Id>,
 }
 
 #[derive(Deserialize, Default)]
@@ -439,6 +489,17 @@ pub struct Badge {
 pub struct MutualGuild {
     #[serde(deserialize_with = "id")]
     pub id: Id,
+    #[serde(deserialize_with = "nul")]
+    pub nick: String,
+}
+
+/// An account elsewhere or a website someone proved to be theirs.
+#[derive(Deserialize, Clone, Default)]
+#[serde(default)]
+pub struct Connection {
+    pub name: String,
+    #[serde(deserialize_with = "nul")]
+    pub url: String,
 }
 
 #[derive(Deserialize, Clone, Default)]
@@ -454,6 +515,10 @@ pub struct Profile {
     pub mutual_friends: Vec<User>,
     #[serde(deserialize_with = "nul")]
     pub mutual_guilds: Vec<MutualGuild>,
+    #[serde(deserialize_with = "nul")]
+    pub connected_accounts: Vec<Connection>,
+    /// They only show the rest to people closer to them.
+    pub profile_limited: bool,
     pub timezone_offset: Option<i32>,
 }
 
@@ -495,15 +560,130 @@ pub struct Mem {
     pub roles: Vec<Id>,
     pub avatar: String,
     pub no_avatar: bool,
+    /// When a timeout ends, in Unix seconds.
+    pub quiet: i64,
 }
 impl From<Member> for Mem {
     fn from(m: Member) -> Mem {
-        Mem { nick: m.nick, roles: m.roles, avatar: m.avatar, no_avatar: m.profile_flags & 1 != 0 }
+        let quiet = iso_secs(&m.communication_disabled_until).unwrap_or(0);
+        Mem { nick: m.nick, roles: m.roles, avatar: m.avatar, no_avatar: m.profile_flags & 1 != 0, quiet }
     }
+}
+
+/// One line of the member list: a heading or a person.
+#[derive(Clone, PartialEq, Debug)]
+pub enum MemberRow {
+    Group(String, u32),
+    /// Who, whether they are here, and what they say they are doing.
+    Person(Id, bool, String),
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct MemberGroup {
+    pub id: String,
+    pub count: u32,
+}
+
+#[derive(Deserialize, Serialize, Default, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct CustomStatus {
+    #[serde(deserialize_with = "nul")]
+    pub text: String,
+    pub expires_at: Option<String>,
+    pub emoji_id: Option<String>,
+    pub emoji_name: Option<String>,
+}
+impl CustomStatus {
+    /// How Fluxer wants it back; nothing at all clears it.
+    pub fn wire(&self) -> serde_json::Value {
+        if *self == CustomStatus::default() {
+            return serde_json::Value::Null;
+        }
+        let mut v = serde_json::json!(self);
+        if self.text.is_empty() {
+            v["text"] = serde_json::Value::Null;
+        }
+        v
+    }
+}
+
+/// The signed-in account, with what its profile says.
+#[derive(Deserialize, Clone, Default)]
+#[serde(default)]
+pub struct Account {
+    #[serde(flatten)]
+    pub user: User,
+    #[serde(flatten)]
+    pub profile: ProfileData,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct Presence {
+    #[serde(deserialize_with = "nul")]
+    pub status: String,
+    pub custom_status: Option<CustomStatus>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct ListedMember {
+    #[serde(flatten)]
+    pub member: Member,
+    pub presence: Option<Presence>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct MemberItem {
+    pub member: Option<ListedMember>,
+    pub group: Option<MemberGroup>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct MemberOp {
+    pub op: String,
+    pub range: (usize, usize),
+    pub items: Vec<MemberItem>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct MemberListEv {
+    #[serde(deserialize_with = "id")]
+    pub guild_id: Id,
+    #[serde(deserialize_with = "oid")]
+    pub channel_id: Id,
+    pub groups: Vec<MemberGroup>,
+    pub ops: Vec<MemberOp>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct Pin {
+    pub message: Message,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct Pins {
+    pub items: Vec<Pin>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct Found {
+    pub messages: Vec<Message>,
+    pub total: u32,
+    /// The server is still reading old messages.
+    pub indexing: bool,
 }
 
 pub struct Guild {
     pub id: Id,
+    pub owner: Id,
     pub name: String,
     pub icon: String,
     pub roles: HashMap<Id, Role>,
@@ -530,6 +710,18 @@ pub fn unix_secs(id: Id) -> i64 {
 }
 
 /// Unix seconds of an ISO 8601 UTC time such as 2026-12-24T13:47:00.000Z.
+/// The reverse of `iso_secs`.
+pub fn iso(secs: i64) -> String {
+    let (day, s) = (secs.div_euclid(86400) + 719_468, secs.rem_euclid(86400));
+    let era = day.div_euclid(146_097);
+    let doe = day.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let (d, m) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.000Z", s / 3600, s / 60 % 60, s % 60)
+}
 pub fn iso_secs(s: &str) -> Option<i64> {
     let n = |a: usize, b: usize| s.get(a..b)?.parse::<i64>().ok();
     let (y, m, d) = (n(0, 4)?, n(5, 7)?, n(8, 10)?);
@@ -563,6 +755,10 @@ mod tests {
         assert_eq!(iso_secs("2024-02-29T12:00:01Z"), Some(1_709_208_001));
         assert_eq!(iso_secs("2015-01-01T00:00:00+00:00"), Some(EPOCH as i64 / 1000));
         assert_eq!(iso_secs("soon"), None);
+        for t in [0, 951_782_400, 1_709_208_001, 1_798_761_599, 4_102_444_800] {
+            assert_eq!(iso_secs(&iso(t)), Some(t));
+        }
+        assert_eq!(iso(1_709_208_001), "2024-02-29T12:00:01.000Z");
     }
 
     #[test]

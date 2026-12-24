@@ -530,25 +530,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "nyxr"
-version = "0.1.0"
-dependencies = [
- "cosmic-text",
- "emojis",
- "image",
- "libc",
- "rustls",
- "serde",
- "serde_json",
- "softbuffer",
- "toml",
- "tungstenite",
- "unicode-script",
- "ureq",
- "winit",
-]
-
-[[package]]
 name = "foldhash"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1172,6 +1153,25 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "nyxr"
+version = "0.1.0"
+dependencies = [
+ "cosmic-text",
+ "emojis",
+ "image",
+ "libc",
+ "rustls",
+ "serde",
+ "serde_json",
+ "softbuffer",
+ "toml",
+ "tungstenite",
+ "unicode-script",
+ "ureq",
+ "winit",
 ]
 
 [[package]]

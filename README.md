@@ -27,13 +27,17 @@ Unofficial. Not made or endorsed by Fluxer.
 - Pictures, files, GIFs, stickers and emoji, including animated ones
 - Favourite channels and saved media, in sync with your account
 - Message formatting, spoilers, link previews, mentions, notifications
-- Profiles, and a clear tag on bots and webhooks
+- Member list, message search with filters, and pinned messages
+- Select and copy text across messages
+- Full profiles, and a clear tag on bots and webhooks
+- Your own profile, status, notifications and privacy settings
 - Notification settings for each server
+- Server administration: roles and permissions, channels, invites, bans, emoji,
+  nicknames, timeouts and kicks. You only see what your roles allow
 - Your own themes, and separate sizes for text, emoji and reactions
 
-Not yet: voice, video, threads, forums, the member list, message search, server
-administration, and selecting text inside messages (right-click a message to
-copy it).
+Not yet: voice, video, threads, forums, editing permissions of single channels, moving
+channels and roles, and the audit log.
 
 | | |
 | --- | --- |
@@ -60,9 +64,13 @@ stored in `~/.config/nyxr/session`, readable only by you.
 | Key | Action |
 | --- | --- |
 | Ctrl+K | Find a channel or person |
+| Ctrl+F | Search messages: `from:name`, `in:channel`, `has:image` |
+| Ctrl+U | Show or hide the member list |
+| Ctrl+C | Copy the selected text |
 | Ctrl+S | Saved media |
 | Ctrl+G | GIFs |
 | Ctrl+E | Emoji |
+| Ctrl+, | Settings and your profile |
 | Ctrl+T | Themes and sizes |
 | Ctrl+Plus, Ctrl+Minus, Ctrl+0 | Zoom, also Ctrl+scroll |
 | Alt+Left, Alt+Right | Back and forward, also the side mouse buttons |
@@ -71,8 +79,8 @@ stored in `~/.config/nyxr/session`, readable only by you.
 | Esc | Close, or cancel a reply or edit |
 | Ctrl+Q | Quit |
 
-Click a name or avatar for the profile. Right-click messages, channels, servers
-and GIFs for more.
+Click a name or avatar for the profile. Double-click a word or drag to select
+text. Right-click messages, people, channels, servers and GIFs for more.
 
 ## Themes
 

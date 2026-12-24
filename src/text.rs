@@ -738,6 +738,25 @@ fn glyphs(
     }
 }
 
+/// The text between two places, with emoji pictures written as `:name:`.
+pub fn slice(t: &TextBlock, from: cosmic_text::Cursor, to: cosmic_text::Cursor) -> String {
+    let mut out = String::new();
+    for (n, line) in t.buf.lines.iter().enumerate().take(to.line + 1).skip(from.line) {
+        if n > from.line {
+            out.push('\n');
+        }
+        let a = if n == from.line { from.index } else { 0 };
+        let b = if n == to.line { to.index } else { usize::MAX };
+        for (i, c) in line.text().char_indices().filter(|(i, _)| (a..b).contains(i)) {
+            match line.attrs_list().get_span(i).metadata.checked_sub(1).and_then(|m| t.spans.get(m)) {
+                Some(Span::Emoji(e)) => out.push_str(&format!(":{}:", e.name)),
+                _ => out.push(c),
+            }
+        }
+    }
+    out
+}
+
 /// Where each marked span landed, as one rectangle per line it covers.
 pub fn span_rects(t: &TextBlock, x: i32, y: i32) -> Vec<(usize, Rect)> {
     let mut out: Vec<(usize, Rect)> = Vec::new();

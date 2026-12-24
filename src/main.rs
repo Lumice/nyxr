@@ -1,8 +1,10 @@
 //! nyxr: a small native client for Fluxer.
 
+mod admin;
 mod app;
 mod canvas;
 mod images;
+mod me;
 mod model;
 mod net;
 mod prefs;
@@ -84,6 +86,13 @@ pub fn day_name(secs: i64) -> String {
         0 => "today".into(),
         1 => "yesterday".into(),
         _ => date(secs),
+    }
+}
+/// A short moment: the time today, the day otherwise.
+pub fn when(secs: i64) -> String {
+    match day_name(secs).as_str() {
+        "today" => clock(secs),
+        d => d.into(),
     }
 }
 pub fn full_time(secs: i64) -> String {
@@ -171,13 +180,14 @@ pub fn paste(tx: Tx) {
 }
 
 /// Uses whichever desktop file dialog is installed.
-pub fn pick_files(tx: Tx) {
+pub fn pick_files(tx: Tx, many: bool, to: fn(String, Vec<u8>) -> Ev) {
     net::spawn("files", move || {
         let tries: [(&str, &[&str]); 2] = [
             ("kdialog", &["--getopenfilename", ".", "--multiple", "--separate-output"]),
             ("zenity", &["--file-selection", "--multiple", "--separator=\n"]),
         ];
         for (prog, args) in tries {
+            let args = args.iter().filter(|a| many || **a != "--multiple");
             let Ok(o) = Command::new(prog).args(args).stderr(Stdio::null()).output() else { continue };
             for p in String::from_utf8_lossy(&o.stdout).lines().filter(|l| !l.is_empty()) {
                 let path = PathBuf::from(p);
@@ -185,7 +195,7 @@ pub fn pick_files(tx: Tx) {
                 match std::fs::metadata(&path) {
                     Ok(m) if m.len() > 100 << 20 => tx(Ev::Failed(format!("{name} is over 100 MB"))),
                     _ => match std::fs::read(&path) {
-                        Ok(data) => tx(Ev::Clipboard(Clip::File { name, data })),
+                        Ok(data) => tx(to(name, data)),
                         Err(e) => tx(Ev::Failed(format!("{name}: {e}"))),
                     },
                 }

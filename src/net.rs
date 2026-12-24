@@ -85,7 +85,7 @@ pub enum Ev {
     FavChanged,
     Messages {
         channel: Id,
-        before: Id,
+        at: At,
         res: Res<Vec<Message>>,
     },
     Sent {
@@ -106,11 +106,40 @@ pub enum Ev {
         user: Id,
         res: Res<Box<Profile>>,
     },
+    MemberList(Box<MemberListEv>),
+    Found {
+        q: String,
+        page: u32,
+        res: Res<Box<Found>>,
+    },
+    /// A change that was asked for went through, with something to say, or not.
+    Done(Res<&'static str>),
+    AdminRows {
+        guild: Id,
+        page: crate::admin::Page,
+        rows: Res<crate::admin::Rows>,
+    },
+    Invited(String),
+    NewEmoji(String, Vec<u8>),
+    /// A picture chosen for the profile: which one, and the file.
+    NewPicture(&'static str, String, Vec<u8>),
+    /// The own account, and what to say about it.
+    Me(Res<Box<Account>>, &'static str),
+    UserUp(Box<User>),
     /// A direct message channel that was asked for by name.
     Direct(Box<Channel>),
     Image(u64, Option<Decoded>),
     Clipboard(Clip),
     OpenChannel(Id),
+}
+
+/// Which part of a channel's history was asked for.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum At {
+    Newest,
+    Before(Id),
+    After(Id),
+    Around(Id),
 }
 
 pub enum Clip {
@@ -124,6 +153,7 @@ pub struct Http {
     pub media: String,
     pub gateway: String,
     pub web: String,
+    pub invite: String,
     token: Mutex<String>,
 }
 
@@ -155,6 +185,7 @@ impl Http {
             media: ep("media"),
             gateway: ep("gateway"),
             web: ep("webapp"),
+            invite: ep("invite"),
             token: Mutex::new(String::new()),
             agent,
         })
@@ -202,6 +233,8 @@ impl Http {
                 return Ok(data);
             }
             let v: Value = serde_json::from_slice(&data).unwrap_or_default();
+            // A wrong field says more about itself than the whole answer does.
+            let v = if v["errors"][0]["message"].is_string() { &v["errors"][0] } else { &v };
             return Err(v["message"].as_str().map_or(format!("Fluxer returned HTTP {status}"), |m| m.to_string()));
         }
         Err("Fluxer is rate limiting this. Try again soon.".into())
@@ -562,7 +595,7 @@ fn identify(token: &str) -> Value {
         "flags": 1 << 1 | 1 << 5,
         // Things this client doesn't show, so they never cross the network.
         "ignored_events": [
-            "PRESENCE_UPDATE", "VOICE_STATE_UPDATE", "GUILD_MEMBER_LIST_UPDATE", "GUILD_AUDIT_LOG_ENTRY_CREATE",
+            "PRESENCE_UPDATE", "VOICE_STATE_UPDATE", "GUILD_AUDIT_LOG_ENTRY_CREATE",
             "FAVORITE_MEME_CREATE", "FAVORITE_MEME_UPDATE", "FAVORITE_MEME_DELETE", "INVITE_CREATE", "INVITE_DELETE",
             "WEBHOOKS_UPDATE", "CHANNEL_PINS_UPDATE", "SESSIONS_REPLACE", "USER_NOTE_UPDATE", "GUILD_MEMBER_ADD",
             "GUILD_MEMBER_REMOVE", "GUILD_BAN_ADD", "GUILD_BAN_REMOVE",
@@ -596,6 +629,8 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
         #[serde(deserialize_with = "oid")]
         user_id: Id,
         #[serde(deserialize_with = "oid")]
+        owner_id: Id,
+        #[serde(deserialize_with = "oid")]
         role_id: Id,
         unavailable: bool,
         emoji: Emoji,
@@ -620,14 +655,22 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
         "MESSAGE_UPDATE" => p(d).map(|m| Ev::Update(Box::new(m))),
         "MESSAGE_REACTION_ADD" => p(d).map(|ev| Ev::Reaction { ev, add: true }),
         "MESSAGE_REACTION_REMOVE" => p(d).map(|ev| Ev::Reaction { ev, add: false }),
+        "GUILD_MEMBER_LIST_UPDATE" => p(d).map(|m| Ev::MemberList(Box::new(m))),
         "MESSAGE_ACK" => p(d).map(Ev::Ack),
         "CHANNEL_CREATE" | "CHANNEL_UPDATE" => p(d).map(|c| Ev::ChannelUp(Box::new(c))),
         "GUILD_CREATE" | "GUILD_SYNC" => p(d).map(|g| Ev::GuildUp(Box::new(g))),
+        "USER_UPDATE" => p(d).map(|u| Ev::UserUp(Box::new(u))),
         "USER_SETTINGS_UPDATE" => p(d).map(|s| Ev::Settings(Box::new(s))),
         "USER_GUILD_SETTINGS_UPDATE" => p(d).map(|s| Ev::GuildSettings(Box::new(s))),
         "FAVORITE_ITEM_CREATE" | "FAVORITE_ITEM_DELETE" => Some(Ev::FavChanged),
         "GUILD_MEMBER_UPDATE" => {
-            p::<Member>(d).and_then(|m| p::<Mix>(d).map(|x| Ev::Members { guild: x.guild_id, members: vec![m] }))
+            // Its roles are IDs, unlike the ones `Mix` expects.
+            #[derive(serde::Deserialize)]
+            struct Where {
+                #[serde(deserialize_with = "id")]
+                guild_id: Id,
+            }
+            p::<Member>(d).and_then(|m| p::<Where>(d).map(|x| Ev::Members { guild: x.guild_id, members: vec![m] }))
         }
         "MESSAGE_DELETE"
         | "MESSAGE_DELETE_BULK"
@@ -676,8 +719,11 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
                 // An outage keeps the guild in the list; leaving it does not.
                 "GUILD_DELETE" => (!x.unavailable).then_some(Ev::GuildDel(x.id)),
                 "GUILD_UPDATE" => {
-                    let props =
-                        x.properties.or(x.name.map(|name| GuildProps { name, icon: x.icon.unwrap_or_default() }));
+                    let props = x.properties.or(x.name.map(|name| GuildProps {
+                        name,
+                        icon: x.icon.unwrap_or_default(),
+                        owner_id: x.owner_id,
+                    }));
                     props.map(|props| Ev::GuildProps { id: x.id, props })
                 }
                 "GUILD_ROLE_CREATE" | "GUILD_ROLE_UPDATE" => Some(Ev::RoleUp { guild: x.guild_id, role: x.role }),

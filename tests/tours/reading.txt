@@ -20,6 +20,14 @@ wait 400
 travel 1
 wait 400
 check travelled
+key ctrl+k
+type off
+key enter
+wait 1200
+drag-text That light!
+check selected
+key ctrl+c
+key esc
 size 1100 1700
 wait 900
 check tall

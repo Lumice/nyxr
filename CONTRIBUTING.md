@@ -29,6 +29,7 @@ test with a script on a real account.
 | --- | --- |
 | `src/app.rs` | State, input, and what each click does |
 | `src/view.rs` | Layout and drawing |
+| `src/admin.rs` | Server settings and moderation |
 | `src/text.rs` | Message formatting, text shaping and fonts |
 | `src/net.rs` | REST calls and the gateway |
 | `src/images.rs` | Picture cache and animation |
