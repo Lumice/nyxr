@@ -250,7 +250,7 @@ impl App {
         self.centre(cv, &s, r, Face::Name, 0xffff_ffff);
     }
 
-    fn avatar(&mut self, cv: &mut Canvas, r: Rect, u: &User, guild: Id) {
+    pub fn avatar(&mut self, cv: &mut Canvas, r: Rect, u: &User, guild: Id) {
         let url = self.avatar_url(u, guild, if r.w > 128 { 300 } else { 128 });
         let rad = r.w * self.theme.shape.avatar_radius / 100;
         let name = u.display().to_string();
@@ -574,7 +574,7 @@ impl App {
         self.txt(cv, &title, area.x + self.px(14.0), hh / 2, tw, Face::Name, c.bright);
         self.rule(cv, area.x, hh, area.w - line);
 
-        let rows: Vec<Id> = match place {
+        let chans: Vec<Id> = match place {
             Place::Favs => {
                 let ch = &self.d.channels;
                 self.d.prefs.channels.iter().map(|f| f.channel).filter(|c| ch.contains_key(c)).collect()
@@ -586,7 +586,17 @@ impl App {
             }
             Place::Guild(g) => guild_rows(&self.d, g, &self.cfg.collapsed, self.chan),
         };
-        let foot = self.px(44.0);
+        // People are listed below the voice channel they are in.
+        let mut rows: Vec<(Id, Option<String>)> = Vec::new();
+        for id in chans {
+            rows.push((id, None));
+            if matches!(place, Place::Guild(_)) && self.d.channels.get(&id).is_some_and(|c| c.kind == 2) {
+                rows.extend(self.d.in_voice(id).iter().map(|v| (id, Some(v.connection_id.clone()))));
+            }
+        }
+        let own = self.px(44.0);
+        let bars = self.bars_height();
+        let foot = own + bars;
         let list = Rect::new(area.x, hh + line, area.w - line, area.h - hh - line - foot);
         self.area_side = list;
         let rh =
@@ -599,10 +609,14 @@ impl App {
             let s = if place == Place::Favs { "Right-click a channel to add it here." } else { "Nothing here yet." };
             self.txt(cv, s, area.x + self.px(14.0), y + rh / 2, area.w - self.px(24.0), Face::Small, c.muted);
         }
-        for id in rows {
+        for (id, who) in rows {
             let r = Rect::new(area.x + self.px(6.0), y, area.w - self.px(13.0), rh - self.px(1.0));
             y += rh;
             if r.intersect(&list).empty() {
+                continue;
+            }
+            if let Some(conn) = who {
+                self.voice_row(cv, r, list, &conn);
                 continue;
             }
             let Some(ch) = self.d.channels.get(&id).cloned() else { continue };
@@ -649,6 +663,22 @@ impl App {
             if !on {
                 right -= self.typing_view(cv, id, right, cy, list);
             }
+            let there = if ch.kind == 2 || ch.is_dm() { self.d.in_voice(id).len() } else { 0 };
+            let count = match (ch.is_dm(), ch.user_limit) {
+                (true, _) if there > 0 => "in a call".to_string(),
+                (false, 1..) => format!("{there}/{}", ch.user_limit),
+                _ => String::new(),
+            };
+            if !count.is_empty() {
+                let w = self.tw(&count, Face::Small);
+                let tint = match (on, ch.is_dm()) {
+                    (true, _) => col,
+                    (_, true) => c.accent,
+                    _ => c.faint,
+                };
+                self.txt(cv, &count, right - w, cy, w, Face::Small, tint);
+                right -= w + self.px(8.0);
+            }
             let mut name = self.d.chan_name(id);
             if ch.is_dm() {
                 let s = self.px(26.0);
@@ -687,12 +717,18 @@ impl App {
                 self.tag(&mut v, "BOT", x + nw + self.px(6.0), cy);
                 self.parts_view(cv, &v, (0, 0), list, 0, 0);
             }
-            let act = if ch.kind == 998 { Act::Block } else { Act::Open(id) };
+            let act = match ch.kind {
+                998 => Act::Block,
+                2 => Act::Voice(id),
+                _ => Act::Open(id),
+            };
             self.hits.push(Hit { r: hit, act, alt: Some(Act::ChanMenu(id)) });
         }
         cv.clip = old;
         // Who is signed in.
         let me = self.d.me.clone();
+        self.bars_view(cv, Rect::new(area.x, area.h - foot, area.w - line, bars));
+        let foot = own;
         let y = area.h - foot;
         cv.fill(Rect::new(area.x, y, area.w - line, line), c.border);
         let s = self.px(28.0);
@@ -754,6 +790,14 @@ impl App {
         }
         if ch.guild_id != 0 || ch.kind == 3 {
             tools.push(("people", Act::People, self.cfg.people && self.search.is_none()));
+        }
+        let ours = self.voice.call.as_ref().is_some_and(|c| c.chan == ch.id);
+        match ch.kind {
+            1..=3 if ours => tools.push(("leave", Act::Leave, true)),
+            2 => tools.push(("join", Act::Join(ch.id), false)),
+            1 | 3 if !self.d.in_voice(ch.id).is_empty() => tools.push(("join call", Act::Join(ch.id), false)),
+            1 | 3 => tools.push(("call", Act::Call(ch.id), false)),
+            _ => {}
         }
         for (s, act, on) in tools.into_iter().rev() {
             let w = self.tw(s, Face::Small) + self.px(14.0);
@@ -1959,6 +2003,19 @@ impl App {
         let has = |m, p| self.text_part(m, p).is_some_and(|b| text::slice(b, Cursor::new(0, 0), end_of(b)).contains(s));
         let seen = |r: &Rect| r.y >= self.area_msgs.y && r.bottom() <= self.area_msgs.bottom();
         self.texts.iter().find(|(r, m, p)| seen(r) && has(*m, *p)).map(|t| t.0)
+    }
+
+    /// Where some words of a message are on screen, the lowest if there are several.
+    pub fn find_phrase(&self, s: &str) -> Option<Rect> {
+        self.texts.iter().rev().find_map(|&(at, m, p)| {
+            let b = self.text_part(m, p)?;
+            let (line, i) = b.buf.lines.iter().enumerate().find_map(|(n, l)| Some((n, l.text().find(s)?)))?;
+            let (from, to) = (Cursor::new(line, i), Cursor::new(line, i + s.len()));
+            let (top, h, (x, w)) =
+                b.buf.layout_runs().find_map(|r| Some((r.line_top, r.line_height, r.highlight(from, to).next()?)))?;
+            let r = Rect::new(at.x + x as i32, at.y + top as i32, w.ceil() as i32, h as i32);
+            Some(r.intersect(&at)).filter(|r| r.y >= self.area_msgs.y && r.bottom() <= self.area_msgs.bottom())
+        })
     }
 
     /// The word at a point, as a selection.

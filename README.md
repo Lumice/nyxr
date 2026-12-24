@@ -5,7 +5,7 @@
 ![The Wired theme](docs/wired.png)
 
 nyxr draws on the CPU, so it uses no graphics memory of its own, and it sleeps
-when nothing happens. It is a single 11 MB program with no browser
+when nothing happens. It is a single 20 MB program with no browser
 inside.
 
 | | nyxr | Official desktop app |
@@ -18,6 +18,7 @@ inside.
 Measured on one Wayland desktop. nyxr was showing a test server with animated
 emoji and the official app a real account, so read this as a rough picture, not
 a benchmark. Memory is PSS: shared memory is split between the programs using it.
+In a voice call with noise removal nyxr takes about 30 MB and 12% of one core.
 
 Unofficial. Not made or endorsed by Fluxer.
 
@@ -28,6 +29,8 @@ Unofficial. Not made or endorsed by Fluxer.
 - Threads and forums: posts with tags, search, archived ones, and who follows
 - Friends, friend requests and blocking
 - Favourite channels and saved media, in sync with your account
+- Voice channels and calls, with noise removal that runs on your computer, and
+  a volume for each person
 - Message formatting, spoilers, link previews, mentions, notifications
 - Member list, message search with filters, and pinned messages
 - Select and copy text across messages
@@ -39,7 +42,8 @@ Unofficial. Not made or endorsed by Fluxer.
   roles allow
 - Your own themes, and separate sizes for text, emoji and reactions
 
-Not yet: voice and video.
+Not yet: video, screen sharing, stage channels and echo cancellation, so wear
+headphones in calls. Calls need UDP, which some work and school networks block.
 
 | | |
 | --- | --- |
@@ -57,6 +61,9 @@ Both install to `~/.local`. Set `PREFIX` for another place.
 
 Optional programs it uses when present: `wl-clipboard` (paste and copy),
 `notify-send` (notifications), `mpv` (videos), `kdialog` or `zenity` (attach).
+Calls need `libopus` and the PulseAudio client library, which most desktops
+already have, and PipeWire or PulseAudio. The list of microphones and speakers
+needs `pactl`.
 
 Sign in with the button and approve the code in your browser. The session is
 stored in `~/.config/nyxr/session`, readable only by you.
@@ -68,6 +75,8 @@ stored in `~/.config/nyxr/session`, readable only by you.
 | Ctrl+K | Find a channel or person |
 | Ctrl+F | Search messages: `from:name`, `in:channel`, `has:image` |
 | Ctrl+U | Show or hide the member list |
+| Ctrl+Shift+M | Mute or unmute yourself in a call |
+| Ctrl+Shift+D | Deafen: hear nobody and be muted |
 | Ctrl+C | Copy the selected text |
 | Ctrl+S | Saved media |
 | Ctrl+G | GIFs |
@@ -114,4 +123,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Changes are listed in
 
 ## Licence
 
-[AGPL-3.0-or-later](LICENSE).
+[AGPL-3.0-or-later](LICENSE). Noise removal uses
+[DPDFNet](https://github.com/ceva-ip/DPDFNet) by Ceva under
+[Apache-2.0](assets/voice.LICENSE).

@@ -23,6 +23,10 @@ test with a script on a real account.
 - **Privacy.** The session is sent to the API and gateway only, never to the
   media host. The tour checks this.
 
+Changed something in `src/voice/`? `tests/voice.py LIVEKIT_SERVER` holds real
+calls against LiveKit on your computer, without your microphone or speakers. It
+needs the `livekit-server` program and the Python packages `livekit` and `numpy`.
+
 ## Where things are
 
 | File | Does |
@@ -37,6 +41,9 @@ test with a script on a real account.
 | `src/text.rs` | Message formatting, text shaping and fonts |
 | `src/ask.rs` | Asking for names and roles without going over the limit |
 | `src/tips.rs` | Who reacted |
+| `src/calls.rs` | Joining, ringing, and who is in which call |
+| `src/voice/` | The call itself: connection, encryption, microphone and speakers |
+| `src/denoise.rs` | Noise removal. `tools/voice_model.py` makes its weights |
 | `src/net.rs` | REST calls and the gateway |
 | `src/images.rs` | Picture cache and animation |
 | `src/model.rs` | What Fluxer sends |

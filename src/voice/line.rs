@@ -1,0 +1,256 @@
+//! Puts what one person says back in order and in time. Packets arrive unevenly, so
+//! a little sound is kept waiting: as much as the last seconds needed, and no more.
+
+use super::lib::{Decoder, Opus};
+use std::collections::BTreeMap;
+use std::time::Instant;
+
+/// Samples per channel in 1 ms.
+const MS: u64 = 48;
+const LEAST: u64 = 40 * MS;
+const MOST: u64 = 300 * MS;
+/// How often to look whether more is waiting than needed.
+const WINDOW: u32 = 200;
+
+pub struct Line {
+    opus: Opus,
+    dec: Decoder,
+    /// Packets by the time of their first sample.
+    late: BTreeMap<u64, Packet>,
+    /// The time that is played next, or None in silence.
+    next: Option<u64>,
+    /// How much to hold back.
+    pub hold: u64,
+    began: Instant,
+    /// The earliest a packet has come, compared with its own time.
+    soonest: i64,
+    /// How often in a row there was nothing to play.
+    dry: u32,
+    /// Steps since the last look, and the least that was waiting since.
+    steps: u32,
+    spare: u64,
+    /// Decoded, not played yet: left and right in turn.
+    pcm: Vec<f32>,
+    pub volume: f32,
+    /// How loud the last step was.
+    pub level: f32,
+}
+
+struct Packet {
+    data: Vec<u8>,
+    len: u64,
+    /// Whether the packet before it is lost.
+    gap: bool,
+}
+
+impl Line {
+    pub fn new(opus: Opus, volume: f32) -> Result<Line, String> {
+        Ok(Line {
+            opus,
+            dec: opus.decoder()?,
+            late: BTreeMap::new(),
+            next: None,
+            hold: 60 * MS,
+            began: Instant::now(),
+            soonest: i64::MAX,
+            dry: 0,
+            steps: 0,
+            spare: u64::MAX,
+            pcm: vec![],
+            volume,
+            level: 0.0,
+        })
+    }
+
+    pub fn push(&mut self, time: u64, gap: bool, data: Vec<u8>, now: Instant) {
+        let Some(len) = self.opus.length(&data) else { return };
+        let came = now.duration_since(self.began).as_micros() as i64 * MS as i64 / 1000 - time as i64;
+        // Clocks drift apart, so the earliest is forgotten slowly.
+        self.soonest = self.soonest.saturating_add(1).min(came);
+        let behind = (came - self.soonest) as u64 + len as u64 + 10 * MS;
+        if behind > self.hold {
+            self.hold = behind.min(MOST);
+        } else {
+            self.hold = (self.hold - (self.hold - behind) / 256).max(LEAST);
+        }
+        // The other side started over.
+        if self.next.is_some_and(|n| time.abs_diff(n) > 5000 * MS) {
+            self.late.clear();
+            self.next = None;
+        }
+        if self.next.is_none_or(|n| time >= n) {
+            self.late.insert(time, Packet { data, len: len as u64, gap });
+        }
+        // Nobody is taking them: keep the newest second.
+        while self.waiting() > 1000 * MS {
+            self.late.pop_first();
+            self.next = None;
+        }
+    }
+
+    fn waiting(&self) -> u64 {
+        match (self.late.first_key_value(), self.late.last_key_value()) {
+            (Some((a, _)), Some((b, p))) => b + p.len - a,
+            _ => 0,
+        }
+    }
+
+    /// Adds the next `out.len() / 2` samples to `out`. Says whether there was any sound.
+    pub fn play(&mut self, out: &mut [f32], now: Instant) -> bool {
+        while self.pcm.len() < out.len() {
+            if !self.decode(now) {
+                break;
+            }
+        }
+        let n = out.len().min(self.pcm.len());
+        self.level = (self.pcm[..n].iter().map(|x| x * x).sum::<f32>() / out.len() as f32).sqrt();
+        for (o, x) in out.iter_mut().zip(self.pcm.drain(..n)) {
+            *o += x * self.volume;
+        }
+        n > 0
+    }
+
+    fn decode(&mut self, now: Instant) -> bool {
+        let Some(&first) = self.late.keys().next() else {
+            // Nothing came. Fade out over 60 ms, then wait for more.
+            if self.next.is_some() && self.dry < 3 {
+                self.dry += 1;
+                self.dec.conceal(None, 20 * MS as usize, &mut self.pcm);
+                return true;
+            }
+            self.next = None;
+            return false;
+        };
+        let Some(next) = self.next else {
+            if self.waiting() < self.hold && !self.ended(now) {
+                return false;
+            }
+            self.next = Some(first);
+            (self.steps, self.spare) = (0, u64::MAX);
+            return self.decode(now);
+        };
+        self.dry = 0;
+        if first > next {
+            let missing = first - next;
+            if !self.late[&first].gap || missing > 100 * MS {
+                // It was quiet, so nothing was sent. Collect a little again.
+                self.next = None;
+                return self.decode(now);
+            }
+            let len = missing.min(20 * MS);
+            let after = (missing == len).then(|| self.late[&first].data.as_slice());
+            self.dec.conceal(after, len as usize, &mut self.pcm);
+            self.next = Some(next + len);
+            return true;
+        }
+        let Some((_, p)) = self.late.pop_first() else { return false };
+        self.dec.decode(&p.data, &mut self.pcm);
+        self.next = Some(next + p.len);
+        self.shorten();
+        true
+    }
+
+    /// Whether the first packets have waited long enough even though few follow them.
+    fn ended(&self, now: Instant) -> bool {
+        let Some((t, _)) = self.late.first_key_value() else { return false };
+        let now = now.duration_since(self.began).as_micros() as i64 * MS as i64 / 1000;
+        now - *t as i64 > self.soonest.saturating_add(self.hold as i64)
+    }
+
+    /// Takes one packet out by blending it with the next, when for a while more
+    /// was waiting than necessary.
+    fn shorten(&mut self) {
+        self.spare = self.spare.min(self.waiting());
+        self.steps += 1;
+        if self.steps < WINDOW {
+            return;
+        }
+        let extra = self.spare > self.hold + 20 * MS;
+        (self.steps, self.spare) = (0, u64::MAX);
+        let Some(next) = self.next.filter(|_| extra) else { return };
+        let Some(p) = self.late.remove(&next) else { return };
+        let mut b = vec![];
+        self.dec.decode(&p.data, &mut b);
+        self.next = Some(next + p.len);
+        let n = b.len().min(self.pcm.len());
+        let at = self.pcm.len() - n;
+        for i in 0..n {
+            let t = i as f32 / n as f32;
+            self.pcm[at + i] = self.pcm[at + i] * (1.0 - t) + b[i] * t;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    /// Sends five seconds of a tone through a line. `path` says for each packet how many
+    /// ms it takes, or None if it is lost. Gives what comes out, and what was held back.
+    fn call(path: impl Fn(u64) -> Option<u64>) -> Option<(Vec<f32>, u64)> {
+        // The library may be missing where this is built.
+        let opus = Opus::load().ok()?;
+        let mut enc = opus.encoder(64000).unwrap();
+        let mut line = Line::new(opus, 1.0).unwrap();
+        let mut on_the_way = BTreeMap::new();
+        let (mut lost, mut last) = (false, 0);
+        let mut out = vec![];
+        let start = line.began;
+        for ms in (0..5000u64).step_by(10) {
+            if ms % 20 == 0 {
+                let i = ms / 20;
+                let f: Vec<f32> =
+                    (0..960).map(|k| ((i * 960 + k) as f32 * 440.0 / 48000.0 * 6.283_185_5).sin() * 0.3).collect();
+                let data = enc.encode(&f).unwrap();
+                match path(i) {
+                    // The connection puts them in order before they get here.
+                    Some(d) => {
+                        last = last.max(ms + d);
+                        on_the_way.insert((last, i), (std::mem::take(&mut lost), data));
+                    }
+                    None => lost = true,
+                }
+            }
+            while let Some(e) = on_the_way.first_entry().filter(|e| e.key().0 <= ms) {
+                let ((at, i), (gap, data)) = e.remove_entry();
+                line.push(i * 960, gap, data, start + Duration::from_millis(at));
+            }
+            let mut step = [0.0; 960];
+            line.play(&mut step, start + Duration::from_millis(ms));
+            out.extend(step.iter().step_by(2));
+        }
+        Some((out, line.hold))
+    }
+
+    /// How many 10 ms steps after the first second are far from as loud as they should be.
+    fn holes(out: &[f32], least: f32) -> usize {
+        let rms = |s: &[f32]| (s.iter().map(|x| x * x).sum::<f32>() / s.len() as f32).sqrt();
+        out[48000..].chunks(480).filter(|c| !(least..0.35).contains(&rms(c))).count()
+    }
+
+    #[test]
+    fn a_good_connection_is_played_whole_and_soon() {
+        let Some((out, hold)) = call(|_| Some(20)) else { return };
+        assert_eq!(holes(&out, 0.1), 0);
+        assert!(hold <= 45 * MS, "held back {} ms", hold / MS);
+    }
+
+    #[test]
+    fn uneven_and_lost_packets_leave_no_holes() {
+        let Some((out, hold)) = call(|i| Some(20 + i * 7919 % 60)) else { return };
+        assert!(holes(&out, 0.1) <= 2, "{} holes", holes(&out, 0.1));
+        assert!((60 * MS..=130 * MS).contains(&hold), "held back {} ms", hold / MS);
+        let Some((out, _)) = call(|i| (i % 12 != 5).then_some(20)) else { return };
+        // Opus guesses what was lost, and a pure tone comes out weaker, but never silent.
+        assert_eq!(holes(&out, 0.01), 0);
+    }
+
+    #[test]
+    fn a_hiccup_does_not_delay_the_rest_of_the_call() {
+        // 200 ms late for a moment, then fine again.
+        let Some((out, hold)) = call(|i| Some(if (60..70).contains(&i) { 220 } else { 20 })) else { return };
+        assert!(hold < 250 * MS);
+        assert_eq!(holes(&out[2 * 48000..], 0.1), 0);
+    }
+}

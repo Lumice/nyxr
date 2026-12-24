@@ -1,9 +1,10 @@
 //! Drives the client without a window, for tests and screenshots.
-//! One command per line: size W H, wait MS, move X Y, click X Y, right X Y,
+//! One command per line: size W H, wait MS, hold and pull (at X Y, or in the middle of TEXT), release, move X Y, click X Y, right X Y,
 //! press ACTION, press-right ACTION and hover ACTION (the start of an `Act`, such as `Open(12)` or `Admin(*Bans`;
 //! `$chan` stands for the open channel),
 //! drag-text TEXT (selects the message text containing it), wheel N, travel -1|1, type TEXT, key NAME, theme NAME, focus 0|1, attach TEXT,
-//! check NAME (partial repaints match a full one), shot FILE, text, log, lit, typing, where, strangers, speed, mem.
+//! check NAME (partial repaints match a full one), shot FILE, text, log, lit, typing, where, strangers, speed, mem,
+//! talking ID ID (these people are heard in our call, which works from then on).
 
 use crate::app::{App, Config, KeyIn, K};
 use crate::canvas::{Canvas, Rect};
@@ -69,6 +70,20 @@ pub fn run(path: &str) {
                 }
                 a.up();
             }
+            "hold" | "pull" if n.len() != 2 => {
+                paint(&mut a, &mut buf);
+                let Some(r) = a.find_phrase(arg) else {
+                    eprintln!("no text on screen like {arg}");
+                    std::process::exit(1);
+                };
+                a.pointer(r.x + r.w / 2, r.y + r.h / 2);
+                if cmd == "hold" {
+                    a.down();
+                } else {
+                    a.pull();
+                }
+            }
+            "talking" => a.pretend(arg.split(' ').filter_map(|s| s.parse().ok()).collect()),
             "hold" => {
                 a.pointer(n[0], n[1]);
                 a.down();

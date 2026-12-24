@@ -209,6 +209,19 @@ pub enum Act {
     PostTitle,
     Friends(Circle),
     OlderLog(Id),
+    /// Opens a voice channel and joins it.
+    Voice(Id),
+    /// Joins a voice channel or a call that is going on.
+    Join(Id),
+    /// Calls the people of a direct message.
+    Call(Id),
+    Leave,
+    Mute,
+    Deafen,
+    /// Declines the call that rings.
+    Ignore,
+    Volume(Id, i32),
+    Device(Box<crate::calls::Device>),
 }
 
 /// What a size setting changes.
@@ -348,6 +361,8 @@ pub struct Data {
     pub friends: HashMap<Id, Relationship>,
     /// Which of them are here.
     pub here: HashMap<Id, Presence>,
+    /// Everyone in voice, by connection.
+    pub voices: HashMap<String, VoiceState>,
     pub prefs: Prefs,
     pub prefs_raw: String,
     pub set: Settings,
@@ -509,6 +524,13 @@ pub struct Config {
     pub notify: bool,
     /// Whether notifications show the message itself.
     pub preview: bool,
+    /// The microphone and speakers for calls. Empty for the system's own choice.
+    pub mic: String,
+    pub out: String,
+    /// Whether noise is taken out of the microphone.
+    pub clean: bool,
+    /// How loud people are, in percent, where that isn't 100.
+    pub volumes: HashMap<Id, i32>,
 }
 
 impl Config {
@@ -538,6 +560,12 @@ impl Config {
             animate: on("animate"),
             notify: on("notify"),
             preview: on("notify_text"),
+            mic: s("microphone").unwrap_or_default(),
+            out: s("speakers").unwrap_or_default(),
+            clean: on("noise_removal"),
+            volumes: (t.get("volumes").and_then(|v| v.as_table()).into_iter().flatten())
+                .filter_map(|(u, v)| Some((u.parse().ok()?, v.as_integer()?.clamp(0, 200) as i32)))
+                .collect(),
             theme: s("theme").unwrap_or_else(|| "wired".into()),
             instance: s("instance").unwrap_or_else(|| "https://fluxer.com".into()),
             last: s("last_channel").and_then(|s| s.parse().ok()).unwrap_or(0),
@@ -558,6 +586,12 @@ impl Config {
         t.insert("sizes".into(), sizes.into());
         let been: toml::Table = self.been.iter().map(|(g, c)| (g.to_string(), c.to_string().into())).collect();
         t.insert("been".into(), been.into());
+        let volumes: toml::Table = self.volumes.iter().map(|(u, v)| (u.to_string(), i64::from(*v).into())).collect();
+        t.insert("volumes".into(), volumes.into());
+        for (k, v) in [("microphone", &self.mic), ("speakers", &self.out)] {
+            t.insert(k.into(), v.clone().into());
+        }
+        t.insert("noise_removal".into(), self.clean.into());
         let on = [("people", self.people), ("animate", self.animate), ("notify", self.notify)];
         t.extend(on.into_iter().chain([("notify_text", self.preview)]).map(|(k, v)| (k.into(), v.into())));
         let _ = std::fs::create_dir_all(crate::config_dir());
@@ -665,6 +699,7 @@ pub struct App {
     pub editing: Option<Id>,
     pub files: Vec<(String, Vec<u8>)>,
     pub pending: Vec<Pending>,
+    pub voice: crate::calls::Voices,
     pub toast: Option<(String, Instant)>,
     pub offline: Option<String>,
     pub typing: Vec<(Id, Id, Instant)>,
@@ -750,6 +785,7 @@ impl App {
             editing: None,
             files: Vec::new(),
             pending: Vec::new(),
+            voice: Default::default(),
             toast: None,
             offline: None,
             typing: Vec::new(),
@@ -1584,6 +1620,15 @@ impl App {
                 self.all();
             }
             Ev::Create(m) => self.created(*m),
+            Ev::VoiceState(v) => self.voice_state(*v),
+            Ev::Way(w) => self.way_came(*w),
+            Ev::Call(c, over) => self.call_state(*c, over),
+            Ev::Refused(code) => self.refused(&code),
+            Ev::Voice(no, n) => self.voice_news(no, n),
+            Ev::Devices(d) => {
+                self.voice.devices = d;
+                self.all();
+            }
             Ev::Update(mut p) => {
                 if let Some(mut t) = p.thread.take() {
                     t.guild_id = self.guild_of(p.channel_id);
@@ -1953,6 +1998,18 @@ impl App {
             return;
         }
         let threads = g.threads.is_some();
+        let mut who = g.members;
+        if let Some(v) = g.voice_states {
+            self.d.voices.retain(|_, v| v.guild_id != g.id);
+            for mut v in v {
+                v.guild_id = g.id;
+                if let Some(mut m) = v.member.take() {
+                    m.user.id = v.user_id;
+                    who.push(*m);
+                }
+                self.d.heard_of(v);
+            }
+        }
         let mut channels = g.channels;
         channels.extend(g.threads.into_iter().flatten());
         let new: HashSet<Id> = channels.iter().map(|c| c.id).collect();
@@ -1968,7 +2025,7 @@ impl App {
         let old = self.d.guilds.iter().position(|o| o.id == g.id);
         let joined = iso_secs(&g.joined_at).map(first_id).or(old.map(|i| self.d.guilds[i].joined)).unwrap_or(Id::MAX);
         let mut members = old.map(|i| std::mem::take(&mut self.d.guilds[i].members)).unwrap_or_default();
-        for m in g.members {
+        for m in who {
             if !m.user.username.is_empty() {
                 self.d.users.insert(m.user.id, m.user.clone());
             }
@@ -2055,6 +2112,7 @@ impl App {
             self.drafts.insert(want, draft);
             self.fetch_thread(want, 0, true);
         }
+        self.rejoin();
         self.all();
         crate::give_back_memory();
     }
@@ -2231,6 +2289,11 @@ impl App {
         self.toast(title, &body, c.id);
     }
 
+    /// Tells about a call that rings.
+    pub fn ring_notice(&self, who: &str, chan: Id) {
+        self.toast(format!("{who} is calling"), "", chan);
+    }
+
     /// A desktop notification. A click opens the channel, if there is one.
     fn toast(&self, title: String, body: &str, chan: Id) {
         if self.headless || !self.cfg.notify {
@@ -2260,6 +2323,20 @@ impl App {
         let full = matches!(a, Act::FullProfile(_));
         match a {
             Act::Block | Act::Row => {}
+            Act::Voice(id) => {
+                self.open(id);
+                if self.d.can_in(id, 20) {
+                    self.join(id);
+                }
+            }
+            Act::Join(id) => self.join(id),
+            Act::Call(id) => self.call(id),
+            Act::Leave => self.leave(),
+            Act::Mute => self.hush_self(false),
+            Act::Deafen => self.hush_self(true),
+            Act::Ignore => self.ignore(),
+            Act::Volume(u, by) => self.set_volume(u, by),
+            Act::Device(d) => self.set_device(*d),
             Act::View(p) => {
                 self.place = p;
                 self.side_scroll = 0.0;
@@ -2358,6 +2435,12 @@ impl App {
                 if let Some(u) = self.d.channels.get(&id).filter(|c| c.kind == 1).and_then(|c| c.recipients.first()) {
                     items.insert(0, ("View profile".into(), Act::FullProfile(u.id)));
                     items.push(("Copy user ID".into(), Act::CopyText(u.id.to_string())));
+                }
+                if self.d.channels.get(&id).is_some_and(|c| c.kind == 2) {
+                    let ours = self.voice.call.as_ref().is_some_and(|c| c.chan == id);
+                    let voice = if ours { ("Leave", Act::Leave) } else { ("Join", Act::Join(id)) };
+                    items.insert(0, (voice.0.into(), voice.1));
+                    items.insert(1, ("Open the chat".into(), Act::Open(id)));
                 }
                 items.extend(self.thread_items(id));
                 items.extend(self.invite_items(id));
@@ -3031,6 +3114,8 @@ impl App {
         }
         let ch = if e.ctrl && e.k == K::Char { e.text.to_lowercase() } else { String::new() };
         match ch.as_str() {
+            "m" if e.shift && self.voice.call.is_some() => return self.act(Act::Mute),
+            "d" if e.shift && self.voice.call.is_some() => return self.act(Act::Deafen),
             "k" => return self.act(Act::Switcher),
             "g" => return self.act(Act::Picker(Tab::Gifs, None)),
             "e" => return self.act(Act::Picker(Tab::Emoji, None)),
@@ -3304,6 +3389,7 @@ impl App {
             self.hush,
             self.forum.as_ref().and_then(|f| f.at),
             self.tip.as_ref().and_then(|t| t.at),
+            self.voice_wake(),
         ]
         .into_iter()
         .flatten()
@@ -3334,6 +3420,7 @@ impl App {
     pub fn tick(&mut self) {
         let now = Instant::now();
         self.send_asks();
+        self.voice_tick(now);
         if self.dots_move() && self.dot_at <= now {
             self.dot = (self.dot + 1) % 3;
             self.dot_at = now + Duration::from_millis(350);

@@ -58,6 +58,16 @@ pub enum Ev {
         member: Option<Box<Member>>,
     },
     ChannelUp(Box<Channel>),
+    VoiceState(Box<VoiceState>),
+    /// The way into a call this client asked for.
+    Way(Box<crate::calls::Way>),
+    /// A call in a direct message, and whether it is over.
+    Call(Box<crate::calls::Ringing>, bool),
+    /// Fluxer refused something, by its code.
+    Refused(String),
+    /// From our own call, by its number.
+    Voice(u64, crate::voice::News),
+    Devices(Vec<crate::calls::Device>),
     ChannelDel(Id),
     GuildUp(Box<GuildIn>),
     GuildProps {
@@ -477,18 +487,17 @@ fn gateway(url: String, token: String, rx: mpsc::Receiver<Value>, wake: UnixStre
     }
 }
 
-fn poll(fds: &mut [libc::pollfd], timeout: Duration) {
+pub fn poll(fds: &mut [libc::pollfd], timeout: Duration) {
     let ms = timeout.as_millis().min(i32::MAX as u128) as i32 + 1;
     // SAFETY: fds is a valid, exclusively borrowed slice for the call.
     unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, ms) };
 }
 
-type Sock = WebSocket<MaybeTlsStream<TcpStream>>;
+pub type Sock = WebSocket<MaybeTlsStream<TcpStream>>;
 
-fn dial(url: &str) -> Res<Sock> {
-    let sep = if url.contains('?') { "&" } else { "/?" };
-    let full = format!("{url}{sep}v=1&encoding=json");
-    let uri: tungstenite::http::Uri = full.parse().map_err(|_| "bad gateway address".to_string())?;
+/// Opens a web socket.
+pub fn dial(url: &str) -> Res<Sock> {
+    let uri: tungstenite::http::Uri = url.parse().map_err(|_| "bad address".to_string())?;
     let port = uri.port_u16().unwrap_or(if uri.scheme_str() == Some("ws") { 80 } else { 443 });
     let host = uri.host().unwrap_or_default().to_string();
     use std::net::ToSocketAddrs;
@@ -498,13 +507,24 @@ fn dial(url: &str) -> Res<Sock> {
             Ok(s) => {
                 let _ = s.set_nodelay(true);
                 let _ = s.set_read_timeout(Some(Duration::from_secs(15)));
-                let (ws, _) = tungstenite::client_tls(full.as_str(), s).map_err(|e| e.to_string())?;
+                let (ws, _) = tungstenite::client_tls(url, s).map_err(|e| e.to_string())?;
                 return Ok(ws);
             }
             Err(e) => err = e.to_string(),
         }
     }
     Err(err)
+}
+
+/// Makes a web socket never wait, and gives what to poll instead.
+pub fn nonblocking(ws: &Sock) -> Option<i32> {
+    let tcp = match ws.get_ref() {
+        MaybeTlsStream::Plain(s) => s,
+        MaybeTlsStream::Rustls(s) => &s.sock,
+        _ => return None,
+    };
+    tcp.set_nonblocking(true).ok()?;
+    Some(tcp.as_raw_fd())
 }
 
 const HEARTBEAT_GRACE: Duration = Duration::from_secs(12);
@@ -517,19 +537,12 @@ fn run_gateway(
     tx: &Tx,
     ses: &mut Session,
 ) -> End {
-    let mut ws = match dial(url) {
+    let sep = if url.contains('?') { "&" } else { "/?" };
+    let mut ws = match dial(&format!("{url}{sep}v=1&encoding=json")) {
         Ok(w) => w,
         Err(e) => return End::Retry(e),
     };
-    let tcp = match ws.get_ref() {
-        MaybeTlsStream::Plain(s) => s,
-        MaybeTlsStream::Rustls(s) => &s.sock,
-        _ => return End::Retry("unsupported stream".into()),
-    };
-    let fd = tcp.as_raw_fd();
-    if let Err(e) = tcp.set_nonblocking(true) {
-        return End::Retry(e.to_string());
-    }
+    let Some(fd) = nonblocking(&ws) else { return End::Retry("unsupported stream".into()) };
     let mut every = Duration::from_secs(40);
     let mut beat = Instant::now() + every;
     let mut unacked: Option<Instant> = None;
@@ -557,6 +570,15 @@ fn run_gateway(
                             let _ = ws.send(Ws::text(hello.to_string()));
                         }
                         11 => unacked = None,
+                        12 => {
+                            #[derive(serde::Deserialize)]
+                            struct Refusal {
+                                code: String,
+                            }
+                            if let Some(r) = f.d.and_then(|d| serde_json::from_str::<Refusal>(d.get()).ok()) {
+                                tx(Ev::Refused(r.code));
+                            }
+                        }
                         1 => beat = Instant::now(),
                         7 => return End::Retry("reconnecting".into()),
                         9 => {
@@ -626,12 +648,12 @@ fn run_gateway(
 fn identify(token: &str) -> Value {
     json!({"op": 2, "d": {
         "token": token,
-        "properties": {"os": "Linux", "browser": "nyxr", "device": "desktop"},
+        "properties": {"os": "Linux", "browser": "nyxr", "device": "desktop", "e2ee_capable": true},
         // Merged reactions, threads, and the Favorites collection.
         "flags": 1 << 1 | 1 << 2 | 1 << 5,
         // Things this client doesn't show, so they never cross the network.
         "ignored_events": [
-            "PRESENCE_UPDATE", "VOICE_STATE_UPDATE", "GUILD_AUDIT_LOG_ENTRY_CREATE",
+            "PRESENCE_UPDATE", "GUILD_AUDIT_LOG_ENTRY_CREATE",
             "FAVORITE_MEME_CREATE", "FAVORITE_MEME_UPDATE", "FAVORITE_MEME_DELETE", "INVITE_CREATE", "INVITE_DELETE",
             "WEBHOOKS_UPDATE", "CHANNEL_PINS_UPDATE", "SESSIONS_REPLACE", "USER_NOTE_UPDATE", "GUILD_MEMBER_ADD",
             "GUILD_MEMBER_REMOVE", "GUILD_BAN_ADD", "GUILD_BAN_REMOVE",
@@ -680,6 +702,8 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
         #[serde(deserialize_with = "nul")]
         member: Option<Box<Member>>,
         channels: Value,
+        #[serde(deserialize_with = "nul")]
+        voice_states: Vec<VoiceState>,
         reactions: Vec<ReactionEv>,
         properties: Option<GuildProps>,
         name: Option<String>,
@@ -698,6 +722,10 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
         "MESSAGE_REACTION_REMOVE" => p(d).map(|ev| Ev::Reaction { ev, add: false }),
         "GUILD_MEMBER_LIST_UPDATE" => p(d).map(|m| Ev::MemberList(Box::new(m))),
         "MESSAGE_ACK" => p(d).map(Ev::Ack),
+        "VOICE_STATE_UPDATE" => p(d).map(|v| Ev::VoiceState(Box::new(v))),
+        "VOICE_SERVER_UPDATE" => p(d).map(|w| Ev::Way(Box::new(w))),
+        "CALL_CREATE" | "CALL_UPDATE" => p(d).map(|c| Ev::Call(Box::new(c), false)),
+        "CALL_DELETE" => p(d).map(|c| Ev::Call(Box::new(c), true)),
         "CHANNEL_CREATE" | "CHANNEL_UPDATE" | "THREAD_CREATE" | "THREAD_UPDATE" => {
             p(d).map(|c| Ev::ChannelUp(Box::new(c)))
         }
@@ -814,12 +842,17 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
                 "GUILD_MEMBERS_CHUNK" => {
                     Some(Ev::Members { guild: x.guild_id, members: x.members, nonce: x.nonce.parse().unwrap_or(0) })
                 }
-                _ => x.channels.as_object().map(|m| Ev::Passive {
-                    channels: m
-                        .iter()
-                        .filter_map(|(k, v)| Some((k.parse().ok()?, v.as_str()?.parse().ok()?)))
-                        .collect(),
-                }),
+                _ => {
+                    for v in x.voice_states {
+                        tx(Ev::VoiceState(Box::new(VoiceState { guild_id: x.guild_id, ..v })));
+                    }
+                    x.channels.as_object().map(|m| Ev::Passive {
+                        channels: m
+                            .iter()
+                            .filter_map(|(k, v)| Some((k.parse().ok()?, v.as_str()?.parse().ok()?)))
+                            .collect(),
+                    })
+                }
             }
         }
         _ => None,

@@ -399,6 +399,7 @@ impl App {
         if !me {
             v.push(("Message".into(), Act::Message(u)));
         }
+        v.extend(self.voice_items(u));
         v.extend(self.bond_items(u));
         let name = self.d.user_name(u, g);
         let above = g != 0 && self.d.outranks(g, u);

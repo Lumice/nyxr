@@ -3,7 +3,9 @@
 mod admin;
 mod app;
 mod ask;
+mod calls;
 mod canvas;
+mod denoise;
 mod friends;
 mod images;
 mod log;
@@ -18,6 +20,7 @@ mod theme;
 mod threads;
 mod tips;
 mod view;
+mod voice;
 mod window;
 
 use net::{Clip, Ev, Tx};

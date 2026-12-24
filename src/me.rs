@@ -1,8 +1,9 @@
-//! The settings window: the own profile and status, looks, notifications and
-//! privacy.
+//! The settings window: the own profile and status, looks, notifications, voice
+//! and privacy.
 
 use crate::admin::{ask, colour, data_url, req, Line, Listing};
 use crate::app::*;
+use crate::calls::Device;
 use crate::canvas::{Canvas, Rect};
 use crate::model::*;
 use crate::net::Ev;
@@ -16,15 +17,17 @@ pub enum Page {
     Status,
     Look,
     Alerts,
+    Voice,
     Privacy,
     Account,
 }
 
-const PAGES: [(&str, Page); 6] = [
+const PAGES: [(&str, Page); 7] = [
     ("Profile", Page::Profile),
     ("Status", Page::Status),
     ("Look", Page::Look),
     ("Notifications", Page::Alerts),
+    ("Voice", Page::Voice),
     ("Privacy", Page::Privacy),
     ("Account", Page::Account),
 ];
@@ -35,6 +38,7 @@ pub enum Flip {
     Animate,
     Notify,
     Preview,
+    Clean,
 }
 
 const STATUS: [(&str, &str); 4] =
@@ -132,6 +136,9 @@ impl App {
         if fresh && !self.edits.as_ref().is_some_and(|f| f.changed()) {
             self.edits = None;
         }
+        if page == Page::Voice {
+            self.find_devices();
+        }
         if page == Page::Profile && self.edits.is_none() {
             self.net.side(|h| Some(Ev::Me(h.get("/users/@me").map(Box::new), "")));
         }
@@ -211,6 +218,7 @@ impl App {
             }
             Flip::Notify => self.cfg.notify = !self.cfg.notify,
             Flip::Preview => self.cfg.preview = !self.cfg.preview,
+            Flip::Clean => self.set_clean(),
         }
         self.cfg.save();
     }
@@ -399,6 +407,24 @@ impl App {
                         ],
                         ..Default::default()
                     });
+                }
+            }
+            Page::Voice => {
+                v.push(head("Your voice"));
+                v.push(switch("Take the noise out of my microphone", self.cfg.clean, Act::Flip(Flip::Clean)));
+                for (title, mic, now) in [("Microphone", true, &self.cfg.mic), ("Speakers", false, &self.cfg.out)] {
+                    v.push(head(title));
+                    let device = |id: &str, name: &str| {
+                        let d = Device { mic, id: id.into(), name: name.into() };
+                        switch(name, *now == id, Act::Device(Box::new(d)))
+                    };
+                    v.push(device("", "Whatever the system uses"));
+                    let found = || self.voice.devices.iter().filter(|d| d.mic == mic);
+                    v.extend(found().map(|d| device(&d.id, &d.name)));
+                    if !now.is_empty() && !found().any(|d| d.id == *now) {
+                        let gone = !self.voice.devices.is_empty();
+                        v.push(device(now, &if gone { format!("{now} (not plugged in)") } else { now.clone() }));
+                    }
                 }
             }
             Page::Privacy => {

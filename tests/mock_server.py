@@ -6,9 +6,9 @@ Serves discovery, the REST routes the client uses, pictures and the gateway on
 one port. Everything lives in memory. Needs Pillow for the pictures.
 Messages with special text trigger things: "!drop" closes the gateway,
 "!ping" makes someone mention you, "!fail" is rejected, "!befriend" brings a
-friend request.
+friend request, "!callme" makes the other person of a direct message call you.
 """
-import argparse, base64, colorsys, functools, hashlib, io, json, math, random, re, socketserver, struct, sys, threading, time
+import argparse, base64, colorsys, functools, hashlib, hmac, io, json, math, random, re, socketserver, struct, sys, threading, time
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qs, unquote, urlparse
 from PIL import Image, ImageDraw
@@ -17,6 +17,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--port", type=int, default=8471)
 ap.add_argument("--guilds", type=int, default=4)
 ap.add_argument("--lose", action="store_true", help="drop the first question about members, as Fluxer does under load")
+ap.add_argument("--voice", metavar="URL KEY SECRET", nargs=3, help="a real LiveKit server for calls")
 opt = ap.parse_args()
 BASE = f"http://127.0.0.1:{opt.port}"
 rnd = random.Random(4)
@@ -29,6 +30,14 @@ def snow(ago=0.0):
     global _n
     _n += 1
     return str((int((time.time() - ago) * 1000) - EPOCH) << 22 | _n % 4096)
+
+
+def token(who, room):
+    b = lambda x: base64.urlsafe_b64encode(x).rstrip(b"=")
+    now = int(time.time())
+    body = {"iss": opt.voice[1], "sub": who, "nbf": now - 9, "exp": now + 600, "video": {"room": room, "roomJoin": True, "canPublish": True, "canSubscribe": True}}
+    head = b(b'{"alg":"HS256","typ":"JWT"}') + b"." + b(json.dumps(body).encode())
+    return (head + b"." + b(hmac.new(opt.voice[2].encode(), head, hashlib.sha256).digest())).decode()
 
 
 def user(i, name, avatar=True):
@@ -143,6 +152,29 @@ for name, over in [("news", [(0, 1 << 11, 0)]), ("logs", [(0, 1 << 11, 0), (1, 0
     g = GUILDS[2]
     c = next(c for c in g["channels"] if c["name"] == name)
     c["permission_overwrites"] = [{"id": g["id"] if n == 0 else g["roles"][0]["id"], "type": 0, "allow": str(allow), "deny": str(deny)} for n, deny, allow in over]
+# Two people sit in the first server's Lounge.
+LOUNGE = next(c for c in G0["channels"] if c["name"] == "Lounge")
+LOUNGE.update(bitrate=96000, user_limit=8)
+next(c for c in GUILDS[1]["channels"] if c["name"] == "Lounge")["permission_overwrites"] = [{"id": GUILDS[1]["id"], "type": 0, "allow": "0", "deny": str(1 << 20)}]
+VOICE = {}
+
+
+def in_voice(u, chan, gid=None, conn=None, **kw):
+    conn = conn or f"c{u['id']}"
+    old = VOICE.get(conn, {"version": 0, "mute": False, "deaf": False, "self_mute": False, "self_deaf": False})
+    v = {**old, "guild_id": gid, "channel_id": chan, "user_id": u["id"], "connection_id": conn, "session_id": "s", "self_video": False, "self_stream": False,
+         "is_mobile": False, "suppress": False, "request_to_speak_timestamp": None, "viewer_stream_keys": [], "member": None, **kw}
+    v["version"] += 1
+    if gid:
+        v["member"] = next(({**m} for g in GUILDS if g["id"] == gid for m in g["members"] if m["user"]["id"] == u["id"]), None)
+    VOICE.pop(conn, None)
+    if chan:
+        VOICE[conn] = v
+    return v
+
+
+in_voice(USERS[1], LOUNGE["id"], G0["id"], self_mute=True)
+in_voice(USERS[3], LOUNGE["id"], G0["id"], self_stream=True)
 GEN = next(c for c in G0["channels"] if c["name"] == "general")
 RELAY = next(c for c in G0["channels"] if c["name"] == "relay")
 E = G0["emojis"]
@@ -444,6 +476,10 @@ class H(BaseHTTPRequestHandler):
         self.wfile.write(b)
 
     def do_GET(self):
+        if self.path.startswith("/rtc?"):
+            # A voice server that never answers. tests/voice.py uses a real one.
+            LOG.append(["RTC", "/rtc", sorted(parse_qs(self.path[5:]))])
+            return time.sleep(60)
         if self.headers.get("Upgrade", "").lower() == "websocket":
             return self.gateway()
         self.api("GET", {})
@@ -511,6 +547,12 @@ class H(BaseHTTPRequestHandler):
             return self.out({"status": "completed", "token": "mock-token"})
         if self.headers.get("Authorization") != "mock-token":
             return self.out({"message": "Unauthorized"}, 401)
+        if m := re.fullmatch(r"/channels/(\d+)/call/(ring|stop-ringing)", path):
+            c = next(c for c in DMS if c["id"] == m[1])
+            states = [v for v in VOICE.values() if v["channel_id"] == m[1]]
+            ringing = [u["id"] for u in c["recipients"]] if m[2] == "ring" else []
+            emit("CALL_CREATE" if ringing else "CALL_UPDATE", {"channel_id": m[1], "message_id": snow(), "region": None, "ringing": ringing, "voice_states": states})
+            return self.out(b"", 204)
         if m := re.fullmatch(r"/channels/(\d+)/messages", path):
             msgs = MSGS.setdefault(m[1], [])
             if method == "GET":
@@ -527,6 +569,10 @@ class H(BaseHTTPRequestHandler):
             if text == "!drop":
                 for s in list(SOCKS.values()):
                     s.close()
+            if text == "!callme":
+                who = next(c for c in DMS if c["id"] == m[1])["recipients"][0]
+                call = {"channel_id": m[1], "message_id": snow(), "region": None, "ringing": [ME["id"]]}
+                threading.Timer(.2, lambda: emit("CALL_CREATE", {**call, "voice_states": [in_voice(who, m[1])]})).start()
             if text == "!befriend":
                 threading.Timer(.2, lambda: bond("1003", 3)).start()
             if text == "!ping":
@@ -945,12 +991,15 @@ class H(BaseHTTPRequestHandler):
                     LOG.append("NO THREADS FLAG")
                 guilds = [{**g, "threads": [seen(t) for t in THREADS if t["guild_id"] == g["id"] and t["id"] in JOINED and not t["thread_metadata"]["archived"]]} if "threads" in g else g for g in GUILDS]
                 # Like Fluxer, only this account's own memberships and the people it knows.
+                guilds = [{**g, "voice_states": [v for v in VOICE.values() if v["guild_id"] == g["id"]]} for g in guilds]
                 guilds = [{**g, "members": [{**m, "user": {"id": ME["id"]}} for m in g["members"] if m["user"] is ME]} for g in guilds]
                 known = {u["id"]: u for u in [ME, *[u for c in DMS for u in c["recipients"]], *[r["user"] for r in BONDS.values()]]}
                 self.event("READY", {"session_id": "s1", "user": ME, "guilds": guilds, "private_channels": DMS, "users": list(known.values()),
                                      "relationships": [{k: v for k, v in r.items() if k != "user"} for r in BONDS.values()],
                                      "presences": [{"user": {"id": "1002"}, "status": "idle", "custom_status": {"text": "soldering"}}], "read_states": list(READ.values()),
                                      "user_settings": SETTINGS, "user_guild_settings": QUIET})
+        elif f["op"] == 4:
+            self.voice(f["d"])
         elif f["op"] == 8:
             g = next(g for g in GUILDS if g["id"] == f["d"]["guild_id"])
             self.asks = [t for t in getattr(self, "asks", []) if time.time() - t < 10] + [time.time()]
@@ -975,6 +1024,27 @@ class H(BaseHTTPRequestHandler):
                 for cid, ranges in sub.get("member_list_channels", {}).items():
                     if ranges:
                         self.members(gid, cid, ranges)
+
+    def voice(self, d):
+        gid, chan, conn = d.get("guild_id"), d["channel_id"], d.get("connection_id")
+        if not chan:
+            if conn in VOICE:
+                emit("VOICE_STATE_UPDATE", in_voice(ME, None, gid, conn))
+                was = [c["id"] for c in DMS if not any(v["channel_id"] == c["id"] for v in VOICE.values())]
+                for c in was if not gid else []:
+                    emit("CALL_DELETE", {"channel_id": c})
+            return
+        if any(v["channel_id"] == chan and v["user_id"] == ME["id"] and v["connection_id"] != conn for v in VOICE.values()):
+            LOG.append("JOINED TWICE")
+        moved = conn not in VOICE or VOICE[conn]["channel_id"] != chan
+        conn = conn or f"x{len(LOG)}"
+        if next((c for g in GUILDS for c in g["channels"] if c["id"] == chan and g is GUILDS[2]), None):
+            return self.frame({"op": 12, "d": {"code": "VOICE_CHANNEL_FULL", "message": "Voice channel is full"}})
+        emit("VOICE_STATE_UPDATE", in_voice(ME, chan, gid, conn, self_mute=d["self_mute"], self_deaf=d["self_deaf"]))
+        if moved:
+            url = opt.voice[0] if opt.voice else BASE.replace("http", "ws")
+            t = token(f"user_1000_{conn}", chan) if opt.voice else "t"
+            self.event("VOICE_SERVER_UPDATE", {"token": t, "endpoint": url, "connection_id": conn, "channel_id": chan, **({"guild_id": gid} if gid else {}), "e2ee_key": "the-room-key"})
 
     def members(self, gid, cid, ranges):
         ops = [{"op": "SYNC", "range": [a, b], "items": LIST[a:b + 1]} for a, b in ranges if a < len(LIST)]

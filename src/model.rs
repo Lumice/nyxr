@@ -37,7 +37,7 @@ pub fn nul<'de, D: Deserializer<'de>, T: Deserialize<'de> + Default>(d: D) -> Re
     Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
 }
 
-#[derive(Deserialize, Clone, Default, Debug)]
+#[derive(Deserialize, Clone, Default, Debug, PartialEq)]
 #[serde(default)]
 pub struct User {
     #[serde(deserialize_with = "id")]
@@ -71,7 +71,7 @@ impl User {
     }
 }
 
-#[derive(Deserialize, Clone, Default, Debug)]
+#[derive(Deserialize, Clone, Default, Debug, PartialEq)]
 #[serde(default)]
 pub struct Member {
     pub user: User,
@@ -139,6 +139,11 @@ pub struct Channel {
     /// Slow mode, in seconds.
     #[serde(deserialize_with = "nul")]
     pub rate_limit_per_user: u32,
+    /// Voice only: the most bits per second, and people (0 for any number).
+    #[serde(deserialize_with = "nul")]
+    pub bitrate: i32,
+    #[serde(deserialize_with = "nul")]
+    pub user_limit: u32,
     /// Threads only, from here on.
     #[serde(deserialize_with = "nul")]
     pub thread_metadata: Option<Box<ThreadMeta>>,
@@ -289,6 +294,9 @@ pub struct GuildIn {
     /// Missing where a server can't have threads.
     #[serde(deserialize_with = "nul")]
     pub threads: Option<Vec<Channel>>,
+    /// Who is in its voice channels. Missing where that isn't part of the news.
+    #[serde(deserialize_with = "nul")]
+    pub voice_states: Option<Vec<VoiceState>>,
     /// Missing for a server that is only being looked at.
     #[serde(deserialize_with = "nul")]
     pub joined_at: String,
@@ -564,6 +572,31 @@ pub struct Ready {
     #[serde(deserialize_with = "nul")]
     pub user_settings: Settings,
     pub user_guild_settings: Vec<GuildSettings>,
+}
+
+/// Someone's place in a voice channel or call.
+#[derive(Deserialize, Clone, Default, PartialEq, Debug)]
+#[serde(default)]
+pub struct VoiceState {
+    #[serde(deserialize_with = "oid")]
+    pub guild_id: Id,
+    /// 0 when they left.
+    #[serde(deserialize_with = "oid")]
+    pub channel_id: Id,
+    #[serde(deserialize_with = "oid")]
+    pub user_id: Id,
+    #[serde(deserialize_with = "nul")]
+    pub connection_id: String,
+    /// By a moderator, and by themselves.
+    pub mute: bool,
+    pub deaf: bool,
+    pub self_mute: bool,
+    pub self_deaf: bool,
+    pub self_stream: bool,
+    #[serde(deserialize_with = "nul")]
+    pub version: u64,
+    #[serde(deserialize_with = "nul")]
+    pub member: Option<Box<Member>>,
 }
 
 #[derive(Deserialize, Default)]

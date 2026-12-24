@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Voice channels and calls: join, mute, deafen, ring a friend, see who talks, a
+  volume for each person, and a choice of microphone and speakers. As their roles
+  allow, moderators can mute people, move them or take them out.
+- Noise removal for your microphone. It runs on your computer.
 - Threads: start them from a message or on their own, follow, mute, rename,
   archive, lock and delete them, and find archived ones.
 - Forums: posts with tags and pictures, sorting, search, and writing new posts.

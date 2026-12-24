@@ -1,0 +1,344 @@
+//! The messages between a client and a LiveKit server. They are protobuf, of which
+//! this reads and writes the few kinds of field that a voice call uses. The numbers
+//! are those in livekit_rtc.proto and livekit_models.proto.
+
+/// A message being written.
+#[derive(Default)]
+pub struct Out(pub Vec<u8>);
+
+impl Out {
+    fn varint(&mut self, mut v: u64) {
+        while v > 127 {
+            self.0.push(v as u8 | 128);
+            v >>= 7;
+        }
+        self.0.push(v as u8);
+    }
+    pub fn num(mut self, field: u64, v: u64) -> Out {
+        if v != 0 {
+            self.varint(field << 3);
+            self.varint(v);
+        }
+        self
+    }
+    pub fn bytes(mut self, field: u64, v: &[u8]) -> Out {
+        self.varint(field << 3 | 2);
+        self.varint(v.len() as u64);
+        self.0.extend(v);
+        self
+    }
+    pub fn str(self, field: u64, v: &str) -> Out {
+        self.bytes(field, v.as_bytes())
+    }
+    pub fn msg(self, field: u64, v: Out) -> Out {
+        self.bytes(field, &v.0)
+    }
+}
+
+/// The value of one field.
+#[derive(Clone, Copy)]
+pub enum Val<'a> {
+    Num(u64),
+    Bytes(&'a [u8]),
+}
+
+impl<'a> Val<'a> {
+    pub fn num(self) -> u64 {
+        match self {
+            Val::Num(n) => n,
+            _ => 0,
+        }
+    }
+    pub fn bytes(self) -> &'a [u8] {
+        match self {
+            Val::Bytes(b) => b,
+            _ => &[],
+        }
+    }
+    pub fn str(self) -> String {
+        String::from_utf8_lossy(self.bytes()).into_owned()
+    }
+    pub fn msg(self) -> In<'a> {
+        In(self.bytes())
+    }
+}
+
+/// A message being read: gives its fields in order, and ends at anything broken.
+pub struct In<'a>(pub &'a [u8]);
+
+impl<'a> In<'a> {
+    fn varint(&mut self) -> Option<u64> {
+        let mut v = 0;
+        for i in 0..10 {
+            let (b, rest) = self.0.split_first()?;
+            self.0 = rest;
+            v |= u64::from(b & 127) << (7 * i);
+            if b & 128 == 0 {
+                return Some(v);
+            }
+        }
+        None
+    }
+    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
+        let (a, b) = self.0.split_at_checked(n)?;
+        self.0 = b;
+        Some(a)
+    }
+}
+
+impl<'a> Iterator for In<'a> {
+    type Item = (u64, Val<'a>);
+    fn next(&mut self) -> Option<Self::Item> {
+        let key = self.varint()?;
+        let val = match key & 7 {
+            0 => Val::Num(self.varint()?),
+            1 => Val::Num(u64::from_le_bytes(self.take(8)?.try_into().ok()?)),
+            2 => {
+                let n = self.varint()?;
+                Val::Bytes(self.take(usize::try_from(n).ok()?)?)
+            }
+            5 => Val::Num(u32::from_le_bytes(self.take(4)?.try_into().ok()?).into()),
+            _ => return None,
+        };
+        Some((key >> 3, val))
+    }
+}
+
+/// Which of the two connections a message is about.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Side {
+    /// The one that carries our sound.
+    Up,
+    /// The one that carries everyone else's.
+    Down,
+}
+
+/// Someone in the call.
+#[derive(Default, Debug, Clone, PartialEq)]
+pub struct Person {
+    pub sid: String,
+    pub identity: String,
+    pub gone: bool,
+    pub tracks: Vec<Track>,
+}
+
+#[derive(Default, Debug, Clone, PartialEq)]
+pub struct Track {
+    pub sid: String,
+    pub audio: bool,
+    pub muted: bool,
+    pub encrypted: bool,
+    pub source: u64,
+}
+
+impl Person {
+    fn read(m: In) -> Person {
+        let mut p = Person::default();
+        for (n, v) in m {
+            match n {
+                1 => p.sid = v.str(),
+                2 => p.identity = v.str(),
+                3 => p.gone = v.num() == 3,
+                4 => {
+                    let mut t = Track { audio: true, ..Track::default() };
+                    for (n, v) in v.msg() {
+                        match n {
+                            1 => t.sid = v.str(),
+                            2 => t.audio = v.num() == 0,
+                            4 => t.muted = v.num() != 0,
+                            9 => t.source = v.num(),
+                            16 => t.encrypted = v.num() != 0,
+                            _ => {}
+                        }
+                    }
+                    p.tracks.push(t);
+                }
+                _ => {}
+            }
+        }
+        p
+    }
+}
+
+/// What to do when the server ends the connection.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Leave {
+    Stop,
+    Again,
+}
+
+#[derive(Debug)]
+pub enum Signal {
+    Join {
+        me: Person,
+        others: Vec<Person>,
+        ping_every: u64,
+        ping_wait: u64,
+        trailer: Vec<u8>,
+    },
+    Answer(String),
+    Offer(String, u64),
+    /// A way to reach the server: JSON with a line of SDP in it.
+    Candidate(Side, String),
+    People(Vec<Person>),
+    Published {
+        cid: String,
+        sid: String,
+    },
+    Leave(Leave, u64),
+    /// The server muted or unmuted one of our tracks.
+    Mute(String, bool),
+    Token(String),
+    Pong,
+}
+
+pub fn read(data: &[u8]) -> Option<Signal> {
+    let (kind, v) = In(data).next()?;
+    let m = v.msg();
+    Some(match kind {
+        1 => {
+            let (mut me, mut others) = (Person::default(), vec![]);
+            let (mut ping_every, mut ping_wait, mut trailer) = (0, 0, vec![]);
+            for (n, v) in m {
+                match n {
+                    2 => me = Person::read(v.msg()),
+                    3 => others.push(Person::read(v.msg())),
+                    10 => ping_wait = v.num(),
+                    11 => ping_every = v.num(),
+                    13 => trailer = v.bytes().to_vec(),
+                    _ => {}
+                }
+            }
+            Signal::Join { me, others, ping_every, ping_wait, trailer }
+        }
+        2 | 3 => {
+            let (mut sdp, mut id) = (String::new(), 0);
+            for (n, v) in m {
+                match n {
+                    2 => sdp = v.str(),
+                    3 => id = v.num(),
+                    _ => {}
+                }
+            }
+            if kind == 2 {
+                Signal::Answer(sdp)
+            } else {
+                Signal::Offer(sdp, id)
+            }
+        }
+        4 => {
+            let (mut side, mut json) = (Side::Up, String::new());
+            for (n, v) in m {
+                match n {
+                    1 => json = v.str(),
+                    2 if v.num() == 1 => side = Side::Down,
+                    _ => {}
+                }
+            }
+            Signal::Candidate(side, json)
+        }
+        5 => Signal::People(m.filter(|f| f.0 == 1).map(|f| Person::read(f.1.msg())).collect()),
+        6 => {
+            let (mut cid, mut sid) = (String::new(), String::new());
+            for (n, v) in m {
+                match n {
+                    1 => cid = v.str(),
+                    2 => sid = v.msg().find(|f| f.0 == 1).map(|f| f.1.str()).unwrap_or_default(),
+                    _ => {}
+                }
+            }
+            Signal::Published { cid, sid }
+        }
+        8 => {
+            let (mut again, mut reason) = (false, 0);
+            for (n, v) in m {
+                match n {
+                    1 | 3 => again |= v.num() != 0,
+                    2 => reason = v.num(),
+                    _ => {}
+                }
+            }
+            Signal::Leave(if again { Leave::Again } else { Leave::Stop }, reason)
+        }
+        9 => {
+            let (mut sid, mut muted) = (String::new(), false);
+            for (n, v) in m {
+                match n {
+                    1 => sid = v.str(),
+                    2 => muted = v.num() != 0,
+                    _ => {}
+                }
+            }
+            Signal::Mute(sid, muted)
+        }
+        16 => Signal::Token(v.str()),
+        18 | 20 => Signal::Pong,
+        _ => return None,
+    })
+}
+
+// ---- what we send ----
+
+pub fn description(offer: bool, sdp: &str, id: u64) -> Vec<u8> {
+    let kind = if offer { "offer" } else { "answer" };
+    Out::default().msg(if offer { 1 } else { 2 }, Out::default().str(1, kind).str(2, sdp).num(3, id)).0
+}
+
+pub fn candidate(side: Side, line: &str) -> Vec<u8> {
+    let json = serde_json::json!({"candidate": line, "sdpMid": "0", "sdpMLineIndex": 0}).to_string();
+    Out::default().msg(3, Out::default().str(1, &json).num(2, (side == Side::Down) as u64)).0
+}
+
+/// Announces the microphone.
+pub fn add_microphone(cid: &str, muted: bool, encrypted: bool) -> Vec<u8> {
+    let t = Out::default().str(1, cid).str(2, "microphone").num(6, muted as u64).num(8, 2);
+    Out::default().msg(4, t.num(13, 1).num(14, encrypted as u64)).0
+}
+
+pub fn mute(sid: &str, muted: bool) -> Vec<u8> {
+    Out::default().msg(5, Out::default().str(1, sid).num(2, muted as u64)).0
+}
+
+/// Which tracks to stop or start sending us.
+pub fn subscribe(sids: &[String], on: bool) -> Vec<u8> {
+    let m = sids.iter().fold(Out::default(), |m, s| m.str(1, s));
+    Out::default().msg(6, m.num(2, on as u64)).0
+}
+
+pub fn leave() -> Vec<u8> {
+    // Reason 1: the person left.
+    Out::default().msg(8, Out::default().num(2, 1)).0
+}
+
+pub fn ping(ms: u64) -> Vec<u8> {
+    Out::default().msg(16, Out::default().num(1, ms)).0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn messages_survive_the_trip() {
+        let track = Out::default().str(1, "TR_a").num(4, 1).num(16, 1).num(9, 2);
+        let who = Out::default().str(1, "PA_a").str(2, "user_5_x").num(3, 2).msg(4, track);
+        let bytes = Out::default().msg(5, Out::default().msg(1, who)).0;
+        let Some(Signal::People(p)) = read(&bytes) else { panic!("not people") };
+        assert_eq!(p[0].identity, "user_5_x");
+        assert_eq!(p[0].tracks[0], Track { sid: "TR_a".into(), audio: true, muted: true, encrypted: true, source: 2 });
+        // A cut or garbled message must not bring the call down.
+        for n in 0..bytes.len() {
+            let _ = read(&bytes[..n]);
+            let mut b = bytes.clone();
+            b[n] ^= 0xff;
+            let _ = read(&b);
+        }
+    }
+
+    #[test]
+    fn numbers_take_as_many_bytes_as_they_need() {
+        let b = Out::default().num(1, 300).0;
+        assert_eq!(b, [8, 0xac, 2]);
+        assert_eq!(In(&b).next().map(|f| (f.0, f.1.num())), Some((1, 300)));
+    }
+}

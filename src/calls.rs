@@ -1,0 +1,652 @@
+//! Voice as the person sees it: who is in which channel, joining and leaving,
+//! calls that ring, and the bar at the bottom of the sidebar. The sound itself is
+//! in voice/.
+
+use crate::admin::req;
+use crate::app::{Act, App, Data, Hit};
+use crate::canvas::{Canvas, Rect};
+use crate::model::*;
+use crate::net::Ev;
+use crate::view::Face;
+use crate::voice::{self, Choice, Grant, News, Ports};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::time::{Duration, Instant};
+
+const CONNECT: u8 = 20;
+const SPEAK: u8 = 21;
+const MUTE: u8 = 22;
+const MOVE: u8 = 24;
+
+/// How long Fluxer may take to answer a request to join.
+const ANSWER: Duration = Duration::from_secs(12);
+/// How long a call rings.
+const RING: Duration = Duration::from_secs(30);
+
+/// Fluxer's answer to joining: where the voice server is, and the way in.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct Way {
+    #[serde(deserialize_with = "nul")]
+    token: String,
+    #[serde(deserialize_with = "nul")]
+    endpoint: String,
+    #[serde(deserialize_with = "nul")]
+    connection_id: String,
+    #[serde(deserialize_with = "oid")]
+    channel_id: Id,
+    #[serde(deserialize_with = "nul")]
+    e2ee_key: Option<String>,
+}
+
+/// A call in a direct message or group.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct Ringing {
+    #[serde(deserialize_with = "oid")]
+    pub channel_id: Id,
+    #[serde(deserialize_with = "ids")]
+    pub ringing: Vec<Id>,
+    pub voice_states: Option<Vec<VoiceState>>,
+    pub unavailable: bool,
+}
+
+/// The call this client is in.
+pub struct InCall {
+    pub chan: Id,
+    pub guild: Id,
+    /// Fluxer's name for our part in it. Empty until it has answered.
+    conn: String,
+    /// Which call this is, so that news from an earlier one is told apart.
+    no: u64,
+    sound: Option<voice::Call>,
+    /// Whether sound goes through.
+    pub live: bool,
+    broken: bool,
+    /// When to stop waiting for Fluxer's answer.
+    until: Option<Instant>,
+}
+
+/// A microphone or speakers: the system's name for it, and one for people.
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct Device {
+    pub mic: bool,
+    pub id: String,
+    pub name: String,
+}
+
+/// Everything about voice that this client remembers while it runs.
+#[derive(Default)]
+pub struct Voices {
+    pub call: Option<InCall>,
+    pub muted: bool,
+    pub deaf: bool,
+    /// Who is talking in our call.
+    pub talking: Vec<Id>,
+    /// A call that rings here, until when, and its sound.
+    pub ring: Option<(Id, Instant, Option<voice::Chime>)>,
+    pub devices: Vec<Device>,
+    count: u64,
+}
+
+impl Data {
+    /// Who is in a voice channel, by name.
+    pub fn in_voice(&self, chan: Id) -> Vec<&VoiceState> {
+        let mut v: Vec<&VoiceState> = self.voices.values().filter(|v| v.channel_id == chan).collect();
+        v.sort_by_cached_key(|v| {
+            (self.user_name(v.user_id, v.guild_id).to_lowercase(), v.user_id, v.connection_id.clone())
+        });
+        v
+    }
+
+    /// Takes in where someone is. Says whether that changed anything.
+    pub fn heard_of(&mut self, mut v: VoiceState) -> bool {
+        if let Some(m) = v.member.take() {
+            if !m.user.username.is_empty() {
+                self.users.insert(v.user_id, m.user.clone());
+            }
+            if let Some(g) = self.guilds.iter_mut().find(|g| g.id == v.guild_id) {
+                g.meet(v.user_id, *m);
+            }
+        }
+        if v.channel_id == 0 {
+            return self.voices.remove(&v.connection_id).is_some();
+        }
+        match self.voices.get(&v.connection_id) {
+            Some(old) if old.version > v.version => false,
+            Some(old) if *old == v => false,
+            _ => {
+                self.voices.insert(v.connection_id.clone(), v);
+                true
+            }
+        }
+    }
+}
+
+/// What to say when joining is refused, or None for what is no refusal.
+fn refusal(code: &str) -> Option<&'static str> {
+    Some(match code {
+        "VOICE_CHANNEL_FULL" => "This voice channel is full.",
+        "VOICE_CONNECTION_LIMIT_REACHED" => "You are in this channel from too many places.",
+        "VOICE_PERMISSION_DENIED" => "You can't join this voice channel.",
+        "VOICE_MEMBER_TIMED_OUT" => "You are timed out in this server.",
+        "VOICE_UNCLAIMED_ACCOUNT" => "Finish setting up your account to join voice.",
+        "VOICE_ACCOUNT_VERIFICATION_REQUIRED" => "Confirm your email address to join voice.",
+        "VOICE_P2P_CONSENT_REQUIRED" => "This call goes directly between people, which nyxr can't do yet.",
+        "VOICE_E2EE_REQUIRED" => "This call is encrypted in a way nyxr can't do.",
+        "VOICE_TOKEN_FAILED" => "Fluxer has no voice server for this call.",
+        "VOICE_UPDATE_RATE_LIMITED" => "Too fast. Try again in a moment.",
+        c if c.starts_with("VOICE_") => "Fluxer refused the call.",
+        _ => return None,
+    })
+}
+
+impl App {
+    fn tell_voice(&self) {
+        let Some(c) = &self.voice.call else { return };
+        let guild = (c.guild != 0).then(|| c.guild.to_string());
+        let mut d = json!({
+            "guild_id": guild, "channel_id": c.chan.to_string(), "self_mute": self.voice.muted || self.voice.deaf,
+            "self_deaf": self.voice.deaf, "self_video": false, "self_stream": false, "is_mobile": false,
+        });
+        if !c.conn.is_empty() {
+            d["connection_id"] = json!(c.conn);
+        }
+        self.net.gateway(4, d);
+    }
+
+    /// Joins a voice channel, or the call of a direct message.
+    pub fn join(&mut self, chan: Id) {
+        let Some(c) = self.d.channels.get(&chan) else { return };
+        let (guild, bits) = (c.guild_id, c.bitrate);
+        if self.voice.call.as_ref().is_some_and(|v| v.chan == chan) {
+            return;
+        }
+        if !self.d.can_in(chan, CONNECT) {
+            return self.say("You can't join this voice channel.");
+        }
+        self.voice.ring = None;
+        let until = Some(Instant::now() + ANSWER);
+        match &mut self.voice.call {
+            // Within a server, and with an answer to the last request, one can walk over.
+            Some(v) if v.guild == guild && guild != 0 && !v.conn.is_empty() => {
+                (v.chan, v.live, v.until) = (chan, false, until);
+                if let Some(s) = &v.sound {
+                    s.bitrate(rate(bits));
+                }
+            }
+            _ => {
+                self.leave();
+                self.voice.count += 1;
+                self.voice.call = Some(InCall {
+                    chan,
+                    guild,
+                    conn: String::new(),
+                    no: self.voice.count,
+                    sound: None,
+                    live: false,
+                    broken: false,
+                    until,
+                });
+            }
+        }
+        self.voice.talking.clear();
+        self.tell_voice();
+        if !self.d.can_in(chan, SPEAK) {
+            self.say("You can only listen in this channel.");
+        }
+        self.all();
+    }
+
+    /// Starts a call in a direct message, which rings for the others.
+    pub fn call(&mut self, chan: Id) {
+        let empty = self.d.in_voice(chan).is_empty();
+        self.join(chan);
+        if empty {
+            self.net.job(move |h| {
+                h.call("POST", &format!("/channels/{chan}/call/ring"), Some(json!({}))).err().map(Ev::Failed)
+            });
+        }
+    }
+
+    pub fn leave(&mut self) {
+        let Some(c) = self.voice.call.take() else { return };
+        let conn = (!c.conn.is_empty()).then_some(&c.conn);
+        let guild = (c.guild != 0).then(|| c.guild.to_string());
+        self.net.gateway(4, json!({"guild_id": guild, "channel_id": null, "connection_id": conn}));
+        self.d.voices.remove(&c.conn);
+        self.voice.talking.clear();
+        self.all();
+    }
+
+    /// Ends the call because of something that happened.
+    fn hung_up(&mut self, why: &str) {
+        self.leave();
+        self.say(why);
+    }
+
+    /// Mutes and unmutes the microphone, or everything.
+    pub fn hush_self(&mut self, all: bool) {
+        let v = &mut self.voice;
+        match (all, v.deaf) {
+            (true, on) => v.deaf = !on,
+            // Speaking to people one can't hear makes no sense.
+            (false, true) => (v.deaf, v.muted) = (false, false),
+            (false, false) => v.muted = !v.muted,
+        }
+        if let Some(s) = v.call.as_ref().and_then(|c| c.sound.as_ref()) {
+            s.quiet(v.muted, v.deaf);
+        }
+        self.tell_voice();
+        self.all();
+    }
+
+    fn choice(&self, chan: Id) -> Choice {
+        let ports = Ports { mic: self.cfg.mic.clone(), out: self.cfg.out.clone(), ..Default::default() };
+        Choice {
+            muted: self.voice.muted,
+            deaf: self.voice.deaf,
+            clean: self.cfg.clean,
+            bits: rate(self.d.channels.get(&chan).map_or(0, |c| c.bitrate)),
+            // Scripts must never listen in on anyone.
+            ports: if self.headless { Ports::test() } else { ports },
+        }
+    }
+
+    /// Fluxer let us in.
+    pub fn way_came(&mut self, w: Way) {
+        let choice = self.choice(w.channel_id);
+        let volumes = self.cfg.volumes.iter().map(|(u, v)| (*u, *v as f32 / 100.0)).collect();
+        let Some(c) = self.voice.call.as_mut().filter(|c| c.chan == w.channel_id) else { return };
+        (c.conn, c.until) = (w.connection_id, None);
+        if w.endpoint.is_empty() || w.token.is_empty() {
+            return self.hung_up("This call goes directly between people, which nyxr can't do yet.");
+        }
+        let grant = Grant { endpoint: w.endpoint, token: w.token, key: w.e2ee_key.filter(|k| !k.is_empty()) };
+        if let Some(s) = &c.sound {
+            c.live = false;
+            s.moved(grant);
+            return self.all();
+        }
+        let (tx, no) = (self.net.tx.clone(), c.no);
+        match voice::Call::start(grant, choice, volumes, move |n| tx(Ev::Voice(no, n))) {
+            Ok(s) => c.sound = Some(s),
+            Err(e) => self.hung_up(&format!("The call can't start: {e}.")),
+        }
+        self.all();
+    }
+
+    pub fn voice_news(&mut self, no: u64, n: News) {
+        let me = self.d.me.id;
+        let Some(c) = self.voice.call.as_mut().filter(|c| c.no == no) else { return };
+        match n {
+            News::Live => (c.live, c.broken) = (true, false),
+            News::Again => (c.live, c.broken) = (false, true),
+            News::Failed(why) => return self.hung_up(&format!("The call ended: {why}.")),
+            News::Trouble(why) => return self.say(why),
+            News::Talking(mut who, own) => {
+                who.retain(|u| *u != me);
+                if own {
+                    who.push(me);
+                }
+                if who != self.voice.talking {
+                    self.voice.talking = who;
+                    self.dirty = self.dirty.union(&self.area_side);
+                }
+                return;
+            }
+        }
+        self.all();
+    }
+
+    /// For scripts: the call works, and these people talk.
+    pub fn pretend(&mut self, who: Vec<Id>) {
+        let Some(no) = self.voice.call.as_ref().map(|c| c.no) else { return };
+        self.voice_news(no, News::Live);
+        let own = who.contains(&self.d.me.id);
+        self.voice_news(no, News::Talking(who, own));
+    }
+
+    /// Someone came, left, or changed something.
+    pub fn voice_state(&mut self, v: VoiceState) {
+        let ours = self.voice.call.as_ref().is_some_and(|c| !c.conn.is_empty() && c.conn == v.connection_id);
+        let (chan, muted) = (v.channel_id, v.mute);
+        let was = self.d.voices.get(&v.connection_id).is_some_and(|o| o.mute);
+        if self.d.heard_of(v) {
+            self.all();
+        }
+        if !ours {
+            return;
+        }
+        if chan == 0 {
+            // Our own leaving has already been dealt with.
+            self.voice.call = None;
+            self.voice.talking.clear();
+            return self.say("You were taken out of the call.");
+        }
+        if let Some(c) = &mut self.voice.call {
+            c.chan = chan;
+        }
+        if muted != was {
+            self.say(if muted { "A moderator muted you." } else { "A moderator let you speak again." });
+        }
+    }
+
+    pub fn call_state(&mut self, c: Ringing, over: bool) {
+        let id = c.channel_id;
+        if over || c.voice_states.is_some() {
+            self.d.voices.retain(|_, v| v.channel_id != id);
+        }
+        for v in c.voice_states.into_iter().flatten() {
+            self.d.heard_of(VoiceState { channel_id: id, ..v });
+        }
+        let rings = !over && c.ringing.contains(&self.d.me.id);
+        let here = self.voice.call.as_ref().is_some_and(|c| c.chan == id);
+        match &self.voice.ring {
+            Some((r, ..)) if *r == id && !rings => self.voice.ring = None,
+            None if rings && !here && self.d.set.status != "dnd" => {
+                let sound = if self.headless { None } else { voice::Chime::ring(&self.cfg.out) };
+                self.voice.ring = Some((id, Instant::now() + RING, sound));
+                let who = self.d.chan_name(id);
+                self.ring_notice(&who, id);
+            }
+            _ => {}
+        }
+        if over && here && !c.unavailable {
+            self.leave();
+        }
+        self.all();
+    }
+
+    /// Declines a call that rings here.
+    pub fn ignore(&mut self) {
+        let Some((id, ..)) = self.voice.ring.take() else { return };
+        self.net.fire("POST", format!("/channels/{id}/call/stop-ringing"), Some(json!({})));
+        self.all();
+    }
+
+    pub fn refused(&mut self, code: &str) {
+        let waiting = self.voice.call.as_ref().is_some_and(|c| c.until.is_some());
+        if let Some(why) = refusal(code).filter(|_| waiting) {
+            self.hung_up(why);
+        }
+    }
+
+    /// After the connection to Fluxer was lost for long, it has forgotten the call.
+    pub fn rejoin(&mut self) {
+        let Some(c) = &mut self.voice.call else { return };
+        c.conn.clear();
+        c.until = Some(Instant::now() + ANSWER);
+        self.tell_voice();
+    }
+
+    pub fn voice_wake(&self) -> Option<Instant> {
+        let a = self.voice.call.as_ref().and_then(|c| c.until);
+        let b = self.voice.ring.as_ref().map(|r| r.1);
+        a.into_iter().chain(b).min()
+    }
+    pub fn voice_tick(&mut self, now: Instant) {
+        if self.voice.ring.as_ref().is_some_and(|r| r.1 <= now) {
+            self.voice.ring = None;
+            self.all();
+        }
+        if self.voice.call.as_ref().and_then(|c| c.until).is_some_and(|t| t <= now) {
+            self.hung_up("Fluxer didn't answer. Try again.");
+        }
+    }
+
+    // ---- settings ----
+
+    pub fn find_devices(&self) {
+        if self.headless {
+            return;
+        }
+        self.net.side(|_| Some(Ev::Devices(devices())));
+    }
+
+    /// Takes another microphone or other speakers, also in the middle of a call.
+    pub fn set_device(&mut self, d: Device) {
+        *(if d.mic { &mut self.cfg.mic } else { &mut self.cfg.out }) = d.id;
+        self.cfg.save();
+        let ports = self.choice(0).ports;
+        if let Some(s) = self.voice.call.as_ref().and_then(|c| c.sound.as_ref()) {
+            s.ports(ports);
+        }
+    }
+    pub fn set_clean(&mut self) {
+        self.cfg.clean = !self.cfg.clean;
+        if let Some(s) = self.voice.call.as_ref().and_then(|c| c.sound.as_ref()) {
+            s.clean(self.cfg.clean);
+        }
+    }
+    /// How loud someone is, in percent. 0 `by` puts it back.
+    pub fn set_volume(&mut self, u: Id, by: i32) {
+        let v = self.cfg.volumes.get(&u).copied().unwrap_or(100);
+        let v = if by == 0 { 100 } else { (v + by).clamp(0, 200) };
+        if v == 100 {
+            self.cfg.volumes.remove(&u);
+        } else {
+            self.cfg.volumes.insert(u, v);
+        }
+        self.cfg.save();
+        if let Some(s) = self.voice.call.as_ref().and_then(|c| c.sound.as_ref()) {
+            s.volume(u, v as f32 / 100.0);
+        }
+        let name = self.d.user_name(u, self.voice.call.as_ref().map_or(0, |c| c.guild));
+        self.say(format!("{name}: {v}%"));
+    }
+
+    /// What can be done with someone in a voice channel.
+    pub fn voice_items(&self, u: Id) -> Vec<(String, Act)> {
+        let mut v = Vec::new();
+        let Some(at) = self.d.voices.values().find(|v| v.user_id == u) else { return v };
+        let (chan, g) = (at.channel_id, at.guild_id);
+        let ours = self.voice.call.as_ref().is_some_and(|c| c.chan == chan);
+        if ours && u != self.d.me.id {
+            let now = self.cfg.volumes.get(&u).copied().unwrap_or(100);
+            v.push(("Louder".into(), Act::Volume(u, 20)));
+            v.push(("Quieter".into(), Act::Volume(u, -20)));
+            if now != 100 {
+                v.push((format!("Normal volume (now {now}%)"), Act::Volume(u, 0)));
+            }
+        }
+        if g == 0 || u == self.d.me.id {
+            return v;
+        }
+        let to = |b: Value, say| Act::Do(Box::new(req("PATCH", format!("/guilds/{g}/members/{u}"), b, say)));
+        if self.d.can_in(chan, MUTE) {
+            let (s, say) = if at.mute { ("Let speak again", "Unmuted.") } else { ("Mute for everyone", "Muted.") };
+            v.push((s.into(), to(json!({"mute": !at.mute}), say)));
+        }
+        if self.d.can_in(chan, MOVE) {
+            if let Some(c) = self.voice.call.as_ref().filter(|c| c.guild == g && c.chan != chan) {
+                let to_us = to(json!({"channel_id": c.chan.to_string()}), "Moved.");
+                v.push(("Bring to my channel".into(), to_us));
+            }
+            v.push(("Take out of voice".into(), to(json!({"channel_id": null}), "Taken out.")));
+        }
+        v
+    }
+
+    // ---- drawing ----
+
+    /// How much room the bars about calls take at the bottom of the sidebar.
+    pub fn bars_height(&self) -> i32 {
+        self.px(62.0) * (self.voice.call.is_some() as i32 + self.voice.ring.is_some() as i32)
+    }
+
+    pub fn bars_view(&mut self, cv: &mut Canvas, area: Rect) {
+        let mut y = area.y;
+        if let Some(id) = self.voice.ring.as_ref().map(|r| r.0) {
+            let title = format!("{} is calling", self.d.chan_name(id));
+            self.bar(
+                cv,
+                Rect { y, h: self.px(62.0), ..area },
+                &title,
+                "",
+                id,
+                vec![("answer", Act::Join(id), true), ("ignore", Act::Ignore, false)],
+            );
+            y += self.px(62.0);
+        }
+        let Some(c) = &self.voice.call else { return };
+        let (id, live, broken) = (c.chan, c.live, c.broken);
+        let state = match (live, broken) {
+            (true, _) => "",
+            (_, true) => "reconnecting",
+            _ => "connecting",
+        };
+        let (m, d) = (self.voice.muted || self.voice.deaf, self.voice.deaf);
+        let name = self.d.chan_name(id);
+        self.bar(
+            cv,
+            Rect { y, h: self.px(62.0), ..area },
+            &name,
+            state,
+            id,
+            vec![
+                (if m { "unmute" } else { "mute" }, Act::Mute, m),
+                (if d { "undeafen" } else { "deafen" }, Act::Deafen, d),
+                ("leave", Act::Leave, false),
+            ],
+        );
+    }
+
+    fn bar(&mut self, cv: &mut Canvas, r: Rect, name: &str, state: &str, id: Id, acts: Vec<(&str, Act, bool)>) {
+        let t = self.theme.clone();
+        let c = &t.colors;
+        cv.fill(Rect::new(r.x, r.y, r.w, self.px(1.0)), c.border);
+        let (pad, cy) = (self.px(12.0), r.y + self.px(18.0));
+        let sw = if state.is_empty() { 0 } else { self.tw(state, Face::Small) + self.px(8.0) };
+        let top = Rect::new(r.x, r.y + self.px(2.0), r.w, self.px(30.0));
+        let col = if self.hot(&top) { c.bright } else { c.text };
+        self.txt(cv, name, r.x + pad, cy, r.w - 2 * pad - sw, Face::Name, col);
+        if sw > 0 {
+            self.txt(cv, state, r.right() - pad - sw + self.px(8.0), cy, sw, Face::Small, c.muted);
+        }
+        self.hits.push(Hit { r: top, act: Act::Open(id), alt: Some(Act::ChanMenu(id)) });
+        let mut x = r.x + pad - self.px(8.0);
+        for (s, act, on) in acts {
+            let b = Rect::new(x, r.y + self.px(32.0), self.tw(s, Face::Small) + self.px(16.0), self.px(24.0));
+            let hot = self.hot(&b);
+            if hot {
+                cv.rrect(b, self.px(t.shape.radius as f32), c.hover);
+            }
+            let col = match (hot, on) {
+                (true, _) => c.bright,
+                (_, true) => c.accent,
+                _ => c.muted,
+            };
+            self.centre(cv, s, b, Face::Small, col);
+            self.on(b, act);
+            x += b.w;
+        }
+    }
+
+    /// One person below their voice channel.
+    pub fn voice_row(&mut self, cv: &mut Canvas, r: Rect, list: Rect, conn: &str) {
+        let Some(v) = self.d.voices.get(conn).cloned() else { return };
+        let t = self.theme.clone();
+        let c = &t.colors;
+        let user = self.d.users.get(&v.user_id).cloned().unwrap_or(User { id: v.user_id, ..Default::default() });
+        let ours = self.voice.call.as_ref().is_some_and(|c| c.chan == v.channel_id);
+        let talks = ours && self.voice.talking.contains(&v.user_id);
+        if self.hot(&r) {
+            cv.rrect(r, self.px(t.shape.radius as f32), c.hover);
+        }
+        let cy = r.y + r.h / 2;
+        let s = self.px(20.0);
+        let av = Rect::new(r.x + self.px(24.0), cy - s / 2, s, s);
+        if talks {
+            let ring = av.inset(-self.px(2.0));
+            cv.rrect(ring, (ring.w * t.shape.avatar_radius / 100).max(self.px(2.0)), c.accent);
+        }
+        self.avatar(cv, av, &user, v.guild_id);
+        let mut right = r.right() - self.px(6.0);
+        let words = [
+            ("live", v.self_stream),
+            (if v.deaf || v.self_deaf { "deaf" } else { "muted" }, v.mute || v.self_mute || v.deaf || v.self_deaf),
+        ];
+        for (s, _) in words.into_iter().filter(|w| w.1).rev() {
+            let w = self.tw(s, Face::Small);
+            self.txt(cv, s, right - w, cy, w, Face::Small, if s == "live" { c.accent } else { c.faint });
+            right -= w + self.px(8.0);
+        }
+        let name = self.d.user_name(v.user_id, v.guild_id);
+        let x = av.right() + self.px(8.0);
+        let own = self.d.guild(v.guild_id).and_then(|g| g.color_of(v.user_id));
+        let col = own.unwrap_or(if talks { c.bright } else { c.muted });
+        self.txt(cv, &name, x, cy, right - x, Face::Ui, col);
+        let (act, alt) = (Act::Profile(v.user_id), Some(Act::PersonMenu(v.user_id)));
+        self.hits.push(Hit { r: r.intersect(&list), act, alt });
+    }
+}
+
+/// The bits per second to send, from what a channel allows. Direct messages say nothing.
+fn rate(channel: i32) -> i32 {
+    if channel <= 0 {
+        64000
+    } else {
+        // More than this can't be heard in one voice.
+        channel.clamp(8000, 128_000)
+    }
+}
+
+/// The sound devices there are, as PulseAudio and PipeWire tell it.
+fn devices() -> Vec<Device> {
+    #[derive(Deserialize)]
+    struct Found {
+        name: String,
+        #[serde(default)]
+        description: String,
+    }
+    let ask = |mic: bool| {
+        let what = if mic { "sources" } else { "sinks" };
+        let out = std::process::Command::new("pactl").args(["-f", "json", "list", what]).output();
+        let found: Vec<Found> = out.ok().and_then(|o| serde_json::from_slice(&o.stdout).ok()).unwrap_or_default();
+        // What the speakers play can be recorded too, but nobody means that.
+        let real = found.into_iter().filter(|f| !f.name.ends_with(".monitor"));
+        real.map(|f| Device {
+            mic,
+            name: if f.description.is_empty() { f.name.clone() } else { f.description },
+            id: f.name,
+        })
+        .collect::<Vec<_>>()
+    };
+    let mut v = ask(true);
+    v.extend(ask(false));
+    v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state(conn: &str, chan: Id, version: u64) -> VoiceState {
+        VoiceState { connection_id: conn.into(), channel_id: chan, user_id: 5, version, ..Default::default() }
+    }
+
+    #[test]
+    fn people_move_and_leave() {
+        let mut d = Data::default();
+        assert!(d.heard_of(state("a", 1, 2)));
+        assert!(!d.heard_of(state("a", 1, 2)), "nothing new");
+        assert!(!d.heard_of(state("a", 9, 1)), "older than what is known");
+        assert!(d.heard_of(state("a", 2, 3)));
+        assert!(d.in_voice(1).is_empty());
+        assert_eq!(d.in_voice(2).len(), 1);
+        assert!(d.heard_of(state("a", 0, 4)));
+        assert!(d.voices.is_empty());
+    }
+
+    #[test]
+    fn a_state_with_nothing_in_it_is_read() {
+        let v: VoiceState = serde_json::from_str(
+            r#"{"guild_id":null,"channel_id":null,"user_id":null,"connection_id":null,"member":null}"#,
+        )
+        .unwrap();
+        assert_eq!((v.channel_id, v.connection_id.as_str()), (0, ""));
+        assert_eq!(rate(0), 64000);
+        assert_eq!(rate(384_000), 128_000);
+    }
+}

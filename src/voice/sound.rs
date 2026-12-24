@@ -1,0 +1,328 @@
+//! The two threads that never wait for the network: one listens to the microphone,
+//! cleans it, evens it out and packs it, the other mixes everyone and plays that.
+
+use super::lib::{Opus, Pulse};
+use super::line::Line;
+use crate::denoise::{Denoiser, STEP};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// Above this a step counts as talking: -45 dB.
+const TALKING: f32 = 0.0056;
+/// How long someone still counts as talking after the last sound.
+const HOLD: Duration = Duration::from_millis(300);
+
+/// What the threads of a call share.
+#[derive(Default)]
+pub struct Shared {
+    pub over: AtomicBool,
+    pub muted: AtomicBool,
+    pub deaf: AtomicBool,
+    pub clean: AtomicBool,
+    pub bits: AtomicI32,
+    pub ports: Mutex<Ports>,
+    /// How much we have recorded, in samples. It goes on when the microphone changes.
+    pub clock: AtomicU64,
+    /// Counts up when `ports` changes.
+    pub turn: AtomicU32,
+    /// Everyone's sound, by the name of the track.
+    pub lines: Mutex<HashMap<String, Voice>>,
+}
+
+pub struct Voice {
+    pub user: u64,
+    pub line: Line,
+    pub heard: Option<Instant>,
+}
+
+/// 20 ms of our own voice.
+pub struct Frame {
+    /// When it was said, in samples.
+    pub time: u64,
+    pub data: Vec<u8>,
+    /// In dB below the loudest there is.
+    pub db: i8,
+    pub talking: bool,
+}
+
+/// Where sound comes from and goes to.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Ports {
+    pub mic: String,
+    pub out: String,
+    /// For tests: a tone of this pitch instead of a microphone, and nothing is played.
+    pub tone: Option<u32>,
+    /// For tests: a file for what would be played.
+    pub file: String,
+}
+
+impl Ports {
+    /// No real sound at all. NYXR_TONE can hold a pitch and a file for what is heard.
+    pub fn test() -> Ports {
+        let v = std::env::var("NYXR_TONE").unwrap_or_default();
+        let (pitch, file) = v.split_once(' ').unwrap_or((&v, ""));
+        Ports { tone: Some(pitch.parse().unwrap_or(440)), file: file.into(), ..Ports::default() }
+    }
+}
+
+/// Keeps pace for a stream that isn't real.
+struct Pace(Instant);
+
+impl Pace {
+    fn step(&mut self) {
+        self.0 += Duration::from_millis(10);
+        std::thread::sleep(self.0.saturating_duration_since(Instant::now()));
+    }
+}
+
+/// Brings a voice to an even loudness: slowly up when it is quiet, quickly down
+/// when it is loud, and not at all while nobody talks.
+struct Even(f32);
+
+impl Even {
+    fn run(&mut self, x: &mut [f32], rms: f32) {
+        let from = self.0;
+        if rms > TALKING {
+            let want = (0.1 / rms).clamp(0.5, 6.0);
+            self.0 += (want - self.0) * if want < self.0 { 0.05 } else { 0.004 };
+        }
+        let n = x.len() as f32;
+        for (i, s) in x.iter_mut().enumerate() {
+            *s = soft(*s * (from + (self.0 - from) * i as f32 / n));
+        }
+    }
+}
+
+/// Bends what is too loud instead of cutting it off.
+fn soft(x: f32) -> f32 {
+    let a = x.abs();
+    if a <= 0.8 {
+        x
+    } else {
+        (0.8 + 0.2 * ((a - 0.8) / 0.2).tanh()).copysign(x)
+    }
+}
+
+fn rms(x: &[f32]) -> f32 {
+    (x.iter().map(|s| s * s).sum::<f32>() / x.len().max(1) as f32).sqrt()
+}
+
+/// Reads the microphone until the call is over or another is chosen. Returns why it
+/// stopped, if that was a problem.
+pub fn listen(opus: Opus, sh: &Shared, mut send: impl FnMut(Frame)) -> Result<(), String> {
+    let turn = sh.turn.load(Relaxed);
+    let ports = sh.ports.lock().unwrap().clone();
+    let mut mic = if ports.tone.is_none() { Some(Pulse::open(true, &ports.mic)?) } else { None };
+    let mut pace = Pace(Instant::now());
+    let mut bits = sh.bits.load(Relaxed);
+    let mut enc = opus.encoder(bits)?;
+    let mut clean: Option<Denoiser> = None;
+    let mut even = Even(1.0);
+    let mut step = [0.0; STEP];
+    let mut frame = Vec::with_capacity(2 * STEP);
+    let (mut phase, mut quiet) = (0.0f32, 0);
+    while !sh.over.load(Relaxed) && sh.turn.load(Relaxed) == turn {
+        match &mut mic {
+            Some(m) => {
+                if !m.read(&mut step) {
+                    return Err("the microphone stopped".into());
+                }
+            }
+            None => {
+                pace.step();
+                for s in &mut step {
+                    phase = (phase + ports.tone.unwrap_or(0) as f32 / 48000.0).fract();
+                    *s = (phase * std::f32::consts::TAU).sin() * 0.3;
+                }
+            }
+        }
+        let time = sh.clock.fetch_add(STEP as u64, Relaxed);
+        if sh.muted.load(Relaxed) {
+            // Forget what the network remembers, and its memory with it.
+            clean = None;
+            frame.clear();
+            continue;
+        }
+        if sh.clean.load(Relaxed) {
+            clean.get_or_insert_with(Denoiser::new).run(&mut step);
+        } else {
+            clean = None;
+        }
+        let loud = rms(&step);
+        even.run(&mut step, loud);
+        frame.extend(step);
+        if frame.len() < 2 * STEP {
+            continue;
+        }
+        let want = sh.bits.load(Relaxed);
+        if want != bits {
+            bits = want;
+            enc.bitrate(bits);
+        }
+        let loud = rms(&frame);
+        let data = enc.encode(&frame);
+        frame.clear();
+        let talking = loud > TALKING;
+        // Opus gives one or two bytes when there is nothing worth sending.
+        let Some(data) = data.filter(|d| d.len() > 2) else {
+            quiet += 1;
+            if quiet == 1 {
+                send(Frame { time, data: vec![], db: -127, talking });
+            }
+            continue;
+        };
+        quiet = 0;
+        let db = (20.0 * loud.max(1e-7).log10()).clamp(-127.0, 0.0) as i8;
+        send(Frame { time, data, db, talking });
+    }
+    Ok(())
+}
+
+/// Plays everyone until the call is over or other speakers are chosen.
+pub fn play(sh: &Shared) -> Result<(), String> {
+    let turn = sh.turn.load(Relaxed);
+    let ports = sh.ports.lock().unwrap().clone();
+    let mut out = if ports.tone.is_none() { Some(Pulse::open(false, &ports.out)?) } else { None };
+    let mut file = match ports.file.as_str() {
+        "" => None,
+        f => std::fs::File::create(f).ok(),
+    };
+    let mut pace = Pace(Instant::now());
+    let mut mix = [0.0; 2 * STEP];
+    while !sh.over.load(Relaxed) && sh.turn.load(Relaxed) == turn {
+        mix.fill(0.0);
+        let now = Instant::now();
+        for v in sh.lines.lock().unwrap().values_mut() {
+            v.line.play(&mut mix, now);
+            if v.line.level > TALKING {
+                v.heard = Some(now);
+            }
+        }
+        if sh.deaf.load(Relaxed) {
+            mix.fill(0.0);
+        }
+        for s in &mut mix {
+            *s = soft(*s);
+        }
+        match &mut out {
+            Some(o) => {
+                if !o.write(&mix) {
+                    return Err("the speakers stopped".into());
+                }
+            }
+            None => {
+                pace.step();
+                if let Some(f) = &mut file {
+                    use std::io::Write;
+                    let _ = f.write_all(&mix.iter().flat_map(|s| s.to_le_bytes()).collect::<Vec<u8>>());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+impl Shared {
+    /// Who can be heard right now.
+    pub fn talking(&self) -> Vec<u64> {
+        let now = Instant::now();
+        let lines = self.lines.lock().unwrap();
+        let mut v: Vec<u64> =
+            lines.values().filter(|v| v.heard.is_some_and(|t| now < t + HOLD)).map(|v| v.user).collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+}
+
+/// Starts a thread for one of the two and passes on what goes wrong. A stream can
+/// hang when a device disappears, so nobody waits for these threads.
+pub fn start(
+    name: &str,
+    sh: Arc<Shared>,
+    trouble: impl Fn(String) + Send + 'static,
+    f: impl Fn() -> Result<(), String> + Send + 'static,
+) {
+    crate::net::spawn(name, move || {
+        while !sh.over.load(Relaxed) {
+            if let Err(e) = f() {
+                trouble(e);
+                // The device may come back, or another take its place.
+                std::thread::sleep(Duration::from_secs(3));
+            }
+        }
+    });
+}
+
+/// The sound of a call that rings, until it is dropped.
+pub struct Chime(Arc<AtomicBool>);
+
+impl Chime {
+    pub fn ring(device: &str) -> Option<Chime> {
+        let over = Arc::new(AtomicBool::new(false));
+        let (stop, device) = (over.clone(), device.to_string());
+        crate::net::spawn("ring", move || {
+            let Ok(mut out) = Pulse::open(false, &device) else { return };
+            // Two soft notes, then a rest.
+            for i in 0u64.. {
+                if stop.load(Relaxed) {
+                    return;
+                }
+                if !out.write(&note(i % 300)) {
+                    return;
+                }
+            }
+        });
+        Some(Chime(over))
+    }
+}
+
+/// 10 ms of the ringing sound, `step` steps after it began.
+fn note(step: u64) -> [f32; 2 * STEP] {
+    let mut out = [0.0; 2 * STEP];
+    for (at, pitch) in [(0, 523.25), (18, 783.99), (60, 523.25), (78, 783.99)] {
+        if step < at {
+            continue;
+        }
+        for (i, f) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+            let t = ((step - at) as usize * STEP + i) as f32 / 48000.0;
+            let x = (t * pitch * std::f32::consts::TAU).sin() * (t * 200.0).min(1.0) * (-t * 5.0).exp() * 0.12;
+            f[0] += x;
+            f[1] += x;
+        }
+    }
+    out
+}
+
+impl Drop for Chime {
+    fn drop(&mut self) {
+        self.0.store(true, Relaxed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_quiet_voice_gets_louder_and_a_loud_one_never_clips() {
+        let tone = |a: f32| (0..480).map(|i| (i as f32 * 0.0576).sin() * a).collect::<Vec<f32>>();
+        let level = |a: f32| {
+            let mut e = Even(1.0);
+            let mut last = vec![];
+            for _ in 0..2000 {
+                last = tone(a);
+                let r = rms(&last);
+                e.run(&mut last, r);
+            }
+            assert!(last.iter().all(|s| s.abs() <= 1.0));
+            rms(&last)
+        };
+        assert!((0.09..0.11).contains(&level(0.03)), "{}", level(0.03));
+        assert!(level(1.0) < 0.4);
+        // Nothing but a hum: left alone.
+        assert!(level(0.002) < 0.002);
+    }
+}

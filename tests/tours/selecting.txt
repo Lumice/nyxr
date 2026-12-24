@@ -12,7 +12,7 @@ wait 700
 hold 420 300
 pull 440 330
 wait 100
-pull 500 621
+pull words
 wait 100
 check pulled
 shot pulled.png
@@ -20,13 +20,13 @@ release
 check released
 key ctrl+c
 key esc
-hold 410 621
+hold code
 release
-hold 412 620
+hold code
 release
 shot word.png
 key ctrl+c
-hold 411 621
+hold code
 release
 check passage
 key ctrl+c
