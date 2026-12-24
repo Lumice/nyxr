@@ -20,7 +20,12 @@ EXPECT = {
            r'PATCH /users/@me .*"avatar": "data:image/png', r'PATCH /users/@me .*"banner": null', r'PATCH /users/@me/settings .*"status": "dnd"', r'WS 3 .*"status": "dnd"',
            r'PATCH /users/@me/settings .*"text": "on the roof"', r'PATCH /users/@me/settings .*"expires_at": "20', r'WS 3 .*"on the roof"',
            r'PATCH /users/@me/settings .*"friend_source_flags": 0', r'PATCH /users/@me/settings .*"restricted_guilds": \["\d+"\]', r'POST .*allowed here'],
-    "reading": [r'copied "That light! :nod: Which trail is this\?"'],
+    "reading": [r'GET /channels/\d+/messages/\d+/reactions/[^/ ]+ ', r'copied "That light! :nod: Which trail is this\?"'],
+    "selecting": [r'copied "Okonkwo: .*You: some code', r'copied "code"', r'copied "some code and plain words"', r'log scrolled: \d+ messages, scroll [1-9]\d\d'],
+    "returning": [r'log where new: welcome', r'log where chosen: logs', r'log where away: Mira', r'log where back: logs',
+                  r'log strangers asked again: 0', r'log strangers back: 0'],
+    "strangers": [r'log lit first: (?!.*(logs|off-topic)).*antennas.*news', r'log lit later: (?!.*logs).*news.*off-topic', r'log typing now: Ines, Rafael, Mira, Theo', r'WS 8 .*"user_ids": \["\d+"\]'],
+    "unread": [r'POST /channels/\d+/messages/\d+/ack .*"manual": true', r'POST /channels/\d+/messages/\d+/ack .*"mention_count": 0}'],
     "finding": [r'log down: 2\d\d messages, scroll 0, ', r'POST /search/messages .*"author_id": \["1001"\].*"content": "the"', r'"page": 2',
                 r'WS 14 .*"member_list_channels": \{"\d+": \[\[0, 99\], \[100, 199\]\]', r'WS 14 .*"member_list_channels": \{"\d+": \[\]\}'],
     "writing": [r'POST /channels/\d+/messages .*hello \*\*there\*\* .*<@1001>', r'PATCH /channels/\d+/messages/\d+ .*to be edited now',
@@ -57,7 +62,7 @@ def run(tour, binary, out):
         conf.mkdir()
         (conf / "config.toml").write_text(f'instance = "{base}"\n')
         env = {**os.environ, "XDG_CONFIG_HOME": d, "XDG_CACHE_HOME": d + "/cache"}
-        server = subprocess.Popen([sys.executable, HERE / "mock_server.py", "--port", str(port)], stdout=subprocess.PIPE, text=True)
+        server = subprocess.Popen([sys.executable, HERE / "mock_server.py", "--port", str(port), *(["--lose"] if tour.stem == "returning" else [])], stdout=subprocess.PIPE, text=True)
         try:
             server.stdout.readline()
             time.sleep(.2)

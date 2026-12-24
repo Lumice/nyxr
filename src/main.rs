@@ -2,6 +2,7 @@
 
 mod admin;
 mod app;
+mod ask;
 mod canvas;
 mod friends;
 mod images;
@@ -15,6 +16,7 @@ mod script;
 mod text;
 mod theme;
 mod threads;
+mod tips;
 mod view;
 mod window;
 

@@ -16,6 +16,7 @@
   conversation at that message, and history now loads in both directions.
 - Pinned messages; pin and unpin.
 - Text can be selected across messages and copied.
+  Two clicks select a word, three all of the text.
 - Server settings: roles and permissions, channels, invites, bans and emoji.
 - Kick, ban, time out, change nicknames and roles, delete messages of others.
 - A settings window: edit your profile with a live preview, status and status
@@ -26,6 +27,21 @@
   message IDs can be copied from every message.
 - GIFs, stickers and emoji can be kept still, which saves memory.
 - Pasting works in every text field.
+- Rest the pointer on a reaction to see who reacted.
+- Channels with something new light up in muted servers too, and stay in sight
+  when their category is folded. Only muting the channel itself dims it.
+- The sidebar shows who is typing in other channels, and the names
+  under the composer have the colour of their role.
+- Role colours stay when you leave a server, and are asked for again when
+  Fluxer drops the question.
+- A server opens at the channel you were last in, also after a restart.
+- Profiles always show the current roles, and everyone who types has a name.
+- Pictures zoom: wheel, click, drag, `+`, `-`, `0` and the arrow keys.
+- A bar says how many messages are new above and leads to the first one.
+  Messages that arrive while you are away get a "new" line too.
+- Messages can be marked as unread.
+- Fixed: channels you had never opened did not show as unread, and a timed mute
+  went on after its end.
 - Fixed: channels you can't write in looked as if you could. nyxr now follows
   the permissions of each channel, and timeouts.
 - Fixed: role and nickname changes did not show until a restart.

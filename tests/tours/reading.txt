@@ -30,6 +30,13 @@ key ctrl+c
 key esc
 size 1100 1700
 wait 900
+hover React(
+wait 900
+check reactors
+shot reactors.png
+move -1 -1
+wait 200
+check reactors gone
 check tall
 size 420 700
 wait 700

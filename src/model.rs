@@ -289,6 +289,9 @@ pub struct GuildIn {
     /// Missing where a server can't have threads.
     #[serde(deserialize_with = "nul")]
     pub threads: Option<Vec<Channel>>,
+    /// Missing for a server that is only being looked at.
+    #[serde(deserialize_with = "nul")]
+    pub joined_at: String,
     pub unavailable: bool,
 }
 
@@ -490,7 +493,22 @@ pub struct Settings {
 pub struct Override {
     pub muted: bool,
     #[serde(deserialize_with = "nul")]
+    pub mute_config: Muting,
+    #[serde(deserialize_with = "nul")]
     pub message_notifications: Option<i32>,
+}
+
+/// When a mute ends. Empty for one without an end.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct Muting {
+    #[serde(deserialize_with = "nul")]
+    pub end_time: String,
+}
+impl Muting {
+    pub fn over(&self) -> bool {
+        iso_secs(&self.end_time).is_some_and(|t| t <= crate::now())
+    }
 }
 
 /// Notification levels: 0 all messages, 1 only mentions, 2 nothing, 3 inherit.
@@ -501,6 +519,8 @@ pub struct GuildSettings {
     pub guild_id: Id,
     pub message_notifications: i32,
     pub muted: bool,
+    #[serde(deserialize_with = "nul")]
+    pub mute_config: Muting,
     pub suppress_everyone: bool,
     pub suppress_roles: bool,
     #[serde(deserialize_with = "nul")]
@@ -677,6 +697,7 @@ pub struct Favorite {
 }
 
 /// What is kept of a guild member; the rest of them is in the user list.
+#[derive(PartialEq)]
 pub struct Mem {
     pub nick: String,
     pub roles: Vec<Id>,
@@ -872,8 +893,20 @@ pub struct Guild {
     pub members: HashMap<Id, Mem>,
     /// Whether it can have threads and forums.
     pub threads: bool,
+    /// Everything older than this ID was there before this account came.
+    pub joined: Id,
 }
 impl Guild {
+    /// Remembers someone. Says whether they look different from before.
+    pub fn meet(&mut self, user: Id, m: Member) -> bool {
+        let new = Mem::from(m);
+        if self.members.get(&user) == Some(&new) {
+            return false;
+        }
+        self.members.insert(user, new);
+        true
+    }
+
     pub fn color_of(&self, user: Id) -> Option<u32> {
         let m = self.members.get(&user)?;
         m.roles
@@ -889,6 +922,11 @@ impl Guild {
 pub const EPOCH: u64 = 1_420_070_400_000;
 pub fn unix_secs(id: Id) -> i64 {
     (((id >> 22) + EPOCH) / 1000) as i64
+}
+
+/// The lowest ID something made at that time can have.
+pub fn first_id(secs: i64) -> Id {
+    ((secs.max(0) as u64 * 1000).saturating_sub(EPOCH)) << 22
 }
 
 /// Unix seconds of an ISO 8601 UTC time such as 2026-12-24T13:47:00.000Z.

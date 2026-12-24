@@ -1,0 +1,24 @@
+size 1000 700
+wait 300
+press Login
+wait 3000
+press View(Guild(
+wait 600
+where new
+press Open(
+wait 600
+where chosen
+wait 4200
+strangers asked again
+press View(Dms
+wait 200
+press Open(
+wait 600
+where away
+press View(Guild(
+wait 60
+wait 200
+strangers back
+wait 400
+where back
+check back

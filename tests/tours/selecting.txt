@@ -1,0 +1,42 @@
+size 1000 700
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type off
+key enter
+wait 1200
+type `some code` and plain words
+key enter
+wait 700
+hold 420 300
+pull 440 330
+wait 100
+pull 500 621
+wait 100
+check pulled
+shot pulled.png
+release
+check released
+key ctrl+c
+key esc
+hold 410 621
+release
+hold 412 620
+release
+shot word.png
+key ctrl+c
+hold 411 621
+release
+check passage
+key ctrl+c
+type mine
+key ctrl+a
+key ctrl+c
+key esc
+hold 460 400
+pull 460 56
+wait 700
+log scrolled
+check edge
+release

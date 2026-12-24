@@ -1,9 +1,9 @@
 //! Drives the client without a window, for tests and screenshots.
 //! One command per line: size W H, wait MS, move X Y, click X Y, right X Y,
-//! press ACTION and press-right ACTION (the start of an `Act`, such as `Open(12)` or `Admin(*Bans`;
+//! press ACTION, press-right ACTION and hover ACTION (the start of an `Act`, such as `Open(12)` or `Admin(*Bans`;
 //! `$chan` stands for the open channel),
 //! drag-text TEXT (selects the message text containing it), wheel N, travel -1|1, type TEXT, key NAME, theme NAME, focus 0|1, attach TEXT,
-//! check NAME (partial repaints match a full one), shot FILE, text, log, speed, mem.
+//! check NAME (partial repaints match a full one), shot FILE, text, log, lit, typing, where, strangers, speed, mem.
 
 use crate::app::{App, Config, KeyIn, K};
 use crate::canvas::{Canvas, Rect};
@@ -35,7 +35,7 @@ pub fn run(path: &str) {
                 paint(&mut a, &mut buf);
                 a.click(cmd == "right");
             }
-            "press" | "press-right" => {
+            "press" | "press-right" | "hover" => {
                 paint(&mut a, &mut buf);
                 // Only what a person could hit: nothing else may lie on top of its middle.
                 let mid = |r: &Rect| (r.x + r.w / 2, r.y + r.h / 2);
@@ -49,7 +49,9 @@ pub fn run(path: &str) {
                 };
                 a.pointer(x, y);
                 paint(&mut a, &mut buf);
-                a.click(cmd == "press-right");
+                if cmd != "hover" {
+                    a.click(cmd == "press-right");
+                }
             }
             "drag-text" => {
                 // Selects one whole piece of text the way a hand would.
@@ -67,6 +69,15 @@ pub fn run(path: &str) {
                 }
                 a.up();
             }
+            "hold" => {
+                a.pointer(n[0], n[1]);
+                a.down();
+            }
+            "pull" => {
+                a.pointer(n[0], n[1]);
+                a.pull();
+            }
+            "release" => a.up(),
             "wheel" => a.wheel(n[0] as f32),
             "type" => arg.chars().for_each(|c| a.typed(c.encode_utf8(&mut [0; 4]))),
             "key" => {
@@ -123,6 +134,23 @@ pub fn run(path: &str) {
                     l.loading
                 );
             }
+            "lit" => {
+                let mut v: Vec<String> =
+                    a.d.channels.keys().filter(|c| a.d.lit(**c)).map(|c| a.d.chan_name(*c)).collect();
+                v.sort();
+                println!("log lit {arg}: {}", v.join(", "));
+            }
+            "typing" => {
+                let v: Vec<String> = a.typing.iter().map(|t| a.d.user_name(t.1, a.guild_of(t.0))).collect();
+                println!("log typing {arg}: {}", v.join(", "));
+            }
+            "strangers" => {
+                let g = a.d.guild(a.guild_of(a.chan)).expect("a server");
+                let who = a.logs[&a.chan].msgs.iter().map(|m| m.author.id);
+                let n = who.filter(|u| !g.members.contains_key(u)).count();
+                println!("log strangers {arg}: {n}");
+            }
+            "where" => println!("log where {arg}: {}", a.d.chan_name(a.chan)),
             "text" => println!("composer: {:?}", a.ed_string()),
             "speed" => {
                 let t = Instant::now();

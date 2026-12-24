@@ -35,6 +35,8 @@ test with a script on a real account.
 | `src/friends.rs` | Friends, requests and blocks |
 | `src/me.rs` | Your own settings and profile |
 | `src/text.rs` | Message formatting, text shaping and fonts |
+| `src/ask.rs` | Asking for names and roles without going over the limit |
+| `src/tips.rs` | Who reacted |
 | `src/net.rs` | REST calls and the gateway |
 | `src/images.rs` | Picture cache and animation |
 | `src/model.rs` | What Fluxer sends |

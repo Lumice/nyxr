@@ -1,0 +1,57 @@
+size 1000 460
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 1200
+move -1 -1
+shot newbar.png
+press ToNew(
+wait 400
+check new
+shot newline.png
+key esc
+wait 300
+wheel 200
+wait 200
+press MsgMenu(
+wait 200
+press MarkUnread(
+wait 400
+shot marked.png
+key esc
+type any answer
+key enter
+focus 0
+wait 1600
+check unfocused
+shot away.png
+focus 1
+wait 900
+size 1200 800
+key ctrl+k
+type off
+key enter
+wait 1200
+press Zoom(
+wait 600
+shot zoomfit.png
+move 700 300
+wheel 180
+wait 900
+check zoomed
+shot zoomed.png
+key down
+key +
+wait 600
+check closer
+press ZoomBy(0)
+wait 300
+press Grab
+wait 700
+shot grabbed.png
+key esc
+wait 300
+check closed

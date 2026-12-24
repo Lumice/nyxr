@@ -442,6 +442,7 @@ impl App {
             Page::Bans => true,
             Page::Invites => false,
             Page::Log => return self.fetch_log(guild, false),
+            Page::Person(u) => return self.ask_member(guild, u),
             _ => return,
         };
         self.net.side(move |h| {
@@ -617,7 +618,9 @@ impl App {
                 (if mine { r.name.clone() } else { format!("{} is above your own role.", r.name) }, top, v)
             }
             Page::Person(u) => {
-                let has = guild.members.get(&u).map(|m| m.roles.as_slice()).unwrap_or_default();
+                let Some(has) = guild.members.get(&u).map(|m| m.roles.as_slice()) else {
+                    return (format!("Finding the roles of {}...", self.d.user_name(u, g)), vec![], vec![]);
+                };
                 let rows = roles.iter().filter(|r| r.id != g).map(|r| {
                     let on = has.contains(&r.id);
                     let path = format!("/guilds/{g}/members/{u}/roles/{}", r.id);
@@ -936,6 +939,7 @@ mod tests {
             stickers: vec![],
             members: [(1, member(roles)), (3, member(&[20]))].into(),
             threads: true,
+            joined: 0,
         });
         d
     }

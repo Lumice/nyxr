@@ -158,6 +158,9 @@ impl Canvas<'_> {
         let same = img.w as i32 == dst.w && img.h as i32 == dst.h;
         let sx = ((img.w as u64) << 16) / dst.w as u64;
         let sy = ((img.h as u64) << 16) / dst.h as u64;
+        if !same && rad == 0 {
+            return self.smooth(c, dst, img);
+        }
         for y in c.y..c.bottom() {
             let ly = y - dst.y;
             let v = if same { ly as u32 } else { ((ly as u64 * sy + sy / 2) >> 16) as u32 };
@@ -179,6 +182,33 @@ impl Canvas<'_> {
                 let rb = ((d & 0xff00ff) * ia) >> 8 & 0xff00ff;
                 let g = ((d & 0x00ff00) * ia) >> 8 & 0x00ff00;
                 self.buf[i] = (rb | g).wrapping_add(p & 0xff_ffff) & 0xff_ffff;
+            }
+        }
+    }
+
+    /// Draws a picture at another size, mixing the pixels next to each other.
+    fn smooth(&mut self, c: Rect, dst: Rect, img: &Img) {
+        // Where a pixel falls in the picture, in 1/256: the pair and the mix.
+        let place = |p: i32, len: i32, own: u32| {
+            let v = ((2 * p as i64 + 1) * own as i64 * 128 / len as i64 - 128).clamp(0, (own as i64 - 1) * 256);
+            let i = (v >> 8) as usize;
+            (i, (i + 1).min(own as usize - 1), (v & 255) as u32)
+        };
+        let mix = |a: u32, b: u32, t: u32| {
+            let rb = ((a & 0xff00ff) * (256 - t) + (b & 0xff00ff) * t) >> 8 & 0xff00ff;
+            let ag = ((a >> 8 & 0xff00ff) * (256 - t) + (b >> 8 & 0xff00ff) * t) & 0xff00ff00;
+            rb | ag
+        };
+        let cols: Vec<_> = (c.x..c.right()).map(|x| place(x - dst.x, dst.w, img.w)).collect();
+        for y in c.y..c.bottom() {
+            let (a, b, ty) = place(y - dst.y, dst.h, img.h);
+            let w = img.w as usize;
+            let (top, low) = (&img.px[a * w..][..w], &img.px[b * w..][..w]);
+            let row = (y * self.w + c.x) as usize;
+            for (out, &(l, r, tx)) in self.buf[row..row + cols.len()].iter_mut().zip(&cols) {
+                let p = mix(mix(top[l], top[r], tx), mix(low[l], low[r], tx), ty);
+                let under = if p >> 24 == 255 { 0 } else { scale(*out, 256 - a256(p >> 24)) };
+                *out = (under & 0xff_ffff).wrapping_add(p & 0xff_ffff) & 0xff_ffff;
             }
         }
     }

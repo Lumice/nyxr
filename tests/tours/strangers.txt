@@ -1,0 +1,31 @@
+size 1000 560
+wait 300
+press Login
+wait 3000
+lit first
+key ctrl+k
+type off
+key enter
+wait 1200
+type anyone there
+key enter
+wait 900
+lit later
+typing now
+check typing
+shot typing.png
+wait 1100
+check dots moved
+press View(Dms
+wait 400
+check dm typing
+shot dmtyping.png
+key ctrl+k
+type off
+key enter
+wait 900
+press Profile(1006
+wait 700
+check profile
+shot profile.png
+key esc

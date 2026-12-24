@@ -16,6 +16,7 @@ from PIL import Image, ImageDraw
 ap = argparse.ArgumentParser()
 ap.add_argument("--port", type=int, default=8471)
 ap.add_argument("--guilds", type=int, default=4)
+ap.add_argument("--lose", action="store_true", help="drop the first question about members, as Fluxer does under load")
 opt = ap.parse_args()
 BASE = f"http://127.0.0.1:{opt.port}"
 rnd = random.Random(4)
@@ -108,7 +109,7 @@ for g in range(opt.guilds):
              {"id": str(8001 + g * 10), "name": "Listeners", "color": 0xe0907c, "position": 1, "permissions": "0"},
              {"id": gid, "name": "@everyone", "color": 0, "position": 0, "permissions": "70368745245760"}]
     GUILDS.append({"id": gid, "properties": {"name": ["Night Relay", "Tiny Museum", "Kernel Garden", "Rain Club"][g % 4] + (f" {g}" if g > 3 else ""),
-                   "icon": f"g{g}" if g % 2 == 0 else None, "owner_id": "1000" if g == 0 else "1002"}, "roles": roles, "channels": chans, "emojis": emo, "stickers": stk,
+                   "icon": f"g{g}" if g % 2 == 0 else None, "owner_id": "1000" if g == 0 else "1002"}, "roles": roles, "channels": chans, "joined_at": "2025-03-04T10:00:00Z", "emojis": emo, "stickers": stk,
                    "members": [{"user": u, "nick": None, "avatar": "own" if i == 6 else None, "joined_at": "2025-03-04T10:00:00Z", "roles": [roles[i % 2]["id"]]} for i, u in enumerate(USERS)]})
 for i in (1, 2, 3):
     DMS.append({"id": snow(8e6), "type": 1, "recipients": [USERS[i]], "last_message_id": None})
@@ -125,6 +126,18 @@ for c in [c for g in GUILDS for c in g["channels"] if c["type"] in (0, 5, 2)] + 
     READ[c["id"]] = {"id": c["id"], "last_message_id": out[-1]["id"], "mention_count": 0}
 
 G0 = GUILDS[0]
+# Never opened, so there is no read state.
+del READ[next(c["id"] for c in G0["channels"] if c["name"] == "antennas")]
+# Members nobody has heard from yet.
+STRANGERS = [user(50, "Ines"), user(51, "Rafael")]
+G0["members"] += [{"user": u, "nick": None, "avatar": None, "joined_at": "2025-03-04T10:00:00Z", "roles": [G0["roles"][i]["id"]]} for i, u in enumerate(STRANGERS)]
+# A muted server where one channel is muted too. Both have something new.
+G1 = {c["name"]: c["id"] for c in GUILDS[1]["channels"]}
+for n in ("news", "logs"):
+    READ[G1[n]]["last_message_id"] = MSGS[G1[n]][-3]["id"]
+QUIET = [{"guild_id": GUILDS[1]["id"], "message_notifications": 3, "muted": True, "mute_config": None, "mobile_push": True,
+          "suppress_everyone": False, "suppress_roles": False, "hide_muted_channels": False, "unread_badges": None, "version": 1,
+          "channel_overrides": {G1["logs"]: {"collapsed": False, "message_notifications": 3, "muted": True, "mute_config": None, "unread_badges": None}}}]
 # Nobody may write in the third server's "news", and "logs" there is only for Operators.
 for name, over in [("news", [(0, 1 << 11, 0)]), ("logs", [(0, 1 << 11, 0), (1, 0, 1 << 11)])]:
     g = GUILDS[2]
@@ -546,6 +559,13 @@ class H(BaseHTTPRequestHandler):
                 x["edited_timestamp"] = "2026-01-01T00:00:00Z"
                 emit("MESSAGE_UPDATE", x)
             return self.out(x)
+        if m := re.fullmatch(r"/channels/(\d+)/messages/(\d+)/reactions/([^/]+)", path):
+            LOG.append([method, path, q])
+            name, _, eid = m[3].partition(":")
+            x = next(x for x in MSGS[m[1]] if x["id"] == m[2])
+            r = next(r for r in x["reactions"] if (r["emoji"]["id"] or "") == eid and r["emoji"]["name"] == name)
+            who = ([ME] if r["me"] else []) + USERS[1:]
+            return self.out(who[:min(r["count"], int(q.get("limit", 25)))])
         if m := re.fullmatch(r"/channels/(\d+)/messages/(\d+)/reactions/([^/]+)/@me", path):
             name, _, eid = m[3].partition(":")
             emoji = {"id": eid or None, "name": name}
@@ -593,7 +613,7 @@ class H(BaseHTTPRequestHandler):
             if u is ME:
                 return self.out({"user": u, "user_profile": MINE, "timezone_offset": None})
             return self.out({"user": u, "user_profile": {"bio": "Keeps the **relay** running. Ask me about <#%s> or https://example.org" % RELAY["id"], "pronouns": "they/them",
-                "banner": "b1" if int(m[1]) % 2 else None, "accent_color": 0x3355aa}, "guild_member": {"user": u, "roles": [], "joined_at": "2025-03-04T10:00:00Z"},
+                "banner": "b1" if int(m[1]) % 2 else None, "accent_color": 0x3355aa}, "guild_member": next((x for g in GUILDS if g["id"] == q.get("guild_id") for x in g["members"] if x["user"] is u), None),
                 "guild_member_profile": None, "profile_badges": [{"key": "x", "label": "Staff"}], "mutual_friends": [USERS[2], USERS[3]],
                 "mutual_guilds": [{"id": g["id"], "nick": "Relay keeper" if g is G0 else None} for g in GUILDS],
                 "connected_accounts": [{"id": "1", "type": "domain", "name": "example.org", "verified": True, "url": "https://example.org"}, {"id": "2", "type": "bluesky", "name": "relay.example", "verified": True, "url": None}], "timezone_offset": 540})
@@ -867,6 +887,21 @@ class H(BaseHTTPRequestHandler):
                         if m["author"] is ME and c["id"] not in JOINED:
                             self.join(c)
         emit("MESSAGE_CREATE", m)
+        if m["content"] == "anyone there" and m["author"] is ME:
+            gid = next(g["id"] for g in GUILDS for c in g["channels"] if c["id"] == m["channel_id"])
+            for u in STRANGERS:
+                t = {"channel_id": m["channel_id"], "guild_id": gid, "user_id": u["id"], "timestamp": int(time.time())}
+                if u is STRANGERS[0]:
+                    t["member"] = next(x for x in G0["members"] if x["user"] is u)
+                emit("TYPING_START", t)
+            other = next(c["id"] for c in G0["channels"] if c["name"] == "general")
+            for c, i in ((other, 1), (other, 2), (DMS[0]["id"], 1)):
+                emit("TYPING_START", {"channel_id": c, "user_id": USERS[i]["id"], "timestamp": int(time.time())})
+            # What a large server that isn't open sends every half a minute.
+            emit("PASSIVE_UPDATES", {"guild_id": GUILDS[2]["id"], "channels": {next(c["id"] for c in GUILDS[2]["channels"] if c["name"] == "off-topic"): snow()}})
+        if m["content"] == "any answer" and m["author"] is ME:
+            for i, t in enumerate(["The first answer", "And one more"]):
+                threading.Timer(.6 + .2 * i, lambda t=t: self.post(message(m["channel_id"], USERS[2], t, 0))).start()
 
     # ---- gateway ----
 
@@ -909,10 +944,25 @@ class H(BaseHTTPRequestHandler):
                 if not f["d"].get("flags", 0) & 4:
                     LOG.append("NO THREADS FLAG")
                 guilds = [{**g, "threads": [seen(t) for t in THREADS if t["guild_id"] == g["id"] and t["id"] in JOINED and not t["thread_metadata"]["archived"]]} if "threads" in g else g for g in GUILDS]
-                self.event("READY", {"session_id": "s1", "user": ME, "guilds": guilds, "private_channels": DMS, "users": USERS,
+                # Like Fluxer, only this account's own memberships and the people it knows.
+                guilds = [{**g, "members": [{**m, "user": {"id": ME["id"]}} for m in g["members"] if m["user"] is ME]} for g in guilds]
+                known = {u["id"]: u for u in [ME, *[u for c in DMS for u in c["recipients"]], *[r["user"] for r in BONDS.values()]]}
+                self.event("READY", {"session_id": "s1", "user": ME, "guilds": guilds, "private_channels": DMS, "users": list(known.values()),
                                      "relationships": [{k: v for k, v in r.items() if k != "user"} for r in BONDS.values()],
                                      "presences": [{"user": {"id": "1002"}, "status": "idle", "custom_status": {"text": "soldering"}}], "read_states": list(READ.values()),
-                                     "user_settings": SETTINGS, "user_guild_settings": []})
+                                     "user_settings": SETTINGS, "user_guild_settings": QUIET})
+        elif f["op"] == 8:
+            g = next(g for g in GUILDS if g["id"] == f["d"]["guild_id"])
+            self.asks = [t for t in getattr(self, "asks", []) if time.time() - t < 10] + [time.time()]
+            # The first is lost, as any is when there are too many.
+            if len(self.asks) > 12:
+                LOG.append("TOO MANY MEMBER REQUESTS")
+            if opt.lose and not hasattr(self, "lost"):
+                self.lost = True
+                return
+            ids, q = f["d"].get("user_ids"), f["d"].get("query", "").lower()
+            found = [m for m in g["members"] if (m["user"]["id"] in ids if ids else m["user"]["username"].lower().startswith(q))]
+            self.event("GUILD_MEMBERS_CHUNK", {"guild_id": g["id"], "members": found, "chunk_index": 0, "chunk_count": 1, "nonce": f["d"].get("nonce")})
         elif f["op"] == 14:
             for gid, sub in f["d"]["subscriptions"].items():
                 if sub.get("threads"):

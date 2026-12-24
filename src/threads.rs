@@ -1089,6 +1089,7 @@ mod tests {
             stickers: vec![],
             members: [(1, mem)].into(),
             threads: true,
+            joined: 0,
         });
         for (id, kind) in [(5, 0), (6, 15)] {
             d.channels.insert(id, Channel { id, kind, guild_id: 9, ..Default::default() });
@@ -1133,6 +1134,26 @@ mod tests {
             assert_eq!(d.silenced(20).is_none(), open);
             assert!(!archived || !d.can_react(20));
         }
+    }
+
+    #[test]
+    fn a_channel_never_opened_is_unread_since_joining() {
+        let mut d = data(SEND);
+        d.guilds[0].joined = 100;
+        let mut last = |id| {
+            d.channels.get_mut(&5).unwrap().last_message_id = id;
+            d.unread(5)
+        };
+        assert!(!last(90) && last(101));
+        d.reads.insert(5, (101, 0));
+        assert!(!d.unread(5));
+        // A server that is only being looked at has nothing unread.
+        d.reads.clear();
+        d.guilds[0].joined = Id::MAX;
+        assert!(!d.unread(5));
+        // Neither does a mute that ran out hide anything.
+        let end = |s: &str| crate::model::Muting { end_time: s.into() };
+        assert!(end("2020-01-01T00:00:00Z").over() && !end("2199-01-01T00:00:00Z").over() && !end("").over());
     }
 
     #[test]

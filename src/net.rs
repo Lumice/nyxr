@@ -39,6 +39,12 @@ pub enum Ev {
         ev: ReactionEv,
         add: bool,
     },
+    /// Who reacted with an emoji, or None if that could not be read.
+    Reactors {
+        message: Id,
+        emoji: Emoji,
+        users: Option<Vec<User>>,
+    },
     ReactionsCleared {
         channel: Id,
         message: Id,
@@ -47,7 +53,9 @@ pub enum Ev {
     Ack(ReadState),
     Typing {
         channel: Id,
+        guild: Id,
         user: Id,
+        member: Option<Box<Member>>,
     },
     ChannelUp(Box<Channel>),
     ChannelDel(Id),
@@ -76,6 +84,8 @@ pub enum Ev {
     Members {
         guild: Id,
         members: Vec<Member>,
+        /// Which request this answers, or 0.
+        nonce: u64,
     },
     Settings(Box<Settings>),
     GuildSettings(Box<GuildSettings>),
@@ -104,6 +114,7 @@ pub enum Ev {
     },
     Profile {
         user: Id,
+        guild: Id,
         res: Res<Box<Profile>>,
     },
     MemberList(Box<MemberListEv>),
@@ -664,6 +675,10 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
         role: Role,
         roles: Vec<Role>,
         members: Vec<Member>,
+        #[serde(deserialize_with = "nul")]
+        nonce: String,
+        #[serde(deserialize_with = "nul")]
+        member: Option<Box<Member>>,
         channels: Value,
         reactions: Vec<ReactionEv>,
         properties: Option<GuildProps>,
@@ -726,7 +741,8 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
                 #[serde(deserialize_with = "id")]
                 guild_id: Id,
             }
-            p::<Member>(d).and_then(|m| p::<Where>(d).map(|x| Ev::Members { guild: x.guild_id, members: vec![m] }))
+            p::<Member>(d)
+                .and_then(|m| p::<Where>(d).map(|x| Ev::Members { guild: x.guild_id, members: vec![m], nonce: 0 }))
         }
         "MESSAGE_DELETE"
         | "MESSAGE_DELETE_BULK"
@@ -765,7 +781,9 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
                 "MESSAGE_REACTION_REMOVE_EMOJI" => {
                     Some(Ev::ReactionsCleared { channel: x.channel_id, message: x.message_id, emoji: Some(x.emoji) })
                 }
-                "TYPING_START" => Some(Ev::Typing { channel: x.channel_id, user: x.user_id }),
+                "TYPING_START" => {
+                    Some(Ev::Typing { channel: x.channel_id, guild: x.guild_id, user: x.user_id, member: x.member })
+                }
                 "CHANNEL_DELETE" | "THREAD_DELETE" => Some(Ev::ChannelDel(x.id)),
                 "CHANNEL_UPDATE_BULK" => {
                     for c in serde_json::from_value::<Vec<Channel>>(x.channels).unwrap_or_default() {
@@ -793,7 +811,9 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
                 "GUILD_ROLE_DELETE" => Some(Ev::RoleDel { guild: x.guild_id, role: x.role_id }),
                 "GUILD_EMOJIS_UPDATE" => Some(Ev::Emojis { guild: x.guild_id, emojis: x.emojis }),
                 "GUILD_STICKERS_UPDATE" => Some(Ev::Stickers { guild: x.guild_id, stickers: x.stickers }),
-                "GUILD_MEMBERS_CHUNK" => Some(Ev::Members { guild: x.guild_id, members: x.members }),
+                "GUILD_MEMBERS_CHUNK" => {
+                    Some(Ev::Members { guild: x.guild_id, members: x.members, nonce: x.nonce.parse().unwrap_or(0) })
+                }
                 _ => x.channels.as_object().map(|m| Ev::Passive {
                     channels: m
                         .iter()

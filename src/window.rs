@@ -23,7 +23,7 @@ struct Win {
     /// Damage of the previous frame, for buffers that are two frames old.
     last: Rect,
     title: String,
-    hand: bool,
+    cursor: CursorIcon,
     down: bool,
     /// Ctrl+wheel travel that has not become a zoom step yet.
     turn: f32,
@@ -52,7 +52,7 @@ pub fn run() {
         mods: ModifiersState::empty(),
         last: Rect::default(),
         title: String::new(),
-        hand: false,
+        cursor: CursorIcon::Default,
         down: false,
         turn: 0.0,
     };
@@ -177,10 +177,15 @@ impl ApplicationHandler<Ev> for Win {
                     a.drag(x, y);
                 }
                 a.pull();
-                if hand != self.hand {
-                    self.hand = hand;
+                let icon = match (a.over_text(), hand) {
+                    (true, _) => CursorIcon::Text,
+                    (_, true) => CursorIcon::Pointer,
+                    _ => CursorIcon::Default,
+                };
+                if icon != self.cursor {
+                    self.cursor = icon;
                     if let Some((w, _)) = &self.win {
-                        w.set_cursor(if hand { CursorIcon::Pointer } else { CursorIcon::Default });
+                        w.set_cursor(icon);
                     }
                 }
             }
@@ -207,7 +212,7 @@ impl ApplicationHandler<Ev> for Win {
                     MouseScrollDelta::LineDelta(_, y) => y * 60.0 * a.scale,
                     MouseScrollDelta::PixelDelta(p) => p.y as f32,
                 };
-                if self.mods.control_key() {
+                if self.mods.control_key() && !a.zooming() {
                     self.turn += dy;
                     let step = 60.0 * a.scale;
                     if self.turn.abs() >= step {
