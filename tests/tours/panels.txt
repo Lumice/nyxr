@@ -1,0 +1,50 @@
+size 1100 740
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 900
+key ctrl+e
+wait 700
+check emoji
+key esc
+key ctrl+s
+wait 900
+check saved
+key esc
+key ctrl+t
+wait 200
+press Size(Zoom, 1)
+press Size(Text, 1)
+press Size(Emoji, 1)
+press Size(Reactions, 1)
+wait 400
+check sizes
+key ctrl+0
+key esc
+theme dusk
+wait 500
+check dusk
+press Profile(1004)
+wait 900
+check profile
+press Message(1004)
+wait 900
+type hello Okonkwo
+key enter
+wait 500
+check message
+press View(Fav
+wait 300
+check favourites
+press-right View(Guild(
+wait 200
+press MarkGuild(
+wait 400
+press-right View(Guild(
+wait 200
+press GuildSet(
+wait 400
+check server

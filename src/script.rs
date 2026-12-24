@@ -1,0 +1,156 @@
+//! Drives the client without a window, for tests and screenshots.
+//! One command per line: size W H, wait MS, move X Y, click X Y, right X Y,
+//! press ACTION and press-right ACTION (the start of an `Act`, such as `Open(12)`),
+//! wheel N, travel -1|1, type TEXT, key NAME, theme NAME, focus 0|1, attach TEXT,
+//! check NAME (partial repaints match a full one), shot FILE, text, log, speed, mem.
+
+use crate::app::{App, Config, KeyIn, K};
+use crate::canvas::{Canvas, Rect};
+use crate::net::{Ev, Http, Net};
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::{Duration, Instant};
+
+pub fn run(path: &str) {
+    let cfg = Config::load();
+    let (tx, rx) = mpsc::channel::<Ev>();
+    let tx = Mutex::new(tx);
+    let http = Http::discover(&cfg.instance).expect("instance");
+    let net = Net::start(http, Arc::new(move |e| drop(tx.lock().unwrap().send(e))));
+    let mut a = App::new(net, cfg, 1.0);
+    a.headless = true;
+    let mut buf: Vec<u32> = Vec::new();
+    for line in std::fs::read_to_string(path).expect("script").lines() {
+        let mut it = line.splitn(2, ' ');
+        let (cmd, arg) = (it.next().unwrap_or(""), it.next().unwrap_or(""));
+        let n: Vec<i32> = arg.split(' ').filter_map(|s| s.parse().ok()).collect();
+        let mut wait = 60;
+        match cmd {
+            "size" => a.resize(n[0], n[1], n.get(2).map_or(1.0, |s| *s as f32 / 100.0)),
+            "wait" => wait = n[0] as u64,
+            "move" => drop(a.pointer(n[0], n[1])),
+            "click" | "right" => {
+                a.pointer(n[0], n[1]);
+                paint(&mut a, &mut buf);
+                a.click(cmd == "right");
+            }
+            "press" | "press-right" => {
+                paint(&mut a, &mut buf);
+                // Only what a person could hit: nothing else may lie on top of its middle.
+                let mid = |r: &Rect| (r.x + r.w / 2, r.y + r.h / 2);
+                let found = a.hits.iter().enumerate().rev().find(|(i, h)| {
+                    let (x, y) = mid(&h.r);
+                    format!("{:?}", h.act).starts_with(arg)
+                        && a.hits.iter().rposition(|o| o.r.contains(x, y)) == Some(*i)
+                });
+                let Some((x, y)) = found.map(|(_, h)| mid(&h.r)) else {
+                    eprintln!("nothing to press for {arg}");
+                    std::process::exit(1);
+                };
+                a.pointer(x, y);
+                paint(&mut a, &mut buf);
+                a.click(cmd == "press-right");
+            }
+            "wheel" => a.wheel(n[0] as f32),
+            "type" => arg.chars().for_each(|c| a.typed(c.encode_utf8(&mut [0; 4]))),
+            "key" => {
+                let ctrl = arg.contains("ctrl+");
+                let shift = arg.contains("shift+");
+                let name = arg.rsplit('+').next().unwrap_or("");
+                let k = match name {
+                    "enter" => K::Enter,
+                    "esc" => K::Esc,
+                    "back" => K::Back,
+                    "up" => K::Up,
+                    "down" => K::Down,
+                    "tab" => K::Tab,
+                    "home" => K::Home,
+                    "left" => K::Left,
+                    _ => K::Char,
+                };
+                a.key(KeyIn {
+                    k,
+                    text: if k == K::Char { name.into() } else { String::new() },
+                    ctrl,
+                    shift,
+                    alt: arg.contains("alt+"),
+                });
+            }
+            "travel" => a.travel(n[0] as isize),
+            "theme" => a.set_theme(arg),
+            "focus" => a.focus(arg == "1"),
+            "shot" => {
+                a.all();
+                paint(&mut a, &mut buf);
+                let px: Vec<u8> = buf.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]).collect();
+                image::save_buffer(arg, &px, a.size.0 as u32, a.size.1 as u32, image::ColorType::Rgb8).expect("png");
+            }
+            "check" => {
+                // Partial repaints must leave exactly what a full one draws.
+                paint(&mut a, &mut buf);
+                let part = buf.clone();
+                a.all();
+                paint(&mut a, &mut buf);
+                let bad = part.iter().zip(&buf).filter(|(a, b)| a != b).count();
+                println!("check {arg}: {bad} stale pixels");
+            }
+            "attach" => a.on_ev(Ev::Clipboard(crate::net::Clip::File { name: "note.txt".into(), data: arg.into() })),
+            "log" => {
+                let l = a.log();
+                println!(
+                    "log {arg}: {} messages, scroll {}, more {}, loading {}",
+                    l.msgs.len(),
+                    l.scroll,
+                    l.more,
+                    l.loading
+                );
+            }
+            "text" => println!("composer: {:?}", a.ed_string()),
+            "speed" => {
+                let t = Instant::now();
+                for _ in 0..50 {
+                    a.all();
+                    paint(&mut a, &mut buf);
+                }
+                println!("full repaint: {:.2} ms", t.elapsed().as_secs_f64() * 20.0);
+            }
+            "smaps" => drop(std::fs::copy("/proc/self/smaps", arg)),
+            "mem" => {
+                crate::give_back_memory();
+                let s = std::fs::read_to_string("/proc/self/smaps_rollup").unwrap_or_default();
+                for l in s.lines().filter(|l| ["Rss:", "Pss:", "Private_Dirty:"].iter().any(|k| l.starts_with(k))) {
+                    println!("mem {arg}: {l}");
+                }
+            }
+            "" => {}
+            _ => {
+                eprintln!("unknown command {cmd}");
+                std::process::exit(1);
+            }
+        }
+        let end = Instant::now() + Duration::from_millis(wait);
+        loop {
+            let next = a.next_wake().map_or(end, |w| w.min(end));
+            if let Ok(e) = rx.recv_timeout(next.saturating_duration_since(Instant::now())) {
+                a.on_ev(e);
+            }
+            a.tick();
+            paint(&mut a, &mut buf);
+            if Instant::now() >= end {
+                break;
+            }
+        }
+    }
+}
+
+fn paint(a: &mut App, buf: &mut Vec<u32>) {
+    let (w, h) = a.size;
+    let full = Rect::new(0, 0, w, h);
+    if buf.len() != (w * h) as usize {
+        *buf = vec![0; (w * h) as usize];
+        a.dirty = full;
+    }
+    let clip = std::mem::take(&mut a.dirty).intersect(&full);
+    if !clip.empty() {
+        a.paint(&mut Canvas { buf, w, clip });
+    }
+}

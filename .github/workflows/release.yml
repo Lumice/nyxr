@@ -1,0 +1,25 @@
+name: Release
+on:
+  push: { tags: ["v*"] }
+permissions: { contents: write }
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: The tag matches Cargo.toml
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+      - run: cargo build --release --locked
+      - name: Pack
+        run: |
+          d=nyxr-$GITHUB_REF_NAME-x86_64-linux
+          mkdir $d
+          cp -r target/release/nyxr nyxr.desktop assets/nyxr.svg install.sh README.md CHANGELOG.md LICENSE $d
+          tar czf $d.tar.gz $d
+          sha256sum $d.tar.gz > $d.tar.gz.sha256
+      - name: Publish
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          awk -v v="## ${GITHUB_REF_NAME#v}" '$0==v{on=1;next} /^## /{on=0} on' CHANGELOG.md > notes.md
+          gh release create "$GITHUB_REF_NAME" nyxr-*.tar.gz nyxr-*.sha256 --title "nyxr ${GITHUB_REF_NAME#v}" --notes-file notes.md

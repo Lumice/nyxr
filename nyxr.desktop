@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=nyxr
+Comment=Small native Fluxer client
+Exec=nyxr
+Icon=nyxr
+Categories=Network;Chat;
+StartupWMClass=nyxr

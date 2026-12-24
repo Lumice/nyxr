@@ -1,0 +1,37 @@
+# Contributing
+
+Bug reports and small fixes are welcome. For a new feature, open an issue first
+so we can agree on how it should look and what it may cost in memory.
+
+Before you send a change:
+
+    cargo fmt
+    cargo clippy --all-targets -- -D warnings
+    cargo test
+    cargo build && python3 tests/tour.py
+
+The tour needs Python with Pillow. It runs the real client against
+`tests/mock_server.py`, a fake Fluxer, and never opens a window. Please don't
+test with a script on a real account.
+
+## What matters here
+
+- **Memory and idle CPU.** Nothing may wake up when nothing changes. Say in the
+  pull request if a change adds a dependency or makes the client use more.
+- **Themes.** Take colours, fonts and corners from the theme. Check the change
+  in both `wired` and `dusk`.
+- **Privacy.** The session is sent to the API and gateway only, never to the
+  media host. The tour checks this.
+
+## Where things are
+
+| File | Does |
+| --- | --- |
+| `src/app.rs` | State, input, and what each click does |
+| `src/view.rs` | Layout and drawing |
+| `src/text.rs` | Message formatting, text shaping and fonts |
+| `src/net.rs` | REST calls and the gateway |
+| `src/images.rs` | Picture cache and animation |
+| `src/model.rs` | What Fluxer sends |
+| `src/theme.rs`, `src/prefs.rs` | Themes, synced favourites |
+| `src/window.rs`, `src/script.rs` | The real window, and the one for tests |

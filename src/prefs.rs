@@ -1,0 +1,240 @@
+//! Just enough protobuf to read favourites from the account's synced
+//! preferences and to change favourite channels without touching the rest.
+
+use crate::model::Id;
+
+#[derive(Default, Clone)]
+pub struct FavChannel {
+    pub channel: Id,
+    pub guild: Id,
+    pub position: i64,
+    pub nickname: String,
+    /// The encoded message, kept so that rewriting never loses a field.
+    raw: Vec<u8>,
+}
+
+#[derive(Default, Clone)]
+pub struct Prefs {
+    pub channels: Vec<FavChannel>,
+    pub emoji: Vec<String>,
+    pub stickers: Vec<Id>,
+}
+
+const EMOJI_PICKER: u64 = 20;
+const STICKER_PICKER: u64 = 21;
+const FAVORITES: u64 = 40;
+
+fn varint(b: &mut &[u8]) -> Option<u64> {
+    let mut v = 0u64;
+    for i in 0..10 {
+        let (&c, rest) = b.split_first()?;
+        *b = rest;
+        v |= ((c & 0x7f) as u64) << (7 * i);
+        if c < 0x80 {
+            return Some(v);
+        }
+    }
+    None
+}
+
+fn put_varint(out: &mut Vec<u8>, mut v: u64) {
+    while v >= 0x80 {
+        out.push(v as u8 | 0x80);
+        v >>= 7;
+    }
+    out.push(v as u8);
+}
+
+struct FieldRef<'a> {
+    no: u64,
+    num: u64,
+    data: &'a [u8],
+    raw: &'a [u8],
+}
+
+/// Splits a message into fields. None means the bytes are not valid protobuf.
+fn fields(mut b: &[u8]) -> Option<Vec<FieldRef<'_>>> {
+    let mut out = Vec::new();
+    while !b.is_empty() {
+        let start = b;
+        let tag = varint(&mut b)?;
+        let (mut num, mut data) = (0, &b[..0]);
+        match tag & 7 {
+            0 => num = varint(&mut b)?,
+            k @ (1 | 2 | 5) => {
+                let n = match k {
+                    1 => 8,
+                    5 => 4,
+                    _ => usize::try_from(varint(&mut b)?).ok()?,
+                };
+                data = b.get(..n)?;
+                b = &b[n..];
+            }
+            _ => return None,
+        }
+        out.push(FieldRef { no: tag >> 3, num, data, raw: &start[..start.len() - b.len()] });
+    }
+    Some(out)
+}
+
+fn text(d: &[u8]) -> String {
+    String::from_utf8_lossy(d).into_owned()
+}
+
+fn put_bytes(out: &mut Vec<u8>, no: u64, data: &[u8]) {
+    put_varint(out, no << 3 | 2);
+    put_varint(out, data.len() as u64);
+    out.extend_from_slice(data);
+}
+
+impl Prefs {
+    pub fn parse(b64: &str) -> Option<Prefs> {
+        let bytes = unbase64(b64)?;
+        let mut p = Prefs::default();
+        for f in fields(&bytes)? {
+            match f.no {
+                EMOJI_PICKER => p.emoji.extend(fields(f.data)?.iter().filter(|f| f.no == 2).map(|f| text(f.data))),
+                STICKER_PICKER => p.stickers.extend(
+                    fields(f.data)?.iter().filter(|f| f.no == 2).filter_map(|f| text(f.data).parse::<Id>().ok()),
+                ),
+                FAVORITES => {
+                    for c in fields(f.data)?.iter().filter(|f| f.no == 1) {
+                        let mut fc = FavChannel { raw: c.data.to_vec(), ..Default::default() };
+                        for f in fields(c.data)? {
+                            match f.no {
+                                1 => fc.channel = text(f.data).parse().unwrap_or(0),
+                                2 => fc.guild = text(f.data).parse().unwrap_or(0),
+                                4 => fc.position = f.num as i64,
+                                5 => fc.nickname = text(f.data),
+                                _ => {}
+                            }
+                        }
+                        p.channels.push(fc);
+                    }
+                }
+                _ => {}
+            }
+        }
+        p.channels.sort_by_key(|c| c.position);
+        Some(p)
+    }
+}
+
+/// Returns the preferences with one favourite channel added or removed.
+pub fn toggle_channel(b64: &str, channel: Id, guild: Id) -> Option<String> {
+    let bytes = unbase64(b64)?;
+    let cur = Prefs::parse(b64)?;
+    let mut fav = Vec::new();
+    let mut out = Vec::new();
+    for f in fields(&bytes)? {
+        if f.no != FAVORITES {
+            out.extend_from_slice(f.raw);
+            continue;
+        }
+        for g in fields(f.data)?.iter().filter(|g| g.no != 1) {
+            fav.extend_from_slice(g.raw);
+        }
+    }
+    for c in cur.channels.iter().filter(|c| c.channel != channel) {
+        put_bytes(&mut fav, 1, &c.raw);
+    }
+    if !cur.channels.iter().any(|c| c.channel == channel) {
+        let mut m = Vec::new();
+        put_bytes(&mut m, 1, channel.to_string().as_bytes());
+        let guild = if guild == 0 { "@me".to_string() } else { guild.to_string() };
+        put_bytes(&mut m, 2, guild.as_bytes());
+        let pos = cur.channels.iter().map(|c| c.position).max().map_or(0, |p| p + 1);
+        put_varint(&mut m, 4 << 3);
+        put_varint(&mut m, pos as u64);
+        put_bytes(&mut fav, 1, &m);
+    }
+    put_bytes(&mut out, FAVORITES, &fav);
+    Some(base64(&out))
+}
+
+const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+fn base64(b: &[u8]) -> String {
+    let mut s = String::with_capacity(b.len().div_ceil(3) * 4);
+    for c in b.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        for i in 0..4 {
+            s.push(if i <= c.len() { B64[(n >> (18 - 6 * i)) as usize & 63] as char } else { '=' });
+        }
+    }
+    s
+}
+
+fn unbase64(s: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(s.len() / 4 * 3);
+    let (mut acc, mut bits) = (0u32, 0);
+    for c in s.trim_end_matches('=').bytes() {
+        let c = match c {
+            b'-' => b'+',
+            b'_' => b'/',
+            c => c,
+        };
+        acc = acc << 6 | B64.iter().position(|&b| b == c)? as u32;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+        }
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> Vec<u8> {
+        let mut out = Vec::new();
+        // An unknown field, a varint field and a favourites message with a
+        // category, which must all survive a rewrite.
+        put_bytes(&mut out, 7, b"keep me");
+        put_varint(&mut out, 99 << 3);
+        put_varint(&mut out, 1234567);
+        let mut ch = Vec::new();
+        put_bytes(&mut ch, 1, b"11");
+        put_bytes(&mut ch, 2, b"22");
+        put_bytes(&mut ch, 5, b"nick");
+        let mut fav = Vec::new();
+        put_bytes(&mut fav, 1, &ch);
+        put_bytes(&mut fav, 2, b"\x0a\x01c");
+        put_bytes(&mut out, FAVORITES, &fav);
+        out
+    }
+
+    #[test]
+    fn base64_round_trips() {
+        for n in 0..20u8 {
+            let v: Vec<u8> = (0..n).map(|x| x.wrapping_mul(97)).collect();
+            assert_eq!(unbase64(&base64(&v)).unwrap(), v);
+        }
+        assert_eq!(base64(b"hi"), "aGk=");
+    }
+
+    #[test]
+    fn toggling_twice_restores_the_same_bytes() {
+        let orig = base64(&sample());
+        let on = toggle_channel(&orig, 33, 0).unwrap();
+        let p = Prefs::parse(&on).unwrap();
+        assert_eq!(p.channels.iter().map(|c| c.channel).collect::<Vec<_>>(), [11, 33]);
+        assert_eq!(p.channels[0].nickname, "nick");
+        let off = unbase64(&toggle_channel(&on, 33, 0).unwrap()).unwrap();
+        let mut a: Vec<_> = fields(&off).unwrap().iter().map(|f| (f.no, f.num, f.data.len())).collect();
+        let s = sample();
+        let mut b: Vec<_> = fields(&s).unwrap().iter().map(|f| (f.no, f.num, f.data.len())).collect();
+        a.sort();
+        b.sort();
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn damaged_preferences_are_never_rewritten() {
+        assert!(toggle_channel(&base64(b"\x0a\xff\x01"), 1, 1).is_none());
+        assert!(toggle_channel("***", 1, 1).is_none());
+        assert!(toggle_channel("", 1, 1).is_some());
+    }
+}

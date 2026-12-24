@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>nyxr</title>
+  <defs>
+    <linearGradient id="page" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#251c3d"/><stop offset="1" stop-color="#0c0a12"/></linearGradient>
+    <linearGradient id="moon" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f4eeff"/><stop offset=".5" stop-color="#b39df2"/><stop offset="1" stop-color="#cda6dc"/></linearGradient>
+    <mask id="cut">
+      <rect width="512" height="512" fill="#fff"/>
+      <circle cx="314" cy="206" r="122" fill="#000"/>
+      <path d="M0 278h512v22H0zM0 326h512v17H0zM0 367h512v22H0z" fill="#000"/>
+    </mask>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#page)"/>
+  <rect x="22" y="22" width="468" height="468" rx="106" fill="none" stroke="#4b3f70" stroke-width="12"/>
+  <circle cx="246" cy="260" r="164" fill="url(#moon)" mask="url(#cut)"/>
+  <path fill="#f3c9a5" d="M332 124c7 44 22 59 66 66-44 7-59 22-66 66-7-44-22-59-66-66 44-7 59-22 66-66Z"/>
+</svg>

@@ -1,0 +1,21 @@
+size 1180 900
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type off
+key enter
+wait 1800
+move -1 -1
+shot wired.png
+theme dusk
+wait 900
+shot dusk.png
+key ctrl+g
+wait 1800
+shot gifs.png
+key esc
+wait 200
+press Profile(1003)
+wait 900
+shot profile.png

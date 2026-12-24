@@ -1,0 +1,17 @@
+name: Bug
+description: Something is wrong
+labels: [bug]
+body:
+  - type: textarea
+    attributes:
+      label: What happened, and what did you expect?
+      description: A screenshot helps. Hide private messages first.
+    validations: { required: true }
+  - type: textarea
+    attributes:
+      label: How to make it happen again
+  - type: input
+    attributes:
+      label: Version, distribution and desktop
+      placeholder: 0.1.0, Fedora 43, KDE on Wayland
+    validations: { required: true }

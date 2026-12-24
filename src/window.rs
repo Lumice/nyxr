@@ -1,0 +1,251 @@
+//! The window: turns system events into `App` calls and copies what changed to
+//! the screen. It sleeps until something happens.
+
+use crate::app::{App, Config, KeyIn, Sz, K};
+use crate::canvas::{Canvas, Rect};
+use crate::net::{Ev, Http, Net};
+use std::num::NonZeroU32;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Instant;
+use winit::application::ApplicationHandler;
+use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, StartCause, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHandle};
+use winit::keyboard::{Key, ModifiersState, NamedKey};
+use winit::window::{CursorIcon, Window, WindowId};
+
+type Surface = softbuffer::Surface<OwnedDisplayHandle, Rc<Window>>;
+
+struct Win {
+    app: App,
+    win: Option<(Rc<Window>, Surface)>,
+    mods: ModifiersState,
+    /// Damage of the previous frame, for buffers that are two frames old.
+    last: Rect,
+    title: String,
+    hand: bool,
+    down: bool,
+    /// Ctrl+wheel travel that has not become a zoom step yet.
+    turn: f32,
+}
+
+pub fn run() {
+    let cfg = Config::load();
+    let http = match Http::discover(&cfg.instance) {
+        Ok(h) => h,
+        Err(e) => {
+            // Opened from a menu there is no terminal to read this in.
+            let msg = format!("Can't reach {}: {e}", cfg.instance);
+            eprintln!("nyxr: {msg}");
+            let _ = std::process::Command::new("notify-send").args(["-a", "nyxr", "nyxr", &msg]).status();
+            std::process::exit(1);
+        }
+    };
+    let el = EventLoop::<Ev>::with_user_event().build().expect("no display to open a window on");
+    let proxy = el.create_proxy();
+    let net = Net::start(http, Arc::new(move |e| drop(proxy.send_event(e))));
+    crate::net::spawn("prune", crate::images::prune_disk);
+    let app = App::new(net, cfg, 1.0);
+    let mut w = Win {
+        app,
+        win: None,
+        mods: ModifiersState::empty(),
+        last: Rect::default(),
+        title: String::new(),
+        hand: false,
+        down: false,
+        turn: 0.0,
+    };
+    if let Err(e) = el.run_app(&mut w) {
+        eprintln!("nyxr: {e}");
+    }
+}
+
+impl Win {
+    fn draw(&mut self) {
+        let Some((win, surf)) = &mut self.win else { return };
+        let (w, h) = self.app.size;
+        let (Some(nw), Some(nh)) = (NonZeroU32::new(w as u32), NonZeroU32::new(h as u32)) else { return };
+        if surf.resize(nw, nh).is_err() {
+            return;
+        }
+        let Ok(mut buf) = surf.buffer_mut() else { return };
+        let full = Rect::new(0, 0, w, h);
+        let dirty = std::mem::take(&mut self.app.dirty).intersect(&full);
+        let clip = match buf.age() {
+            1 => dirty,
+            2 => dirty.union(&self.last),
+            _ => full,
+        };
+        if clip.empty() {
+            return;
+        }
+        self.app.paint(&mut Canvas { buf: &mut buf, w, clip });
+        self.last = dirty.union(&if buf.age() == 0 { full } else { Rect::default() });
+        win.pre_present_notify();
+        let r = softbuffer::Rect {
+            x: clip.x as u32,
+            y: clip.y as u32,
+            width: NonZeroU32::new(clip.w as u32).unwrap(),
+            height: NonZeroU32::new(clip.h as u32).unwrap(),
+        };
+        let _ = buf.present_with_damage(&[r]);
+    }
+
+    /// Called after every batch of events: repaint if needed, then sleep.
+    fn settle(&mut self, el: &ActiveEventLoop) {
+        if self.app.quit {
+            return el.exit();
+        }
+        if let Some((win, _)) = &self.win {
+            if !self.app.dirty.empty() {
+                win.request_redraw();
+            }
+            let t = self.app.title();
+            if t != self.title {
+                win.set_title(&t);
+                self.title = t;
+            }
+        }
+        el.set_control_flow(self.app.next_wake().map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
+    }
+}
+
+impl ApplicationHandler<Ev> for Win {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        if self.win.is_some() {
+            return;
+        }
+        let attrs = Window::default_attributes()
+            .with_title("nyxr")
+            .with_inner_size(winit::dpi::LogicalSize::new(1100.0, 740.0))
+            .with_min_inner_size(winit::dpi::LogicalSize::new(380.0, 300.0));
+        let attrs = winit::platform::wayland::WindowAttributesExtWayland::with_name(attrs, "nyxr", "nyxr");
+        let win = Rc::new(el.create_window(attrs).expect("could not open a window"));
+        win.set_ime_allowed(true);
+        let ctx = softbuffer::Context::new(el.owned_display_handle()).expect("display");
+        let surf = Surface::new(&ctx, win.clone()).expect("window surface");
+        let s = win.inner_size();
+        self.app.resize(s.width as i32, s.height as i32, win.scale_factor() as f32);
+        self.win = Some((win, surf));
+        self.settle(el);
+    }
+
+    fn new_events(&mut self, _: &ActiveEventLoop, cause: StartCause) {
+        if matches!(cause, StartCause::ResumeTimeReached { .. })
+            || self.app.next_wake().is_some_and(|t| t <= Instant::now())
+        {
+            self.app.tick();
+        }
+    }
+
+    fn user_event(&mut self, _: &ActiveEventLoop, e: Ev) {
+        if let (Ev::OpenChannel(_), Some((w, _))) = (&e, &self.win) {
+            w.focus_window();
+        }
+        self.app.on_ev(e);
+    }
+
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        self.settle(el);
+    }
+
+    fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, e: WindowEvent) {
+        let a = &mut self.app;
+        match e {
+            WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::RedrawRequested => {
+                if a.dirty.empty() {
+                    a.all();
+                }
+                self.draw();
+            }
+            WindowEvent::Resized(s) => {
+                let k = a.base;
+                a.resize(s.width as i32, s.height as i32, k);
+            }
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                let (w, h) = a.size;
+                a.resize(w, h, scale_factor as f32);
+            }
+            WindowEvent::Focused(on) => a.focus(on),
+            WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
+            WindowEvent::CursorMoved { position: p, .. } => {
+                let (x, y) = (p.x as i32, p.y as i32);
+                let hand = a.pointer(x, y);
+                if self.down {
+                    a.drag(x, y);
+                }
+                if hand != self.hand {
+                    self.hand = hand;
+                    if let Some((w, _)) = &self.win {
+                        w.set_cursor(if hand { CursorIcon::Pointer } else { CursorIcon::Default });
+                    }
+                }
+            }
+            WindowEvent::CursorLeft { .. } => drop(a.pointer(-1, -1)),
+            WindowEvent::MouseInput { state, button, .. } => {
+                let press = state == ElementState::Pressed;
+                if button == MouseButton::Left {
+                    self.down = press && a.popup.is_none() && a.area_ed.contains(a.mouse.0, a.mouse.1);
+                }
+                match button {
+                    MouseButton::Back if press => a.travel(-1),
+                    MouseButton::Forward if press => a.travel(1),
+                    _ => {}
+                }
+                if press && matches!(button, MouseButton::Left | MouseButton::Right) {
+                    a.click(button == MouseButton::Right);
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let dy = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => y * 60.0 * a.scale,
+                    MouseScrollDelta::PixelDelta(p) => p.y as f32,
+                };
+                if self.mods.control_key() {
+                    self.turn += dy;
+                    let step = 60.0 * a.scale;
+                    if self.turn.abs() >= step {
+                        a.set_size(Sz::Zoom, self.turn.signum() as i32);
+                        self.turn = 0.0;
+                    }
+                } else {
+                    a.wheel(dy);
+                }
+            }
+            WindowEvent::Ime(Ime::Commit(s)) => a.typed(&s),
+            WindowEvent::KeyboardInput { event, is_synthetic: false, .. } if event.state == ElementState::Pressed => {
+                let (ctrl, shift, alt) = (self.mods.control_key(), self.mods.shift_key(), self.mods.alt_key());
+                let k = match &event.logical_key {
+                    Key::Named(n) => match n {
+                        NamedKey::Enter => K::Enter,
+                        NamedKey::Escape => K::Esc,
+                        NamedKey::Backspace => K::Back,
+                        NamedKey::Delete => K::Del,
+                        NamedKey::ArrowLeft => K::Left,
+                        NamedKey::ArrowRight => K::Right,
+                        NamedKey::ArrowUp => K::Up,
+                        NamedKey::ArrowDown => K::Down,
+                        NamedKey::Home => K::Home,
+                        NamedKey::End => K::End,
+                        NamedKey::PageUp => K::PgUp,
+                        NamedKey::PageDown => K::PgDn,
+                        NamedKey::Tab => K::Tab,
+                        NamedKey::Space => K::Char,
+                        _ => return,
+                    },
+                    _ => K::Char,
+                };
+                let text = match (&event.logical_key, ctrl) {
+                    (Key::Character(c), true) => c.to_string(),
+                    _ => event.text.as_ref().map(|t| t.to_string()).unwrap_or_default(),
+                };
+                if k != K::Char || !text.is_empty() && !text.chars().all(char::is_control) {
+                    a.key(KeyIn { k, text, ctrl, shift, alt });
+                }
+            }
+            _ => {}
+        }
+    }
+}

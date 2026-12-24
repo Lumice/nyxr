@@ -1,0 +1,707 @@
+//! Everything that talks to Fluxer: one gateway thread, one ordered API
+//! worker and a few image workers. All of them block, so an idle client has no
+//! timers running apart from the gateway heartbeat.
+
+use crate::images::{self, Decoded, ImgReq};
+use crate::model::*;
+use serde::de::DeserializeOwned;
+use serde_json::{json, value::RawValue, Value};
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::os::fd::AsRawFd;
+use std::os::unix::net::UnixStream;
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::{Duration, Instant};
+use tungstenite::{stream::MaybeTlsStream, Message as Ws, WebSocket};
+
+pub type Tx = Arc<dyn Fn(Ev) + Send + Sync>;
+type Res<T> = Result<T, String>;
+
+pub enum Ev {
+    Ready(Box<Ready>),
+    Resumed,
+    /// Connection problem to show, or None when it is over.
+    Offline(Option<String>),
+    LoggedOut,
+    LoginCode {
+        code: String,
+        url: String,
+    },
+    LoggedIn(String),
+    LoginFailed(String),
+    Create(Box<Message>),
+    Update(Box<MessagePatch>),
+    Delete {
+        channel: Id,
+        ids: Vec<Id>,
+    },
+    Reaction {
+        ev: ReactionEv,
+        add: bool,
+    },
+    ReactionsCleared {
+        channel: Id,
+        message: Id,
+        emoji: Option<Emoji>,
+    },
+    Ack(ReadState),
+    Typing {
+        channel: Id,
+        user: Id,
+    },
+    ChannelUp(Box<Channel>),
+    ChannelDel(Id),
+    GuildUp(Box<GuildIn>),
+    GuildProps {
+        id: Id,
+        props: GuildProps,
+    },
+    GuildDel(Id),
+    RoleUp {
+        guild: Id,
+        role: Role,
+    },
+    RoleDel {
+        guild: Id,
+        role: Id,
+    },
+    Emojis {
+        guild: Id,
+        emojis: Vec<Emoji>,
+    },
+    Stickers {
+        guild: Id,
+        stickers: Vec<Emoji>,
+    },
+    Members {
+        guild: Id,
+        members: Vec<Member>,
+    },
+    Settings(Box<Settings>),
+    GuildSettings(Box<GuildSettings>),
+    Passive {
+        channels: Vec<(Id, Id)>,
+    },
+    FavChanged,
+    Messages {
+        channel: Id,
+        before: Id,
+        res: Res<Vec<Message>>,
+    },
+    Sent {
+        nonce: String,
+        res: Res<()>,
+    },
+    Failed(String),
+    Gifs {
+        q: String,
+        res: Res<Vec<Gif>>,
+    },
+    Favs {
+        q: String,
+        append: bool,
+        res: Res<(Vec<Favorite>, Option<String>)>,
+    },
+    Profile {
+        user: Id,
+        res: Res<Box<Profile>>,
+    },
+    /// A direct message channel that was asked for by name.
+    Direct(Box<Channel>),
+    Image(u64, Option<Decoded>),
+    Clipboard(Clip),
+    OpenChannel(Id),
+}
+
+pub enum Clip {
+    Text(String),
+    File { name: String, data: Vec<u8> },
+}
+
+pub struct Http {
+    agent: ureq::Agent,
+    pub api: String,
+    pub media: String,
+    pub gateway: String,
+    pub web: String,
+    token: Mutex<String>,
+}
+
+const UA: &str = concat!("nyxr/", env!("CARGO_PKG_VERSION"), " (Linux)");
+
+impl Http {
+    /// Reads the instance's discovery document to find its endpoints.
+    pub fn discover(instance: &str) -> Res<Http> {
+        let agent = ureq::Agent::new_with_config(
+            ureq::Agent::config_builder()
+                .http_status_as_error(false)
+                .user_agent(UA)
+                .timeout_connect(Some(Duration::from_secs(10)))
+                .timeout_global(Some(Duration::from_secs(120)))
+                .max_idle_connections(4)
+                .max_idle_connections_per_host(3)
+                .max_idle_age(Duration::from_secs(60))
+                .build(),
+        );
+        let mut r = agent.get(format!("{instance}/.well-known/fluxer")).call().map_err(|e| e.to_string())?;
+        let v: Value = r.body_mut().read_json().map_err(|e| e.to_string())?;
+        let ep = |k: &str| v["endpoints"][k].as_str().unwrap_or_default().trim_end_matches('/').to_string();
+        let api = ep("api_public");
+        if api.is_empty() || ep("gateway").is_empty() {
+            return Err(format!("{instance} is not a Fluxer instance"));
+        }
+        Ok(Http {
+            api,
+            media: ep("media"),
+            gateway: ep("gateway"),
+            web: ep("webapp"),
+            token: Mutex::new(String::new()),
+            agent,
+        })
+    }
+
+    pub fn set_token(&self, t: &str) {
+        *self.token.lock().unwrap() = t.into();
+    }
+
+    fn run(&self, method: &str, path: &str, body: Body) -> Res<Vec<u8>> {
+        let url = format!("{}/v1{path}", self.api);
+        for attempt in 0..3 {
+            let mut b = ureq::http::Request::builder().method(method).uri(&url);
+            let token = self.token.lock().unwrap().clone();
+            if !token.is_empty() {
+                b = b.header("Authorization", token);
+            }
+            let sent = match &body {
+                Body::None => self.agent.run(b.body(()).map_err(|e| e.to_string())?),
+                Body::Json(v) => self
+                    .agent
+                    .run(b.header("Content-Type", "application/json").body(v.to_string()).map_err(|e| e.to_string())?),
+                Body::Files(payload, files) => {
+                    let p = payload.to_string();
+                    let names: Vec<String> = (0..files.len()).map(|i| format!("files[{i}]")).collect();
+                    let mut form = ureq::unversioned::multipart::Form::new().text("payload_json", &p);
+                    for (n, (name, data)) in names.iter().zip(files) {
+                        form = form.part(n, ureq::unversioned::multipart::Part::bytes(data).file_name(name));
+                    }
+                    let mut rq = self.agent.post(&url);
+                    rq = rq.header("Authorization", self.token.lock().unwrap().clone());
+                    rq.send(form)
+                }
+            };
+            let mut r = sent.map_err(|e| e.to_string())?;
+            let status = r.status().as_u16();
+            if status == 429 && attempt < 2 {
+                let wait =
+                    r.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<f64>().ok());
+                std::thread::sleep(Duration::from_secs_f64(wait.unwrap_or(2.0).clamp(0.2, 30.0)));
+                continue;
+            }
+            let data = r.body_mut().with_config().limit(32 << 20).read_to_vec().map_err(|e| e.to_string())?;
+            if (200..300).contains(&status) {
+                return Ok(data);
+            }
+            let v: Value = serde_json::from_slice(&data).unwrap_or_default();
+            return Err(v["message"].as_str().map_or(format!("Fluxer returned HTTP {status}"), |m| m.to_string()));
+        }
+        Err("Fluxer is rate limiting this. Try again soon.".into())
+    }
+
+    pub fn get<T: DeserializeOwned>(&self, path: &str) -> Res<T> {
+        serde_json::from_slice(&self.run("GET", path, Body::None)?).map_err(|e| e.to_string())
+    }
+    pub fn call(&self, method: &str, path: &str, body: Option<Value>) -> Res<Vec<u8>> {
+        self.run(method, path, body.map_or(Body::None, Body::Json))
+    }
+    pub fn upload(&self, path: &str, payload: Value, files: Vec<(String, Vec<u8>)>) -> Res<Vec<u8>> {
+        self.run("POST", path, Body::Files(payload, files))
+    }
+
+    pub fn media_bytes(&self, url: &str) -> Res<Vec<u8>> {
+        let mut rq = self.agent.get(url);
+        // Some instances serve attachments from the API, which needs the token.
+        // It must never go anywhere else.
+        if url.starts_with(&format!("{}/", self.api)) {
+            rq = rq.header("Authorization", self.token.lock().unwrap().clone());
+        }
+        let mut r = rq.call().map_err(|e| e.to_string())?;
+        if !r.status().is_success() {
+            return Err(format!("HTTP {}", r.status()));
+        }
+        r.body_mut().with_config().limit(24 << 20).read_to_vec().map_err(|e| e.to_string())
+    }
+}
+
+enum Body {
+    None,
+    Json(Value),
+    Files(Value, Vec<(String, Vec<u8>)>),
+}
+
+pub fn enc(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            b => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+type Job = Box<dyn FnOnce(&Http) -> Option<Ev> + Send>;
+
+/// Handle the interface uses to start network work. Nothing here blocks.
+pub struct Net {
+    pub http: Arc<Http>,
+    api: mpsc::Sender<Job>,
+    img: mpsc::Sender<ImgReq>,
+    cmd: Option<(mpsc::Sender<Value>, UnixStream)>,
+    pub tx: Tx,
+}
+
+pub fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
+    let _ = std::thread::Builder::new().name(name.into()).stack_size(512 << 10).spawn(f);
+}
+
+impl Net {
+    pub fn start(http: Http, tx: Tx) -> Net {
+        let http = Arc::new(http);
+        let (api, rx) = mpsc::channel::<Job>();
+        let (h, t) = (http.clone(), tx.clone());
+        spawn("api", move || {
+            for job in rx {
+                if let Some(e) = job(&h) {
+                    t(e);
+                }
+            }
+        });
+        let (img, rx) = mpsc::channel::<ImgReq>();
+        let rx = Arc::new(Mutex::new(rx));
+        for _ in 0..3 {
+            let (h, t, rx) = (http.clone(), tx.clone(), rx.clone());
+            spawn("image", move || loop {
+                let next = rx.lock().unwrap().recv();
+                let Ok(req) = next else { return };
+                let key = req.key();
+                t(Ev::Image(key, images::fetch(&h, &req)));
+            });
+        }
+        Net { http, api, img, cmd: None, tx }
+    }
+
+    pub fn job(&self, f: impl FnOnce(&Http) -> Option<Ev> + Send + 'static) {
+        let _ = self.api.send(Box::new(f));
+    }
+    /// A request whose result only matters when it fails.
+    pub fn fire(&self, method: &'static str, path: String, body: Option<Value>) {
+        self.job(move |h| h.call(method, &path, body).err().map(Ev::Failed));
+    }
+    /// Slow work that must not hold up the ordered API queue.
+    pub fn side(&self, f: impl FnOnce(&Http) -> Option<Ev> + Send + 'static) {
+        let (h, t) = (self.http.clone(), self.tx.clone());
+        spawn("side", move || {
+            if let Some(e) = f(&h) {
+                t(e);
+            }
+        });
+    }
+    pub fn image(&self, r: ImgReq) {
+        let _ = self.img.send(r);
+    }
+
+    pub fn gateway(&self, op: u8, d: Value) {
+        if let Some((tx, wake)) = &self.cmd {
+            let _ = tx.send(json!({"op": op, "d": d}));
+            let _ = (&*wake).write_all(&[1]);
+        }
+    }
+
+    pub fn connect(&mut self, token: String) {
+        self.http.set_token(&token);
+        let (tx, rx) = mpsc::channel();
+        let Ok((a, b)) = UnixStream::pair() else { return };
+        let _ = b.set_nonblocking(true);
+        self.cmd = Some((tx, a));
+        let (url, ev) = (self.http.gateway.clone(), self.tx.clone());
+        spawn("gateway", move || gateway(url, token, rx, b, ev));
+    }
+
+    pub fn login(&self) {
+        let (h, t) = (self.http.clone(), self.tx.clone());
+        spawn("login", move || {
+            if let Err(e) = login(&h, &t) {
+                t(Ev::LoginFailed(e));
+            }
+        });
+    }
+}
+
+fn login(h: &Http, tx: &Tx) -> Res<()> {
+    #[derive(serde::Deserialize)]
+    struct Start {
+        code: String,
+        poll_secret: String,
+    }
+    #[derive(serde::Deserialize)]
+    struct Poll {
+        status: String,
+        token: Option<String>,
+    }
+    let s: Start = serde_json::from_slice(&h.call("POST", "/auth/handoff/initiate", Some(json!({})))?)
+        .map_err(|e| e.to_string())?;
+    let url = format!("{}/login?handoff=1&code={}", h.web, enc(&s.code));
+    tx(Ev::LoginCode { code: s.code.clone(), url });
+    for _ in 0..100 {
+        std::thread::sleep(Duration::from_secs(3));
+        let body = json!({"poll_secret": s.poll_secret});
+        let p: Poll =
+            serde_json::from_slice(&h.call("POST", &format!("/auth/handoff/{}/status", enc(&s.code)), Some(body))?)
+                .map_err(|e| e.to_string())?;
+        match (p.status.as_str(), p.token) {
+            ("pending", _) => {}
+            ("completed", Some(t)) => {
+                tx(Ev::LoggedIn(t));
+                return Ok(());
+            }
+            _ => return Err("The sign-in was declined or expired.".into()),
+        }
+    }
+    Err("The sign-in code expired.".into())
+}
+
+#[derive(serde::Deserialize)]
+struct Frame<'a> {
+    op: u8,
+    s: Option<u64>,
+    #[serde(borrow)]
+    t: Option<std::borrow::Cow<'a, str>>,
+    #[serde(borrow)]
+    d: Option<&'a RawValue>,
+}
+
+enum End {
+    Retry(String),
+    Fatal,
+}
+
+struct Session {
+    id: String,
+    seq: Option<u64>,
+}
+
+fn gateway(url: String, token: String, rx: mpsc::Receiver<Value>, wake: UnixStream, tx: Tx) {
+    let mut ses = Session { id: String::new(), seq: None };
+    let mut delay = 1;
+    loop {
+        let began = Instant::now();
+        match run_gateway(&url, &token, &rx, &wake, &tx, &mut ses) {
+            End::Fatal => {
+                tx(Ev::LoggedOut);
+                return;
+            }
+            End::Retry(why) => tx(Ev::Offline(Some(why))),
+        }
+        if began.elapsed() > Duration::from_secs(60) {
+            delay = 1;
+        }
+        std::thread::sleep(Duration::from_secs(delay));
+        delay = (delay * 2).min(60);
+    }
+}
+
+fn poll(fds: &mut [libc::pollfd], timeout: Duration) {
+    let ms = timeout.as_millis().min(i32::MAX as u128) as i32 + 1;
+    // SAFETY: fds is a valid, exclusively borrowed slice for the call.
+    unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, ms) };
+}
+
+type Sock = WebSocket<MaybeTlsStream<TcpStream>>;
+
+fn dial(url: &str) -> Res<Sock> {
+    let sep = if url.contains('?') { "&" } else { "/?" };
+    let full = format!("{url}{sep}v=1&encoding=json");
+    let uri: tungstenite::http::Uri = full.parse().map_err(|_| "bad gateway address".to_string())?;
+    let port = uri.port_u16().unwrap_or(if uri.scheme_str() == Some("ws") { 80 } else { 443 });
+    let host = uri.host().unwrap_or_default().to_string();
+    use std::net::ToSocketAddrs;
+    let mut err = "address not found".to_string();
+    for a in (host.trim_matches(['[', ']']), port).to_socket_addrs().map_err(|e| e.to_string())? {
+        match TcpStream::connect_timeout(&a, Duration::from_secs(8)) {
+            Ok(s) => {
+                let _ = s.set_nodelay(true);
+                let _ = s.set_read_timeout(Some(Duration::from_secs(15)));
+                let (ws, _) = tungstenite::client_tls(full.as_str(), s).map_err(|e| e.to_string())?;
+                return Ok(ws);
+            }
+            Err(e) => err = e.to_string(),
+        }
+    }
+    Err(err)
+}
+
+const HEARTBEAT_GRACE: Duration = Duration::from_secs(12);
+
+fn run_gateway(
+    url: &str,
+    token: &str,
+    rx: &mpsc::Receiver<Value>,
+    wake: &UnixStream,
+    tx: &Tx,
+    ses: &mut Session,
+) -> End {
+    let mut ws = match dial(url) {
+        Ok(w) => w,
+        Err(e) => return End::Retry(e),
+    };
+    let tcp = match ws.get_ref() {
+        MaybeTlsStream::Plain(s) => s,
+        MaybeTlsStream::Rustls(s) => &s.sock,
+        _ => return End::Retry("unsupported stream".into()),
+    };
+    let fd = tcp.as_raw_fd();
+    if let Err(e) = tcp.set_nonblocking(true) {
+        return End::Retry(e.to_string());
+    }
+    let mut every = Duration::from_secs(40);
+    let mut beat = Instant::now() + every;
+    let mut unacked: Option<Instant> = None;
+    let mut ready = false;
+    loop {
+        loop {
+            match ws.read() {
+                Ok(Ws::Text(t)) => {
+                    let Ok(f) = serde_json::from_str::<Frame>(t.as_str()) else { continue };
+                    match f.op {
+                        10 => {
+                            #[derive(serde::Deserialize)]
+                            struct Hello {
+                                heartbeat_interval: u64,
+                            }
+                            if let Some(h) = f.d.and_then(|d| serde_json::from_str::<Hello>(d.get()).ok()) {
+                                every = Duration::from_millis(h.heartbeat_interval.clamp(1000, 300_000));
+                            }
+                            beat = Instant::now() + every;
+                            let hello = if ses.id.is_empty() {
+                                identify(token)
+                            } else {
+                                json!({"op": 6, "d": {"token": token, "session_id": ses.id, "seq": ses.seq}})
+                            };
+                            let _ = ws.send(Ws::text(hello.to_string()));
+                        }
+                        11 => unacked = None,
+                        1 => beat = Instant::now(),
+                        7 => return End::Retry("reconnecting".into()),
+                        9 => {
+                            *ses = Session { id: String::new(), seq: None };
+                            let _ = ws.send(Ws::text(identify(token).to_string()));
+                        }
+                        0 => {
+                            if let (Some(name), Some(d)) = (f.t.as_deref(), f.d) {
+                                if name == "READY" || name == "RESUMED" {
+                                    ready = true;
+                                }
+                                dispatch(name, d.get(), tx, ses);
+                            }
+                            if f.s.is_some() {
+                                ses.seq = f.s;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                Ok(Ws::Close(c)) => {
+                    let code = c.as_ref().map_or(0, |c| u16::from(c.code));
+                    if code == 4004 {
+                        return End::Fatal;
+                    }
+                    if code == 4007 {
+                        *ses = Session { id: String::new(), seq: None };
+                    }
+                    return End::Retry(format!("connection closed ({code})"));
+                }
+                Ok(_) => {}
+                Err(tungstenite::Error::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(_) => return End::Retry("connection lost".into()),
+            }
+        }
+        if ready {
+            while let Ok(v) = rx.try_recv() {
+                let _ = ws.send(Ws::text(v.to_string()));
+            }
+        }
+        let now = Instant::now();
+        if unacked.is_some_and(|t| now > t + HEARTBEAT_GRACE) {
+            return End::Retry("connection lost".into());
+        }
+        if now >= beat {
+            let _ = ws.send(Ws::text(json!({"op": 1, "d": ses.seq}).to_string()));
+            unacked.get_or_insert(now);
+            beat = now + every;
+        }
+        let blocked =
+            matches!(ws.flush(), Err(tungstenite::Error::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock);
+        let mut until = beat;
+        if let Some(t) = unacked {
+            until = until.min(t + HEARTBEAT_GRACE);
+        }
+        let out = if blocked { libc::POLLOUT } else { 0 };
+        let mut fds = [
+            libc::pollfd { fd, events: libc::POLLIN | out, revents: 0 },
+            libc::pollfd { fd: wake.as_raw_fd(), events: libc::POLLIN, revents: 0 },
+        ];
+        poll(&mut fds, until.saturating_duration_since(Instant::now()));
+        let mut sink = [0; 64];
+        while matches!((&*wake).read(&mut sink), Ok(n) if n > 0) {}
+    }
+}
+
+fn identify(token: &str) -> Value {
+    json!({"op": 2, "d": {
+        "token": token,
+        "properties": {"os": "Linux", "browser": "nyxr", "device": "desktop"},
+        // Merged reactions, and the Favorites collection.
+        "flags": 1 << 1 | 1 << 5,
+        // Things this client doesn't show, so they never cross the network.
+        "ignored_events": [
+            "PRESENCE_UPDATE", "VOICE_STATE_UPDATE", "GUILD_MEMBER_LIST_UPDATE", "GUILD_AUDIT_LOG_ENTRY_CREATE",
+            "FAVORITE_MEME_CREATE", "FAVORITE_MEME_UPDATE", "FAVORITE_MEME_DELETE", "INVITE_CREATE", "INVITE_DELETE",
+            "WEBHOOKS_UPDATE", "CHANNEL_PINS_UPDATE", "SESSIONS_REPLACE", "USER_NOTE_UPDATE", "GUILD_MEMBER_ADD",
+            "GUILD_MEMBER_REMOVE", "GUILD_BAN_ADD", "GUILD_BAN_REMOVE",
+        ],
+    }})
+}
+
+fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
+    fn p<T: DeserializeOwned>(d: &str) -> Option<T> {
+        match serde_json::from_str(d) {
+            Ok(v) => Some(v),
+            Err(e) => {
+                eprintln!("nyxr: skipped an event: {e}");
+                None
+            }
+        }
+    }
+    #[derive(serde::Deserialize, Default)]
+    #[serde(default)]
+    struct Mix {
+        #[serde(deserialize_with = "oid")]
+        id: Id,
+        #[serde(deserialize_with = "ids")]
+        ids: Vec<Id>,
+        #[serde(deserialize_with = "oid")]
+        channel_id: Id,
+        #[serde(deserialize_with = "oid")]
+        message_id: Id,
+        #[serde(deserialize_with = "oid")]
+        guild_id: Id,
+        #[serde(deserialize_with = "oid")]
+        user_id: Id,
+        #[serde(deserialize_with = "oid")]
+        role_id: Id,
+        unavailable: bool,
+        emoji: Emoji,
+        emojis: Vec<Emoji>,
+        stickers: Vec<Emoji>,
+        role: Role,
+        roles: Vec<Role>,
+        members: Vec<Member>,
+        channels: Value,
+        reactions: Vec<ReactionEv>,
+        properties: Option<GuildProps>,
+        name: Option<String>,
+        icon: Option<String>,
+    }
+    let ev = match name {
+        "READY" => p::<Ready>(d).map(|r| {
+            ses.id = r.session_id.clone();
+            Ev::Ready(Box::new(r))
+        }),
+        "RESUMED" => Some(Ev::Resumed),
+        "MESSAGE_CREATE" => p(d).map(|m| Ev::Create(Box::new(m))),
+        "MESSAGE_UPDATE" => p(d).map(|m| Ev::Update(Box::new(m))),
+        "MESSAGE_REACTION_ADD" => p(d).map(|ev| Ev::Reaction { ev, add: true }),
+        "MESSAGE_REACTION_REMOVE" => p(d).map(|ev| Ev::Reaction { ev, add: false }),
+        "MESSAGE_ACK" => p(d).map(Ev::Ack),
+        "CHANNEL_CREATE" | "CHANNEL_UPDATE" => p(d).map(|c| Ev::ChannelUp(Box::new(c))),
+        "GUILD_CREATE" | "GUILD_SYNC" => p(d).map(|g| Ev::GuildUp(Box::new(g))),
+        "USER_SETTINGS_UPDATE" => p(d).map(|s| Ev::Settings(Box::new(s))),
+        "USER_GUILD_SETTINGS_UPDATE" => p(d).map(|s| Ev::GuildSettings(Box::new(s))),
+        "FAVORITE_ITEM_CREATE" | "FAVORITE_ITEM_DELETE" => Some(Ev::FavChanged),
+        "GUILD_MEMBER_UPDATE" => {
+            p::<Member>(d).and_then(|m| p::<Mix>(d).map(|x| Ev::Members { guild: x.guild_id, members: vec![m] }))
+        }
+        "MESSAGE_DELETE"
+        | "MESSAGE_DELETE_BULK"
+        | "MESSAGE_REACTION_ADD_MANY"
+        | "MESSAGE_REACTION_REMOVE_ALL"
+        | "MESSAGE_REACTION_REMOVE_EMOJI"
+        | "TYPING_START"
+        | "CHANNEL_DELETE"
+        | "CHANNEL_UPDATE_BULK"
+        | "GUILD_DELETE"
+        | "GUILD_UPDATE"
+        | "GUILD_ROLE_CREATE"
+        | "GUILD_ROLE_UPDATE"
+        | "GUILD_ROLE_UPDATE_BULK"
+        | "GUILD_ROLE_DELETE"
+        | "GUILD_EMOJIS_UPDATE"
+        | "GUILD_STICKERS_UPDATE"
+        | "GUILD_MEMBERS_CHUNK"
+        | "PASSIVE_UPDATES" => {
+            let Some(x) = p::<Mix>(d) else { return };
+            match name {
+                "MESSAGE_DELETE" => Some(Ev::Delete { channel: x.channel_id, ids: vec![x.id.max(x.message_id)] }),
+                "MESSAGE_DELETE_BULK" => Some(Ev::Delete { channel: x.channel_id, ids: x.ids }),
+                "MESSAGE_REACTION_ADD_MANY" => {
+                    for mut ev in x.reactions {
+                        ev.channel_id = x.channel_id;
+                        ev.message_id = x.message_id;
+                        tx(Ev::Reaction { ev, add: true });
+                    }
+                    None
+                }
+                "MESSAGE_REACTION_REMOVE_ALL" => {
+                    Some(Ev::ReactionsCleared { channel: x.channel_id, message: x.message_id, emoji: None })
+                }
+                "MESSAGE_REACTION_REMOVE_EMOJI" => {
+                    Some(Ev::ReactionsCleared { channel: x.channel_id, message: x.message_id, emoji: Some(x.emoji) })
+                }
+                "TYPING_START" => Some(Ev::Typing { channel: x.channel_id, user: x.user_id }),
+                "CHANNEL_DELETE" => Some(Ev::ChannelDel(x.id)),
+                "CHANNEL_UPDATE_BULK" => {
+                    for c in serde_json::from_value::<Vec<Channel>>(x.channels).unwrap_or_default() {
+                        tx(Ev::ChannelUp(Box::new(c)));
+                    }
+                    None
+                }
+                // An outage keeps the guild in the list; leaving it does not.
+                "GUILD_DELETE" => (!x.unavailable).then_some(Ev::GuildDel(x.id)),
+                "GUILD_UPDATE" => {
+                    let props =
+                        x.properties.or(x.name.map(|name| GuildProps { name, icon: x.icon.unwrap_or_default() }));
+                    props.map(|props| Ev::GuildProps { id: x.id, props })
+                }
+                "GUILD_ROLE_CREATE" | "GUILD_ROLE_UPDATE" => Some(Ev::RoleUp { guild: x.guild_id, role: x.role }),
+                "GUILD_ROLE_UPDATE_BULK" => {
+                    for role in x.roles {
+                        tx(Ev::RoleUp { guild: x.guild_id, role });
+                    }
+                    None
+                }
+                "GUILD_ROLE_DELETE" => Some(Ev::RoleDel { guild: x.guild_id, role: x.role_id }),
+                "GUILD_EMOJIS_UPDATE" => Some(Ev::Emojis { guild: x.guild_id, emojis: x.emojis }),
+                "GUILD_STICKERS_UPDATE" => Some(Ev::Stickers { guild: x.guild_id, stickers: x.stickers }),
+                "GUILD_MEMBERS_CHUNK" => Some(Ev::Members { guild: x.guild_id, members: x.members }),
+                _ => x.channels.as_object().map(|m| Ev::Passive {
+                    channels: m
+                        .iter()
+                        .filter_map(|(k, v)| Some((k.parse().ok()?, v.as_str()?.parse().ok()?)))
+                        .collect(),
+                }),
+            }
+        }
+        _ => None,
+    };
+    if let Some(e) = ev {
+        tx(e);
+    }
+}

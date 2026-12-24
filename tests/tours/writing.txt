@@ -1,0 +1,47 @@
+size 1100 740
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 900
+type hello **there** :thu
+wait 200
+key enter
+type  and @mir
+wait 200
+key tab
+key enter
+wait 500
+type to be edited
+key enter
+wait 400
+key up
+type  now
+key enter
+wait 500
+check edited
+press React(
+wait 400
+attach some file body
+type with a file
+key enter
+wait 600
+type !fail
+key enter
+wait 500
+check refused
+key esc
+key ctrl+g
+wait 1200
+press Gif(
+wait 900
+check gif
+type !drop
+key enter
+wait 3500
+type back again
+key enter
+wait 600
+check back

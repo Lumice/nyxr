@@ -1,0 +1,40 @@
+# Wired: a text-mode screen. Black page, ruled lines, VGA names, reverse video.
+[colors]
+bg = "#0c0a12"
+sidebar = "#0c0a12"
+rail = "#0c0a12"
+raised = "#13101c"
+input = "#13101c"
+hover = "#b39df217"
+selected = "#c6b7f4"
+selected_text = "#0c0a12"
+border = "#4b3f70"
+bright = "#ece4ff"
+text = "#c6b7f4"
+muted = "#9182c4"
+faint = "#6c5e98"
+accent = "#b39df2"
+on_accent = "#0c0a12"
+link = "#b39df2"
+mention = "#cda6dc"
+mention_bg = "#cda6dc17"
+code_bg = "#1e192c"
+code_text = "#c6b7f4"
+danger = "#e0907c"
+
+[fonts]
+ui = "IBM Plex Mono"
+names = "PxPlus IBM VGA 8x16"
+code = "IBM Plex Mono"
+size = 14.0
+name_size = 16.0
+
+[shape]
+radius = 0
+avatar_radius = 0
+border = 1
+rule = "double"
+author_prefix = "<"
+author_suffix = ">"
+lowercase_categories = true
+bold_names = false

@@ -1,0 +1,40 @@
+# Dusk: warm violet on near-black, soft corners.
+[colors]
+bg = "#100e18"
+sidebar = "#181522"
+rail = "#100e18"
+raised = "#231e30"
+input = "#181522"
+hover = "#b49cde17"
+selected = "#b49cde2e"
+selected_text = "#f4effb"
+border = "#30283d"
+bright = "#f4effb"
+text = "#e6dff2"
+muted = "#9890a8"
+faint = "#655b77"
+accent = "#b49cde"
+on_accent = "#100e18"
+link = "#8ca9cb"
+mention = "#dcb77a"
+mention_bg = "#dcb77a17"
+code_bg = "#231e30"
+code_text = "#e6dff2"
+danger = "#cf705e"
+
+[fonts]
+ui = "Noto Sans"
+names = "Noto Sans"
+code = "Space Mono"
+size = 14.5
+name_size = 14.5
+
+[shape]
+radius = 8
+avatar_radius = 50
+border = 1
+rule = "none"
+author_prefix = ""
+author_suffix = ""
+lowercase_categories = false
+bold_names = true

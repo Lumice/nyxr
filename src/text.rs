@@ -1,0 +1,880 @@
+//! Message markup and text layout.
+
+use crate::canvas::{Canvas, Color, Rect};
+use crate::model::{Emoji, Id};
+use cosmic_text::{
+    fontdb, Attrs, Buffer, Color as CtColor, Ellipsize, EllipsizeHeightLimit, Fallback, Family, FontSystem, Metrics,
+    PlatformFallback, Shaping, Style, SwashCache, SwashContent, Weight, Wrap,
+};
+use std::collections::{HashMap, HashSet};
+use unicode_script::Script;
+
+pub const BOLD: u8 = 1;
+pub const ITALIC: u8 = 2;
+pub const STRIKE: u8 = 4;
+pub const UNDER: u8 = 8;
+pub const CODE: u8 = 16;
+
+#[derive(Clone, PartialEq)]
+pub enum Span {
+    Link(String),
+    User(Id),
+    Role(Id),
+    Channel(Id),
+    Everyone,
+    Emoji(Emoji),
+    Spoiler,
+    Code,
+}
+
+#[derive(Clone)]
+pub struct Run {
+    pub text: String,
+    pub st: u8,
+    pub span: Option<Span>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Kind {
+    Para,
+    Head(u8),
+    Quote,
+    Code,
+    Small,
+}
+
+pub struct Block {
+    pub kind: Kind,
+    pub runs: Vec<Run>,
+}
+
+fn push(out: &mut Vec<Run>, text: &str, st: u8, span: Option<Span>) {
+    if text.is_empty() {
+        return;
+    }
+    if let Some(l) = out.last_mut() {
+        if l.st == st && l.span == span && !matches!(span, Some(Span::Emoji(_))) {
+            l.text.push_str(text);
+            return;
+        }
+    }
+    out.push(Run { text: text.into(), st, span });
+}
+
+/// `<...>` tokens: mentions, custom emoji, timestamps and bare links.
+fn angle(s: &str) -> Option<(usize, String, Span)> {
+    let end = s.find('>')?;
+    let t = &s[1..end];
+    let n = end + 1;
+    if let Some(r) = t.strip_prefix("@&") {
+        return Some((n, String::new(), Span::Role(r.parse().ok()?)));
+    }
+    if let Some(r) = t.strip_prefix('@') {
+        return Some((n, String::new(), Span::User(r.trim_start_matches('!').parse().ok()?)));
+    }
+    if let Some(r) = t.strip_prefix('#') {
+        return Some((n, String::new(), Span::Channel(r.parse().ok()?)));
+    }
+    if t.starts_with("http://") || t.starts_with("https://") {
+        return (!t.contains(char::is_whitespace)).then(|| (n, t.to_string(), Span::Link(t.to_string())));
+    }
+    if let Some(r) = t.strip_prefix("t:") {
+        let secs = r.split(':').next()?.parse().ok()?;
+        return Some((n, crate::full_time(secs), Span::Code));
+    }
+    let (animated, r) = match t.strip_prefix("a:") {
+        Some(r) => (true, r),
+        None => (false, t.strip_prefix(':')?),
+    };
+    let (name, id) = r.split_once(':')?;
+    let ok = !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_');
+    ok.then_some(())?;
+    Some((n, String::new(), Span::Emoji(Emoji { id: id.parse().ok()?, name: name.into(), animated })))
+}
+
+fn link_len(s: &str) -> usize {
+    let mut n = s.find(|c: char| c.is_whitespace() || c == '<' || c == '>' || c == '"').unwrap_or(s.len());
+    while n > 0 {
+        let t = &s[..n];
+        let last = t.chars().next_back().unwrap();
+        let unbalanced = last == ')' && t.matches(')').count() > t.matches('(').count();
+        if ".,;:!?'*_~|]".contains(last) || unbalanced {
+            n -= last.len_utf8();
+        } else {
+            break;
+        }
+    }
+    n
+}
+
+fn inline(s: &str, st: u8, span: Option<&Span>, depth: u8, out: &mut Vec<Run>) {
+    let mut i = 0;
+    let mut plain = 0;
+    let mut prev = ' ';
+    while i < s.len() {
+        let rest = &s[i..];
+        let c = rest.chars().next().unwrap();
+        // How much of `rest` the token covers, once it has been emitted.
+        let mut used = 0;
+        let flush = |out: &mut Vec<Run>| push(out, &s[plain..i], st, span.cloned());
+        match c {
+            '\\' => {
+                if let Some(n) = rest[1..].chars().next().filter(|c| c.is_ascii_punctuation()) {
+                    flush(out);
+                    push(out, n.encode_utf8(&mut [0; 4]), st, span.cloned());
+                    used = 2;
+                }
+            }
+            '`' => {
+                let n = rest.len() - rest.trim_start_matches('`').len();
+                let tick = &rest[..n];
+                if let Some(e) = rest[n..].find(tick) {
+                    flush(out);
+                    let body = &rest[n..n + e];
+                    let t = body.trim();
+                    push(
+                        out,
+                        if t.is_empty() { body } else { t },
+                        st | CODE,
+                        Some(span.cloned().unwrap_or(Span::Code)),
+                    );
+                    used = n * 2 + e;
+                }
+            }
+            '<' => {
+                if let Some((n, text, sp)) = angle(rest) {
+                    flush(out);
+                    out.push(Run { text, st, span: Some(sp) });
+                    used = n;
+                }
+            }
+            '*' | '_' | '~' | '|' if depth < 8 => {
+                let marks: &[(&str, u8)] =
+                    &[("**", BOLD), ("__", UNDER), ("~~", STRIKE), ("||", 0), ("*", ITALIC), ("_", ITALIC)];
+                for &(m, bit) in marks {
+                    let Some(body) = rest.strip_prefix(m) else { continue };
+                    // snake_case names are not emphasis.
+                    if m == "_" && prev.is_alphanumeric() {
+                        break;
+                    }
+                    let mut from = 0;
+                    let end = loop {
+                        let Some(e) = body[from..].find(m).map(|e| e + from) else { break None };
+                        if m == "*" && body[e..].starts_with("**") {
+                            from = e + 2;
+                            continue;
+                        }
+                        let after = body[e + m.len()..].chars().next();
+                        if m == "_" && after.is_some_and(|c| c.is_alphanumeric()) {
+                            from = e + 1;
+                            continue;
+                        }
+                        break Some(e);
+                    };
+                    if let Some(e) = end.filter(|&e| e > 0) {
+                        let e = if m.len() == 2 && body[e + 2..].starts_with(&m[..1]) { e + 1 } else { e };
+                        flush(out);
+                        let sp = if m == "||" { Some(&Span::Spoiler) } else { span };
+                        inline(&body[..e], st | bit, sp, depth + 1, out);
+                        used = e + 2 * m.len();
+                        break;
+                    }
+                }
+            }
+            '[' if depth < 8 => {
+                if let Some((label, tail)) = rest[1..].split_once("](") {
+                    if let Some((url, _)) = tail.split_once(')') {
+                        let u = url.trim_matches(['<', '>']);
+                        let web = u.starts_with("https://") || u.starts_with("http://");
+                        if web && !label.is_empty() && !label.contains('\n') && !u.contains(char::is_whitespace) {
+                            flush(out);
+                            inline(label, st, Some(&Span::Link(u.into())), depth + 8, out);
+                            used = 1 + label.len() + 2 + url.len() + 1;
+                        }
+                    }
+                }
+            }
+            'h' if !prev.is_alphanumeric() && (rest.starts_with("https://") || rest.starts_with("http://")) => {
+                let n = link_len(rest);
+                if n > 8 {
+                    flush(out);
+                    push(out, &rest[..n], st, Some(span.cloned().unwrap_or(Span::Link(rest[..n].into()))));
+                    used = n;
+                }
+            }
+            '@' => {
+                for w in ["@everyone", "@here"] {
+                    if rest.starts_with(w) {
+                        flush(out);
+                        push(out, w, st, Some(Span::Everyone));
+                        used = w.len();
+                    }
+                }
+            }
+            _ => {}
+        }
+        if used > 0 {
+            i += used;
+            plain = i;
+            prev = ' ';
+        } else {
+            i += c.len_utf8();
+            prev = c;
+        }
+    }
+    push(out, &s[plain..], st, span.cloned());
+}
+
+pub fn parse(src: &str) -> Vec<Block> {
+    let mut out: Vec<Block> = Vec::new();
+    let mut rest = src.trim_end();
+    let mut para = String::new();
+    fn flush(p: &mut String, out: &mut Vec<Block>) {
+        if !p.is_empty() {
+            let mut runs = Vec::new();
+            inline(p.trim_end_matches('\n'), 0, None, 0, &mut runs);
+            out.push(Block { kind: Kind::Para, runs });
+            p.clear();
+        }
+    }
+    while !rest.is_empty() {
+        if let Some(body) = rest.strip_prefix("```") {
+            if let Some(e) = body.find("```") {
+                flush(&mut para, &mut out);
+                let mut code = &body[..e];
+                if let Some((lang, tail)) = code.split_once('\n') {
+                    if !lang.contains(char::is_whitespace) && !tail.trim().is_empty() {
+                        code = tail;
+                    }
+                }
+                let run = Run { text: code.trim_matches('\n').into(), st: CODE, span: None };
+                out.push(Block { kind: Kind::Code, runs: vec![run] });
+                rest = body[e + 3..].trim_start_matches('\n');
+                continue;
+            }
+        }
+        // A code fence can start in the middle of a line.
+        let eol = rest.find('\n').map_or(rest.len(), |n| n + 1);
+        let one = rest.chars().next().map_or(1, char::len_utf8);
+        let cut = rest[one..].find("```").map(|n| n + one).filter(|&n| n < eol && rest[n + 3..].contains("```"));
+        let n = cut.unwrap_or(eol);
+        let line = &rest[..n];
+        let t = line.trim_end_matches('\n');
+        let (kind, body) = if let Some(b) = t.strip_prefix("### ") {
+            (Kind::Head(3), b)
+        } else if let Some(b) = t.strip_prefix("## ") {
+            (Kind::Head(2), b)
+        } else if let Some(b) = t.strip_prefix("# ") {
+            (Kind::Head(1), b)
+        } else if let Some(b) = t.strip_prefix("-# ") {
+            (Kind::Small, b)
+        } else if let Some(b) = t.strip_prefix("> ") {
+            (Kind::Quote, b)
+        } else {
+            (Kind::Para, t)
+        };
+        if kind == Kind::Para {
+            let lead = t.len() - t.trim_start().len();
+            match t.trim_start().strip_prefix("- ").or_else(|| t.trim_start().strip_prefix("* ")) {
+                Some(b) => {
+                    para.push_str(&t[..lead]);
+                    para.push_str("• ");
+                    para.push_str(b);
+                    para.push('\n');
+                }
+                None => para.push_str(line),
+            }
+        } else {
+            flush(&mut para, &mut out);
+            let mut runs = Vec::new();
+            inline(body, if matches!(kind, Kind::Head(_)) { BOLD } else { 0 }, None, 0, &mut runs);
+            match out.last_mut() {
+                Some(l) if kind == Kind::Quote && l.kind == kind => {
+                    l.runs.push(Run { text: "\n".into(), st: 0, span: None });
+                    l.runs.extend(runs);
+                }
+                _ => out.push(Block { kind, runs }),
+            }
+        }
+        rest = &rest[n..];
+    }
+    flush(&mut para, &mut out);
+    out
+}
+
+/// One line of plain text for previews and notifications.
+pub fn plain(src: &str, name: &dyn Fn(&Span) -> String) -> String {
+    let mut s = String::new();
+    for b in parse(src) {
+        for r in b.runs {
+            match &r.span {
+                Some(Span::Emoji(e)) => s += &format!(":{}:", e.name),
+                Some(Span::Spoiler) => s += "▒▒▒",
+                Some(sp) if r.text.is_empty() => s += &name(sp),
+                _ => s += &r.text,
+            }
+        }
+        s.push(' ');
+    }
+    s.replace('\n', " ").trim().into()
+}
+
+/// True when a message is only a few emoji, which are then drawn large.
+pub fn only_emoji(blocks: &[Block]) -> bool {
+    let mut n = 0;
+    for b in blocks {
+        if b.kind != Kind::Para {
+            return false;
+        }
+        for r in &b.runs {
+            match r.span {
+                Some(Span::Emoji(_)) => n += 1,
+                None => {
+                    for (t, emoji) in split_emoji(&r.text) {
+                        if emoji {
+                            n += t.chars().filter(|c| *c >= '\u{2000}' && *c != '\u{fe0f}').count().div_ceil(2).max(1);
+                        } else if !t.trim().is_empty() {
+                            return false;
+                        }
+                    }
+                }
+                _ => return false,
+            }
+        }
+    }
+    (1..=20).contains(&n)
+}
+
+fn emojiish(c: char, next: Option<char>) -> bool {
+    let v = c as u32;
+    match v {
+        0x1F000..=0x1FAFF | 0xE0020..=0xE007F | 0x200D | 0xFE0F | 0x20E3 => true,
+        0x00..=0x2FF => matches!(next, Some('\u{fe0f}' | '\u{20e3}')),
+        0x2000..=0x32FF => next == Some('\u{fe0f}') || is_pictograph(c),
+        _ => false,
+    }
+}
+
+fn is_pictograph(c: char) -> bool {
+    let mut b = [0; 4];
+    // Characters that are emoji by default, not text symbols like arrows.
+    matches!(c as u32, 0x231A..=0x231B | 0x23E9..=0x23F3 | 0x25FD..=0x25FE | 0x2614..=0x2615 | 0x2648..=0x2653
+        | 0x267F | 0x2693 | 0x26A1 | 0x26AA..=0x26AB | 0x26BD..=0x26BE | 0x26C4..=0x26C5 | 0x26CE | 0x26D4 | 0x26EA
+        | 0x26F2..=0x26F3 | 0x26F5 | 0x26FA | 0x26FD | 0x2705 | 0x270A..=0x270B | 0x2728 | 0x274C | 0x274E
+        | 0x2753..=0x2755 | 0x2757 | 0x2795..=0x2797 | 0x27B0 | 0x27BF | 0x2B1B..=0x2B1C | 0x2B50 | 0x2B55)
+        && emojis::get(c.encode_utf8(&mut b)).is_some()
+}
+
+pub fn split_emoji(s: &str) -> Vec<(&str, bool)> {
+    let mut out = Vec::new();
+    let (mut start, mut cur) = (0, false);
+    let mut it = s.char_indices().peekable();
+    while let Some((i, c)) = it.next() {
+        let e = emojiish(c, it.peek().map(|n| n.1));
+        if e != cur {
+            if i > start {
+                out.push((&s[start..i], cur));
+            }
+            (start, cur) = (i, e);
+        }
+    }
+    if start < s.len() {
+        out.push((&s[start..], cur));
+    }
+    out
+}
+
+pub const EMOJI_FONT: &str = "Noto Color Emoji";
+
+pub struct TextBlock {
+    pub buf: Buffer,
+    pub spans: Vec<Span>,
+    pub w: i32,
+    pub h: i32,
+}
+
+pub struct Look<'a> {
+    pub family: &'a str,
+    pub code: &'a str,
+    pub size: f32,
+    pub line: f32,
+    pub color: Color,
+    pub link: Color,
+    pub mention: Color,
+    pub code_color: Color,
+    pub emoji: f32,
+    /// Size of unicode emoji relative to the text.
+    pub uni: f32,
+}
+
+/// The library's fallback list plus whichever CJK fonts are really installed.
+/// Without a match it would open every font on the system for each such word.
+struct Installed {
+    han: &'static [&'static str],
+    kana: &'static [&'static str],
+    hangul: &'static [&'static str],
+}
+
+impl Installed {
+    fn find(db: &fontdb::Database, locale: &str) -> Installed {
+        let regions: [&str; 5] = match locale {
+            l if l.starts_with("ja") => ["JP", "SC", "TC", "HK", "KR"],
+            l if l.starts_with("ko") => ["KR", "SC", "TC", "HK", "JP"],
+            "zh-TW" | "zh-HK" => ["TC", "HK", "SC", "JP", "KR"],
+            _ => ["SC", "TC", "HK", "JP", "KR"],
+        };
+        let list = |regions: &[&str]| -> &'static [&'static str] {
+            let mut v: Vec<&'static str> = Vec::new();
+            for r in regions {
+                for f in ["Noto Sans CJK", "Noto Sans", "Source Han Sans", "Noto Serif CJK"] {
+                    let name = format!("{f} {r}");
+                    if db.faces().any(|x| x.families.iter().any(|(n, _)| *n == name)) {
+                        // Built once per run, so leaking a few names is fine.
+                        v.push(name.leak());
+                    }
+                }
+            }
+            v.leak()
+        };
+        Installed { han: list(&regions), kana: list(&["JP", "SC", "TC"]), hangul: list(&["KR"]) }
+    }
+}
+
+impl Fallback for Installed {
+    fn common_fallback(&self) -> &'static [&'static str] {
+        PlatformFallback.common_fallback()
+    }
+    fn forbidden_fallback(&self) -> &'static [&'static str] {
+        PlatformFallback.forbidden_fallback()
+    }
+    fn script_fallback(&self, script: Script, locale: &str) -> &'static [&'static str] {
+        let own = match script {
+            Script::Han | Script::Bopomofo => self.han,
+            Script::Hiragana | Script::Katakana => self.kana,
+            Script::Hangul => self.hangul,
+            _ => &[],
+        };
+        if own.is_empty() {
+            PlatformFallback.script_fallback(script, locale)
+        } else {
+            own
+        }
+    }
+}
+
+/// Characters no font has share a key, so one failed search covers them all.
+fn gap_key(c: char) -> u32 {
+    match c as u32 {
+        0xac00..=0xd7a3 | 0x1100..=0x11ff | 0x3130..=0x318f => 0xac00,
+        n => n,
+    }
+}
+
+pub struct Fonts {
+    pub fs: FontSystem,
+    /// The font list before any font was opened, to start over from.
+    pristine: fontdb::Database,
+    locale: String,
+    gaps: HashSet<u32>,
+    cache: SwashCache,
+    labels: HashMap<(u64, u32, u32), TextBlock>,
+    advance: HashMap<String, f32>,
+}
+
+fn ct(c: Color) -> CtColor {
+    CtColor(c)
+}
+
+impl Fonts {
+    pub fn new() -> Fonts {
+        let (locale, pristine) = FontSystem::new().into_locale_and_db();
+        Fonts {
+            fs: Self::system(&locale, &pristine),
+            pristine,
+            locale,
+            gaps: HashSet::new(),
+            cache: SwashCache::new(),
+            labels: HashMap::new(),
+            advance: HashMap::new(),
+        }
+    }
+
+    fn system(locale: &str, db: &fontdb::Database) -> FontSystem {
+        let found = Installed::find(db, locale);
+        FontSystem::new_with_locale_and_db_and_fallback(locale.into(), db.clone(), found)
+    }
+
+    /// Replaces characters that no installed font can draw.
+    fn known<'a>(&self, s: &'a str) -> std::borrow::Cow<'a, str> {
+        if s.is_ascii() || !s.chars().any(|c| self.gaps.contains(&gap_key(c))) {
+            return s.into();
+        }
+        s.chars().map(|c| if self.gaps.contains(&gap_key(c)) { '\u{25a1}' } else { c }).collect::<String>().into()
+    }
+
+    fn learn(&mut self, b: &Buffer) {
+        for r in b.layout_runs() {
+            for g in r.glyphs.iter().filter(|g| g.glyph_id == 0) {
+                // Joiners and the like inside a cluster are not gaps.
+                if let Some(c) = r.text[g.start..g.end].chars().next().filter(|c| !c.is_control() && !c.is_ascii()) {
+                    self.gaps.insert(gap_key(c));
+                }
+            }
+        }
+    }
+
+    /// Forgets shaped labels, rasterised glyphs and opened fonts. They come
+    /// back on demand, and font IDs stay the same.
+    pub fn trim(&mut self) {
+        self.fs = Self::system(&self.locale, &self.pristine);
+        self.labels = HashMap::new();
+        self.cache = SwashCache::new();
+    }
+
+    /// Width of the placeholder letter, in ems.
+    fn em(&mut self, family: &str) -> f32 {
+        if let Some(&a) = self.advance.get(family) {
+            return a;
+        }
+        let mut b = Buffer::new(&mut self.fs, Metrics::new(100.0, 100.0));
+        b.set_text("M", &Attrs::new().family(Family::Name(family)), Shaping::Advanced, None);
+        b.shape_until_scroll(&mut self.fs, false);
+        let a = b.layout_runs().next().map_or(0.6, |r| r.line_w / 100.0);
+        self.advance.insert(family.into(), a);
+        a
+    }
+
+    pub fn layout(
+        &mut self,
+        runs: &[Run],
+        look: &Look,
+        width: i32,
+        name: &dyn Fn(&Span) -> (String, Option<Color>),
+    ) -> TextBlock {
+        let em = self.em(look.family);
+        let mut spans: Vec<Span> = Vec::new();
+        let base = Attrs::new().family(Family::Name(look.family)).color(ct(look.color));
+        let mut parts: Vec<(String, Attrs)> = Vec::new();
+        for r in runs {
+            let mut a = base.clone();
+            if r.st & BOLD != 0 {
+                a = a.weight(Weight::BOLD);
+            }
+            if r.st & ITALIC != 0 {
+                a = a.style(Style::Italic);
+            }
+            if r.st & STRIKE != 0 {
+                a = a.strikethrough();
+            }
+            if r.st & UNDER != 0 {
+                a = a.underline(cosmic_text::UnderlineStyle::Single);
+            }
+            if r.st & CODE != 0 {
+                a = a.family(Family::Name(look.code)).color(ct(look.code_color));
+            }
+            if let Some(s) = &r.span {
+                spans.push(s.clone());
+                a = a.metadata(spans.len());
+                match s {
+                    Span::Emoji(_) => {
+                        let a = a.letter_spacing(look.emoji / look.size - em);
+                        parts.push(("M".into(), a));
+                        continue;
+                    }
+                    Span::Link(_) => a = a.color(ct(look.link)),
+                    Span::User(_) | Span::Role(_) | Span::Channel(_) | Span::Everyone => {
+                        let (t, c) = if r.text.is_empty() { name(s) } else { (r.text.clone(), None) };
+                        parts.push((t, a.color(ct(c.unwrap_or(look.mention)))));
+                        continue;
+                    }
+                    Span::Spoiler | Span::Code => {}
+                }
+            }
+            for (t, emoji) in split_emoji(&r.text) {
+                let mut a = a.clone();
+                if emoji && r.st & CODE == 0 {
+                    a = a.family(Family::Name(EMOJI_FONT));
+                    if look.uni != 1.0 {
+                        let s = look.size * look.uni;
+                        a = a.metrics(Metrics::new(s, look.line.max((s * 1.25).round())));
+                    }
+                }
+                parts.push((self.known(t).into_owned(), a));
+            }
+        }
+        let mut buf = Buffer::new(&mut self.fs, Metrics::new(look.size, look.line));
+        buf.set_wrap(Wrap::WordOrGlyph);
+        buf.set_size(Some(width.max(1) as f32), None);
+        buf.set_rich_text(parts.iter().map(|(t, a)| (t.as_str(), a.clone())), &base, Shaping::Advanced, None);
+        self.finish(buf, spans)
+    }
+
+    fn finish(&mut self, mut buf: Buffer, spans: Vec<Span>) -> TextBlock {
+        buf.shape_until_scroll(&mut self.fs, false);
+        let (mut w, mut h) = (0f32, 0f32);
+        for r in buf.layout_runs() {
+            w = w.max(r.line_w);
+            h = h.max(r.line_top + r.line_height);
+        }
+        self.learn(&buf);
+        TextBlock { buf, spans, w: w.ceil() as i32, h: h.ceil() as i32 }
+    }
+
+    fn label(&mut self, s: &str, family: &str, size: f32, bold: bool, max_w: i32) -> (u64, u32, u32) {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut h = DefaultHasher::new();
+        (s, family, bold).hash(&mut h);
+        let key = (h.finish(), size.to_bits(), max_w.max(1) as u32);
+        if !self.labels.contains_key(&key) {
+            if self.labels.len() > 500 {
+                self.labels.clear();
+            }
+            let mut a = Attrs::new().family(Family::Name(family));
+            if bold {
+                a = a.weight(Weight::BOLD);
+            }
+            let mut buf = Buffer::new(&mut self.fs, Metrics::new(size, (size * 1.35).round()));
+            buf.set_wrap(Wrap::None);
+            buf.set_ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1)));
+            buf.set_size(Some(max_w.max(1) as f32), None);
+            let one = self.known(&s.replace('\n', " ")).into_owned();
+            let parts = split_emoji(&one)
+                .into_iter()
+                .map(|(t, e)| (t, if e { a.clone().family(Family::Name(EMOJI_FONT)) } else { a.clone() }));
+            buf.set_rich_text(parts, &a, Shaping::Advanced, None);
+            let t = self.finish(buf, Vec::new());
+            self.labels.insert(key, t);
+        }
+        key
+    }
+
+    pub fn width(&mut self, s: &str, family: &str, size: f32, bold: bool) -> i32 {
+        let k = self.label(s, family, size, bold, 4000);
+        self.labels[&k].w
+    }
+
+    /// Draws one line, cut with an ellipsis, vertically centred on `cy`.
+    /// Returns its width.
+    #[allow(clippy::too_many_arguments)]
+    pub fn text(
+        &mut self,
+        cv: &mut Canvas,
+        s: &str,
+        x: i32,
+        cy: i32,
+        max_w: i32,
+        family: &str,
+        size: f32,
+        bold: bool,
+        c: Color,
+    ) -> i32 {
+        let k = self.label(s, family, size, bold, max_w);
+        let t = &self.labels[&k];
+        let (w, h) = (t.w, t.h);
+        if cv.visible(&Rect::new(x, cy - h / 2, w.max(1), h)) {
+            glyphs(&mut self.fs, &mut self.cache, cv, &t.buf, x, cy - h / 2, c, &|_| true);
+        }
+        w
+    }
+
+    pub fn draw(&mut self, cv: &mut Canvas, b: &Buffer, x: i32, y: i32, c: Color, show: &dyn Fn(usize) -> bool) {
+        glyphs(&mut self.fs, &mut self.cache, cv, b, x, y, c, show);
+        if self.cache.image_cache.len() > 2500 {
+            self.cache = SwashCache::new();
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn glyphs(
+    fs: &mut FontSystem,
+    cache: &mut SwashCache,
+    cv: &mut Canvas,
+    b: &Buffer,
+    x: i32,
+    y: i32,
+    c: Color,
+    show: &dyn Fn(usize) -> bool,
+) {
+    for run in b.layout_runs() {
+        let top = y + run.line_top as i32;
+        if top >= cv.clip.bottom() {
+            break;
+        }
+        if top + (run.line_height as i32) < cv.clip.y {
+            continue;
+        }
+        let base = y as f32 + run.line_y;
+        for g in run.glyphs {
+            if !show(g.metadata) {
+                continue;
+            }
+            let p = g.physical((x as f32, base.round()), 1.0);
+            let Some(im) = cache.get_image(fs, p.cache_key) else { continue };
+            let (gx, gy) = (p.x + im.placement.left, p.y - im.placement.top);
+            let (gw, gh) = (im.placement.width as i32, im.placement.height as i32);
+            match im.content {
+                SwashContent::Mask => cv.mask(gx, gy, gw, gh, &im.data, g.color_opt.map_or(c, |c| c.0)),
+                SwashContent::Color => cv.rgba(gx, gy, gw, gh, &im.data),
+                SwashContent::SubpixelMask => {}
+            }
+        }
+        for d in run.decorations {
+            let g = &run.glyphs[d.glyph_range.clone()];
+            let (Some(a), Some(z)) = (g.first(), g.last()) else { continue };
+            if !show(a.metadata) {
+                continue;
+            }
+            let (x0, x1) = (x + a.x as i32, x + (z.x + z.w) as i32);
+            let col = d.color_opt.map_or(c, |c| c.0);
+            let t = (d.font_size / 14.0).round().max(1.0) as i32;
+            if d.data.text_decoration.strikethrough {
+                cv.fill(Rect::new(x0, (base - d.font_size * 0.3) as i32, x1 - x0, t), col);
+            }
+            if d.data.text_decoration.underline != cosmic_text::UnderlineStyle::None {
+                cv.fill(Rect::new(x0, base as i32 + 2 * t, x1 - x0, t), col);
+            }
+        }
+    }
+}
+
+/// Where each marked span landed, as one rectangle per line it covers.
+pub fn span_rects(t: &TextBlock, x: i32, y: i32) -> Vec<(usize, Rect)> {
+    let mut out: Vec<(usize, Rect)> = Vec::new();
+    if t.spans.is_empty() {
+        return out;
+    }
+    for run in t.buf.layout_runs() {
+        let first = out.len();
+        for g in run.glyphs.iter().filter(|g| g.metadata > 0) {
+            let r = Rect::new(x + g.x as i32, y + run.line_top as i32, g.w.ceil() as i32, run.line_height as i32);
+            match out[first..].iter_mut().find(|o| o.0 == g.metadata - 1) {
+                Some(o) => o.1 = o.1.union(&r),
+                None => out.push((g.metadata - 1, r)),
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn show(s: &str) -> String {
+        parse(s)
+            .iter()
+            .map(|b| {
+                let runs: Vec<String> = b
+                    .runs
+                    .iter()
+                    .map(|r| {
+                        let sp = match &r.span {
+                            None => String::new(),
+                            Some(Span::Link(u)) => format!("@{u}"),
+                            Some(Span::User(i)) => format!("@u{i}"),
+                            Some(Span::Emoji(e)) => format!("@e{}", e.name),
+                            Some(Span::Spoiler) => "@spoiler".into(),
+                            Some(Span::Code) => "@code".into(),
+                            Some(_) => "@other".into(),
+                        };
+                        format!("{}{}{sp}", r.text, if r.st > 0 { format!("/{}", r.st) } else { String::new() })
+                    })
+                    .collect();
+                format!("{:?}[{}]", b.kind, runs.join("|"))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn styles_nest_and_stay_literal_when_unclosed() {
+        assert_eq!(show("a **b *c* d** e"), "Para[a |b /1|c/3| d/1| e]");
+        assert_eq!(show("***x***"), "Para[x/3]");
+        assert_eq!(show("2 * 3 ** 4"), "Para[2 * 3 ** 4]");
+        assert_eq!(show("some_snake_case and _it_"), "Para[some_snake_case and |it/2]");
+        assert_eq!(show(r"\*no\*"), "Para[*no*]");
+        assert_eq!(show("||boo|| ~~x~~"), "Para[boo@spoiler| |x/4]");
+    }
+
+    #[test]
+    fn tokens() {
+        assert_eq!(show("<@12> <:hi:9> <a:yo:8>"), "Para[@u12| |@ehi| |@eyo]");
+        assert_eq!(show("a < b > c <@x>"), "Para[a < b > c <@x>]");
+        assert_eq!(show("(https://a.b/c_(d)), ok"), "Para[(|https://a.b/c_(d)@https://a.b/c_(d)|), ok]");
+        assert_eq!(show("[t](https://a.b)"), "Para[t@https://a.b]");
+        assert_eq!(show("[t](javascript:x)"), "Para[[t](javascript:x)]");
+        assert_eq!(show("`a **b**` c"), "Para[a **b**/16@code| c]");
+    }
+
+    #[test]
+    fn blocks() {
+        assert_eq!(show("# T\nx\n> q1\n> q2"), "Head(1)[T/1]Para[x]Quote[q1|\n|q2]");
+        assert_eq!(show("a```rust\nfn x\n```b"), "Para[a]Code[fn x/16]Para[b]");
+        assert_eq!(show("- a\n- b"), "Para[• a\n• b]");
+        assert_eq!(show("```open"), "Para[```open]");
+    }
+
+    #[test]
+    fn hostile_input_neither_panics_nor_loops() {
+        for s in [
+            "",
+            "`",
+            "```",
+            "``````",
+            "é```",
+            "<",
+            "<@",
+            "[](",
+            "**",
+            "****",
+            "\\",
+            "é*é_é~é|é",
+            "> ",
+            "#",
+            "||||",
+            "http://",
+            "https://é",
+        ] {
+            parse(s);
+            parse(&s.repeat(200));
+        }
+        parse(&"*a_".repeat(1300));
+    }
+
+    #[test]
+    fn emoji_detection() {
+        assert!(only_emoji(&parse("😀 ❤️ <:a:1>")));
+        assert!(!only_emoji(&parse("ok 😀")));
+        assert!(!only_emoji(&parse("12")));
+        assert_eq!(split_emoji("a😀b→"), [("a", false), ("😀", true), ("b→", false)]);
+        assert_eq!(split_emoji("1️⃣ 1"), [("1️⃣", true), (" 1", false)]);
+    }
+}
+#[cfg(test)]
+mod font_tests {
+    use super::*;
+
+    fn opened(f: &Fonts) -> usize {
+        f.fs.db().faces().filter(|x| matches!(x.source, fontdb::Source::SharedFile(..))).count()
+    }
+
+    #[test]
+    fn a_character_without_a_font_is_searched_for_once() {
+        let mut f = Fonts::new();
+        f.width("\u{10fffd}", "IBM Plex Mono", 14.0, false);
+        assert!(f.gaps.contains(&0x10fffd));
+        f.trim();
+        assert_eq!(opened(&f), 0);
+        f.width("a \u{10fffd}", "IBM Plex Mono", 14.0, false);
+        assert!(opened(&f) < 12, "opened {}", opened(&f));
+    }
+
+    #[test]
+    fn cjk_uses_an_installed_font() {
+        let mut f = Fonts::new();
+        if f.fs.db().faces().any(|x| x.families.iter().any(|(n, _)| n.starts_with("Noto Sans JP"))) {
+            f.width("日本語も中文", "IBM Plex Mono", 14.0, false);
+            assert!(opened(&f) < 12, "opened {}", opened(&f));
+        }
+    }
+}
