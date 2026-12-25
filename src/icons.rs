@@ -31,6 +31,9 @@ pub enum Sign {
     Answer,
     Leave,
     Ignore,
+    Larger,
+    Smaller,
+    Stop,
     Mute,
     Unmute,
     Deafen,
@@ -155,6 +158,18 @@ const HANG_UP: &[S] = &[
     Bold((4.7, 15.0), (6.8, 13.0), 4.4),
     Bold((17.2, 13.0), (19.3, 15.0), 4.4),
 ];
+const OUTWARD: &[S] = &[
+    Line(&[(9.5, 4.0), (4.0, 4.0), (4.0, 9.5)]),
+    Line(&[(14.5, 4.0), (20.0, 4.0), (20.0, 9.5)]),
+    Line(&[(9.5, 20.0), (4.0, 20.0), (4.0, 14.5)]),
+    Line(&[(14.5, 20.0), (20.0, 20.0), (20.0, 14.5)]),
+];
+const INWARD: &[S] = &[
+    Line(&[(9.5, 4.0), (9.5, 9.5), (4.0, 9.5)]),
+    Line(&[(14.5, 4.0), (14.5, 9.5), (20.0, 9.5)]),
+    Line(&[(9.5, 20.0), (9.5, 14.5), (4.0, 14.5)]),
+    Line(&[(14.5, 20.0), (14.5, 14.5), (20.0, 14.5)]),
+];
 const CROSS: &[S] = &[Line(&[(5.5, 5.5), (18.5, 18.5)]), Line(&[(18.5, 5.5), (5.5, 18.5)])];
 const INBOX: &[S] = &[
     Line(&[(3.5, 13.5), (6.5, 5.0), (17.5, 5.0), (20.5, 13.5), (20.5, 19.0), (3.5, 19.0), (3.5, 13.5)]),
@@ -259,6 +274,9 @@ impl Sign {
             Sign::Answer => ("answer", "Answer", None, PHONE),
             Sign::Leave => ("leave", "Leave the call", None, HANG_UP),
             Sign::Ignore => ("ignore", "Ignore", None, CROSS),
+            Sign::Larger => ("full", "Fill the window", None, OUTWARD),
+            Sign::Smaller => ("small", "Smaller", None, INWARD),
+            Sign::Stop => ("stop", "Stop watching", None, CROSS),
             Sign::Mute => ("mute", "Mute", Some(Cmd::Mute), MIC),
             Sign::Unmute => ("unmute", "Unmute", Some(Cmd::Mute), NO_MIC),
             Sign::Deafen => ("deafen", "Deafen", Some(Cmd::Deafen), PHONES),
@@ -440,7 +458,7 @@ impl App {
 mod tests {
     use super::*;
 
-    const ALL: [Sign; 38] = [
+    const ALL: [Sign; 41] = [
         Sign::Favourites,
         Sign::Messages,
         Sign::Add,
@@ -460,6 +478,9 @@ mod tests {
         Sign::Answer,
         Sign::Leave,
         Sign::Ignore,
+        Sign::Larger,
+        Sign::Smaller,
+        Sign::Stop,
         Sign::Mute,
         Sign::Unmute,
         Sign::Deafen,

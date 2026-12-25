@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Watch the screen that someone shares in a call: press "live" next to their name.
+  It is shown above the chat or in the whole window. Linux only for now.
 - Noise removal has a strength, so that some of the room can stay.
 - Drag people to another voice channel, or yourself to join it.
 - Pinned messages open below their button and no longer replace the list of

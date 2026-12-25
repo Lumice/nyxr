@@ -136,6 +136,15 @@ impl Wake {
     }
 }
 
+/// Makes room for packets that come all at once, as those of a large picture do.
+pub fn room(s: &impl AsRawFd, bytes: i32) {
+    let n: libc::c_int = bytes;
+    // SAFETY: an open socket and a valid int. If the system says no, less fits.
+    unsafe {
+        let size = std::mem::size_of_val(&n) as libc::socklen_t;
+        libc::setsockopt(s.as_raw_fd(), libc::SOL_SOCKET, libc::SO_RCVBUF, (&raw const n).cast(), size)
+    };
+}
 pub fn raw(s: &impl AsRawFd) -> Fd {
     s.as_raw_fd()
 }

@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::*;
-use windows_sys::Win32::Networking::WinSock::{WSAPoll, POLLRDNORM, POLLWRNORM, SOCKET, WSAPOLLFD};
+use windows_sys::Win32::Networking::WinSock::{
+    setsockopt, WSAPoll, POLLRDNORM, POLLWRNORM, SOCKET, SOL_SOCKET, SO_RCVBUF, WSAPOLLFD,
+};
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
 };
@@ -255,6 +257,12 @@ impl Wake {
     }
 }
 
+/// Makes room for packets that come all at once, as those of a large picture do.
+pub fn room(s: &impl AsRawSocket, bytes: i32) {
+    let size = std::mem::size_of_val(&bytes) as i32;
+    // SAFETY: an open socket and a valid int. If the system says no, less fits.
+    unsafe { setsockopt(s.as_raw_socket() as SOCKET, SOL_SOCKET, SO_RCVBUF, (&raw const bytes).cast(), size) };
+}
 pub fn raw(s: &impl AsRawSocket) -> Fd {
     s.as_raw_socket() as Fd
 }

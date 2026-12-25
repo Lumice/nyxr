@@ -12,6 +12,7 @@
 //! motion 1 (things glide, which they don't otherwise), notch N (a wheel that glides),
 //! cues NAME (the sounds that would have been heard since the last time), talk-key NAME 0|1 (a key goes up or down),
 //! voice-settings NAME (as they are saved, and how loud the microphone is that is being tried),
+//! screen W H (a picture of the screen being watched), screen waiting|foreign|broken (none), watching NAME (what is on show),
 //! talking ID ID (these people are heard in our call, which works from then on), tally (the open channel's polls).
 
 use crate::app::{App, Config, KeyIn, K};
@@ -282,6 +283,25 @@ pub fn run(path: &str) {
                 );
             }
             "where" => println!("log where {arg}: {}", a.d.chan_name(a.chan)),
+            // Stands in for a picture of the screen being watched.
+            "screen" => {
+                use crate::voice::State;
+                let screen = a.watch.as_ref().expect("watching").screen.clone();
+                match arg.as_str() {
+                    "waiting" => drop(screen.set(State::Waiting)),
+                    "foreign" => drop(screen.set(State::Foreign)),
+                    "broken" => drop(screen.set(State::Broken)),
+                    _ => screen.show(crate::voice::Picture::sample(n[0] as usize, n[1] as usize)),
+                }
+                a.watch_news();
+            }
+            "watching" => {
+                let what = a.watch.as_ref().map(|w| {
+                    let p = w.screen.pic.lock().unwrap();
+                    format!("{:?} {}x{}", w.screen.state(), p.w, p.h)
+                });
+                println!("log watching {arg}: {}", what.unwrap_or("nothing".into()));
+            }
             "tally" => println!("log tally {arg}: {}", a.poll_tally()),
             "text" => {
                 let files = a.files.len();

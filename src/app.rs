@@ -268,6 +268,12 @@ pub enum Act {
     Deafen,
     /// Declines the call that rings.
     Ignore,
+    /// Shows the screen that a connection shares.
+    Watch(String),
+    StopWatching,
+    /// Whether it fills the window.
+    WatchFull(bool),
+    WatchMenu,
     /// How loud someone is, as a row to drag in.
     Volume(Id),
     Device(Box<crate::calls::Device>),
@@ -905,6 +911,7 @@ pub struct App {
     pub pending: Vec<Pending>,
     pub voice: crate::calls::Voices,
     pub talk: crate::talk::Talk,
+    pub watch: Option<crate::watch::Watch>,
     pub sounds: crate::sounds::Sounds,
     pub toast: Option<(String, Instant)>,
     pub offline: Option<String>,
@@ -1026,6 +1033,7 @@ impl App {
             pending: Vec::new(),
             voice: Default::default(),
             talk: Default::default(),
+            watch: None,
             sounds: Default::default(),
             toast: None,
             offline: None,
@@ -2499,6 +2507,7 @@ impl App {
                 self.order_guilds();
             }
         }
+        self.check_watch();
     }
 
     fn settings(&mut self, mut s: Settings) {
@@ -2851,6 +2860,13 @@ impl App {
             Act::Mute => self.hush_self(false),
             Act::Deafen => self.hush_self(true),
             Act::Ignore => self.ignore(),
+            Act::Watch(conn) => self.watch(&conn),
+            Act::StopWatching => self.stop_watching(),
+            Act::WatchFull(on) => drop(self.watch_size(on)),
+            Act::WatchMenu => {
+                let items = self.watch_items();
+                self.popup = Some(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
+            }
             Act::Device(d) => self.set_device(*d),
             Act::Inbox(d) => self.inbox_act(d),
             Act::CheckUpdates => self.check_updates(true),
@@ -3819,6 +3835,7 @@ impl App {
                     self.act(Act::Edit(id));
                 }
             }
+            (K::Esc, _) if self.watch_size(false) => {}
             (K::Esc, _) => {
                 if self.reply.is_some() || self.editing.is_some() {
                     self.act(Act::CancelCtx);

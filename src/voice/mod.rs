@@ -6,14 +6,17 @@
 
 mod crypto;
 mod cues;
+mod data;
 mod detour;
 mod lib;
 mod line;
 mod sound;
+mod video;
 mod wire;
 
 pub use cues::{Cue, Cues};
-pub use sound::{Check, Chime, Ports};
+pub use sound::{Check, Chime, Ports, SCREEN};
+pub use video::{formats, look, Picture, Screen, State};
 
 use crate::net::{dial, spawn, Sock};
 use crate::os::{poll, raw, watch, Wake};
@@ -27,12 +30,14 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 use str0m::change::{SdpAnswer, SdpOffer, SdpPendingOffer};
+use str0m::channel::ChannelId;
 use str0m::format::Codec;
-use str0m::media::{Direction, MediaKind, MediaTime, Mid};
+use str0m::media::{Direction, KeyframeRequestKind, MediaKind, MediaTime, Mid};
 use str0m::net::{Protocol, Receive};
-use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
+use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc, RtcError};
 use tungstenite::Message as Ws;
-use wire::{Leave, Person, Side, Signal};
+use video::{Piece, Reel};
+use wire::{Leave, Person, Side, Signal, Track};
 
 /// What it takes to get into a call.
 #[derive(Clone, Default, Debug, PartialEq)]
@@ -71,12 +76,15 @@ pub enum News {
     Trouble(String),
     /// Who is talking: users, and whether we are.
     Talking(Vec<u64>, bool),
+    /// There is another picture of the screen being watched, or it can't be shown.
+    Picture,
 }
 
 enum Order {
     Muted(bool),
     Volume(u64, f32),
     Grant(Grant),
+    Watch(Option<Arc<Screen>>),
 }
 
 /// A call, until it is dropped.
@@ -141,6 +149,7 @@ impl Call {
                 volumes,
                 talking,
                 blocked: false,
+                watching: None,
             };
             if let Some(why) = run.keep(grant) {
                 (run.tell)(News::Failed(why));
@@ -187,6 +196,14 @@ impl Call {
     pub fn volume(&self, user: u64, v: f32) {
         self.order(Order::Volume(user, v));
     }
+    /// Shows someone's screen from now on, or none.
+    pub fn watch(&self, s: Option<Arc<Screen>>) {
+        self.order(Order::Watch(s));
+    }
+    /// The screen is seen again after it was not.
+    pub fn seen(&self) {
+        self.wake.ring();
+    }
     /// The call goes on somewhere else: another channel, or another server.
     pub fn moved(&self, g: Grant) {
         self.order(Order::Grant(g));
@@ -221,6 +238,8 @@ struct Run {
     talking: (Vec<u64>, bool),
     /// UDP didn't get through before, so there is no point in waiting for it again.
     blocked: bool,
+    /// The screen on show.
+    watching: Option<Arc<Screen>>,
 }
 
 /// One of the two WebRTC connections.
@@ -242,15 +261,22 @@ struct Leg {
     /// Ways around a network that blocks UDP, and those tried already.
     detours: Vec<Detour>,
     tried: Vec<String>,
+    /// A part of a picture made no sense and is missing.
+    torn: bool,
 }
 
 impl Leg {
     fn new(side: Side) -> Leg {
         let now = Instant::now();
+        let can = |c| side == Side::Down && formats().contains(&c);
         let rtc = Rtc::builder()
             .set_crypto_provider(Arc::new(crypto::provider()))
             .clear_codecs()
             .enable_opus(true, false)
+            .enable_vp8(can(video::Codec::Vp8))
+            .enable_h264(can(video::Codec::H264))
+            // A whole picture can take a few hundred packets.
+            .set_reordering_size_video(500)
             // Better a short hole than everything after it late.
             .set_reordering_size_audio(4)
             .set_reordering_timeout_audio(Some(Duration::from_millis(40)))
@@ -268,13 +294,22 @@ impl Leg {
             tcp: vec![],
             detours: vec![],
             tried: vec![],
+            torn: false,
         }
     }
 
     /// Sends what is waiting and collects what happened. str0m wants this after every change.
     fn pump(&mut self) -> Result<(), String> {
         loop {
-            match self.rtc.poll_output().map_err(|e| e.to_string())? {
+            let out = match self.rtc.poll_output() {
+                // Someone sent nonsense, or the server added its trailer to an empty picture.
+                Err(RtcError::Packet(..)) => {
+                    self.torn = true;
+                    continue;
+                }
+                o => o.map_err(|e| e.to_string())?,
+            };
+            match out {
                 Output::Timeout(t) => {
                     self.due = t;
                     return Ok(());
@@ -301,7 +336,7 @@ impl Leg {
                 let destination = self.socks[i].1;
                 let input =
                     Input::Receive(Instant::now(), Receive { proto: Protocol::Udp, source, destination, contents });
-                if self.rtc.accepts(&input) {
+                if self.rtc.accepts(&input) && !lose() {
                     self.rtc.handle_input(input).map_err(|e| e.to_string())?;
                     self.pump()?;
                 }
@@ -354,6 +389,9 @@ impl Leg {
         if !self.socks.iter().any(|s| s.1.ip() == mine.ip()) {
             let s = UdpSocket::bind((mine.ip(), 0)).map_err(|e| e.to_string())?;
             s.set_nonblocking(true).map_err(|e| e.to_string())?;
+            if self.side == Side::Down && !formats().is_empty() {
+                crate::os::room(&s, 2 << 20);
+            }
             let at = s.local_addr().map_err(|e| e.to_string())?;
             let own = Candidate::host(at, "udp").map_err(|e| e.to_string())?;
             line = Some(own.to_sdp_string());
@@ -393,11 +431,21 @@ fn shut(what: &str) -> bool {
     cfg!(test) && std::env::var("NYXR_SHUT").is_ok_and(|v| v.contains(what))
 }
 
+/// For tests: a network that loses packets, NYXR_LOSE of 100.
+fn lose() -> bool {
+    cfg!(test) && std::env::var("NYXR_LOSE").is_ok_and(|v| fastrand() % 100 < v.parse().unwrap_or(0))
+}
+
 /// `user_{user}_{connection}`
 fn user_of(identity: &str) -> u64 {
     // Whoever listens to a stage gets the speakers as `m:{user}`.
     let user = identity.strip_prefix("user_").or(identity.strip_prefix("m:"));
     user.and_then(|s| s.split('_').next()).and_then(|s| s.parse().ok()).unwrap_or(0)
+}
+
+/// `user_{user}_{connection}`
+fn conn_of(identity: &str) -> &str {
+    identity.strip_prefix("user_").and_then(|s| s.split_once('_')).map_or("", |s| s.1)
 }
 
 /// Which person's track each part of an offer carries.
@@ -442,6 +490,9 @@ impl Run {
                     if tries > 5 {
                         return Some(why);
                     }
+                    if cfg!(test) {
+                        println!("again, because {why}");
+                    }
                     (self.tell)(News::Again);
                     // Listen for the end of the call while waiting.
                     let until = Instant::now() + Duration::from_millis(500 << tries.min(4));
@@ -454,6 +505,7 @@ impl Run {
                             match o {
                                 Order::Grant(g) => (grant, tries) = (g, 0),
                                 Order::Volume(u, v) => drop(self.volumes.insert(u, v)),
+                                Order::Watch(w) => self.watching = w,
                                 Order::Muted(_) => {}
                             }
                         }
@@ -470,7 +522,7 @@ impl Run {
     }
 
     fn connect(&mut self, grant: &mut Grant, was_live: &mut bool) -> End {
-        let secret = grant.key.as_deref().map(crypto::Secret::new);
+        let secret = grant.key.as_deref().map(|k| Arc::new(crypto::Secret::new(k)));
         let base = grant.endpoint.trim_end_matches('/');
         let url = format!(
             "{base}/rtc?access_token={}&auto_subscribe=0&sdk=rust&version=2.0.0&protocol=15&os={}",
@@ -495,6 +547,7 @@ impl Run {
             mic: None,
             track: String::new(),
             cid: String::new(),
+            sent: String::new(),
             people: HashMap::new(),
             mids: HashMap::new(),
             trailer: vec![],
@@ -502,6 +555,15 @@ impl Run {
             out: vec![],
             speak: false,
             relays: vec![],
+            again: false,
+            channel: None,
+            open: false,
+            hello: None,
+            begged: false,
+            subs: vec![],
+            film: None,
+            reel: None,
+            asleep: false,
         };
         let (found, ways) = mpsc::channel();
         let began = Instant::now();
@@ -570,6 +632,11 @@ impl Run {
                         let _ = ws.flush();
                         return End::Moved(g);
                     }
+                    Order::Watch(w) => {
+                        self.watching = w;
+                        s.begged = false;
+                        self.tune(&mut s);
+                    }
                     // Nothing changes, but whoever asked waits for word.
                     Order::Grant(_) if s.live => (self.tell)(News::Live),
                     Order::Grant(_) => {}
@@ -599,7 +666,15 @@ impl Run {
             if let Err(e) = self.events(&mut s) {
                 return End::Again(e);
             }
+            if let Err(e) = self.film(&mut s) {
+                return End::Again(e);
+            }
             let now = Instant::now();
+            if s.hello.is_some_and(|t| t <= now) {
+                if let Err(e) = s.say_hello() {
+                    return End::Again(e);
+                }
+            }
             if s.live && !*was_live {
                 *was_live = true;
                 (self.tell)(News::Live);
@@ -651,7 +726,7 @@ impl Run {
                 fds.push(watch(fd, more));
                 until = d.due().map_or(until, |t| until.min(t));
             }
-            until = detour.map_or(until, |t| until.min(t));
+            until = detour.into_iter().chain(s.hello.filter(|_| s.open)).fold(until, Instant::min);
             if !self.talking.0.is_empty() {
                 // To notice when they stop.
                 until = until.min(now + Duration::from_millis(100));
@@ -713,31 +788,17 @@ impl Run {
                 s.relays = relays;
                 self.may(s, me.speak.unwrap_or(true));
                 self.people(s, others);
+                if !s.speak {
+                    // Without a microphone, this is for the messages between clients.
+                    self.offer(s)?;
+                }
             }
             Signal::People(p) => self.people(s, p),
             Signal::Published { cid, sid } if cid == s.cid && s.speak => {
                 s.track = sid;
                 // It may have changed since the track was announced.
                 s.out.push(wire::mute(&s.track, self.shared.muted.load(Relaxed)));
-                let mut change = s.up.rtc.sdp_api();
-                // What we published before we lost the right to speak is over.
-                if let Some(old) = s.mic.take() {
-                    change.set_direction(old, Direction::Inactive);
-                }
-                let mid = change.add_media(
-                    MediaKind::Audio,
-                    Direction::SendOnly,
-                    Some("nyxr".into()),
-                    Some(s.cid.clone()),
-                    None,
-                );
-                let (offer, pending) = change.apply().ok_or("could not offer sound")?;
-                s.up.pump()?;
-                s.pending = Some(pending);
-                s.mic = Some(mid);
-                // The answer to a number that was there before gets lost.
-                s.offers += 1;
-                s.out.push(wire::description(true, &offer.to_sdp_string(), s.offers));
+                self.offer(s)?;
             }
             Signal::Published { .. } => {}
             Signal::Answer(sdp) => {
@@ -745,6 +806,9 @@ impl Run {
                 let answer = SdpAnswer::from_sdp_string(&sdp).map_err(|e| text(&e))?;
                 s.up.rtc.sdp_api().accept_answer(p, answer).map_err(|e| text(&e))?;
                 s.described(Side::Up)?;
+                if std::mem::take(&mut s.again) {
+                    self.offer(s)?;
+                }
             }
             Signal::Offer(sdp, id) => {
                 s.mids = tracks_in(&sdp);
@@ -783,7 +847,12 @@ impl Run {
                 continue;
             }
             let user = user_of(&p.identity);
-            let had = s.people.remove(&p.sid).map(|h| h.1).unwrap_or_default();
+            let old = s.people.remove(&p.sid);
+            if old.is_none() && !p.gone {
+                // They want to know what we can show.
+                s.greet(Duration::from_millis(100));
+            }
+            let (had, answered) = old.map(|h| (h.mics, h.answered)).unwrap_or_default();
             let gone = |t: &String| p.gone || !p.tracks.iter().any(|n| n.sid == *t);
             for t in had.iter().filter(|t| gone(t)) {
                 self.shared.lines.lock().unwrap().remove(t);
@@ -798,11 +867,124 @@ impl Run {
             if !new.is_empty() {
                 s.out.push(wire::subscribe(&new, true));
             }
-            s.people.insert(p.sid, (user, mics));
+            let one = |source| p.tracks.iter().find(|t| t.source == source).cloned();
+            let (screen, sound) = (one(3).filter(|t| !t.audio), one(4).map(|t| t.sid));
+            s.people.insert(p.sid, Someone { user, identity: p.identity, answered, mics, screen, sound });
+        }
+        self.tune(s);
+    }
+
+    /// Asks for the screen that is being watched and its sound, and for no other.
+    fn tune(&self, s: &mut Session) {
+        let from = self.watching.as_ref().and_then(|w| {
+            // On a stage, the audience is told only which user it is.
+            let is = |p: &&Someone| match conn_of(&p.identity) {
+                "" => p.user == w.user,
+                conn => conn == w.conn,
+            };
+            s.people.values().find(is)
+        });
+        let screen = from.and_then(|p| p.screen.clone());
+        let can = |t: &Track| {
+            let mut known = t.mimes.iter().filter(|m| !m.is_empty()).peekable();
+            known.peek().is_none() || known.any(|m| video::Codec::of_mime(m).is_some_and(|c| formats().contains(&c)))
+        };
+        let sound = from.and_then(|p| p.sound.clone());
+        if let (Some(w), Some(t)) = (&self.watching, &screen) {
+            let new = match (can(t), w.state()) {
+                (false, _) => w.set(State::Foreign),
+                (true, State::Foreign) => w.set(State::Waiting),
+                _ => false,
+            };
+            if new {
+                (self.tell)(News::Picture);
+            }
+            // Whoever shares it looks again at who watches when they hear from us.
+            if !can(t) && !std::mem::replace(&mut s.begged, true) {
+                s.greet(Duration::from_secs(1));
+            }
+        }
+        let film = screen.filter(can).map(|t| t.sid);
+        let want: Vec<String> = film.iter().cloned().chain(sound).collect();
+        let (over, new) = (without(&s.subs, &want), without(&want, &s.subs));
+        if !over.is_empty() {
+            s.out.push(wire::subscribe(&over, false));
+            let mut lines = self.shared.lines.lock().unwrap();
+            over.iter().for_each(|t| drop(lines.remove(t)));
+        }
+        if !new.is_empty() {
+            s.out.push(wire::subscribe(&new, true));
+        }
+        s.subs = want;
+        if film == s.film {
+            return;
+        }
+        s.film = film;
+        s.asleep = false;
+        s.reel = None;
+        if let (Some(w), Some(sid)) = (&self.watching, &s.film) {
+            s.out.push(wire::picture(sid, true));
+            let (tell, nudge) = (self.tell.clone(), self.nudge.again());
+            let ring = move || nudge.iter().for_each(Wake::ring);
+            s.reel = Some(Reel::start(w.clone(), s.secret.clone(), move || tell(News::Picture), ring));
         }
     }
 
+    /// What the screen on show needs from the server.
+    fn film(&self, s: &mut Session) -> Result<(), String> {
+        let (Some(w), Some(sid)) = (&self.watching, &s.film) else { return Ok(()) };
+        let asleep = w.asleep.load(Relaxed);
+        if asleep != s.asleep {
+            s.asleep = asleep;
+            s.out.push(wire::picture(sid, !asleep));
+            if let Some(r) = &mut s.reel {
+                r.cut();
+            }
+        }
+        if w.lost.swap(false, Relaxed) && !asleep {
+            let mid = s.mids.iter().find(|m| m.1 .1 == *sid).map(|m| *m.0);
+            if let Some(mut to) = mid.and_then(|m| s.down.rtc.writer(m)) {
+                // Before the first packet there is nobody to ask, and no need to.
+                let _ = to.request_keyframe(None, KeyframeRequestKind::Pli);
+            }
+            s.down.pump()?;
+        }
+        Ok(())
+    }
+
+    /// Describes what we send: the microphone, and messages to the other clients.
+    fn offer(&self, s: &mut Session) -> Result<(), String> {
+        if s.pending.is_some() {
+            // One at a time.
+            s.again = true;
+            return Ok(());
+        }
+        let mut change = s.up.rtc.sdp_api();
+        if s.channel.is_none() && !formats().is_empty() {
+            s.channel = Some(change.add_channel(data::CHANNEL.into()));
+        }
+        if !s.track.is_empty() && s.sent != s.cid {
+            // What we published before we lost the right to speak is over.
+            if let Some(old) = s.mic.take() {
+                change.set_direction(old, Direction::Inactive);
+            }
+            s.sent = s.cid.clone();
+            let (kind, way) = (MediaKind::Audio, Direction::SendOnly);
+            s.mic = Some(change.add_media(kind, way, Some("nyxr".into()), Some(s.cid.clone()), None));
+        }
+        let Some((offer, pending)) = change.apply() else { return Ok(()) };
+        s.up.pump()?;
+        s.pending = Some(pending);
+        // The answer to a number that was there before gets lost.
+        s.offers += 1;
+        s.out.push(wire::description(true, &offer.to_sdp_string(), s.offers));
+        Ok(())
+    }
+
     fn events(&self, s: &mut Session) -> Result<(), String> {
+        if std::mem::take(&mut s.down.torn) {
+            s.reel.iter_mut().for_each(Reel::cut);
+        }
         for leg in [&mut s.up, &mut s.down] {
             for e in std::mem::take(&mut leg.events) {
                 match e {
@@ -810,11 +992,40 @@ impl Run {
                     Event::IceConnectionStateChange(IceConnectionState::Disconnected) if leg.up => {
                         return Err("lost the voice server".into());
                     }
+                    Event::ChannelOpen(id, _) if Some(id) == s.channel => {
+                        s.open = true;
+                        s.hello.get_or_insert_with(Instant::now);
+                    }
+                    Event::ChannelData(d) => {
+                        let Some(who) = data::greeting(&d.data) else { continue };
+                        let new = s.people.values_mut().find(|p| p.identity == who && !p.answered);
+                        if let Some(p) = new {
+                            p.answered = true;
+                            s.hello.get_or_insert_with(Instant::now);
+                        }
+                    }
                     Event::MediaData(d) if leg.side == Side::Down => {
                         let Some((who, track)) = s.mids.get(&d.mid) else { continue };
-                        let user = s.people.get(who).map_or(0, |p| p.0);
+                        let from = s.people.get(who);
+                        let screen = from.is_some_and(|p| p.sound.as_ref() == Some(track));
+                        let user = from.map_or(0, |p| p.user) | if screen { SCREEN } else { 0 };
                         // What the server puts in itself, while someone is muted, is silence.
                         if !s.trailer.is_empty() && d.data.ends_with(&s.trailer) {
+                            continue;
+                        }
+                        let codec = match d.params.spec().codec {
+                            Codec::H264 => Some(video::Codec::H264),
+                            Codec::Vp8 => Some(video::Codec::Vp8),
+                            _ => None,
+                        };
+                        if let Some(codec) = codec {
+                            if let Some(r) = s.reel.as_mut().filter(|_| s.film.as_ref() == Some(track)) {
+                                r.push(Piece { codec, key: d.is_keyframe(), gap: !d.contiguous, data: d.data });
+                            }
+                            continue;
+                        }
+                        // What is no longer listened to may still come for a moment.
+                        if screen && !s.subs.contains(track) {
                             continue;
                         }
                         let data = match &s.secret {
@@ -852,8 +1063,24 @@ fn fastrand() -> u64 {
     std::collections::hash_map::RandomState::new().build_hasher().finish()
 }
 
+/// What is in `a` but not in `b`.
+fn without(a: &[String], b: &[String]) -> Vec<String> {
+    a.iter().filter(|x| !b.contains(x)).cloned().collect()
+}
+
+/// Someone else in the call, and their tracks.
+struct Someone {
+    user: u64,
+    identity: String,
+    /// They said what they can show, and we did too.
+    answered: bool,
+    mics: Vec<String>,
+    screen: Option<Track>,
+    sound: Option<String>,
+}
+
 struct Session {
-    secret: Option<crypto::Secret>,
+    secret: Option<Arc<crypto::Secret>>,
     up: Leg,
     down: Leg,
     pending: Option<SdpPendingOffer>,
@@ -865,14 +1092,30 @@ struct Session {
     /// Our track, as we call it and as the server does.
     cid: String,
     track: String,
-    /// Everyone's user and tracks, by the server's name for them.
-    people: HashMap<String, (u64, Vec<String>)>,
+    /// The track that was described last, by our name for it.
+    sent: String,
+    /// Everyone, by the server's name for them.
+    people: HashMap<String, Someone>,
     mids: HashMap<Mid, (String, String)>,
     trailer: Vec<u8>,
     live: bool,
     out: Vec<Vec<u8>>,
     speak: bool,
     relays: Vec<wire::Relay>,
+    /// There is more to describe when the server has answered.
+    again: bool,
+    /// For messages to the other clients, and whether it works yet.
+    channel: Option<ChannelId>,
+    open: bool,
+    /// When to say what we can show.
+    hello: Option<Instant>,
+    /// We have asked for a screen in a format that can be shown.
+    begged: bool,
+    /// What we get of the screen on show, and its picture.
+    subs: Vec<String>,
+    film: Option<String>,
+    reel: Option<Reel>,
+    asleep: bool,
 }
 
 impl Session {
@@ -897,6 +1140,20 @@ impl Session {
             self.reach(side, c)?;
         }
         Ok(())
+    }
+
+    /// Tells the other clients soon what we can show.
+    fn greet(&mut self, wait: Duration) {
+        let at = Instant::now() + wait;
+        self.hello = Some(self.hello.map_or(at, |t| t.max(at)));
+    }
+    fn say_hello(&mut self) -> Result<(), String> {
+        let Some(id) = self.channel.filter(|_| self.open) else { return Ok(()) };
+        self.hello = None;
+        if let Some(mut c) = self.up.rtc.channel(id) {
+            c.write(true, &data::hello(formats(), "")).map_err(|e| e.to_string())?;
+        }
+        self.up.pump()
     }
 
     /// Sends a bit of our voice.
@@ -939,6 +1196,7 @@ mod tests {
         });
         let call = call.unwrap();
         let mut said = String::new();
+        let mut screen: Option<Arc<Screen>> = None;
         while began.elapsed() < Duration::from_secs(v[4].parse().unwrap()) {
             // Each line is an order, so that the script decides when.
             said.clear();
@@ -952,6 +1210,28 @@ mod tests {
                 "hold" => call.hold(true),
                 "let go" => call.hold(false),
                 "sound" => cues.add(Cue::Lost),
+                "unwatch" => call.watch(None),
+                // What a window would show, and that it does.
+                "look" => {
+                    let s = screen.as_ref().unwrap();
+                    let p = s.pic.lock().unwrap();
+                    let mean = |v: &Vec<u8>| v.iter().map(|b| *b as u64).sum::<u64>() / v.len().max(1) as u64;
+                    let asleep = s.asleep.load(Relaxed);
+                    println!(
+                        "look {:?} {} {} {:?} asleep {asleep}",
+                        s.state(),
+                        p.w,
+                        p.h,
+                        p.planes.each_ref().map(mean)
+                    );
+                    if s.drawn() {
+                        call.seen();
+                    }
+                }
+                w if w.starts_with("watch ") => {
+                    screen = Some(Arc::new(Screen::new(&w[6..], 77)));
+                    call.watch(screen.clone());
+                }
                 _ => std::thread::sleep(Duration::from_millis(50)),
             }
         }

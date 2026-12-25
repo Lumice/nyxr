@@ -437,6 +437,12 @@ impl App {
 
     fn main_view(&mut self, cv: &mut Canvas) {
         let (w, h) = self.size;
+        if self.watch_fills() {
+            (self.area_msgs, self.area_ed) = (Rect::default(), Rect::default());
+            (self.area_side, self.area_right, self.area_rail) = Default::default();
+            self.watch_view(cv, Rect::new(0, 0, w, h));
+            return;
+        }
         let rail = self.px(60.0);
         // Narrow windows give the space to the conversation.
         let side = if w < self.px(640.0) { 0 } else { self.px(232.0).min(w / 3) };
@@ -980,7 +986,8 @@ impl App {
         self.rule(cv, area.x, hh, area.w);
         self.hits.push(Hit { r: Rect::new(area.x, 0, area.w, hh), act: Act::Row, alt: Some(Act::ChanMenu(ch.id)) });
         self.hits.extend(tool_hits);
-        let below = hh + self.px(1.0);
+        let mut below = hh + self.px(1.0);
+        below += self.watch_view(cv, Rect::new(area.x, below, area.w, area.h - below));
         if ch.is_forum() {
             let writing = self.forum.as_ref().is_some_and(|f| f.writing);
             // Drawn after the list, which may reach under it.
@@ -995,7 +1002,7 @@ impl App {
         }
 
         let top = self.composer(cv, area);
-        let list = Rect::new(area.x, hh + self.px(1.0), area.w, top - hh - self.px(1.0));
+        let list = Rect::new(area.x, below, area.w, (top - below).max(0));
         self.messages_view(cv, list);
         self.complete_view(cv, area, top);
     }
