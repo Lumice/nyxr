@@ -1,0 +1,29 @@
+size 1100 740
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 900
+drop large.bin|small.bin
+wait 500
+text waiting
+type two files
+key enter
+hover CancelUpload(
+wait 450
+check uploading
+shot uploading.png
+press CancelUpload(
+hover Resend(
+wait 200
+check cancelled
+shot cancelled.png
+theme dusk
+press Resend(
+hover CancelUpload(
+wait 450
+shot retry.png
+wait 2800
+check delivered

@@ -5,6 +5,7 @@ use crate::app::{Act, App, Hit, Popup, Zoom};
 use crate::canvas::{Canvas, Img, Rect};
 use crate::icons::Sign;
 use crate::net::{Clip, Ev, Tx};
+use crate::upload::Source;
 use crate::view::{bytes, Face};
 use serde_json::{json, Value};
 use std::io::Cursor;
@@ -14,7 +15,7 @@ use std::sync::{Arc, Mutex};
 
 /// The most files one message takes.
 const MOST: usize = 10;
-/// The largest file that is read in at all.
+/// Above this size, keep a file handle and stream from disk.
 pub const HUGE: u64 = 100 << 20;
 /// Pixels kept of a picture that is opened large before it is sent.
 const LARGE: u64 = 4 << 20;
@@ -25,7 +26,7 @@ pub const SPOILER: u64 = 8;
 pub struct Waiting {
     pub id: u64,
     pub name: String,
-    pub data: Arc<Vec<u8>>,
+    pub data: Source,
     pub spoiler: bool,
     /// The description sent with it, for those who can't see it.
     pub about: String,
@@ -34,8 +35,8 @@ pub struct Waiting {
 }
 
 impl Waiting {
-    pub fn part(self) -> (String, Vec<u8>) {
-        (self.name, Arc::unwrap_or_clone(self.data))
+    pub fn part(self) -> (String, Source) {
+        (self.name, self.data)
     }
 }
 
@@ -131,19 +132,39 @@ pub fn uri_paths(list: &str) -> Vec<PathBuf> {
     list.lines().filter(|l| !l.starts_with('#')).filter_map(one).collect()
 }
 
-/// Reads files on the calling thread and hands each to `to`.
-pub fn read_files(paths: &[PathBuf], tx: &Tx, to: fn(String, Vec<u8>) -> Ev) {
+pub type Picked = fn(String, Vec<u8>) -> Ev;
+
+/// Ordinary attachments may stream. Other pickers (icons, emoji) need the bytes.
+pub fn read_files(paths: &[PathBuf], tx: &Tx, to: Picked) {
+    read_paths(paths, tx, to, true);
+}
+
+pub fn read_picked(paths: &[PathBuf], tx: &Tx, to: Option<Picked>) {
+    read_paths(paths, tx, to.unwrap_or(attached), to.is_none());
+}
+
+fn read_paths(paths: &[PathBuf], tx: &Tx, to: Picked, stream: bool) {
     for path in paths {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         match std::fs::metadata(path) {
             Ok(m) if m.is_dir() => tx(Ev::Failed(format!("{name} is a folder. Only files can be attached."))),
-            Ok(m) if m.len() > HUGE => tx(Ev::Failed(format!("{name} is over 100 MB."))),
             // Pipes and devices have no size and may never end.
             Ok(m) if !m.is_file() => tx(Ev::Failed(format!("{name} is not an ordinary file."))),
-            _ => match std::fs::read(path) {
-                Ok(data) => tx(to(name, data)),
+            Ok(m) if m.len() > HUGE && stream => match std::fs::File::open(path) {
+                Ok(file) => tx(Ev::LargeFile(name, Source::Disk(Arc::new(file), m.len(), m.modified().ok()))),
                 Err(e) => tx(Ev::Failed(format!("{name}: {e}"))),
             },
+            Ok(m) if m.len() > HUGE => tx(Ev::Failed(format!("{name} is over 100 MB."))),
+            Ok(_) => {
+                use std::io::Read;
+                let mut data = Vec::new();
+                match std::fs::File::open(path).and_then(|f| f.take(HUGE + 1).read_to_end(&mut data)) {
+                    Ok(n) if n as u64 > HUGE => tx(Ev::Failed(format!("{name} changed. Attach it again."))),
+                    Ok(_) => tx(to(name, data)),
+                    Err(e) => tx(Ev::Failed(format!("{name}: {e}"))),
+                }
+            }
+            Err(e) => tx(Ev::Failed(format!("{name}: {e}"))),
         }
     }
 }
@@ -188,21 +209,29 @@ fn decode(tx: Tx, id: u64, data: Arc<Vec<u8>>, w: u32, h: u32, large: bool) {
 }
 
 impl App {
-    pub fn add_file(&mut self, name: String, data: Vec<u8>) {
+    pub fn add_file(&mut self, name: String, data: Source) {
         if self.files.len() >= MOST {
             return self.say("A message can carry 10 files.");
         }
-        let most = if self.d.max_file == 0 { HUGE } else { self.d.max_file.min(HUGE) };
-        if data.len() as u64 > most {
-            let (size, most) = (bytes(data.len() as u64), bytes(most));
+        let most = if self.d.max_file == 0 { HUGE } else { self.d.max_file.min((1_u64 << 53) - 1) };
+        if data.len() > most {
+            let (size, most) = (bytes(data.len()), bytes(most));
             return self.say(format!("{name} is {size}. Files here can be up to {most}."));
         }
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        let data = Arc::new(data);
-        if is_picture(&data) {
-            let (w, h) = (self.px(128.0), self.px(64.0));
-            decode(self.net.tx.clone(), id, data.clone(), w as u32, h as u32, false);
+        match &data {
+            Source::Disk(..) if !self.net.http.presigned => {
+                return self.say("This server has large uploads turned off.")
+            }
+            Source::Disk(..) if self.in_forum() => {
+                return self.say("Send large files inside a post after creating it.")
+            }
+            Source::Memory(bytes) if is_picture(bytes) => {
+                let (w, h) = (self.px(128.0), self.px(64.0));
+                decode(self.net.tx.clone(), id, bytes.clone(), w as u32, h as u32, false);
+            }
+            _ => {}
         }
         self.files.push(Waiting { id, name, data, spoiler: false, about: String::new(), pic: None });
     }
@@ -271,7 +300,8 @@ impl App {
         let Some((_, ow, oh)) = f.pic else { return };
         let k = (LARGE as f64 / (ow as f64 * oh as f64)).sqrt().min(1.0);
         let (w, h) = ((ow as f64 * k) as u32, (oh as f64 * k) as u32);
-        decode(self.net.tx.clone(), id, f.data.clone(), w.max(1), h.max(1), true);
+        let Source::Memory(data) = &f.data else { return };
+        decode(self.net.tx.clone(), id, data.clone(), w.max(1), h.max(1), true);
         self.large = None;
         let z = Zoom { proxy: format!("waiting:{id}"), w: ow, h: oh, ..Default::default() };
         self.over(Popup::Zoom(z));
@@ -328,7 +358,7 @@ impl App {
                 // Wide enough for what may be written across the bottom.
                 Some((p, ..)) => (p.w as i32 + self.px(8.0)).max(self.px(128.0)),
                 None => {
-                    let (name, size) = (f.name.clone(), bytes(f.data.len() as u64));
+                    let (name, size) = (f.name.clone(), bytes(f.data.len()));
                     let text = self.tw(&name, Face::Small).max(self.tw(&size, Face::Small));
                     (text + self.px(40.0)).clamp(self.px(96.0), self.px(200.0))
                 }
@@ -362,7 +392,7 @@ impl App {
                 self.hits.push(Hit { r, act: Act::ShowFile(id), alt: Some(Act::FileMenu(id)) });
             } else {
                 self.hits.push(Hit { r, act: Act::FileMenu(id), alt: Some(Act::FileMenu(id)) });
-                let (name, size) = (self.files[i].name.clone(), bytes(self.files[i].data.len() as u64));
+                let (name, size) = (self.files[i].name.clone(), bytes(self.files[i].data.len()));
                 let (x, tw) = (r.x + self.px(8.0), r.w - self.px(36.0));
                 self.txt(cv, &name, x, r.y + r.h / 2 - self.px(8.0), tw, Face::Small, c.text);
                 self.txt(cv, &size, x, r.y + r.h / 2 + self.px(8.0), tw, Face::Small, c.muted);

@@ -213,6 +213,7 @@ pub enum Act {
     ForwardSend,
     /// Tries a message that did not go out again.
     Resend(String),
+    CancelUpload(String),
     /// Puts it back into the composer.
     Rework(String),
     /// Gives it up.
@@ -1532,6 +1533,7 @@ impl App {
                 edit: Some(id),
                 body: json!({"content": content}),
                 files: Default::default(),
+                cancel: None,
                 gone: 0,
                 error: None,
             };
@@ -1556,7 +1558,7 @@ impl App {
         self.save_drafts();
     }
 
-    fn post(&mut self, mut body: Value, files: Vec<(String, Vec<u8>)>, shown: String) {
+    fn post(&mut self, mut body: Value, files: Vec<(String, crate::upload::Source)>, shown: String) {
         if self.chan == 0 {
             return;
         }
@@ -1592,6 +1594,7 @@ impl App {
             edit: None,
             body,
             files: Arc::new(files),
+            cancel: None,
             gone: 0,
             error: None,
         };
@@ -2559,17 +2562,22 @@ impl App {
             }
             Ev::Clipboard(Clip::Text(t)) => self.pasted(&t),
             Ev::Clipboard(Clip::File { name, data }) => {
-                match self.no_files() {
-                    Some(why) => self.say(why),
-                    None => self.add_file(name, data),
-                }
-                self.all();
+                self.accept_file(name, crate::upload::Source::Memory(Arc::new(data)))
             }
+            Ev::LargeFile(name, data) => self.accept_file(name, data),
             Ev::Drag(d) => self.file_drag(d),
             Ev::Misplaced(old, e) => self.misplaced(old, e),
             Ev::Preview { id, got, large } => self.previewed(id, got, large),
             Ev::OpenChannel(c) => self.open(c),
         }
+    }
+
+    fn accept_file(&mut self, name: String, data: crate::upload::Source) {
+        match self.no_files() {
+            Some(why) => self.say(why),
+            None => self.add_file(name, data),
+        }
+        self.all();
     }
 
     fn put_guild(&mut self, g: GuildIn) {
@@ -3294,7 +3302,8 @@ impl App {
             Act::PickSticker => self.pick(false, |n, d| Ev::NewPicture("sticker", n, d)),
             Act::HookCopy(id) => self.hook_copy(id),
             Act::HookPicture(id, choose) => self.hook_picture(id, choose),
-            Act::Attach => self.pick(true, |name, data| Ev::Clipboard(Clip::File { name, data })),
+            Act::Attach if self.headless => self.pick(true, crate::attach::attached),
+            Act::Attach => crate::pick_files(self.net.tx.clone(), true, None),
             Act::ShowFile(id) => self.show_waiting(id),
             Act::Save(url, name) => self.save_file(url, name),
             Act::FileMenu(id) => self.file_menu(id),
@@ -3316,6 +3325,7 @@ impl App {
                     self.reply = None;
                 }
             }
+            Act::CancelUpload(nonce) => self.cancel_upload(&nonce),
             Act::Resend(n) => self.retry(&n),
             Act::Rework(n) => self.rework(&n),
             Act::Unsend(n) => self.unsend(&n),
@@ -4214,7 +4224,7 @@ impl App {
             let _ = image::DynamicImage::new_rgb8(2, 2).write_to(&mut png, image::ImageFormat::Png);
             return (self.net.tx)(to("picked.png".into(), png.into_inner()));
         }
-        crate::pick_files(self.net.tx.clone(), many, to);
+        crate::pick_files(self.net.tx.clone(), many, Some(to));
     }
 
     pub fn typed(&mut self, s: &str) {

@@ -18,6 +18,7 @@ pub type Tx = Arc<dyn Fn(Ev) + Send + Sync>;
 type Res<T> = Result<T, String>;
 
 pub enum Ev {
+    LargeFile(String, crate::upload::Source),
     ReportFlow(Instant, Result<Value, String>),
     Reported(Instant, Result<(), (String, String)>),
     Checked(Result<Option<crate::updates::News>, ()>),
@@ -268,7 +269,8 @@ pub enum Clip {
 }
 
 pub struct Http {
-    agent: ureq::Agent,
+    pub(crate) agent: ureq::Agent,
+    pub presigned: bool,
     pub api: String,
     pub media: String,
     pub gateway: String,
@@ -343,6 +345,7 @@ impl Http {
             per_server: crate::here::gate(&v["limits"]),
             hosts: crate::jump::hosts(&v, instance),
             limits: v["limits"].clone(),
+            presigned: v["features"]["presigned_attachment_uploads"] == true,
             token: Mutex::new(String::new()),
             agent,
         })
@@ -379,11 +382,14 @@ impl Http {
                     let names: Vec<String> = (0..files.len()).map(|i| format!("files[{i}]")).collect();
                     let mut form = ureq::unversioned::multipart::Form::new().text("payload_json", &p);
                     for (n, (name, data)) in names.iter().zip(*files) {
+                        let crate::upload::Source::Memory(data) = data else {
+                            return Err("Send large files in a message.".into());
+                        };
                         form = form.part(n, ureq::unversioned::multipart::Part::bytes(data).file_name(name));
                     }
                     // A large file on a slow line takes longer than any request
                     // should, so the limit grows with what there is to send.
-                    let bytes: usize = files.iter().map(|f| f.1.len()).sum();
+                    let bytes: usize = files.iter().map(|f| f.1.len() as usize).sum();
                     let rq = self.agent.post(&url).config().timeout_global(None);
                     let rq = rq.timeout_send_body(Some(upload_limit(bytes)));
                     let rq = rq.timeout_recv_response(Some(Duration::from_secs(120)));
@@ -441,7 +447,13 @@ impl Http {
         done.map(|_| ()).map_err(|e| (code, e))
     }
     /// `tell` hears how many percent have gone out, each time that changes.
-    pub fn upload(&self, path: &str, payload: Value, files: &[(String, Vec<u8>)], tell: &dyn Fn(u8)) -> Res<Vec<u8>> {
+    pub fn upload(
+        &self,
+        path: &str,
+        payload: Value,
+        files: &[(String, crate::upload::Source)],
+        tell: &dyn Fn(u8),
+    ) -> Res<Vec<u8>> {
         self.run("POST", path, Body::Files(payload, files, tell), &mut String::new())
     }
 
@@ -489,7 +501,7 @@ impl Http {
 enum Body<'a> {
     None,
     Json(Value),
-    Files(Value, &'a [(String, Vec<u8>)], &'a dyn Fn(u8)),
+    Files(Value, &'a [(String, crate::upload::Source)], &'a dyn Fn(u8)),
 }
 
 /// A body that says how far it has been read, which is how far it has been sent.
@@ -1137,6 +1149,7 @@ pub fn fake(api: String) -> (Net, mpsc::Receiver<Ev>, mpsc::Receiver<Value>) {
         per_server: None,
         hosts: vec![],
         limits: Value::Null,
+        presigned: false,
         token: Mutex::default(),
         agent: agent(),
     };
@@ -1210,6 +1223,7 @@ mod tests {
             per_server: None,
             hosts: vec![],
             limits: Value::Null,
+            presigned: false,
             token: Mutex::default(),
         };
         Net::start(http, Arc::new(|_| {}))

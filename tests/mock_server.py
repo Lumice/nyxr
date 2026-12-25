@@ -18,6 +18,7 @@ import mock_places
 ap = argparse.ArgumentParser()
 ap.add_argument("--port", type=int, default=8471)
 ap.add_argument("--guilds", type=int, default=4)
+ap.add_argument("--uploads", action="store_true")
 ap.add_argument("--lose", action="store_true", help="drop the first question about members, as Fluxer does under load")
 ap.add_argument("--voice", metavar="URL KEY SECRET", nargs=3, help="a real LiveKit server for calls")
 opt = ap.parse_args()
@@ -645,7 +646,11 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self): self.api("POST", self.body())
     def do_PATCH(self): self.api("PATCH", self.body())
-    def do_PUT(self): self.api("PUT", self.body())
+    def do_PUT(self):
+        if opt.uploads and self.path.startswith("/store/"):
+            import mock_uploads
+            return mock_uploads.put(self)
+        self.api("PUT", self.body())
     def do_DELETE(self): self.api("DELETE", self.body())
 
     def api(self, method, b):
@@ -653,7 +658,7 @@ class H(BaseHTTPRequestHandler):
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         path = unquote(u.path)
         if path == "/.well-known/fluxer":
-            return self.out({"endpoints": {"api_public": f"{BASE}/api", "gateway": BASE.replace("http", "ws") + "/gw", "media": BASE, "webapp": BASE, "invite": "https://fluxer.example"}, "features": {"self_hosted": False}, "limits": {"version": 2, "rules": [{"id": "default", "overrides": {"max_attachment_file_size": 2 << 20, "feature_global_expressions": 1}},
+            return self.out({"endpoints": {"api_public": f"{BASE}/api", "gateway": BASE.replace("http", "ws") + "/gw", "media": BASE, "webapp": BASE, "invite": "https://fluxer.example"}, "features": {"self_hosted": False, "presigned_attachment_uploads": opt.uploads}, "limits": {"version": 2, "rules": [{"id": "default", "overrides": {"max_attachment_file_size": (110 if opt.uploads else 2) << 20, "feature_global_expressions": 1}},
                 {"id": "premium", "filters": {"traits": ["premium"]}, "overrides": {"feature_per_guild_profiles": 1}}]}})
         if not path.startswith("/api/v1"):
             if self.headers.get("Authorization"):
@@ -691,6 +696,10 @@ class H(BaseHTTPRequestHandler):
             return self.rest(method, path, q, b)
 
     def rest(self, method, path, q, b):
+        if opt.uploads and method == "POST":
+            import mock_uploads
+            if a := mock_uploads.rest(path, b):
+                return self.out(*a)
         if a := mock_places.rest(method, path, q, b):
             return self.out(*a)
         if path == "/auth/handoff/initiate":
