@@ -53,6 +53,8 @@ EXPECT = {
               r'log volumes held: now \{1001: [3-5]\d\}, saved \{\}', r'log volumes loud: now \{1001: 200\}, saved \{1001: 200\}',
               r'log volumes normal: now \{\}, saved \{\}', r'log volumes silent: now \{1001: 0\}, saved \{1001: 0\}',
               r'WS 4 .*"channel_id": null', r'RTC /rtc .*access_token', r'POST /channels/\d+/call/ring ', r'POST /channels/\d+/call/stop-ringing '],
+    "sharing": [r'WS 4 .*"self_mute": true.*"self_stream": true', r'WS 4 .*"self_mute": true.*"self_stream": false',
+                r'WS 4 .*"self_stream": true.*"viewer_stream_keys": \["\d+:\d+:c1003"\]', r'WS 4 .*"channel_id": null'],
     "watching": [r'log watching too soon: nothing', r'WS 4 .*"viewer_stream_keys": \["\d+:\d+:c1003"\]', r'log watching opened: Waiting 0x0', r'log watching made smaller: Playing 1920x1080', r'log watching stopped: nothing',
                  r'WS 4 .*"channel_id": "\d+".*"viewer_stream_keys": \[\]', r'log volumes theirs: now \{\d+: [3-5]\d\}', r'log watching they went: nothing', r'log watching left: nothing', r'WS 4 .*"channel_id": null'],
     "motion": [r'log moving on the way: true', r'log moving arrived: false, scroll 1(79\.9|80)', r'log moving going: true', r'log moving gone: false', r'log moving far away: true, scroll [1-9]\d\d', r'log moving let go: false, scroll [1-9]\d\d', r'log moving escaped: false', r'log moving bottom: false, scroll 0,', r'log moving sent: true.*rise [1-9]', r'log moving risen: false.*rise 0$',

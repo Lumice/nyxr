@@ -10,6 +10,7 @@ mod data;
 mod detour;
 mod lib;
 mod line;
+mod share;
 mod sound;
 mod video;
 mod wire;
@@ -78,6 +79,8 @@ pub enum News {
     Talking(Vec<u64>, bool),
     /// There is another picture of the screen being watched, or it can't be shown.
     Picture,
+    /// A share started sending, or ended (including a cancelled picker).
+    Sharing(u64, bool),
 }
 
 enum Order {
@@ -85,6 +88,7 @@ enum Order {
     Volume(u64, f32),
     Grant(Grant),
     Watch(Option<Arc<Screen>>),
+    Share(Option<u64>),
 }
 
 /// A call, until it is dropped.
@@ -200,6 +204,9 @@ impl Call {
     pub fn watch(&self, s: Option<Arc<Screen>>) {
         self.order(Order::Watch(s));
     }
+    pub fn share(&self, no: Option<u64>) {
+        self.order(Order::Share(no));
+    }
     /// The screen is seen again after it was not.
     pub fn seen(&self) {
         self.wake.ring();
@@ -273,7 +280,7 @@ impl Leg {
             .set_crypto_provider(Arc::new(crypto::provider()))
             .clear_codecs()
             .enable_opus(true, false)
-            .enable_vp8(can(video::Codec::Vp8))
+            .enable_vp8(side == Side::Up || can(video::Codec::Vp8))
             .enable_h264(can(video::Codec::H264))
             // A whole picture can take a few hundred packets.
             .set_reordering_size_video(500)
@@ -506,6 +513,8 @@ impl Run {
                                 Order::Grant(g) => (grant, tries) = (g, 0),
                                 Order::Volume(u, v) => drop(self.volumes.insert(u, v)),
                                 Order::Watch(w) => self.watching = w,
+                                Order::Share(Some(no)) => (self.tell)(News::Sharing(no, false)),
+                                Order::Share(None) => {}
                                 Order::Muted(_) => {}
                             }
                         }
@@ -545,6 +554,10 @@ impl Run {
             offers: 0,
             me: String::new(),
             mic: None,
+            can_share: false,
+            share: None,
+            video: None,
+            retired: None,
             track: String::new(),
             cid: String::new(),
             sent: String::new(),
@@ -632,6 +645,11 @@ impl Run {
                         let _ = ws.flush();
                         return End::Moved(g);
                     }
+                    Order::Share(no) => {
+                        if let Err(e) = self.share(&mut s, no) {
+                            return End::Again(e);
+                        }
+                    }
                     Order::Watch(w) => {
                         self.watching = w;
                         s.begged = false;
@@ -664,6 +682,9 @@ impl Run {
                 }
             }
             if let Err(e) = self.events(&mut s) {
+                return End::Again(e);
+            }
+            if let Err(e) = self.publish(&mut s) {
                 return End::Again(e);
             }
             if let Err(e) = self.film(&mut s) {
@@ -784,6 +805,7 @@ impl Run {
         match sig {
             Signal::Join { me, others, trailer, relays, .. } => {
                 s.me = me.sid;
+                s.can_share = me.share.unwrap_or(false);
                 s.trailer = trailer;
                 s.relays = relays;
                 self.may(s, me.speak.unwrap_or(true));
@@ -800,7 +822,18 @@ impl Run {
                 s.out.push(wire::mute(&s.track, self.shared.muted.load(Relaxed)));
                 self.offer(s)?;
             }
-            Signal::Published { .. } => {}
+            Signal::Published { cid, sid } => {
+                if let Some(share) = s.share.as_mut().filter(|v| v.cid == cid) {
+                    share.sid = sid;
+                    self.offer(s)?;
+                }
+            }
+            Signal::Unpublished(sid) | Signal::Mute(sid, true)
+                if s.share.as_ref().is_some_and(|v| !sid.is_empty() && v.sid == sid) =>
+            {
+                self.share(s, None)?;
+                (self.tell)(News::Trouble("The voice server stopped the screen share.".into()));
+            }
             Signal::Answer(sdp) => {
                 let Some(p) = s.pending.take() else { return Ok(()) };
                 let answer = SdpAnswer::from_sdp_string(&sdp).map_err(|e| text(&e))?;
@@ -841,6 +874,9 @@ impl Run {
     fn people(&self, s: &mut Session, people: Vec<Person>) {
         for p in people {
             if p.sid == s.me {
+                if let Some(may) = p.share {
+                    s.can_share = may;
+                }
                 if let Some(speak) = p.speak {
                     self.may(s, speak);
                 }
@@ -952,7 +988,7 @@ impl Run {
         Ok(())
     }
 
-    /// Describes what we send: the microphone, and messages to the other clients.
+    /// Describes our microphone, screen and messages to the other clients.
     fn offer(&self, s: &mut Session) -> Result<(), String> {
         if s.pending.is_some() {
             // One at a time.
@@ -972,6 +1008,18 @@ impl Run {
             let (kind, way) = (MediaKind::Audio, Direction::SendOnly);
             s.mic = Some(change.add_media(kind, way, Some("nyxr".into()), Some(s.cid.clone()), None));
         }
+        if let Some(old) = s.retired.take() {
+            change.stop_media(old);
+        }
+        if let Some(v) = s.share.as_ref().filter(|v| s.video.is_none() && !v.sid.is_empty()) {
+            s.video = Some(change.add_media(
+                MediaKind::Video,
+                Direction::SendOnly,
+                Some("screen_share".into()),
+                Some(v.cid.clone()),
+                None,
+            ));
+        }
         let Some((offer, pending)) = change.apply() else { return Ok(()) };
         s.up.pump()?;
         s.pending = Some(pending);
@@ -989,6 +1037,11 @@ impl Run {
             for e in std::mem::take(&mut leg.events) {
                 match e {
                     Event::Connected => leg.up = true,
+                    Event::KeyframeRequest(k) if leg.side == Side::Up && s.video == Some(k.mid) => {
+                        if let Some(v) = &s.share {
+                            v.whole();
+                        }
+                    }
                     Event::IceConnectionStateChange(IceConnectionState::Disconnected) if leg.up => {
                         return Err("lost the voice server".into());
                     }
@@ -1089,6 +1142,11 @@ struct Session {
     /// The server's name for us.
     me: String,
     mic: Option<Mid>,
+    can_share: bool,
+    share: Option<share::Share>,
+    video: Option<Mid>,
+    /// A screen stopped while the previous offer was still being answered.
+    retired: Option<Mid>,
     /// Our track, as we call it and as the server does.
     cid: String,
     track: String,
@@ -1151,7 +1209,7 @@ impl Session {
         let Some(id) = self.channel.filter(|_| self.open) else { return Ok(()) };
         self.hello = None;
         if let Some(mut c) = self.up.rtc.channel(id) {
-            c.write(true, &data::hello(formats(), "")).map_err(|e| e.to_string())?;
+            c.write(true, &data::hello(formats(), "", self.share.is_some())).map_err(|e| e.to_string())?;
         }
         self.up.pump()
     }
@@ -1210,6 +1268,8 @@ mod tests {
                 "hold" => call.hold(true),
                 "let go" => call.hold(false),
                 "sound" => cues.add(Cue::Lost),
+                "share" => call.share(Some(1)),
+                "stop" => call.share(None),
                 "unwatch" => call.watch(None),
                 // What a window would show, and that it does.
                 "look" => {

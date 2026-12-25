@@ -39,13 +39,24 @@ class Peer:
     def __init__(self, url, room, who, secret, pitch):
         self.url, self.room, self.who, self.secret, self.pitch = url, room, who, secret, pitch
         self.heard, self.speaking, self.muted = [], set(), []
+        self.pictures, self.readers = [], {}
 
     async def start(self):
         self.lk = rtc.Room()
 
         @self.lk.on("track_subscribed")
         def _(track, pub, who):
-            asyncio.ensure_future(self.listen(track))
+            if pub.source == rtc.TrackSource.SOURCE_SCREENSHARE:
+                self.readers[pub.sid] = asyncio.ensure_future(self.watch(track, pub))
+            elif track.kind == rtc.TrackKind.KIND_AUDIO:
+                asyncio.ensure_future(self.listen(track))
+
+        @self.lk.on("track_unsubscribed")
+        def _(track, pub, who):
+            # LiveKit may reuse the receiver. An old reader would then report
+            # the next screen's pictures under the previous publication.
+            if reader := self.readers.pop(pub.sid, None):
+                reader.cancel()
 
         @self.lk.on("active_speakers_changed")
         def _(who):
@@ -70,6 +81,20 @@ class Peer:
         opt = rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE)
         await self.lk.local_participant.publish_track(t, opt)
         self.job = asyncio.ensure_future(self.talk())
+
+    async def watch(self, track, pub):
+        stream = rtc.VideoStream(track, capacity=1, format=rtc.VideoBufferType.I420)
+        try:
+            async for event in stream:
+                f = event.frame
+                # LiveKit sends an 8x8 picture when the track ends.
+                if f.height <= 16:
+                    continue
+                colour = [f.get_plane(i)[0] for i in range(3)]
+                row = np.frombuffer(f.get_plane(0), np.uint8).reshape(f.height, f.width)[350]
+                self.pictures.append((pub.sid, pub.name, f.width, f.height, colour, int(row.argmax())))
+        finally:
+            await stream.aclose()
 
     async def talk(self):
         i = 0
@@ -110,6 +135,8 @@ class Sharer(Peer):
         self.film = rtc.VideoSource(self.w, self.h, is_screencast=True)
         t = rtc.LocalVideoTrack.create_video_track("screen", self.film)
         opt = rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_SCREENSHARE, video_codec=codec, simulcast=False)
+        if hasattr(rtc, "VideoEncoderBackend"):
+            opt.video_encoder = rtc.VideoEncoderBackend.ENCODER_BACKEND_SOFTWARE
         self.screen = await self.lk.local_participant.publish_track(t, opt)
         self.sound = rtc.AudioSource(48000, 1)
         t = rtc.LocalAudioTrack.create_audio_track("screen_audio", self.sound)
@@ -236,6 +263,45 @@ async def talk(exe, url, secret):
     await peer.stop()
 
 
+async def sending(exe, url, secret):
+    name = "sending locked" if secret else "sending"
+    peer, n = await pair(exe, url, name, secret, secret)
+    before = Cost(n.p.pid)
+    n.say("share")
+    await asyncio.sleep(2)
+    a = Cost(n.p.pid)
+    first = len(peer.pictures)
+    await asyncio.sleep(4)
+    b = Cost(n.p.pid)
+    pics = peer.pictures[first:]
+    print(f"     {name}: {len(pics) / (b.at - a.at):.1f} fps, {b.mb:.1f} MiB private dirty ({b.mb-before.mb:+.1f}), "
+          f"{b.files:.1f} MiB private clean, {b.rss:.1f} MiB RSS, {b.since(a)}")
+    check(f"{name}: moving 1080p screen", len({p[-1] for p in pics}) > 10 and
+          all(p[1:4] == ("screen", 1920, 1080) and near(p[4], (200, 40, 40)) for p in pics), str(pics[-1:]))
+    n.say("stop")
+    await asyncio.sleep(2)
+    after = Cost(n.p.pid)
+    print(f"     {name} stopped: {after.mb:.1f} MiB private dirty, {after.rss:.1f} MiB RSS")
+    check(f"{name}: capture thread ended", "sharing" not in after.cpu)
+    tracks = [t for p in peer.lk.remote_participants.values() for t in p.track_publications.values()]
+    check(f"{name}: only the microphone remains", [t.source for t in tracks] == [rtc.TrackSource.SOURCE_MICROPHONE],
+          str([(t.name, t.muted) for t in tracks]))
+    check(f"{name}: voice goes on", share(peer.since(time.time() - 1), 440) > 0.95)
+    first = len(peer.pictures)
+    n.say("share")
+    await asyncio.sleep(3)
+    again = peer.pictures[first:]
+    check(f"{name}: can share again", bool(again and pics) and all(p[0] != pics[-1][0] and near(p[4], (200, 40, 40)) for p in again),
+          f"{len(again)} pictures, last {again[-1:]}")
+    permit(url, name, "user_55_b", False)
+    await asyncio.sleep(1.5)
+    out = n.stop()
+    check(f"{name}: permission loss stops the share", out.count("Sharing(1, false)") == 2 and "Again" not in out)
+    if BAD or "-v" in sys.argv:
+        print(out)
+    await peer.stop()
+
+
 async def stranger(exe, url):
     peer, n = await pair(exe, url, "stranger", "ours", "theirs")
     got = n.since(n.mark() - 384000)
@@ -275,6 +341,7 @@ def permit(url, room, who, speak):
 async def stage(exe, url):
     """Someone who may only listen, until they are let speak."""
     peer, n = await pair(exe, url, "stage", None, None, speak=False)
+    n.say("share")
     b = share(n.since(n.mark() - 384000), 700)
     check("stage: a listener hears", b > 0.95, f"{b:.3f}")
     check("stage: and isn't heard", not peer.heard)
@@ -292,6 +359,7 @@ async def stage(exe, url):
     b = share(n.since(n.mark() - 384000), 700)
     check("stage: hears all the time", b > 0.95, f"{b:.3f}")
     out = n.stop()
+    check("stage: no screen without permission", "Sharing(1, false)" in out and "Sharing(1, true)" not in out)
     check("stage: in one connection", "Again" not in out and "Failed" not in out)
     if BAD:
         print(out)
@@ -401,7 +469,9 @@ async def restart(exe, port, server):
     """The server goes away in the middle and comes back."""
     url = f"ws://127.0.0.1:{port}"
     n = Nyxr(exe, url, "again", "user_55_b", "s", 440)
-    await asyncio.sleep(3)
+    await asyncio.sleep(2)
+    n.say("share")
+    await asyncio.sleep(2)
     server.kill()
     server.wait()
     await asyncio.sleep(1)
@@ -416,6 +486,7 @@ async def restart(exe, port, server):
     if BAD:
         print(out)
     check("and it said so", "Again" in out)
+    check("the screen stops and stays off", out.count("Sharing(1, true)") == 1 and "Sharing(1, false)" in out)
     await peer.stop()
 
 
@@ -463,7 +534,7 @@ class Cost:
     def __init__(self, pid):
         # What it wrote itself, and parts of files such as libraries, which the system may drop when it needs room.
         maps = open(f"/proc/{pid}/smaps_rollup").read()
-        self.mb, self.files = (int(maps.split(k)[1].split()[0]) / 1024 for k in ("Private_Dirty:", "Private_Clean:"))
+        self.mb, self.files, self.rss = (int(maps.split(k)[1].split()[0]) / 1024 for k in ("Private_Dirty:", "Private_Clean:", "Rss:"))
         self.at, self.cpu = time.time(), {}
         for t in os.listdir(f"/proc/{pid}/task"):
             name, rest = open(f"/proc/{pid}/task/{t}/stat").read().split(" (", 1)[1].rsplit(") ", 1)
@@ -590,12 +661,12 @@ async def main():
              case(stage, exe, url), case(key, exe, url), case(restart, exe, 17890, other),
              case(film, exe, url, "h264", H264, None), case(film, exe, url, "h264 locked", H264, "s"),
              case(film, exe, url, "vp8 locked", VP8, "s"), case(film, exe, url, "h264 with losses", H264, "s", NYXR_LOSE="4"),
-             case(eyes, url)]
+             case(eyes, url), case(sending, exe, url, None), case(sending, exe, url, "s")]
     # -o NAME runs one of them.
     one = sys.argv[sys.argv.index("-o") + 1] if "-o" in sys.argv else None
     try:
         # Not all at once: a computer that is too busy sounds bad.
-        for some in (cases[:4], cases[4:9], cases[9:13], cases[13:]):
+        for some in (cases[:4], cases[4:9], cases[9:13], cases[13:14], cases[14:15], cases[15:]):
             await asyncio.gather(*[c() for c in some if one in (None, c.func.__name__)])
     finally:
         for p in SERVERS:

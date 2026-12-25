@@ -3698,7 +3698,7 @@ impl App {
                 let b = Rect::new(r.right() - self.px(26.0), r.y + self.px(2.0), self.px(24.0), self.px(24.0));
                 cv.rrect(b, self.px(self.theme.shape.radius as f32), with_alpha(c.raised, 220));
                 let col = if !other || self.hot(&b) { c.accent } else { c.muted };
-                self.sign(cv, Sign::Favourites, b, Face::Ui, col);
+                self.sign(cv, if other { Sign::Save } else { Sign::Unsave }, b, Face::Ui, col);
                 self.on(b, Act::FavSticker(s.id));
             }
         }

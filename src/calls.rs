@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 const CONNECT: u8 = 20;
 const SPEAK: u8 = 21;
+const STREAM: u8 = 9;
 const MUTE: u8 = 22;
 const MOVE: u8 = 24;
 
@@ -68,12 +69,34 @@ pub struct InCall {
     /// Whether sound goes through.
     pub live: bool,
     broken: bool,
+    /// Includes the picker. Only the current request may turn self_stream on.
+    share: Option<u64>,
+    sending: bool,
     /// Since when we have been told that we are in it.
     pub greeted: Option<Instant>,
     /// When to stop waiting for Fluxer's answer.
     pub until: Option<Instant>,
     /// When to ask again to be let into a full stage.
     pub queued: Option<Instant>,
+}
+
+impl InCall {
+    fn stop_share(&mut self) {
+        if self.share.take().is_some() {
+            if let Some(call) = &self.sound {
+                call.share(None)
+            }
+        }
+        self.sending = false;
+    }
+
+    pub fn share_item(&self) -> (String, Act) {
+        if self.share.is_some() {
+            ("Stop sharing".into(), Act::StopSharing)
+        } else {
+            ("Share screen".into(), Act::ShareScreen)
+        }
+    }
 }
 
 /// A microphone or speakers: the system's name for it, and one for people.
@@ -179,13 +202,52 @@ impl App {
         let guild = (c.guild != 0).then(|| c.guild.to_string());
         let mut d = json!({
             "guild_id": guild, "channel_id": c.chan.to_string(), "self_mute": self.voice.muted || self.voice.deaf,
-            "self_deaf": self.voice.deaf, "self_video": false, "self_stream": false, "is_mobile": false,
+            "self_deaf": self.voice.deaf, "self_video": false, "self_stream": c.sending, "is_mobile": false,
             "viewer_stream_keys": self.watch_keys(),
         });
         if !c.conn.is_empty() {
             d["connection_id"] = json!(c.conn);
         }
         self.net.gateway(4, d);
+    }
+
+    fn may_share(&self) -> bool {
+        self.voice.call.as_ref().is_some_and(|c| self.d.can_in(c.chan, STREAM))
+            && self.my_part().is_none_or(|p| p == crate::stage::Part::Speaks)
+    }
+
+    pub fn share_screen(&mut self) {
+        if !self.may_share() {
+            return self.say("You can't share a screen here.");
+        }
+        let Some(c) = &mut self.voice.call else { return };
+        if !c.live || self.offline.is_some() {
+            return self.say("Wait for the call to connect.");
+        }
+        if c.share.is_some() {
+            return;
+        }
+        self.voice.count += 1;
+        let id = self.voice.count;
+        c.share = Some(id);
+        if self.headless {
+            let no = c.no;
+            self.voice_news(no, News::Sharing(id, true));
+        } else if let Some(call) = &c.sound {
+            call.share(Some(id));
+        }
+        self.all();
+    }
+
+    pub fn stop_sharing(&mut self) {
+        if let Some(c) = self.voice.call.as_mut().filter(|c| c.share.is_some()) {
+            let sent = c.sending;
+            c.stop_share();
+            if sent {
+                self.tell_voice();
+            }
+            self.all();
+        }
     }
 
     /// Joins a voice channel, or the call of a direct message.
@@ -204,6 +266,7 @@ impl App {
             // Within a server, and with an answer to the last request, one can walk over.
             Some(v) if v.guild == guild && guild != 0 && !v.conn.is_empty() => {
                 self.watch = None;
+                v.stop_share();
                 (v.chan, v.live, v.until, v.greeted) = (chan, false, until, None);
                 v.queued = None;
                 if let Some(s) = &v.sound {
@@ -222,6 +285,8 @@ impl App {
                     sound: None,
                     live: false,
                     broken: false,
+                    share: None,
+                    sending: false,
                     greeted: None,
                     until,
                     queued: None,
@@ -359,7 +424,20 @@ impl App {
                     self.cue(Cue::Join);
                 }
             }
+            News::Sharing(id, on) => {
+                if c.share != Some(id) {
+                    return;
+                }
+                if !on {
+                    c.share = None;
+                }
+                if c.sending != on {
+                    c.sending = on;
+                    self.tell_voice();
+                }
+            }
             News::Again => {
+                c.stop_share();
                 (c.live, c.broken) = (false, true);
                 if c.greeted.take().is_some() {
                     self.cue(Cue::Lost);
@@ -422,6 +500,7 @@ impl App {
         }
         if let Some(c) = self.voice.call.as_mut().filter(|c| c.chan != chan) {
             (c.chan, c.greeted) = (chan, None);
+            self.stop_sharing();
             self.check_watch();
         }
         if muted != was {
@@ -479,6 +558,7 @@ impl App {
     /// After the connection to Fluxer was lost for long, it has forgotten the call.
     pub fn rejoin(&mut self) {
         let Some(c) = &mut self.voice.call else { return };
+        c.stop_share();
         c.conn.clear();
         c.until = Some(Instant::now() + ANSWER);
         self.tell_voice();
@@ -491,6 +571,10 @@ impl App {
         a.into_iter().chain(b).chain(c).min()
     }
     pub fn voice_tick(&mut self, now: Instant) {
+        if self.voice.call.as_ref().is_some_and(|c| c.share.is_some()) && !self.may_share() {
+            self.stop_sharing();
+            self.say("You can no longer share a screen here.");
+        }
         if self.voice.ring.as_ref().is_some_and(|r| r.1 <= now) {
             self.voice.ring = None;
             self.all();
@@ -790,6 +874,8 @@ impl App {
         let part = self.my_part().filter(|p| *p != crate::stage::Part::Speaks);
         let (word, stage) = part.map(|p| self.stage_bar(p)).unwrap_or_default();
         let state = match (live, broken) {
+            (true, _) if c.sending => "sharing".into(),
+            (true, _) if c.share.is_some() => "choosing".into(),
             (true, _) if part.is_some() => word.into(),
             (true, _) => self.hold_hint(id),
             (_, true) => "reconnecting".into(),
@@ -801,6 +887,11 @@ impl App {
         let mut acts =
             if part.is_some() { stage } else { vec![(if m { Sign::Unmute } else { Sign::Mute }, Act::Mute, m)] };
         acts.push((if d { Sign::Undeafen } else { Sign::Deafen }, Act::Deafen, d));
+        if c.share.is_some() {
+            acts.push((Sign::StopSharing, Act::StopSharing, true));
+        } else if part.is_none() {
+            acts.push((Sign::ShareScreen, Act::ShareScreen, false));
+        }
         acts.push((Sign::Leave, Act::Leave, false));
         let name = self.d.chan_name(id);
         self.bar(cv, Rect { y, h: self.px(62.0), ..area }, &name, &state, id, acts);

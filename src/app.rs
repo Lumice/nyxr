@@ -284,6 +284,8 @@ pub enum Act {
     Deafen,
     /// Declines the call that rings.
     Ignore,
+    ShareScreen,
+    StopSharing,
     /// Shows the screen that a connection shares.
     Watch(String),
     StopWatching,
@@ -2055,10 +2057,14 @@ impl App {
                 self.all();
             }
             Ev::Offline(why) => {
+                if why.is_some() {
+                    self.stop_sharing();
+                }
                 self.offline = why;
                 self.all();
             }
             Ev::LoggedOut => {
+                self.stop_sharing();
                 let _ = std::fs::remove_file(token_path());
                 self.screen =
                     Screen::Login { code: None, error: Some("The session ended. Sign in again.".into()), busy: false };
@@ -2953,6 +2959,8 @@ impl App {
             Act::Mute => self.hush_self(false),
             Act::Deafen => self.hush_self(true),
             Act::Ignore => self.ignore(),
+            Act::ShareScreen => self.share_screen(),
+            Act::StopSharing => self.stop_sharing(),
             Act::Watch(conn) => self.watch(&conn),
             Act::StopWatching => self.stop_watching(),
             Act::WatchFull(on) => drop(self.watch_size(on)),
@@ -3101,6 +3109,9 @@ impl App {
                     let voice = if ours { ("Leave", Act::Leave) } else { ("Join", Act::Join(id)) };
                     items.insert(0, (voice.0.into(), voice.1));
                     items.insert(1, ("Open the chat".into(), Act::Open(id)));
+                }
+                if let Some(c) = self.voice.call.as_ref().filter(|c| c.chan == id) {
+                    items.insert(0, c.share_item());
                 }
                 items.extend(self.stage_menu(id));
                 items.extend(self.thread_items(id));
