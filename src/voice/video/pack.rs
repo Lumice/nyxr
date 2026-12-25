@@ -1,6 +1,7 @@
 //! CPU conversion and VP8. A single reusable I420 picture also lets us
 //! answer a keyframe request when the desktop has not changed.
 use super::Res;
+use crate::os::{CameraFrame, Pixels};
 use vp8_encoder::{EncoderConfig, Picture};
 
 pub struct Encoder {
@@ -20,13 +21,24 @@ impl Encoder {
         let factor = (1920.0 / w as f64).min(1080.0 / h as f64).min(1.0);
         let even = |n| ((n as f64 * factor) as i32 & !1).max(2);
         let (x, y) = (even(w), even(h));
-        let config = EncoderConfig::new(x as u32, y as u32, 30, 4_500_000);
+        Self::start(source, (x, y), 4_500_000)
+    }
+
+    pub fn camera((w, h): (i32, i32)) -> Res<Self> {
+        if !(32..=1280).contains(&w) || !(32..=720).contains(&h) || (w | h) & 1 != 0 {
+            return Err("Unsupported camera size.".into());
+        }
+        Self::start((w, h, false), (w, h), 1_700_000)
+    }
+
+    fn start(source: (i32, i32, bool), (x, y): (i32, i32), bitrate: u32) -> Res<Self> {
+        let config = EncoderConfig::new(x as u32, y as u32, 30, bitrate);
         Ok(Self {
             source,
             size: (x, y),
             pixels: vec![0; (x * y * 3 / 2) as usize],
-            columns: (0..x).map(|i| (4 * sample(i, w, x)) as usize).collect(),
-            encoder: vp8_encoder::Encoder::new(config).map_err(|e| format!("Could not start screen sharing ({e})."))?,
+            columns: (0..x).map(|i| (sample(i, source.0, x)) as usize).collect(),
+            encoder: vp8_encoder::Encoder::new(config).map_err(|e| format!("Could not start VP8 ({e})."))?,
         })
     }
 
@@ -35,6 +47,12 @@ impl Encoder {
         if stride < w * 4 || (h - 1) as u64 * stride as u64 + (w * 4) as u64 > data.len() as u64 {
             return Err("Incomplete screen picture.".into());
         }
+        self.rgb(data, stride, 4, bgr);
+        Ok(())
+    }
+
+    fn rgb(&mut self, data: &[u8], stride: i32, step: usize, bgr: bool) {
+        let h = self.source.1;
         let (x, y) = self.size;
         let width = x as usize;
         let (luma, colour) = self.pixels.split_at_mut((x * y) as usize);
@@ -48,7 +66,7 @@ impl Encoder {
                 let (mut rs, mut gs, mut bs) = (0, 0, 0);
                 for (line, offset) in [(top, 0), (bottom, width)] {
                     for (n, &col) in cols.iter().enumerate() {
-                        let p = &line[col..col + 4];
+                        let p = &line[col * step..][..3];
                         let (r, g, b) = (p[red] as i32, p[1] as i32, p[blue] as i32);
                         rows[offset + 2 * j + n] = (16 + ((66 * r + 129 * g + 25 * b + 128) >> 8)) as u8;
                         rs += r;
@@ -61,13 +79,88 @@ impl Encoder {
                 v[k] = (128 + ((112 * rs - 94 * gs - 18 * bs + 512) >> 10)) as u8;
             }
         }
+    }
+
+    pub fn convert(&mut self, pic: CameraFrame) -> Res<()> {
+        if pic.size != self.size {
+            return Err("The camera changed size.".into());
+        }
+        let (w, h) = (self.size.0 as usize, self.size.1 as usize);
+        let data = pic.data;
+        if pic.pixels == Pixels::Mjpeg {
+            use image::{codecs::jpeg::JpegDecoder, ColorType, ImageDecoder};
+            let bad = "Incomplete JPEG from the camera.";
+            // Some JPEG readers fill in missing rows after a short USB transfer.
+            if data.len() > 16 * 1024 * 1024 || !data.windows(2).rev().any(|b| b == [0xff, 0xd9]) {
+                return Err(bad.into());
+            }
+            let jpeg = JpegDecoder::new(std::io::Cursor::new(data)).map_err(|_| bad)?;
+            if jpeg.dimensions() != (w as u32, h as u32) || jpeg.color_type() != ColorType::Rgb8 {
+                return Err("Unsupported JPEG from the camera.".into());
+            }
+            let mut rgb = vec![0; w * h * 3];
+            jpeg.read_image(&mut rgb).map_err(|_| bad)?;
+            self.rgb(&rgb, 3 * self.size.0, 3, false);
+            return Ok(());
+        }
+        let nv = pic.pixels == Pixels::Nv12;
+        let (rows, bytes) = if nv { (h + h / 2, w) } else { (h, 2 * w) };
+        let stride = pic.stride as usize;
+        if pic.stride < bytes as i32 || (rows - 1) * stride + bytes > data.len() {
+            return Err("Incomplete camera picture.".into());
+        }
+        let (y, uv) = self.pixels.split_at_mut(w * h);
+        let (u, v) = uv.split_at_mut(w * h / 4);
+        if nv {
+            let (light, colour) = data.split_at(h * stride);
+            for (to, from) in y.chunks_exact_mut(w).zip(light.chunks(stride)) {
+                to.copy_from_slice(&from[..w]);
+            }
+            for (row, line) in colour.chunks(stride).take(h / 2).enumerate() {
+                for (i, &[a, b]) in line[..w].as_chunks::<2>().0.iter().enumerate() {
+                    u[row * (w / 2) + i] = a;
+                    v[row * (w / 2) + i] = b;
+                }
+            }
+        } else {
+            // YUY2 has a colour pair on each line. Average the two rows for I420.
+            for row in 0..h / 2 {
+                let top = &data[2 * row * stride..];
+                let bottom = &top[stride..];
+                for i in 0..w / 2 {
+                    let k = row * (w / 2) + i;
+                    let j = 4 * i;
+                    let l = 2 * (row * w + i);
+                    y[l] = top[j];
+                    y[l + 1] = top[j + 2];
+                    y[l + w] = bottom[j];
+                    y[l + w + 1] = bottom[j + 2];
+                    u[k] = top[j + 1].midpoint(bottom[j + 1]);
+                    v[k] = top[j + 3].midpoint(bottom[j + 3]);
+                }
+            }
+        }
         Ok(())
+    }
+
+    pub fn mirror(&self, p: &mut super::Picture) {
+        (p.w, p.h, p.full) = (self.size.0 as usize, self.size.1 as usize, false);
+        let mut src = &self.pixels[..];
+        for (i, plane) in p.planes.iter_mut().enumerate() {
+            let (w, h) = if i == 0 { (p.w, p.h) } else { (p.w / 2, p.h / 2) };
+            plane.clear();
+            plane.extend_from_slice(&src[..w * h]);
+            for row in plane.chunks_exact_mut(w) {
+                row.reverse();
+            }
+            src = &src[w * h..];
+        }
     }
 
     pub fn pack(&mut self, whole: bool) -> Res<Vec<u8>> {
         let (w, h) = self.size;
-        let p = Picture::from_i420(&self.pixels, w as u32, h as u32).ok_or("Incomplete screen picture.")?;
-        let frame = self.encoder.encode(&p, whole).map_err(|e| format!("Could not encode the screen ({e})."))?;
+        let p = Picture::from_i420(&self.pixels, w as u32, h as u32).ok_or("Incomplete video picture.")?;
+        let frame = self.encoder.encode(&p, whole).map_err(|e| format!("Could not encode video ({e})."))?;
         // Rate control can skip a frame.
         Ok(frame.map(|f| f.data).unwrap_or_default())
     }
@@ -75,4 +168,54 @@ impl Encoder {
 
 fn sample(i: i32, from: i32, to: i32) -> i32 {
     (2 * i + 1) * from / (2 * to)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Codec, Decoder, Picture};
+    use super::{CameraFrame, Encoder, Pixels};
+
+    #[test]
+    fn camera_formats_and_mirror() {
+        assert!(Encoder::camera((1280, 721)).is_err());
+        let mut encoder = Encoder::camera((64, 32)).unwrap();
+        let mut picture = Picture::default();
+        for pixels in [Pixels::Yuyv, Pixels::Nv12, Pixels::Mjpeg] {
+            // Red on the left, white on the right, with padding after each row.
+            let mut data = vec![];
+            let stride = if pixels == Pixels::Yuyv { 144 } else { 80 };
+            match pixels {
+                Pixels::Mjpeg => {
+                    let row = [[255u8, 0, 0].repeat(32), vec![255; 96]].concat();
+                    image::codecs::jpeg::JpegEncoder::new(&mut data)
+                        .encode(&row.repeat(32), 64, 32, image::ExtendedColorType::Rgb8)
+                        .unwrap();
+                }
+                Pixels::Nv12 => {
+                    data = [[82; 32].as_slice(), &[235; 32], &[0; 16]].concat().repeat(32);
+                    data.extend([[90, 240].repeat(16), vec![128; 32], vec![0; 16]].concat().repeat(16));
+                }
+                Pixels::Yuyv => {
+                    // Different chroma on alternating rows must be averaged.
+                    for u in [80, 100].repeat(16) {
+                        data.extend([82, u, 82, 240].repeat(16));
+                        data.extend([235, 128, 235, 128].repeat(16));
+                        data.extend([0; 16]);
+                    }
+                }
+            }
+            let frame = |n| CameraFrame { size: (64, 32), stride, pixels, data: &data[..n] };
+            assert!(encoder.convert(frame(data.len() - 17)).is_err());
+            encoder.convert(frame(data.len())).unwrap();
+            encoder.mirror(&mut picture);
+            let [y, u, v] = &picture.planes;
+            assert!(y[0] > 220 && y[63].abs_diff(82) < 6 && y[64 * 31 + 63].abs_diff(82) < 6, "{pixels:?}");
+            assert!(u[31].abs_diff(90) < 6 && v[31] > 220 && u[0].abs_diff(128) < 6);
+            let mut decoder = Decoder::new(Codec::Vp8).unwrap();
+            assert!(decoder.decode(&encoder.pack(true).unwrap()).unwrap());
+            decoder.give(&mut picture).unwrap();
+            let [y, u, v] = &picture.planes;
+            assert!(y[0].abs_diff(82) < 8 && y[63] > 220 && u[0].abs_diff(90) < 8 && v[0] > 220);
+        }
+    }
 }
