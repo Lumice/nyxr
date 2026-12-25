@@ -853,7 +853,7 @@ impl App {
         let av = Rect::new(r.x + self.px(24.0), cy - s / 2, s, s);
         if talks {
             let ring = av.inset(-self.px(2.0));
-            cv.rrect(ring, (ring.w * t.shape.avatar_radius / 100).max(self.px(2.0)), c.accent);
+            cv.rrect(ring, (ring.w * self.round() / 100).max(self.px(2.0)), c.accent);
         }
         self.avatar_in(cv, &r, av, &user, v.guild_id);
         let mut right = r.right() - self.px(6.0);

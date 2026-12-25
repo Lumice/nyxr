@@ -110,6 +110,15 @@ impl Zoom {
     }
 }
 
+/// The shape of the pictures of people.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Faces {
+    #[default]
+    Theme,
+    Round,
+    Square,
+}
+
 /// What a click on a region does.
 #[derive(Clone, Debug)]
 pub enum Act {
@@ -162,6 +171,9 @@ pub enum Act {
     FavGif(Box<Gif>),
     Fav(Box<Favorite>),
     UnFav(Id),
+    FavEmoji(Emoji),
+    FavSticker(Id),
+    Faces(Faces),
     Emoji(Emoji),
     Sticker(Id),
     Theme(String),
@@ -656,6 +668,7 @@ pub struct Config {
     pub echo: bool,
     /// Whether buttons have icons instead of words.
     pub icons: bool,
+    pub faces: Faces,
     /// Whether things glide instead of jumping.
     pub smooth: bool,
     /// How loud the own voice is sent, in percent.
@@ -717,6 +730,11 @@ impl Config {
             strength: loud("noise_strength").min(100),
             echo: on("echo_removal"),
             icons: on("icons"),
+            faces: match t.get("faces").and_then(|v| v.as_str()) {
+                Some("round") => Faces::Round,
+                Some("square") => Faces::Square,
+                _ => Faces::Theme,
+            },
             smooth: on("smooth"),
             gain: loud("microphone_volume"),
             push: t.get("push_to_talk").and_then(|v| v.as_bool()).unwrap_or(false),
@@ -775,6 +793,11 @@ impl Config {
         t.insert("streamer".into(), self.streamer.into());
         t.insert("echo_removal".into(), self.echo.into());
         t.insert("icons".into(), self.icons.into());
+        match self.faces {
+            Faces::Theme => {}
+            Faces::Round => drop(t.insert("faces".into(), "round".into())),
+            Faces::Square => drop(t.insert("faces".into(), "square".into())),
+        }
         t.insert("smooth".into(), self.smooth.into());
         t.insert("auto_update".into(), self.auto_update.into());
         t.insert("microphone_volume".into(), i64::from(self.gain).into());
@@ -978,6 +1001,9 @@ pub struct App {
     pub motion: crate::motion::Motion,
     /// Pictures of people drawn now may move: they are pointed at, or on their profile.
     pub lively: bool,
+    /// The buttons over a message: whose they are, how far the page was scrolled, and
+    /// where. They stick out over the message above, which must not take the pointer.
+    pub bar: Option<(Id, f32, Rect)>,
     /// A channel marked unread by hand, which stays so until it is opened again.
     kept: Id,
     /// When a timeout here ends and writing is possible again.
@@ -1104,6 +1130,7 @@ impl App {
             hint: None,
             motion: Default::default(),
             lively: false,
+            bar: None,
             kept: 0,
             gifs: Vec::new(),
             favs: Vec::new(),
@@ -3092,18 +3119,14 @@ impl App {
             }
             Act::FavChan(id) => {
                 let guild = self.guild_of(id);
-                self.net.job(move |h| {
-                    // Always change the newest copy; another client may have written.
-                    let r = h.get::<Settings>("/users/@me/settings").and_then(|s| {
-                        let p = prefs::toggle_channel(&s.synced_preferences, id, guild)
-                            .ok_or("Your synced preferences could not be read, so nothing was changed.")?;
-                        h.call("PATCH", "/users/@me/settings", Some(json!({"synced_preferences": p})))
-                    });
-                    match r.and_then(|b| serde_json::from_slice::<Settings>(&b).map_err(|e| e.to_string())) {
-                        Ok(s) => Some(Ev::Settings(Box::new(s))),
-                        Err(e) => Some(Ev::Failed(e)),
-                    }
-                });
+                self.change_prefs(move |p| prefs::toggle_channel(p, id, guild));
+            }
+            Act::FavEmoji(e) => self.fav_emoji(e),
+            Act::FavSticker(id) => self.fav_sticker(id),
+            Act::Faces(f) => {
+                self.cfg.faces = f;
+                self.cfg.save();
+                self.lay.clear();
             }
             Act::MarkRead(id) => self.ack(id),
             Act::MarkUnread(id) => self.mark_unread(id),
@@ -3457,6 +3480,44 @@ impl App {
         self.all();
     }
 
+    /// Changes what the account keeps for every client.
+    fn change_prefs(&self, change: impl FnOnce(&str) -> Option<String> + Send + 'static) {
+        // Two changes at once would undo each other.
+        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        self.net.job(move |h| {
+            let _one = ONE.lock();
+            // Always change the newest copy; another client may have written.
+            let r = h.get::<Settings>("/users/@me/settings").and_then(|s| {
+                let p = change(&s.synced_preferences)
+                    .ok_or("Your synced preferences could not be read, so nothing was changed.")?;
+                h.call("PATCH", "/users/@me/settings", Some(json!({"synced_preferences": p})))
+            });
+            match r.and_then(|b| serde_json::from_slice::<Settings>(&b).map_err(|e| e.to_string())) {
+                Ok(s) => Some(Ev::Settings(Box::new(s))),
+                Err(e) => Some(Ev::Failed(e)),
+            }
+        });
+    }
+
+    fn fav_emoji(&mut self, e: Emoji) {
+        let key = if e.id != 0 {
+            let Some(g) = self.d.guilds.iter().find(|g| g.emojis.iter().any(|o| o.id == e.id)) else { return };
+            format!("custom:{}:{}", g.id, e.id)
+        } else {
+            let Some(n) = text::emoji_name(&e.name) else { return };
+            format!("unicode:{n}")
+        };
+        self.change_prefs(move |p| prefs::toggle_pick(p, prefs::EMOJI_PICKER, &key, |k| e.is_key(k)));
+    }
+
+    fn fav_sticker(&mut self, id: Id) {
+        let Some(g) = self.d.guilds.iter().find(|g| g.stickers.iter().any(|s| s.id == id)) else { return };
+        let key = format!("{}:{id}", g.id);
+        self.change_prefs(move |p| {
+            prefs::toggle_pick(p, prefs::STICKER_PICKER, &key, |k| prefs::last_id(k) == Some(id))
+        });
+    }
+
     fn msg_menu(&mut self, id: Id) {
         let chan = self.chan;
         let me = self.d.me.id;
@@ -3485,6 +3546,12 @@ impl App {
         }
         items.push(crate::admin::gap());
         self.kept_ask();
+        let known = |s: &&Emoji| self.d.guilds.iter().any(|g| g.stickers.iter().any(|o| o.id == s.id));
+        for s in m.stickers.iter().filter(known) {
+            let on = self.d.prefs.stickers.contains(&s.id);
+            let what = if on { "Remove this sticker from favourites" } else { "Favourite this sticker" };
+            items.push((what.into(), Act::FavSticker(s.id)));
+        }
         let mut fav = |what: &str, k: Keep| {
             let s = match self.stars.find(&k) {
                 Some(_) => format!("Remove {what} from favourites"),
@@ -3605,10 +3672,20 @@ impl App {
         for r in self.glows.borrow().iter().filter(|r| r.contains(old.0, old.1) != r.contains(x, y)) {
             self.dirty = self.dirty.union(&Rect::new(r.x - dx, r.y - dy, r.w + 2 * dx, r.h + 2 * dy));
         }
+        if self.bar.is_some_and(|b| b.2.contains(old.0, old.1) != b.2.contains(x, y)) {
+            self.dirty = self.dirty.union(&self.area_msgs);
+        }
         self.tip_follow();
         self.hint_follow();
         self.steer_on();
         click
+    }
+
+    /// Shift went down or up. While it is down a message can be deleted at once.
+    pub fn shift_to(&mut self, on: bool) {
+        if std::mem::replace(&mut self.shift, on) != on && self.bar.is_some() {
+            self.dirty = self.dirty.union(&self.area_msgs);
+        }
     }
 
     /// Whether the pointer is on text being written, where dragging selects.

@@ -506,8 +506,11 @@ impl App {
     }
 
     /// What can be done to someone else's message.
+    pub fn may_delete(&self, m: &Message) -> bool {
+        m.author.id == self.d.me.id || self.guild_of(m.channel_id) != 0 && self.d.can_in(m.channel_id, MESSAGES)
+    }
+
     pub fn message_items(&self, m: &Message) -> Vec<(String, Act)> {
-        let g = self.guild_of(m.channel_id);
         let mut v = Vec::new();
         if self.d.can_in(m.channel_id, PINS) {
             let path = format!("/channels/{}/pins/{}", m.channel_id, m.id);
@@ -518,7 +521,7 @@ impl App {
             });
         }
         v.extend(self.judge_message_items(m));
-        if g != 0 && m.author.id != self.d.me.id && self.d.can_in(m.channel_id, MESSAGES) {
+        if m.author.id != self.d.me.id && self.may_delete(m) {
             v.push(("Delete".into(), Act::AskDelete(m.id)));
         }
         v

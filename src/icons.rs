@@ -53,6 +53,7 @@ pub enum Sign {
     Save,
     Unsave,
     React,
+    Delete,
     Reply,
     More,
 }
@@ -243,6 +244,13 @@ const REPLY: &[S] = &[
     Arc(14.0, 17.0, 6.5, 270.0, 360.0),
     Line(&[(20.5, 17.0), (20.5, 19.0)]),
 ];
+const BIN: &[S] = &[
+    Line(&[(4.0, 6.5), (20.0, 6.5)]),
+    Line(&[(9.0, 6.5), (9.5, 3.5), (14.5, 3.5), (15.0, 6.5)]),
+    Line(&[(6.0, 6.5), (7.0, 20.5), (17.0, 20.5), (18.0, 6.5)]),
+    Line(&[(10.0, 10.5), (10.3, 16.5)]),
+    Line(&[(14.0, 10.5), (13.7, 16.5)]),
+];
 const DOTS: &[S] = &[
     Bold((5.0, 12.0), (5.0, 12.0), 3.4),
     Bold((12.0, 12.0), (12.0, 12.0), 3.4),
@@ -304,6 +312,7 @@ impl Sign {
             Sign::Save => ("☆", "Add to favourites", None, STAR),
             Sign::Unsave => ("★", "Remove from favourites", None, FULL_STAR),
             Sign::React => (":)", "React", None, SMILE),
+            Sign::Delete => ("delete", "Delete without asking", None, BIN),
             Sign::Reply => ("reply", "Reply", None, REPLY),
             Sign::More => ("more", "More", None, DOTS),
         }
@@ -402,7 +411,11 @@ impl App {
     pub fn sign_button(&mut self, cv: &mut Canvas, r: Rect, s: Sign, act: crate::app::Act) {
         self.button(cv, r, "", act, false);
         let c = self.theme.colors.clone();
-        let col = if self.hot(&r) { c.bright } else { c.muted };
+        let col = match (s, self.hot(&r)) {
+            (Sign::Delete, _) => c.danger,
+            (_, true) => c.bright,
+            _ => c.muted,
+        };
         self.sign(cv, s, r, Face::Ui, col);
     }
 
@@ -468,7 +481,7 @@ impl App {
 mod tests {
     use super::*;
 
-    const ALL: [Sign; 43] = [
+    const ALL: [Sign; 44] = [
         Sign::Favourites,
         Sign::Messages,
         Sign::Add,
@@ -510,6 +523,7 @@ mod tests {
         Sign::Save,
         Sign::Unsave,
         Sign::React,
+        Sign::Delete,
         Sign::Reply,
         Sign::More,
     ];

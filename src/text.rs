@@ -385,11 +385,18 @@ pub fn only_emoji(blocks: &[Block]) -> bool {
 }
 
 /// Names that Fluxer has for emoji and the library doesn't, or has for another one.
-/// Each line is a name and its emoji.
+/// Each line is a name and its emoji. Fluxer's main name of an emoji comes first.
 const NAMES: &str = include_str!("../assets/emoji-names.txt");
 
 pub fn emoji_names() -> impl Iterator<Item = (&'static str, &'static str)> {
     NAMES.lines().filter_map(|l| l.split_once(' '))
+}
+
+/// Fluxer's main name of an emoji, without the colons.
+pub fn emoji_name(e: &str) -> Option<&'static str> {
+    let known = emojis::get(e)?;
+    let own = emoji_names().find(|n| n.1 == known.as_str()).map(|n| n.0);
+    own.or_else(|| known.shortcode())
 }
 
 /// The emoji of a name as Fluxer knows it, without the colons.

@@ -9,6 +9,7 @@
 //! until-playing N (waits for that many moving pictures), playing NAME (says how many there are),
 //! paste TEXT, theme-file NAME (what is in it, and which theme is used), theme-write NAME TEXT,
 //! slide ACTION PERCENT (holds a row, drags to that part of its width and stays there until `release`),
+//! over NAME (whose buttons are shown), faces NAME (the shape of pictures, favourite emoji and stickers),
 //! motion 1 (things glide, which they don't otherwise), notch N (a wheel that glides), middle 1|0 (the middle button), shift 1|0,
 //! cues NAME (the sounds that would have been heard since the last time), talk-key NAME 0|1 (a key goes up or down),
 //! voice-settings NAME (as they are saved, and how loud the microphone is that is being tried),
@@ -99,6 +100,14 @@ pub fn run(path: &str) {
                 a.pointer(r.x + r.w * part / 100, r.y + r.h / 2);
                 a.pull();
             }
+            "over" => {
+                let id = a.bar.map_or(0, |b| b.0);
+                let said = a.log().msgs.iter().find(|m| m.id == id).map(|m| m.content.clone());
+                println!("log over {arg}: {} at {:?}", said.unwrap_or("nothing".into()), a.bar.map(|b| b.2));
+            }
+            "faces" => {
+                println!("log faces {arg}: {} emoji {:?} stickers {:?}", a.round(), a.d.prefs.emoji, a.d.prefs.stickers)
+            }
             "moving" => {
                 let l = a.log().scroll;
                 println!("log moving {arg}: {}, scroll {l}, rise {}", a.motion.at.is_some(), a.motion.rise);
@@ -176,7 +185,7 @@ pub fn run(path: &str) {
                 a.up();
             }
             "marked" => println!("log marked {arg}: {:?}", cosmic_text::Edit::copy_selection(&a.ed)),
-            "shift" => a.shift = arg == "1",
+            "shift" => a.shift_to(arg == "1"),
             "middle" if arg == "1" => a.steer(),
             "middle" => a.unsteer(),
             "wheel" => a.wheel(n[0] as f32),

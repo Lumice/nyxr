@@ -238,7 +238,7 @@ impl ApplicationHandler<Ev> for Win {
             WindowEvent::Focused(on) => a.focus(on),
             WindowEvent::ModifiersChanged(m) => {
                 self.mods = m.state();
-                a.shift = self.mods.shift_key();
+                a.shift_to(self.mods.shift_key());
             }
             WindowEvent::CursorMoved { position: p, .. } => {
                 let (x, y) = (p.x as i32, p.y as i32);

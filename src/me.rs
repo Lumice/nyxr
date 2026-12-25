@@ -490,6 +490,12 @@ impl App {
                 v.extend(self.theme_lines());
                 v.push(head("Buttons"));
                 v.push(switch("Icons instead of words", self.cfg.icons, Act::Flip(Flip::Icons)));
+                v.push(head("Profile pictures"));
+                for (name, f) in
+                    [("As the theme has them", Faces::Theme), ("Round", Faces::Round), ("Square", Faces::Square)]
+                {
+                    v.push(switch(name, self.cfg.faces == f, Act::Faces(f)));
+                }
                 v.push(head("Size"));
                 for (what, _) in SIZES {
                     let text = match what {

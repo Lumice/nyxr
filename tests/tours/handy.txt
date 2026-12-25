@@ -1,0 +1,80 @@
+size 1000 700
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 900
+type the first of two
+key enter
+wait 500
+type the second of two
+key enter
+wait 500
+# The upper half of the buttons lies over the message above.
+move 600 612
+wait 50
+over lower
+move 670 612
+wait 50
+move 670 594
+wait 50
+over upper half
+check upper half
+move 600 594
+wait 50
+over left it
+check left it
+# Held shift offers to delete at once.
+move 600 612
+wait 50
+shift 1
+wait 50
+shot shift.png
+check shift
+shift 0
+wait 50
+check no shift
+shift 1
+press Delete(
+shift 0
+wait 500
+shot deleted.png
+# Favourites, by a right click and again.
+key ctrl+e
+wait 500
+faces at first
+press-right Emoji(*name: "😀"
+wait 700
+faces one more
+shot emoji.png
+check emoji
+press-right Emoji(*name: "😀"
+wait 700
+faces as before
+press Picker(Stickers
+wait 700
+hover Sticker(
+wait 100
+shot stickers.png
+press FavSticker(
+wait 700
+shot sticker-star.png
+check star
+faces sticker
+key esc
+press Settings(Look
+wait 200
+press Faces(Round
+wait 200
+faces round
+shot round.png
+check round
+press Faces(Square
+wait 200
+faces square
+key esc
+wait 200
+shot square.png
+check square

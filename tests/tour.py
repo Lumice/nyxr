@@ -12,6 +12,9 @@ import argparse, concurrent.futures, json, os, pathlib, re, socket, subprocess, 
 HERE = pathlib.Path(__file__).resolve().parent
 # Requests each tour has to make: a pattern for "METHOD path body".
 EXPECT = {
+    "handy": [r'log over lower: the second of two', r'log over upper half: the second of two', r'log over left it: (?!the second)', r'DELETE /channels/\d+/messages/\d+ ',
+              r'log faces at first: \d+ emoji \["unicode:thumbsup", "unicode:heart", "custom:\d+:\d+"\] stickers \[\]', r'log faces one more: .*"unicode:grinning"\]',
+              r'log faces as before: .*"custom:\d+:\d+"\] ', r'log faces sticker: .*stickers \[\d+\]', r'log faces round: 50 ', r'log faces square: 0 '],
     "direct": [r'log playing still: 0', r'log playing one of them: 1', r'log playing left alone: 0', r'log where opened: Juniper',
                r'log where server: (?!Juniper)', r'log where direct: Juniper', r'log playing profile: [1-9]'],
     "reporting": [r'GET /reports/flows/message .*"surface": "in_app".*"locale": "en-US"',

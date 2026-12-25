@@ -20,8 +20,8 @@ pub struct Prefs {
     pub stickers: Vec<Id>,
 }
 
-const EMOJI_PICKER: u64 = 20;
-const STICKER_PICKER: u64 = 21;
+pub const EMOJI_PICKER: u64 = 20;
+pub const STICKER_PICKER: u64 = 21;
 const FAVORITES: u64 = 40;
 
 fn varint(b: &mut &[u8]) -> Option<u64> {
@@ -94,9 +94,9 @@ impl Prefs {
         for f in fields(&bytes)? {
             match f.no {
                 EMOJI_PICKER => p.emoji.extend(fields(f.data)?.iter().filter(|f| f.no == 2).map(|f| text(f.data))),
-                STICKER_PICKER => p.stickers.extend(
-                    fields(f.data)?.iter().filter(|f| f.no == 2).filter_map(|f| text(f.data).parse::<Id>().ok()),
-                ),
+                STICKER_PICKER => p
+                    .stickers
+                    .extend(fields(f.data)?.iter().filter(|f| f.no == 2).filter_map(|f| last_id(&text(f.data)))),
                 FAVORITES => {
                     for c in fields(f.data)?.iter().filter(|f| f.no == 1) {
                         let mut fc = FavChannel { raw: c.data.to_vec(), ..Default::default() };
@@ -118,6 +118,36 @@ impl Prefs {
         p.channels.sort_by_key(|c| c.position);
         Some(p)
     }
+}
+
+/// The id at the end of `custom:<server>:<id>` or `<server>:<id>`.
+pub fn last_id(key: &str) -> Option<Id> {
+    key.rsplit(':').next()?.parse().ok()
+}
+
+/// Returns the preferences with one favourite of a picker added or removed. `same`
+/// says which of the stored keys mean it.
+pub fn toggle_pick(b64: &str, picker: u64, key: &str, same: impl Fn(&str) -> bool) -> Option<String> {
+    let bytes = unbase64(b64)?;
+    let (mut own, mut out, mut had) = (Vec::new(), Vec::new(), false);
+    for f in fields(&bytes)? {
+        if f.no != picker {
+            out.extend_from_slice(f.raw);
+            continue;
+        }
+        for g in fields(f.data)? {
+            if g.no == 2 && same(&text(g.data)) {
+                had = true;
+            } else {
+                own.extend_from_slice(g.raw);
+            }
+        }
+    }
+    if !had {
+        put_bytes(&mut own, 2, key.as_bytes());
+    }
+    put_bytes(&mut out, picker, &own);
+    Some(base64(&out))
 }
 
 /// Returns the preferences with one favourite channel added or removed.
@@ -229,6 +259,24 @@ mod tests {
         a.sort();
         b.sort();
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn a_favourite_of_a_picker_comes_and_goes() {
+        let mut picker = Vec::new();
+        put_bytes(&mut picker, 1, b"usage");
+        put_bytes(&mut picker, 2, b"5:6");
+        let mut all = sample();
+        put_bytes(&mut all, STICKER_PICKER, &picker);
+        let orig = base64(&all);
+        let is = |id: Id| move |k: &str| last_id(k) == Some(id);
+        let on = toggle_pick(&orig, STICKER_PICKER, "5:7", is(7)).unwrap();
+        assert_eq!(Prefs::parse(&on).unwrap().stickers, [6, 7]);
+        assert_eq!(toggle_pick(&on, STICKER_PICKER, "5:7", is(7)).unwrap(), orig);
+        // The first one there is.
+        let on = toggle_pick(&orig, EMOJI_PICKER, "unicode:wave", |_| false).unwrap();
+        assert_eq!(Prefs::parse(&on).unwrap().emoji, ["unicode:wave"]);
+        assert!(toggle_pick("####", EMOJI_PICKER, "x", |_| false).is_none());
     }
 
     #[test]

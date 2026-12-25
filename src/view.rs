@@ -34,6 +34,9 @@ struct Tile {
 /// One square of the server list: where it goes, its name, picture and ID.
 type Entry = (Place, String, Option<String>, Id, Option<Tile>);
 
+const FAV: &str = "Right-click to favourite";
+const UNFAV: &str = "Right-click to remove from favourites";
+
 /// How many conversations stand among the servers at most.
 const WAITING: usize = 6;
 
@@ -301,9 +304,18 @@ impl App {
         self.centre(cv, &s, r, Face::Name, fg);
     }
 
+    /// How round pictures of people are, in percent of their size.
+    pub fn round(&self) -> i32 {
+        match self.cfg.faces {
+            Faces::Theme => self.theme.shape.avatar_radius,
+            Faces::Round => 50,
+            Faces::Square => 0,
+        }
+    }
+
     pub fn avatar(&mut self, cv: &mut Canvas, r: Rect, u: &User, guild: Id) {
         let url = self.avatar_url(u, guild, if r.w > 128 { 300 } else { 128 });
-        let rad = r.w * self.theme.shape.avatar_radius / 100;
+        let rad = r.w * self.round() / 100;
         if let Some(url) = url.as_ref().filter(|u| self.lively && self.cfg.animate && moving(u) && cv.visible(&r)) {
             let url = url.replace("animated=false", "animated=true");
             let req = ImgReq { url, w: r.w as u32, h: r.h as u32, animate: true };
@@ -743,7 +755,7 @@ impl App {
         match ch.recipients.first() {
             Some(u) if ch.kind == 1 => self.avatar_in(cv, &r, r, u, 0),
             _ => {
-                let rad = r.w * self.theme.shape.avatar_radius / 100;
+                let rad = r.w * self.round() / 100;
                 self.icon(cv, r, self.group_picture(&ch), name, id, rad);
             }
         }
@@ -930,7 +942,7 @@ impl App {
                         self.mark_view(cv, av, m, under);
                     }
                     _ => {
-                        let rad = s * t.shape.avatar_radius / 100;
+                        let rad = s * self.round() / 100;
                         let url = self.group_picture(&ch);
                         self.icon(cv, av, url, &name, id, rad)
                     }
@@ -1428,6 +1440,7 @@ impl App {
         let mut y = area.bottom() - pad - down + log.scroll as i32;
         let mut top_seen = log.msgs.is_empty();
         let mut bar = None;
+        self.bar = self.bar.filter(|b| b.1 == log.scroll && log.msgs.iter().any(|m| m.id == b.0));
         for i in (0..log.msgs.len()).rev() {
             let h = self.height(&log, i, area.w);
             y -= h;
@@ -1444,8 +1457,10 @@ impl App {
             top_seen = i == 0;
         }
         // Last, because it sticks out over the message above.
+        self.bar = None;
         if let Some((i, r)) = bar {
-            self.message_bar(cv, &log.msgs[i], r, &t);
+            let at = self.message_bar(cv, &log.msgs[i], r, &t);
+            self.bar = Some((log.msgs[i].id, log.scroll, at));
         }
         let bottom = area.bottom() - pad - foot + log.scroll as i32;
         self.new_seen(&mut log, area, bottom);
@@ -1528,7 +1543,14 @@ impl App {
         let c = &t.colors;
         let clip = r.intersect(&self.area_msgs);
         // The bar above must not steal hover from the row it belongs to.
-        let hot = self.hot(&clip) && self.popup.is_none() && !self.selecting();
+        let mut hot = self.hot(&clip);
+        if let Some((id, _, at)) = self.bar {
+            let (x, y) = self.mouse;
+            if at.contains(x, y) && !self.cover.contains(x, y) && !self.haul.moves() {
+                hot = id == m.id;
+            }
+        }
+        let hot = hot && self.popup.is_none() && !self.selecting();
         let me = self.d.me.id;
         let pinged = m.mentions.iter().any(|u| u.id == me) || m.mention_everyone;
         if pinged {
@@ -1565,11 +1587,14 @@ impl App {
     }
 
     /// What can be done with the message under the pointer.
-    fn message_bar(&mut self, cv: &mut Canvas, m: &Message, r: Rect, t: &Rc<Theme>) {
+    fn message_bar(&mut self, cv: &mut Canvas, m: &Message, r: Rect, t: &Rc<Theme>) -> Rect {
         let c = &t.colors;
         {
             let (bw, bh) = (self.px(if self.cfg.icons { 34.0 } else { 52.0 }), self.px(26.0));
             let mut acts = Vec::new();
+            if self.shift && self.may_delete(m) {
+                acts.push((Sign::Delete, Act::Delete(m.id)));
+            }
             if self.d.can_react(m.channel_id) {
                 acts.push((Sign::React, Act::Picker(Tab::Emoji, Some(m.id))));
             }
@@ -1584,6 +1609,7 @@ impl App {
             for (i, (s, a)) in acts.into_iter().enumerate() {
                 self.sign_button(cv, Rect::new(bar.x + i as i32 * bw, bar.y, bw, bh), s, a);
             }
+            bar
         }
     }
 
@@ -1969,11 +1995,7 @@ impl App {
                     h: lh as u32,
                     animate: false,
                 };
-                out.push(Part {
-                    r: Rect::new(ix, iy, lh, lh),
-                    k: Pk::Pic(req, lh * t.shape.avatar_radius / 100),
-                    act: None,
-                });
+                out.push(Part { r: Rect::new(ix, iy, lh, lh), k: Pk::Pic(req, lh * self.round() / 100), act: None });
                 nx += lh + gap;
             }
             let runs = [Run { text: n.name.clone(), st: text::BOLD, span: None }];
@@ -2895,7 +2917,7 @@ impl App {
         let av = self.px(if s.full { 120.0 } else { 76.0 });
         let ar = Rect::new(ix, bh - av / 2, av, av);
         let ring = self.px(4.0);
-        let arad = (av + 2 * ring) * t.shape.avatar_radius / 100;
+        let arad = (av + 2 * ring) * self.round() / 100;
         let bg = if t.shape.rule == Rule::Double { c.bg } else { c.raised };
         out.push(Part { r: ar.inset(-ring), k: Pk::Box(bg, bg, arad), act: None });
         let act = match self.avatar_url(&known, guild, 128) {
@@ -3624,7 +3646,8 @@ impl App {
                 }
                 if self.hot(&r) && self.hot(&grid) {
                     cv.rrect(r, self.px(self.theme.shape.radius as f32), c.hover);
-                    note = crate::tips::called(&e);
+                    let on = self.d.prefs.emoji.iter().any(|k| e.is_key(k));
+                    note = format!("{}  {}", crate::tips::called(&e), if on { UNFAV } else { FAV });
                 }
                 if e.id != 0 {
                     let req = self.emoji_req(&e, self.px(30.0));
@@ -3632,7 +3655,7 @@ impl App {
                 } else {
                     self.centre(cv, &e.name, r, Face::Emoji, c.text);
                 }
-                self.on(r, Act::Emoji(e));
+                self.hits.push(Hit { r, act: Act::Emoji(e.clone()), alt: Some(Act::FavEmoji(e)) });
             }
             y += rows * cell;
         }
@@ -3657,7 +3680,7 @@ impl App {
         let cell = grid.w / cols;
         let mut note = if v.is_empty() { "No stickers.".to_string() } else { "Click to send".into() };
         let n = v.len() as i32;
-        for (i, (_, _, s)) in v.into_iter().enumerate() {
+        for (i, (other, _, s)) in v.into_iter().enumerate() {
             let (cx, cy) = (i as i32 % cols, i as i32 / cols);
             let r = Rect::new(grid.x + cx * cell, grid.y + cy * cell - scroll as i32, cell, cell);
             if r.intersect(&grid).empty() {
@@ -3665,23 +3688,30 @@ impl App {
             }
             if self.hot(&r) && self.hot(&grid) {
                 cv.rrect(r, self.px(self.theme.shape.radius as f32), c.hover);
-                note = s.name.clone();
+                note = format!("{}  {}", s.name, if other { FAV } else { UNFAV });
             }
             let ir = r.inset(self.px(6.0));
             let req = self.sticker_req(&s, ir.w);
             self.pic(cv, ir, &req, 0);
-            self.on(r, Act::Sticker(s.id));
+            self.hits.push(Hit { r, act: Act::Sticker(s.id), alt: Some(Act::FavSticker(s.id)) });
+            if !other || self.hot(&r) && self.hot(&grid) {
+                let b = Rect::new(r.right() - self.px(26.0), r.y + self.px(2.0), self.px(24.0), self.px(24.0));
+                cv.rrect(b, self.px(self.theme.shape.radius as f32), with_alpha(c.raised, 220));
+                let col = if !other || self.hot(&b) { c.accent } else { c.muted };
+                self.sign(cv, Sign::Favourites, b, Face::Ui, col);
+                self.on(b, Act::FavSticker(s.id));
+            }
         }
         ((n + cols - 1) / cols * cell, note)
     }
 }
 
-/// "SmileysAndEmotion" as words.
 fn end_of(b: &TextBlock) -> Cursor {
     let n = b.buf.lines.len().saturating_sub(1);
     Cursor::new(n, b.buf.lines.last().map_or(0, |l| l.text().len()))
 }
 
+/// "SmileysAndEmotion" as words.
 fn spaced(s: &str) -> String {
     let mut out = String::new();
     for (i, ch) in s.chars().enumerate() {

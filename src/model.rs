@@ -270,6 +270,16 @@ pub struct Emoji {
     pub name: String,
     pub animated: bool,
 }
+impl Emoji {
+    /// Whether a stored favourite, `unicode:<name>` or `custom:<server>:<id>`, means this one.
+    pub fn is_key(&self, k: &str) -> bool {
+        match k.strip_prefix("unicode:") {
+            Some(n) => self.id == 0 && (n == self.name || crate::text::emoji_named(n) == Some(&self.name)),
+            None => self.id != 0 && crate::prefs::last_id(k) == Some(self.id),
+        }
+    }
+}
+
 impl PartialEq for Emoji {
     fn eq(&self, o: &Self) -> bool {
         self.id == o.id
