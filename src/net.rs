@@ -170,6 +170,7 @@ pub enum Ev {
         res: Res<Box<Profile>>,
     },
     MemberList(Box<MemberListEv>),
+    Pins(Instant, Res<Pins>),
     Found {
         q: String,
         page: u32,

@@ -7,6 +7,13 @@ items = []
 
 
 def rest(method, path, q, b):
+    if m := re.fullmatch(r"/channels/(\d+)/messages/pins", path):
+        msgs = S.MSGS.get(m[1], [])
+        if msgs and msgs[-1]["content"] == "!pins":
+            S.LOG.append([method, path, q])
+            more = not q.get("before")
+            at = "2026-01-02T00:00:00.000Z" if more else "2026-01-01T00:00:00.000Z"
+            return {"items": [{"message": msgs[-2 if more else -3], "pinned_at": at}], "has_more": more}, 200
     if path == "/users/@me/saved-messages" and method == "POST":
         msg = next(m for m in S.MSGS[b["channel_id"]] if m["id"] == b["message_id"])
         msg["saved"] = True

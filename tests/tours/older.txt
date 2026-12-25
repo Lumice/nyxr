@@ -1,0 +1,43 @@
+size 1200 800
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 900
+type The older pin
+key enter
+wait 400
+type The newer pin
+key enter
+wait 400
+type !pins
+key enter
+wait 600
+press Pins
+wait 600
+check newer
+press MoreFound
+wait 600
+check older
+shot pins-pages.png
+key esc
+key ctrl+f
+type weather
+key enter
+wait 600
+press CloseSearch
+restart
+wait 3500
+key ctrl+f
+wait 300
+check recent
+shot recent.png
+press Offer(0)
+wait 600
+press CloseSearch
+key ctrl+f
+press Offer(1)
+wait 300
+check cleared

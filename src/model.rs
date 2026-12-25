@@ -996,12 +996,14 @@ pub struct MemberListEv {
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct Pin {
+    pub pinned_at: Option<String>,
     pub message: Message,
 }
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct Pins {
+    pub has_more: bool,
     pub items: Vec<Pin>,
 }
 

@@ -456,9 +456,12 @@ pub struct Search {
     pub done: Option<String>,
     pub hits: Vec<Message>,
     pub total: u32,
-    page: u32,
+    pub before: Option<String>,
+    pub pin_request: Option<Instant>,
+    pub page: u32,
     pub error: Option<String>,
     pub scroll: f32,
+    pub history: Option<Box<crate::recent::History>>,
     /// What could stand for the last word, and which line is chosen.
     pub offers: Vec<crate::find::Offer>,
     pub pick: Option<usize>,
@@ -1655,6 +1658,9 @@ impl App {
         self.stash(old);
         self.typed_at = None;
         self.chan = id;
+        if self.search.as_ref().is_some_and(|s| s.focus) {
+            self.offer();
+        }
         (self.sel, self.picks) = (None, None);
         self.cfg.last = id;
         // A thread nobody follows is forgotten on the way out.
@@ -1949,7 +1955,7 @@ impl App {
     }
 
     /// Sends the search in the field, or asks for its next page.
-    fn find(&mut self, more: bool) {
+    pub fn find(&mut self, more: bool) {
         let (chan, guild) = (self.chan, self.guild_of(self.chan));
         let Some(s) = &self.search else { return };
         let q = if more { s.done.clone().unwrap_or_default() } else { s.q.trim().to_string() };
@@ -1958,6 +1964,9 @@ impl App {
         }
         let page = if more { s.page + 1 } else { 1 };
         let body = crate::find::body(&self.d, &q, guild, chan);
+        if !more && body.is_ok() {
+            self.remember_search(&q);
+        }
         let s = self.search.as_mut().unwrap();
         if !more {
             s.hits.clear();
@@ -2495,6 +2504,7 @@ impl App {
             Ev::HereSaved(guild, r) => self.here_saved(guild, r),
             Ev::UserUp(u) => self.user_up(*u),
             Ev::Note(n) => self.note_came(n),
+            Ev::Pins(now, res) => self.pins_came(now, res),
             Ev::Found { q, page, res } => {
                 if let Ok(f) = &res {
                     for m in &f.messages {
@@ -2503,8 +2513,9 @@ impl App {
                     }
                 }
                 let mut threads = vec![];
-                let mut all = lists(&mut self.search, &mut self.popup);
-                let Some((s, _)) = all.find(|(s, _)| s.done.as_ref() == Some(&q) && s.page == page) else { return };
+                let Some(s) = self.search.as_mut().filter(|s| s.done.as_ref() == Some(&q) && s.page == page) else {
+                    return;
+                };
                 s.busy = false;
                 match res {
                     Ok(f) if f.indexing => {
@@ -2519,7 +2530,6 @@ impl App {
                     }
                     Err(e) => s.error = Some(e),
                 }
-                drop(all);
                 threads.into_iter().for_each(|t| self.put_channel(t));
                 self.all();
             }
@@ -3371,6 +3381,8 @@ impl App {
             Act::Logout => {
                 let _ = std::fs::remove_file(token_path());
                 crate::compose::forget_saved();
+                crate::recent::forget();
+                self.search = None;
                 self.drafts_read = false;
                 self.leave();
                 (self.popup, self.under) = (None, None);
@@ -3425,22 +3437,9 @@ impl App {
                 self.lay.forget_found();
             }
             Act::Offer(i) => self.take_offer(i),
+            Act::MoreFound if matches!(self.popup, Some(Popup::Pins(_))) => self.pins(true),
             Act::MoreFound => self.find(true),
-            Act::Pins => {
-                let q = format!("pins {}", self.chan);
-                self.lay.forget_found();
-                self.under = None;
-                self.popup =
-                    Some(Popup::Pins(Search { busy: true, page: 1, done: Some(q.clone()), ..Default::default() }));
-                let path = format!("/channels/{}/messages/pins", self.chan);
-                self.net.side(move |h| {
-                    let res = h.get::<Pins>(&path).map(|p| {
-                        let messages: Vec<Message> = p.items.into_iter().map(|i| i.message).collect();
-                        Box::new(Found { total: messages.len() as u32, messages, ..Default::default() })
-                    });
-                    Some(Ev::Found { q, page: 1, res })
-                });
-            }
+            Act::Pins => self.pins(false),
             Act::Complete(i) => self.accept(i),
             Act::GuildMenu(g) => {
                 let level = self.d.gset.get(&g).map_or(3, |s| s.message_notifications);
