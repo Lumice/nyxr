@@ -40,8 +40,8 @@ pub fn run(path: &str) {
     for line in std::fs::read_to_string(path).expect("script").lines() {
         let mut it = line.splitn(2, ' ');
         let (cmd, arg) = (it.next().unwrap_or(""), it.next().unwrap_or(""));
-        let mine = a.logs.get(&a.chan).and_then(|l| l.msgs.iter().rev().find(|m| m.author.id == a.d.me.id));
-        let arg = &arg.replace("$chan", &a.chan.to_string()).replace("$mine", &mine.map_or(0, |m| m.id).to_string());
+        let raw = arg;
+        let arg = &fill(&a, raw);
         let n: Vec<i32> = arg.split(' ').filter_map(|s| s.parse().ok()).collect();
         let mut wait = 60;
         let mut playing = 0;
@@ -55,23 +55,11 @@ pub fn run(path: &str) {
                 a.click(cmd == "right");
             }
             "press" | "press-right" | "hover" => {
-                paint(&mut a, &mut buf);
-                // Only what a person could hit: nothing else may lie on top of its middle.
-                let mid = |r: &Rect| (r.x + r.w / 2, r.y + r.h / 2);
-                let found = a.hits.iter().enumerate().rev().find(|(i, h)| {
-                    let (x, y) = mid(&h.r);
-                    // A right press is for what has a menu: found by its action or by that.
-                    let fits = match (cmd, &h.alt) {
-                        ("press-right", Some(x)) => named(&h.act, arg) || named(x, arg),
-                        ("press-right", None) => false,
-                        _ => named(&h.act, arg),
-                    };
-                    fits && a.hits.iter().rposition(|o| o.r.contains(x, y)) == Some(*i)
-                });
-                let Some((x, y)) = found.map(|(_, h)| mid(&h.r)) else {
-                    eprintln!("nothing to press for {arg}");
+                let Some(r) = appear(&mut a, &rx, &mut buf, |a| target(a, cmd, &fill(a, raw))) else {
+                    eprintln!("nothing to press for {}", fill(&a, raw));
                     std::process::exit(1);
                 };
+                let (x, y) = middle(&r);
                 a.pointer(x, y);
                 paint(&mut a, &mut buf);
                 if cmd != "hover" {
@@ -79,10 +67,10 @@ pub fn run(path: &str) {
                 }
             }
             "slide" => {
-                paint(&mut a, &mut buf);
                 let (what, part) = arg.rsplit_once(' ').expect("slide ACTION PERCENT");
                 let part: i32 = part.parse().expect("a percentage");
-                let Some(r) = a.hits.iter().rev().find(|h| named(&h.act, what)).map(|h| h.r) else {
+                let bar = |a: &App| a.hits.iter().rev().find(|h| named(&h.act, what)).map(|h| h.r);
+                let Some(r) = appear(&mut a, &rx, &mut buf, bar) else {
                     eprintln!("nothing to slide for {what}");
                     std::process::exit(1);
                 };
@@ -313,17 +301,65 @@ pub fn run(path: &str) {
         }
         let end = Instant::now() + Duration::from_millis(wait);
         loop {
-            let next = a.next_wake().map_or(end, |w| w.min(end));
-            if let Ok(e) = rx.recv_timeout(next.saturating_duration_since(Instant::now())) {
-                a.on_ev(e);
-            }
-            a.tick();
-            paint(&mut a, &mut buf);
+            step(&mut a, &rx, &mut buf, end);
             if Instant::now() >= end || playing > 0 && a.anims.len() >= playing {
                 break;
             }
         }
     }
+}
+
+/// Puts in the open channel and the newest message of one's own.
+fn fill(a: &App, arg: &str) -> String {
+    let mine = a.logs.get(&a.chan).and_then(|l| l.msgs.iter().rev().find(|m| m.author.id == a.d.me.id));
+    arg.replace("$chan", &a.chan.to_string()).replace("$mine", &mine.map_or(0, |m| m.id).to_string())
+}
+
+/// Takes the next event, or lets the time pass until `end` at most.
+fn step(a: &mut App, rx: &mpsc::Receiver<Ev>, buf: &mut Vec<u32>, end: Instant) {
+    let next = a.next_wake().map_or(end, |w| w.min(end));
+    if let Ok(e) = rx.recv_timeout(next.saturating_duration_since(Instant::now())) {
+        a.on_ev(e);
+    }
+    a.tick();
+    paint(a, buf);
+}
+
+/// Looks for something on the screen. On a busy machine it can take a while to get there.
+fn appear(
+    a: &mut App,
+    rx: &mpsc::Receiver<Ev>,
+    buf: &mut Vec<u32>,
+    find: impl Fn(&App) -> Option<Rect>,
+) -> Option<Rect> {
+    let end = Instant::now() + Duration::from_secs(10);
+    paint(a, buf);
+    loop {
+        let found = find(a);
+        if found.is_some() || Instant::now() >= end {
+            return found;
+        }
+        step(a, rx, buf, end);
+    }
+}
+
+fn middle(r: &Rect) -> (i32, i32) {
+    (r.x + r.w / 2, r.y + r.h / 2)
+}
+
+/// What a person could hit: nothing else may lie on top of its middle.
+fn target(a: &App, cmd: &str, arg: &str) -> Option<Rect> {
+    let found = a.hits.iter().enumerate().rev().find(|(i, h)| {
+        let (x, y) = middle(&h.r);
+        // A right press is for what has a menu: found by its action or by that.
+        let fits = match (cmd, &h.alt) {
+            ("press-right", Some(x)) => named(&h.act, arg) || named(x, arg),
+            ("press-right", None) => false,
+            _ => named(&h.act, arg),
+        };
+        fits && a.hits.iter().rposition(|o| o.r.contains(x, y)) == Some(*i)
+    });
+    found.map(|(_, h)| h.r)
 }
 
 /// Whether an action is the one a script means: `Admin(*Bans` starts and goes on like that.
