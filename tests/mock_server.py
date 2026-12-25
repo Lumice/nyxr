@@ -894,7 +894,13 @@ class H(BaseHTTPRequestHandler):
             was.update(b)
             emit("USER_GUILD_SETTINGS_UPDATE", was)
             return self.out(was)
-        if path.endswith("/typing") or path == "/gifs/register-share" or path == "/auth/logout":
+        if path.endswith("/typing") or path == "/gifs/register-share":
+            return self.out(b"", 204)
+        if path == "/auth/logout":
+            # The first time it takes too long. The account can't be signed in to again then.
+            if ME.get("claimed", True):
+                ME["claimed"] = False
+                time.sleep(7)
             return self.out(b"", 204)
         LOG.append(f"UNKNOWN ROUTE {method} {path}")
         self.out({"message": "Unknown route"}, 404)

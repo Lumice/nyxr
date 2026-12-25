@@ -136,7 +136,8 @@ What is different from Linux:
 ### First start
 
 Sign in with the button and approve the code in your browser. The session is
-stored in `~/.config/nyxr/session`, readable only by you.
+stored in `~/.config/nyxr/session`, readable only by you. Signing out deletes it
+and ends the session at Fluxer.
 
 ## Keys
 
@@ -235,3 +236,5 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Changes are listed in
 [DPDFNet](https://github.com/ceva-ip/DPDFNet) by Ceva under
 [Apache-2.0](assets/voice.LICENSE). The program for Windows contains
 [Opus](https://opus-codec.org) under a [BSD licence](assets/opus.LICENSE).
+A release lists the libraries inside it, with their licences, in
+`THIRD-PARTY.txt` and `THIRD-PARTY-rust.html`.

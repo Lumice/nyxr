@@ -22,6 +22,8 @@ EXPECT = {
            r'PATCH /users/@me/settings .*"friend_source_flags": 0', r'PATCH /users/@me/settings .*"restricted_guilds": \["\d+"\]', r'POST .*allowed here'],
     "reading": [r'GET /channels/\d+/messages/\d+/reactions/[^/ ]+ ', r'copied "That light! :nod: Which trail is this\?"'],
     "selecting": [r'copied "Okonkwo: .*You: some code', r'copied "code"', r'copied "some code and plain words"', r'log scrolled: \d+ messages, scroll [1-9]\d\d'],
+    "leaving": [r'POST /auth/logout ', r'log session before: there, pictures there, goes on', r'log session unheard: gone, pictures gone, goes on',
+                r'log session after: gone, pictures gone, ends'],
     "returning": [r'log where new: welcome', r'log where chosen: logs', r'log where away: Mira', r'log where back: logs',
                   r'log strangers asked again: 0', r'log strangers back: 0'],
     "strangers": [r'log lit first: (?!.*(logs|off-topic)).*antennas.*news', r'log lit later: (?!.*logs).*news.*off-topic', r'log typing now: Ines, Rafael, Mira, Theo', r'WS 8 .*"user_ids": \["\d+"\]'],

@@ -77,6 +77,8 @@ pub struct Ports {
     pub file: String,
     /// For tests: the microphone hears the speakers.
     pub echo: bool,
+    /// For tests: how long the microphone takes for each answer.
+    pub hangs: Duration,
 }
 
 impl Ports {
@@ -149,10 +151,9 @@ fn polish(step: &mut [f32; STEP], clean: &mut Option<Denoiser>, even: &mut Even,
 
 /// Reads the microphone until the call is over or another is chosen. Returns why it
 /// stopped, if that was a problem.
-pub fn listen(opus: Opus, sh: &Shared, mut send: impl FnMut(Frame)) -> Result<(), String> {
-    let turn = sh.turn.load(Relaxed);
+pub fn listen(opus: Opus, sh: &Shared, turn: u32, mut send: impl FnMut(Frame)) -> Result<(), String> {
     while !sh.speak.load(Relaxed) {
-        if sh.over.load(Relaxed) {
+        if !sh.wants(turn) {
             return Ok(());
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -170,7 +171,9 @@ pub fn listen(opus: Opus, sh: &Shared, mut send: impl FnMut(Frame)) -> Result<()
     let mut frame = Vec::with_capacity(2 * STEP);
     let (mut phase, mut quiet) = (0.0f32, 0);
     let mut held: Option<Instant> = None;
-    while !sh.over.load(Relaxed) && sh.turn.load(Relaxed) == turn && sh.speak.load(Relaxed) {
+    // Another device has another clock.
+    *sh.played.lock().unwrap() = Played::default();
+    while sh.wants(turn) && sh.speak.load(Relaxed) {
         match &mut mic {
             Some(m) => {
                 if !m.read(&mut step) {
@@ -178,12 +181,17 @@ pub fn listen(opus: Opus, sh: &Shared, mut send: impl FnMut(Frame)) -> Result<()
                 }
             }
             None => {
+                std::thread::sleep(ports.hangs);
                 pace.step();
                 tone(&mut step, &mut phase, ports.tone);
                 if let Some(air) = &mut *sh.air.lock().unwrap() {
                     step.iter_mut().zip(air.take()).for_each(|(s, e)| *s += e * 0.7);
                 }
             }
+        }
+        // It may have hung for long, and another has its place.
+        if !sh.wants(turn) {
+            break;
         }
         let time = sh.clock.fetch_add(STEP as u64, Relaxed);
         if sh.echo.load(Relaxed) {
@@ -237,8 +245,7 @@ pub fn listen(opus: Opus, sh: &Shared, mut send: impl FnMut(Frame)) -> Result<()
 }
 
 /// Plays everyone until the call is over or other speakers are chosen.
-pub fn play(sh: &Shared) -> Result<(), String> {
-    let turn = sh.turn.load(Relaxed);
+pub fn play(sh: &Shared, turn: u32) -> Result<(), String> {
     let ports = sh.ports.lock().unwrap().clone();
     let mut out = if ports.tone.is_none() { Some(Sound::open(false, &ports.out)?) } else { None };
     let mut file = match ports.file.as_str() {
@@ -265,11 +272,12 @@ pub fn play(sh: &Shared) -> Result<(), String> {
         }
         // After the others, so that we hear them while deafened, and before what
         // echo removal is told.
-        cues = cues.or_else(|| sh.cues.take());
+        let mine = sh.turn.load(Relaxed) == turn;
+        cues = cues.or_else(|| if mine { sh.cues.take() } else { None });
         let sounds = cues.as_ref().is_some_and(|c| c.mix(&mut mix));
         quiet = if sounds { 0 } else { quiet.saturating_add(1) };
         // What sounds at the end is played out.
-        let done = over || sh.turn.load(Relaxed) != turn;
+        let done = over || !mine;
         if done && quiet > TAIL && cues.as_mut().is_none_or(Turn::over) {
             return Ok(());
         }
@@ -300,6 +308,11 @@ pub fn play(sh: &Shared) -> Result<(), String> {
 }
 
 impl Shared {
+    /// Whether the call goes on with the devices of this turn.
+    fn wants(&self, turn: u32) -> bool {
+        !self.over.load(Relaxed) && self.turn.load(Relaxed) == turn
+    }
+
     /// Who can be heard right now.
     pub fn talking(&self) -> Vec<u64> {
         let now = Instant::now();
@@ -382,16 +395,21 @@ fn tone(step: &mut [f32; STEP], phase: &mut f32, pitch: Option<u32>) {
 }
 
 /// Starts a thread for one of the two and passes on what goes wrong. A stream can
-/// hang when a device disappears, so nobody waits for these threads.
+/// hang when a device disappears, so nobody waits for these threads, and when other
+/// devices are chosen there are new ones.
 pub fn start(
     name: &str,
     sh: Arc<Shared>,
     trouble: impl Fn(String) + Send + 'static,
-    f: impl Fn() -> Result<(), String> + Send + 'static,
+    f: impl Fn(u32) -> Result<(), String> + Send + 'static,
 ) {
+    let turn = sh.turn.load(Relaxed);
     crate::net::spawn(name, move || {
-        while !sh.over.load(Relaxed) {
-            if let Err(e) = f() {
+        while sh.wants(turn) {
+            if let Err(e) = f(turn) {
+                if !sh.wants(turn) {
+                    return;
+                }
                 trouble(e);
                 // The device may come back, or another take its place.
                 std::thread::sleep(Duration::from_secs(3));

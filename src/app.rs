@@ -21,6 +21,7 @@ use cosmic_text::{Action, Attrs, Buffer, Edit, Editor, Family, Metrics, Motion, 
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -718,11 +719,28 @@ impl Config {
         t.insert("sound_volume".into(), i64::from(self.sound_volume).into());
         let on = [("people", self.people), ("animate", self.animate), ("notify", self.notify)];
         t.extend(on.into_iter().chain([("notify_text", self.preview)]).map(|(k, v)| (k.into(), v.into())));
-        let _ = std::fs::create_dir_all(crate::config_dir());
+        let _ = crate::os::own_dir(&crate::config_dir());
         let tmp = Self::path().with_extension("tmp");
         if std::fs::write(&tmp, t.to_string()).is_ok() {
             let _ = std::fs::rename(tmp, Self::path());
         }
+    }
+}
+
+/// One of the few notifications that may wait for a click.
+struct Waits;
+static WAITING: AtomicU32 = AtomicU32::new(0);
+
+impl Waits {
+    fn new() -> Option<Waits> {
+        let w = Waits;
+        (WAITING.fetch_add(1, Relaxed) < 8).then_some(w)
+    }
+}
+
+impl Drop for Waits {
+    fn drop(&mut self) {
+        WAITING.fetch_sub(1, Relaxed);
     }
 }
 
@@ -732,7 +750,7 @@ pub fn token_path() -> std::path::PathBuf {
 
 fn save_token(t: &str) -> std::io::Result<()> {
     use std::io::Write;
-    std::fs::create_dir_all(crate::config_dir())?;
+    crate::os::own_dir(&crate::config_dir())?;
     let tmp = token_path().with_extension("tmp");
     let _ = std::fs::remove_file(&tmp);
     let mut f = crate::os::private_file(&tmp)?;
@@ -742,6 +760,7 @@ fn save_token(t: &str) -> std::io::Result<()> {
 
 #[derive(Clone, PartialEq)]
 pub enum Screen {
+    Leaving,
     Login { code: Option<(String, String)>, error: Option<String>, busy: bool },
     Connecting,
     Main,
@@ -1901,6 +1920,12 @@ impl App {
                     Screen::Login { code: None, error: Some("The session ended. Sign in again.".into()), busy: false };
                 self.all();
             }
+            Ev::SignedOut(Ok(())) => self.quit = true,
+            Ev::SignedOut(Err(e)) => {
+                let e = format!("Signed out here, but not at Fluxer ({e}). End this session in Fluxer's settings.");
+                self.screen = Screen::Login { code: None, error: Some(e), busy: false };
+                self.all();
+            }
             Ev::LoginCode { code, url } => {
                 self.screen = Screen::Login { code: Some((code, url)), error: None, busy: true };
                 self.all();
@@ -2731,8 +2756,13 @@ impl App {
         let title = text::line(&title).into_owned();
         let body: String = text::line(body).chars().take(200).collect();
         let tx: Tx = self.net.tx.clone();
+        // While it waits for a click it takes a process and a thread. With many, the
+        // rest is only shown.
+        let waits = Waits::new();
         crate::net::spawn("notify", move || {
-            if crate::os::notify(&title, &body) && chan != 0 {
+            let clicked = crate::os::notify(&title, &body, waits.is_some());
+            drop(waits);
+            if clicked && chan != 0 {
                 tx(Ev::OpenChannel(chan));
             }
         });
@@ -2991,7 +3021,9 @@ impl App {
                 self.over(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
             }
             Act::AskLogout => {
-                let items = vec![("Sign out".into(), Act::Logout), ("Stay".into(), Act::Close)];
+                // Nobody can sign in to such an account again, and Fluxer deletes it.
+                let what = if self.d.me.claimed == Some(false) { "Sign out and lose this account" } else { "Sign out" };
+                let items = vec![(what.into(), Act::Logout), ("Stay".into(), Act::Close)];
                 self.over(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
             }
             Act::Theme(n) => self.set_theme(&n),
@@ -3048,7 +3080,11 @@ impl App {
                 let _ = std::fs::remove_file(token_path());
                 crate::compose::forget_saved();
                 self.drafts_read = false;
-                self.quit = true;
+                self.leave();
+                (self.popup, self.under) = (None, None);
+                self.screen = Screen::Leaving;
+                self.net.sign_out();
+                self.all();
             }
             Act::Jump(id) => self.jump(id),
             Act::ZoomBy(n) => {
@@ -4288,6 +4324,14 @@ mod flow;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_few_notifications_wait_for_a_click() {
+        let mut all: Vec<_> = (0..50).map(|_| Waits::new()).collect();
+        assert_eq!(all.iter().flatten().count(), 8);
+        all.clear();
+        assert!(Waits::new().is_some());
+    }
 
     #[test]
     fn shortcodes_leave_code_links_and_tokens_alone() {

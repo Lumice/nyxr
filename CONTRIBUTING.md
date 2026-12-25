@@ -36,6 +36,9 @@ Changed something in `src/voice/`? `tests/voice.py LIVEKIT_SERVER` holds real
 calls against LiveKit on your computer, without your microphone or speakers. It
 needs the `livekit-server` program and the Python packages `livekit` and `numpy`.
 
+Added a library? `python3 tools/licences.py x86_64-unknown-linux-gnu` collects the
+licence texts for a release, and says if one is missing.
+
 ## Where things are
 
 | File | Does |

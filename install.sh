@@ -1,8 +1,10 @@
 #!/bin/sh
 # Installs nyxr for the current user, or under PREFIX when it is set.
 set -eu
-cd "$(dirname "$0")"
 prefix=${PREFIX:-$HOME/.local}
+# A relative one counts from where you are, not from here.
+case $prefix in /*) ;; *) prefix=$PWD/$prefix ;; esac
+cd "$(dirname "$0")"
 bin=target/release/nyxr icon=assets/nyxr.svg
 # In a release download everything sits next to this script.
 [ -f nyxr ] && bin=nyxr icon=nyxr.svg

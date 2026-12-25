@@ -50,7 +50,8 @@ mod tests {
         b.drain();
         assert!(wait(80) >= Duration::from_millis(60), "still ringing");
         drop(a);
-        b.drain();
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(b.drain(), "nobody said that the other end is gone");
     }
 
     #[test]

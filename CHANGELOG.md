@@ -122,6 +122,18 @@
 - Fixed: a picture without a size, and an odd answer from the server, could end
   the program.
 - Fixed: names with hidden characters could take two lines or read backwards.
+- Signing out also ends the session at Fluxer and deletes the saved pictures.
+- Releases include the licence texts of the libraries inside nyxr.
+- Fixed: echo removal stopped working during a call when the microphone and the
+  speakers are separate devices.
+- Fixed: someone could be heard 300 ms late for the rest of a call after their
+  microphone had paused.
+- Fixed: a microphone or speaker that hangs can now be replaced during the call.
+- Fixed: a text with many different Chinese characters could freeze the window
+  for seconds, and clicking around for long while offline could too.
+- Fixed: saved pictures could take any amount of disk space until the next start.
+  Their folder is now closed to other users.
+- Fixed: `install.sh` put a relative `PREFIX` in the wrong place.
 - Fixed: channels you had never opened did not show as unread, and a timed mute
   went on after its end.
 - Fixed: channels you can't write in looked as if you could. nyxr now follows

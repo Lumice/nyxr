@@ -459,7 +459,7 @@ impl News {
             #[serde(deserialize_with = "ids")]
             answer_ids: Vec<Id>,
         }
-        let e: Heard = serde_json::from_str(d).map_err(|e| eprintln!("nyxr: skipped an event: {e}")).ok()?;
+        let e: Heard = serde_json::from_str(d).map_err(|e| eprintln!("{}", crate::net::skipped(name, &e))).ok()?;
         let (channel, message) = (e.channel_id, e.message_id);
         let added = match name {
             "MESSAGE_POLL_VOTE_ADD" | "MESSAGE_POLL_VOTE_ADD_MANY" => true,

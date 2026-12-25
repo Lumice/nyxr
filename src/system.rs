@@ -56,25 +56,7 @@ fn lasted(secs: i64) -> String {
     }
 }
 
-/// How the poll in a result message ended, after "has closed."
-fn poll(m: &Message) -> (String, String) {
-    let embed = m.embeds.iter().find(|e| e.kind == "poll_result");
-    let field = |name: &str| embed.and_then(|e| e.fields.iter().find(|f| f.name == name)).map(|f| f.value.as_str());
-    let num = |name: &str| field(name).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
-    let total = num("total_votes");
-    let result = match field("victor_answer_text") {
-        _ if embed.is_none() => String::new(),
-        Some(t) if total > 0 => {
-            let share = (num("victor_answer_votes") * 100 + total / 2) / total;
-            format!(" Winning answer: {t} ({share}%).")
-        }
-        _ if total > 0 => " The results were tied.".into(),
-        _ => " There were no votes.".into(),
-    };
-    (field("poll_question_text").unwrap_or("").into(), result)
-}
-
-/// The sentence for a system message.
+/// The sentence for a system message. A poll that ended has a card of its own.
 pub fn line(m: &Message, d: &Data, guild: Id) -> Vec<Run> {
     let person = |u: &User| {
         // Someone only named in this message is not in the list of people yet.
@@ -152,14 +134,6 @@ pub fn line(m: &Message, d: &Data, guild: Id) -> Vec<Run> {
         29 => vec![a, plain(" is now on stage.")],
         30 => vec![a, plain(" raised a hand.")],
         31 => vec![a, plain(" changed the stage topic to "), strong(text), plain(".")],
-        46 => {
-            let (question, result) = poll(m);
-            let mut line = vec![a, plain("'s poll "), strong(question), plain(format!(" has closed.{result}"))];
-            if to.message_id != 0 {
-                line.extend([plain(" "), tap("View poll", Tap::Message(m.channel_id, to.message_id))]);
-            }
-            line
-        }
         _ => vec![plain("Update nyxr to view this message.")],
     }
 }
@@ -212,7 +186,7 @@ mod tests {
     }
 
     #[test]
-    fn calls_and_polls_say_how_they_ended() {
+    fn calls_say_how_they_ended() {
         assert_eq!(of(3, ""), "Ada started a call.");
         // ID 0 is the start of Fluxer's clock, 2015.
         let call =
@@ -220,14 +194,5 @@ mod tests {
         assert_eq!(call(r#""1""#, "2015-01-01T01:04:01.000Z"), "Ada started a call that lasted 1 hour and 5 minutes.");
         assert_eq!(call(r#""7""#, "2015-01-01T00:00:20.000Z"), "You missed a call from Ada that lasted a few seconds.");
         assert_eq!(lasted(2 * 86400 + 3600 + 60), "2 days, 1 hour, and 1 minute");
-        let result = |fields: &str| of(46, &format!(r#","embeds":[{{"type":"poll_result","fields":[{fields}]}}]"#));
-        let q = r#"{"name":"poll_question_text","value":"Lunch?"},{"name":"total_votes","value":"3"}"#;
-        assert_eq!(
-            result(&format!(
-                r#"{q},{{"name":"victor_answer_text","value":"Soup"}},{{"name":"victor_answer_votes","value":"2"}}"#
-            )),
-            "Ada's poll Lunch? has closed. Winning answer: Soup (67%)."
-        );
-        assert_eq!(result(q), "Ada's poll Lunch? has closed. The results were tied.");
     }
 }

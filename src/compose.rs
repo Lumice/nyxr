@@ -109,14 +109,10 @@ pub fn forget_saved() {
 /// Written so that nobody else on the computer can read it.
 fn write_private(text: &str) -> std::io::Result<()> {
     use std::io::Write;
-    std::fs::create_dir_all(crate::config_dir())?;
+    crate::os::own_dir(&crate::config_dir())?;
     let tmp = path().with_extension("tmp");
     let _ = std::fs::remove_file(&tmp);
-    let mut o = std::fs::OpenOptions::new();
-    o.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
-    o.open(&tmp)?.write_all(text.as_bytes())?;
+    crate::os::private_file(&tmp)?.write_all(text.as_bytes())?;
     std::fs::rename(tmp, path())
 }
 

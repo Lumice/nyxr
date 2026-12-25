@@ -65,8 +65,12 @@ impl Line {
     pub fn push(&mut self, time: u64, gap: bool, data: Vec<u8>, now: Instant) {
         let Some(len) = self.opus.length(&data) else { return };
         let came = now.duration_since(self.began).as_micros() as i64 * MS as i64 / 1000 - time as i64;
-        // Clocks drift apart, so the earliest is forgotten slowly.
+        // Clocks drift apart, so the earliest is forgotten slowly. When the other clock
+        // stood still for a while, it means nothing any more.
         self.soonest = self.soonest.saturating_add(1).min(came);
+        if came - self.soonest > 1000 * MS as i64 {
+            self.soonest = came;
+        }
         let behind = (came - self.soonest) as u64 + len as u64 + 10 * MS;
         if behind > self.hold {
             self.hold = behind.min(MOST);
@@ -189,6 +193,11 @@ mod tests {
     /// Sends five seconds of a tone through a line. `path` says for each packet how many
     /// ms it takes, or None if it is lost. Gives what comes out, and what was held back.
     fn call(path: impl Fn(u64) -> Option<u64>) -> Option<(Vec<f32>, u64)> {
+        call_with(path, 0)
+    }
+
+    /// The same, but after two seconds the other side's clock stands still for so many ms.
+    fn call_with(path: impl Fn(u64) -> Option<u64>, rest: u64) -> Option<(Vec<f32>, u64)> {
         // The library may be missing where this is built.
         let opus = Opus::load().ok()?;
         let mut enc = opus.encoder(64000).unwrap();
@@ -197,9 +206,9 @@ mod tests {
         let (mut lost, mut last) = (false, 0);
         let mut out = vec![];
         let start = line.began;
-        for ms in (0..5000u64).step_by(10) {
-            if ms % 20 == 0 {
-                let i = ms / 20;
+        for ms in (0..5000 + rest).step_by(10) {
+            if ms % 20 == 0 && !(2000..2000 + rest).contains(&ms) {
+                let i = if ms < 2000 { ms } else { ms - rest } / 20;
                 let f: Vec<f32> =
                     (0..960).map(|k| ((i * 960 + k) as f32 * 440.0 / 48000.0 * 6.283_185_5).sin() * 0.3).collect();
                 let data = enc.encode(&f).unwrap();
@@ -244,6 +253,14 @@ mod tests {
         let Some((out, _)) = call(|i| (i % 12 != 5).then_some(20)) else { return };
         // Opus guesses what was lost, and a pure tone comes out weaker, but never silent.
         assert_eq!(holes(&out, 0.01), 0);
+    }
+
+    #[test]
+    fn someone_whose_clock_stood_still_is_not_heard_late() {
+        // As when a microphone is changed, or gone for a moment.
+        let Some((out, hold)) = call_with(|_| Some(20), 3000) else { return };
+        assert!(hold <= 45 * MS, "held back {} ms", hold / MS);
+        assert_eq!(holes(&out[5 * 48000..], 0.1), 0);
     }
 
     #[test]

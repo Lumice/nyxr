@@ -49,6 +49,8 @@ pub struct User {
     #[serde(deserialize_with = "nul")]
     pub avatar: String,
     pub bot: bool,
+    /// Only for yourself: whether you can sign in again.
+    pub claimed: Option<bool>,
     /// The digits after the name, or 0 where there are none.
     #[serde(rename = "discriminator", deserialize_with = "oid")]
     pub tag: Id,

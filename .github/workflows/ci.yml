@@ -23,6 +23,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: sudo apt-get update && sudo apt-get install -y fonts-noto-core fonts-noto-color-emoji fonts-ibm-plex python3-pil libopus0
       - run: cargo test --locked
+      - run: python3 tools/licences.py x86_64-unknown-linux-gnu > /dev/null
       - run: cargo build --locked
       - run: /usr/bin/python3 tests/tour.py
   windows:

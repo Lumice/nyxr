@@ -470,7 +470,8 @@ struct Installed {
 }
 
 impl Installed {
-    fn find(db: &fontdb::Database, locale: &str) -> Installed {
+    /// `han` is the font for Chinese characters when none of these are there.
+    fn find(db: &fontdb::Database, locale: &str, han: Option<&'static str>) -> Installed {
         let regions: [&str; 5] = match locale {
             l if l.starts_with("ja") => ["JP", "SC", "TC", "HK", "KR"],
             l if l.starts_with("ko") => ["KR", "SC", "TC", "HK", "JP"],
@@ -489,7 +490,8 @@ impl Installed {
             }
             v.leak()
         };
-        Installed { han: list(&regions), kana: list(&["JP", "SC", "TC"]), hangul: list(&["KR"]) }
+        let han = [list(&regions), han.map_or(&[], |h| vec![h].leak())].concat().leak();
+        Installed { han, kana: list(&["JP", "SC", "TC"]), hangul: list(&["KR"]) }
     }
 }
 
@@ -523,12 +525,50 @@ fn gap_key(c: char) -> u32 {
     }
 }
 
+/// Whether a character belongs to the large scripts, whose letters can only be drawn
+/// as they are. Searching for one that no font has takes milliseconds, and there are
+/// tens of thousands.
+fn rare(c: char) -> bool {
+    matches!(c as u32, 0x3400..=0xa4cf | 0x12000..=0x1b2ff | 0x20000..=0x2f7ff | 0x30000..=0x3ffff)
+        && c.is_alphanumeric()
+}
+
+/// The characters that at least one font has, a bit for each.
+fn drawable(db: &fontdb::Database) -> (Vec<u64>, Option<&'static str>) {
+    use cosmic_text::skrifa::{FontRef, MetadataProvider};
+    let mut all = vec![0; 0x40000 / 64];
+    let mut most = (0, None);
+    for face in db.faces() {
+        let mut han = 0;
+        db.with_face_data(face.id, |data, i| {
+            let Ok(font) = FontRef::from_index(data, i) else { return };
+            // Fallback fonts have to come in the normal weight.
+            let fits = face.weight == Weight::NORMAL || !font.axes().is_empty();
+            for (c, _) in font.charmap().mappings() {
+                if let Some(w) = all.get_mut(c as usize / 64) {
+                    *w |= 1 << (c % 64);
+                }
+                han += u32::from(fits && (0x4e00..0xa000).contains(&c));
+            }
+        });
+        if han > most.0 {
+            most = (han, face.families.first().map(|f| f.0.clone()));
+        }
+    }
+    // Built once per run, so leaking a name is fine.
+    (all, most.1.map(|n| &*n.leak()))
+}
+
 pub struct Fonts {
     pub fs: FontSystem,
     /// The font list before any font was opened, to start over from.
     pristine: fontdb::Database,
     locale: String,
     gaps: HashSet<u32>,
+    /// See `drawable`. Empty until it is needed.
+    drawable: Vec<u64>,
+    /// The font with the most Chinese characters.
+    han: Option<&'static str>,
     cache: SwashCache,
     labels: HashMap<(u64, u32, u32), TextBlock>,
     advance: HashMap<String, f32>,
@@ -543,18 +583,20 @@ impl Fonts {
         let (locale, mut pristine) = FontSystem::new().into_locale_and_db();
         crate::os::stand_ins(&mut pristine);
         Fonts {
-            fs: Self::system(&locale, &pristine),
+            fs: Self::system(&locale, &pristine, None),
             pristine,
             locale,
             gaps: HashSet::new(),
+            drawable: vec![],
+            han: None,
             cache: SwashCache::new(),
             labels: HashMap::new(),
             advance: HashMap::new(),
         }
     }
 
-    fn system(locale: &str, db: &fontdb::Database) -> FontSystem {
-        let found = Installed::find(db, locale);
+    fn system(locale: &str, db: &fontdb::Database, han: Option<&'static str>) -> FontSystem {
+        let found = Installed::find(db, locale, han);
         FontSystem::new_with_locale_and_db_and_fallback(locale.into(), db.clone(), found)
     }
 
@@ -590,29 +632,58 @@ impl Fonts {
         like.iter().find_map(|n| find(n)).unwrap_or_else(|| wanted.first().map_or(String::new(), |s| s.to_string()))
     }
 
+    /// Looks before a long text is drawn, not only after a search found nothing.
+    fn expect(&mut self, text: impl Iterator<Item = char>) {
+        if self.drawable.is_empty() && text.filter(|c| rare(*c)).nth(40).is_some() {
+            self.look();
+        }
+    }
+
+    /// Looks into every font for what it can draw, once.
+    fn look(&mut self) {
+        if self.drawable.is_empty() {
+            (self.drawable, self.han) = drawable(&self.pristine);
+            self.fs = Self::system(&self.locale, &self.pristine, self.han);
+        }
+    }
+
+    fn gap(&self, c: char) -> bool {
+        let seen = |c: usize| self.drawable.is_empty() || self.drawable[c / 64] >> (c % 64) & 1 == 1;
+        self.gaps.contains(&gap_key(c)) || rare(c) && !seen(c as usize)
+    }
+
     /// Replaces characters that no installed font can draw.
-    fn known<'a>(&self, s: &'a str) -> std::borrow::Cow<'a, str> {
-        if s.is_ascii() || !s.chars().any(|c| self.gaps.contains(&gap_key(c))) {
+    fn known<'a>(&mut self, s: &'a str) -> std::borrow::Cow<'a, str> {
+        if s.is_ascii() {
             return s.into();
         }
-        s.chars().map(|c| if self.gaps.contains(&gap_key(c)) { '\u{25a1}' } else { c }).collect::<String>().into()
+        self.expect(s.chars());
+        if !s.chars().any(|c| self.gap(c)) {
+            return s.into();
+        }
+        s.chars().map(|c| if self.gap(c) { '\u{25a1}' } else { c }).collect::<String>().into()
     }
 
     fn learn(&mut self, b: &Buffer) {
+        let mut more = false;
         for r in b.layout_runs() {
             for g in r.glyphs.iter().filter(|g| g.glyph_id == 0) {
                 // Joiners and the like inside a cluster are not gaps.
                 if let Some(c) = r.text[g.start..g.end].chars().next().filter(|c| !c.is_control() && !c.is_ascii()) {
                     self.gaps.insert(gap_key(c));
+                    more |= rare(c);
                 }
             }
+        }
+        if more {
+            self.look();
         }
     }
 
     /// Forgets shaped labels, rasterised glyphs and opened fonts. They come
     /// back on demand, and font IDs stay the same.
     pub fn trim(&mut self) {
-        self.fs = Self::system(&self.locale, &self.pristine);
+        self.fs = Self::system(&self.locale, &self.pristine, self.han);
         self.labels = HashMap::new();
         self.cache = SwashCache::new();
     }
@@ -637,6 +708,7 @@ impl Fonts {
         width: i32,
         name: &dyn Fn(&Span) -> (String, Option<Color>),
     ) -> TextBlock {
+        self.expect(runs.iter().flat_map(|r| r.text.chars()));
         let em = self.em(look.family);
         let mut spans: Vec<Span> = Vec::new();
         let mut veiled = Vec::new();
@@ -948,6 +1020,40 @@ mod tests {
         assert_eq!(show("a```rust\nfn x\n```b"), "Para[a]Code[fn/16@other| x/16]Para[b]");
         assert_eq!(show("- a\n- b"), "Para[• a\n• b]");
         assert_eq!(show("```open"), "Para[```open]");
+    }
+
+    #[test]
+    fn letters_that_no_font_has_are_not_searched_for() {
+        let mut f = Fonts::new();
+        let look = Look {
+            family: "IBM Plex Mono",
+            code: "IBM Plex Mono",
+            size: 16.0,
+            line: 22.0,
+            color: 0,
+            link: 0,
+            mention: 0,
+            code_color: 0,
+            emoji: 1.4,
+            uni: 1.2,
+            tint: Default::default(),
+        };
+        let draw = |f: &mut Fonts, from: u32, to: u32| {
+            let s: String = (from..to).filter_map(char::from_u32).collect();
+            f.layout(&parse(&s)[0].runs, &look, 600, &|_| (String::new(), None));
+        };
+        // A few are searched for. What the fonts say about themselves fits with that.
+        draw(&mut f, 0x5000, 0x5020);
+        let found = f.gaps.clone();
+        f.look();
+        for c in 0x5000..0x5020 {
+            assert_eq!(f.drawable[c as usize / 64] >> (c % 64) & 1 == 0, found.contains(&c), "{c:x}");
+        }
+        // Of these many are missing in most fonts, and that is known before.
+        let mut f = Fonts::new();
+        draw(&mut f, 0x5000, 0x5400);
+        draw(&mut f, 0x17000, 0x17400);
+        assert!(f.gaps.is_empty(), "{} were searched for", f.gaps.len());
     }
 
     #[test]

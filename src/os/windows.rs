@@ -156,6 +156,12 @@ fn user() -> std::io::Result<String> {
     }
 }
 
+/// Makes a folder. Those in a person's AppData are closed to others already.
+pub fn own_dir(d: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(d)
+}
+pub fn close_dir(_: &Path) {}
+
 /// Makes a new file that only this person can read. What the folder allows others
 /// doesn't count for it.
 pub fn private_file(path: &Path) -> std::io::Result<std::fs::File> {
@@ -197,6 +203,13 @@ pub fn private_file(path: &Path) -> std::io::Result<std::fs::File> {
 pub type Watched = WSAPOLLFD;
 pub type Fd = SOCKET;
 
+/// The other end can't see that this one closes, so it is told.
+impl Drop for Wake {
+    fn drop(&mut self) {
+        let _ = self.0.send(&[1]);
+    }
+}
+
 /// Wakes a thread that waits for its sockets. Windows can only wait for sockets
 /// together with other sockets, so this is a pair of them that talk to nobody else.
 pub struct Wake(std::net::UdpSocket);
@@ -219,9 +232,13 @@ impl Wake {
     pub fn ring(&self) {
         let _ = self.0.send(&[0]);
     }
-    pub fn drain(&self) {
-        let mut sink = [0; 8];
-        while self.0.recv(&mut sink).is_ok() {}
+    /// Forgets the rings. Says whether the other end is gone.
+    pub fn drain(&self) -> bool {
+        let (mut sink, mut gone) = ([0; 8], false);
+        while self.0.recv(&mut sink).is_ok() {
+            gone |= sink[0] == 1;
+        }
+        gone
     }
     pub fn watch(&self) -> Watched {
         watch(raw(&self.0), false)
@@ -318,7 +335,7 @@ unsafe extern "system" fn hear(w: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
 
 /// Shows a notification until it is gone. True if it was clicked. Windows only shows
 /// them for programs with an icon next to the clock, so there is one meanwhile.
-pub fn notify(title: &str, body: &str) -> bool {
+pub fn notify(title: &str, body: &str, _click: bool) -> bool {
     let Some(win) = Hidden::new() else { return false };
     // SAFETY: plain data, a window of this thread, and a message loop for it.
     unsafe {

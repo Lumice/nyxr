@@ -82,6 +82,16 @@ pub fn cache_dir() -> PathBuf {
     xdg("XDG_CACHE_HOME", ".cache")
 }
 
+/// Makes a folder that only this person can look into.
+pub fn own_dir(d: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(d)
+}
+/// The same for a folder that is there already.
+pub fn close_dir(d: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700));
+}
 /// Makes a new file that only this person can read.
 pub fn private_file(path: &Path) -> std::io::Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
@@ -110,9 +120,16 @@ impl Wake {
     pub fn ring(&self) {
         let _ = (&self.0).write(&[0]);
     }
-    pub fn drain(&self) {
+    /// Forgets the rings. Says whether the other end is gone.
+    pub fn drain(&self) -> bool {
         let mut sink = [0; 64];
-        while matches!((&self.0).read(&mut sink), Ok(n) if n > 0) {}
+        loop {
+            match (&self.0).read(&mut sink) {
+                Ok(0) => return true,
+                Ok(_) => {}
+                Err(_) => return false,
+            }
+        }
     }
     pub fn watch(&self) -> Watched {
         watch(self.0.as_raw_fd(), false)
@@ -220,12 +237,15 @@ pub fn pick(many: bool) -> Result<Vec<PathBuf>, String> {
     Err("Attaching files needs kdialog or zenity installed.".into())
 }
 
-/// Shows a notification until it is gone. True if it was clicked.
-pub fn notify(title: &str, body: &str) -> bool {
+/// Shows a notification until it is gone. True if it was clicked, which only counts
+/// with `click`.
+pub fn notify(title: &str, body: &str, click: bool) -> bool {
     // Notification bodies may be read as markup.
     let body = body.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
     let out = Command::new("notify-send")
-        .args(["-a", "nyxr", "-t", "8000", "-A", "default=Open", "--", title, &body])
+        .args(["-a", "nyxr", "-t", "8000"])
+        .args(if click { &["-A", "default=Open"][..] } else { &[] })
+        .args(["--", title, &body])
         .output();
     out.is_ok_and(|o| o.stdout.starts_with(b"default"))
 }

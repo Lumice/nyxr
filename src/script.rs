@@ -5,7 +5,7 @@
 //! `$mine` for your newest message there),
 //! drag-text TEXT (selects the message text containing it), wheel N, travel -1|1, type TEXT, key NAME, theme NAME, focus 0|1, attach TEXT,
 //! drag 0|1 (files held over the window), drop PATH|PATH (letting go of them), restart,
-//! check NAME (partial repaints match a full one), shot FILE, text, log, lit, typing, where, toast, strangers, speed, mem, cpu,
+//! check NAME (partial repaints match a full one), shot FILE, text, log, lit, typing, where, toast, strangers, session, speed, mem, cpu,
 //! until-playing N (waits for that many moving pictures), playing NAME (says how many there are),
 //! paste TEXT, theme-file NAME (what is in it, and which theme is used), theme-write NAME TEXT,
 //! slide ACTION PERCENT (holds a row, drags to that part of its width and stays there until `release`),
@@ -267,6 +267,15 @@ pub fn run(path: &str) {
             // Stands in for choosing where in the save dialog.
             "savedir" => a.save_to = Some(arg.into()),
             "toast" => println!("log toast {arg}: {}", a.toast.as_ref().map_or("", |t| &t.0)),
+            "session" => {
+                let there = |p: std::path::PathBuf| if p.exists() { "there" } else { "gone" };
+                println!(
+                    "log session {arg}: {}, pictures {}, {}",
+                    there(crate::app::token_path()),
+                    there(crate::cache_dir().join("img")),
+                    if a.quit { "ends" } else { "goes on" }
+                );
+            }
             "where" => println!("log where {arg}: {}", a.d.chan_name(a.chan)),
             "tally" => println!("log tally {arg}: {}", a.poll_tally()),
             "text" => {

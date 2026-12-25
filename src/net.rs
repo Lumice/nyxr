@@ -23,6 +23,8 @@ pub enum Ev {
     /// Connection problem to show, or None when it is over.
     Offline(Option<String>),
     LoggedOut,
+    /// Whether signing out reached Fluxer, or why not.
+    SignedOut(Res<()>),
     LoginCode {
         code: String,
         url: String,
@@ -295,6 +297,10 @@ fn own_traits(ready: &str) -> Vec<String> {
     serde_json::from_str::<Only>(ready).map(|o| o.user.traits).unwrap_or_default()
 }
 
+/// Without these, Fluxer says that threads don't exist, and leaves the poll
+/// permissions of roles as they were.
+const KNOW: (&str, &str) = ("X-Fluxer-Features", "channel_threads,polls,stage_channels");
+
 impl Http {
     /// Reads the instance's discovery document to find its endpoints.
     pub fn discover(instance: &str) -> Res<Http> {
@@ -328,9 +334,7 @@ impl Http {
     fn run(&self, method: &str, path: &str, body: Body<'_>, code: &mut String) -> Res<Vec<u8>> {
         let url = format!("{}/v1{path}", self.api);
         for attempt in 0..3 {
-            // Without these, Fluxer says that threads don't exist, and leaves the
-            // poll permissions of roles as they were.
-            let (know, what) = ("X-Fluxer-Features", "channel_threads,polls,stage_channels");
+            let (know, what) = KNOW;
             let mut b = ureq::http::Request::builder().method(method).uri(&url).header(know, what);
             let token = self.token.lock().unwrap().clone();
             if !token.is_empty() {
@@ -415,6 +419,17 @@ impl Http {
             return Err(format!("HTTP {}", r.status()));
         }
         std::io::copy(&mut r.body_mut().as_reader(), to).map(drop).map_err(|e| e.to_string())
+    }
+
+    /// Ends the session at Fluxer, within seconds or not at all.
+    fn sign_out(&self, token: String) -> Res<()> {
+        let rq = self.agent.post(format!("{}/v1/auth/logout", self.api)).header("Authorization", token);
+        let rq = rq.header(KNOW.0, KNOW.1).config().timeout_global(Some(Duration::from_secs(5))).build();
+        match rq.send_empty().map_err(|e| e.to_string())?.status().as_u16() {
+            // 401: it had ended before.
+            200..=299 | 401 => Ok(()),
+            s => Err(format!("HTTP {s}")),
+        }
     }
 
     pub fn media_bytes(&self, url: &str) -> Res<Vec<u8>> {
@@ -564,6 +579,19 @@ impl Net {
         spawn("gateway", move || gateway(url, token, rx, b, ev));
     }
 
+    /// Leaves the gateway and ends the session.
+    pub fn sign_out(&mut self) {
+        self.cmd = None;
+        let token = std::mem::take(&mut *self.http.token.lock().unwrap());
+        self.side(move |h| {
+            images::forget();
+            let done = h.sign_out(token);
+            // Some may have been on their way.
+            images::forget();
+            Some(Ev::SignedOut(done))
+        });
+    }
+
     pub fn login(&self) {
         let (h, t) = (self.http.clone(), self.tx.clone());
         spawn("login", move || {
@@ -620,6 +648,8 @@ struct Frame<'a> {
 enum End {
     Retry(String),
     Fatal,
+    /// Nobody wants this connection any more.
+    Left,
 }
 
 struct Session {
@@ -631,9 +661,10 @@ struct Session {
 fn gateway(url: String, token: String, rx: mpsc::Receiver<Value>, wake: Wake, tx: Tx) {
     let mut ses = Session { id: String::new(), seq: None, me: 0 };
     let mut delay = 1;
-    loop {
+    while !wake.drain() {
         let began = Instant::now();
         match run_gateway(&url, &token, &rx, &wake, &tx, &mut ses) {
+            End::Left => return,
             End::Fatal => {
                 tx(Ev::LoggedOut);
                 return;
@@ -786,7 +817,9 @@ fn run_gateway(url: &str, token: &str, rx: &mpsc::Receiver<Value>, wake: &Wake, 
             until = until.min(t + HEARTBEAT_GRACE);
         }
         poll(&mut [watch(fd, blocked), wake.watch()], until.saturating_duration_since(Instant::now()));
-        wake.drain();
+        if wake.drain() {
+            return End::Left;
+        }
     }
 }
 
@@ -806,12 +839,19 @@ fn identify(token: &str) -> Value {
     }})
 }
 
+/// What to say about an event nyxr can't read. The error itself quotes what was in
+/// there, which may be private.
+pub fn skipped(name: &str, e: &serde_json::Error) -> String {
+    format!("nyxr: skipped an event: {name}, line {} column {}", e.line(), e.column())
+}
+
 fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
-    fn p<T: DeserializeOwned>(d: &str) -> Option<T> {
+    let d = (name, d);
+    fn p<T: DeserializeOwned>((name, d): (&str, &str)) -> Option<T> {
         match serde_json::from_str(d) {
             Ok(v) => Some(v),
             Err(e) => {
-                eprintln!("nyxr: skipped an event: {e}");
+                eprintln!("{}", skipped(name, &e));
                 None
             }
         }
@@ -861,7 +901,7 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
     }
     let ev = match name {
         "READY" => p::<Ready>(d).map(|mut r| {
-            r.traits = own_traits(d);
+            r.traits = own_traits(d.1);
             ses.id = r.session_id.clone();
             ses.me = r.user.id;
             Ev::Ready(Box::new(r))
@@ -876,7 +916,7 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
         "RECENT_MENTION_DELETE" => p::<Mix>(d).map(|x| Ev::MentionGone(x.message_id)),
         "CHANNEL_RECIPIENT_ADD" => p(d).map(|x| Ev::Groups(crate::group::Reply::Joined(x))),
         "CHANNEL_RECIPIENT_REMOVE" => p(d).map(|x| Ev::Groups(crate::group::Reply::Left(x))),
-        n if n.starts_with("MESSAGE_POLL_") => crate::polls::News::event(n, d).map(Ev::Poll),
+        n if n.starts_with("MESSAGE_POLL_") => crate::polls::News::event(n, d.1).map(Ev::Poll),
         "VOICE_STATE_UPDATE" => p(d).map(|v| Ev::VoiceState(Box::new(v))),
         "VOICE_SERVER_UPDATE" => p(d).map(|w| Ev::Way(Box::new(w))),
         "CALL_CREATE" | "CALL_UPDATE" => p(d).map(|c| Ev::Call(Box::new(c), false)),
@@ -1105,6 +1145,41 @@ mod tests {
         for name in ignored {
             assert!(!told(name), "{name}");
         }
+    }
+
+    fn offline() -> Net {
+        let http = Http {
+            agent: agent(),
+            api: String::new(),
+            media: String::new(),
+            gateway: "ws://127.0.0.1:1".into(),
+            web: String::new(),
+            invite: String::new(),
+            per_server: None,
+            hosts: vec![],
+            limits: Value::Null,
+            token: Mutex::default(),
+        };
+        Net::start(http, Arc::new(|_| {}))
+    }
+
+    #[test]
+    fn being_offline_for_long_does_not_stop_the_window() {
+        let (tx, rx) = mpsc::channel();
+        spawn("window", move || {
+            let mut net = offline();
+            net.connect(String::new());
+            // Far more than a pipe holds.
+            (0..20_000).for_each(|_| net.gateway(4, Value::Null));
+            let _ = tx.send(());
+        });
+        assert!(rx.recv_timeout(Duration::from_secs(10)).is_ok(), "it waits for the connection");
+    }
+
+    #[test]
+    fn what_someone_wrote_does_not_get_into_the_log() {
+        let e = serde_json::from_str::<Vec<u8>>("\"my private words\"").unwrap_err();
+        assert_eq!(skipped("MESSAGE_CREATE", &e), "nyxr: skipped an event: MESSAGE_CREATE, line 1 column 18");
     }
 
     #[test]

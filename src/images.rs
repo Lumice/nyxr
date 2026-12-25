@@ -13,7 +13,7 @@ use std::fs::File;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{BufRead, BufReader, Cursor, Seek};
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -97,19 +97,35 @@ fn cache_dir() -> std::path::PathBuf {
     crate::cache_dir().join("img")
 }
 
-/// Counts what is written, and says when to look at the size of the folder.
-fn enough(n: usize) -> bool {
-    static NEW: AtomicUsize = AtomicUsize::new(0);
-    let all = NEW.fetch_add(n, Ordering::Relaxed) + n >= 16 << 20;
-    if all {
-        NEW.store(0, Ordering::Relaxed);
+/// Looks after the pictures on the disk when nyxr starts.
+pub fn prune_disk() {
+    // Folders of earlier versions were open to others.
+    crate::os::close_dir(&crate::cache_dir());
+    prune(&cache_dir(), DISK_CAP);
+}
+
+/// Forgets all pictures on the disk.
+pub fn forget() {
+    let _ = std::fs::remove_dir_all(cache_dir());
+}
+
+/// Puts a file into the folder, and makes room now and then.
+fn keep(path: &Path, bytes: &[u8], cap: u64, new: &AtomicU64) {
+    let Some(dir) = path.parent() else { return };
+    let _ = crate::os::own_dir(dir);
+    let tmp = path.with_extension(format!("{:?}", std::thread::current().id()).replace(['(', ')'], ""));
+    if std::fs::write(&tmp, bytes).is_ok() {
+        let _ = std::fs::rename(&tmp, path);
     }
-    all
+    if new.fetch_add(bytes.len() as u64, Relaxed) > cap / 4 {
+        new.store(0, Relaxed);
+        prune(dir, cap);
+    }
 }
 
 /// Drops the least recently written files once the folder is over its cap.
-pub fn prune_disk() {
-    let Ok(rd) = std::fs::read_dir(cache_dir()) else { return };
+fn prune(dir: &Path, cap: u64) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
     let mut files: Vec<(SystemTime, u64, std::path::PathBuf)> = rd
         .flatten()
         .filter_map(|e| e.metadata().ok().and_then(|m| Some((m.modified().ok()?, m.len(), e.path()))))
@@ -117,7 +133,7 @@ pub fn prune_disk() {
     let mut total: u64 = files.iter().map(|f| f.1).sum();
     files.sort();
     for (_, len, path) in files {
-        if total <= DISK_CAP {
+        if total <= cap {
             break;
         }
         let _ = std::fs::remove_file(path);
@@ -131,14 +147,8 @@ pub fn fetch(h: &Http, r: &ImgReq) -> Option<Decoded> {
         return Some(d);
     }
     let bytes = h.media_bytes(&r.url).ok()?;
-    let _ = std::fs::create_dir_all(cache_dir());
-    let tmp = path.with_extension(format!("{:?}", std::thread::current().id()).replace(['(', ')'], ""));
-    if std::fs::write(&tmp, &bytes).is_ok() {
-        let _ = std::fs::rename(&tmp, &path);
-        if enough(bytes.len()) {
-            prune_disk();
-        }
-    }
+    static NEW: AtomicU64 = AtomicU64::new(0);
+    keep(&path, &bytes, DISK_CAP, &NEW);
     decode(bytes, r, &path)
 }
 
@@ -572,12 +582,6 @@ mod tests {
     }
 
     #[test]
-    fn the_folder_is_looked_at_again_after_16_megabytes() {
-        assert!(!enough(10 << 20) && enough(6 << 20));
-        assert!(!enough(10 << 20) && enough(20 << 20));
-    }
-
-    #[test]
     fn animation_loops_with_one_frame_in_memory() {
         let Some(Decoded::Anim(m)) = open(&gif(3), &req(4, 2, true)) else { panic!("it moves") };
         let mut a = Anim::new(m, 4, 2);
@@ -591,6 +595,23 @@ mod tests {
         a.step(now);
         a.step(now);
         assert_eq!((a.cur.px[0], a.cur.w, a.cur.h), (first, 4, 2));
+    }
+
+    #[test]
+    fn the_folder_stays_small_and_private() {
+        let dir = std::env::temp_dir().join(format!("nyxr-test-{}", std::process::id())).join("img");
+        let new = AtomicU64::new(0);
+        for i in 0..40 {
+            keep(&dir.join(i.to_string()), &[0; 100], 1000, &new);
+        }
+        #[cfg(unix)]
+        let mode = std::os::unix::fs::PermissionsExt::mode(&dir.metadata().unwrap().permissions()) & 0o777;
+        let left = std::fs::read_dir(&dir).unwrap().count();
+        let last = dir.join("39").exists();
+        std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+        assert!((10..=13).contains(&left) && last, "{left} files are left");
+        #[cfg(unix)]
+        assert_eq!(mode, 0o700);
     }
 
     #[test]

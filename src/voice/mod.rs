@@ -84,6 +84,8 @@ pub struct Call {
     orders: mpsc::Sender<Order>,
     wake: Wake,
     shared: Arc<Shared>,
+    /// Starts the threads for the microphone and the speakers.
+    sound: Box<dyn Fn() + Send>,
 }
 
 impl Call {
@@ -109,21 +111,20 @@ impl Call {
         let tell: Arc<dyn Fn(News) + Send + Sync> = Arc::new(tell);
 
         *shared.ports.lock().unwrap() = choice.ports;
-        let (sh, t) = (shared.clone(), tell.clone());
-        let nudge = wake.again().map_err(|e| e.to_string())?;
-        sound::start(
-            "microphone",
-            shared.clone(),
-            move |e| t(News::Trouble(e)),
-            move || {
-                sound::listen(opus, &sh, |f| {
-                    let _ = frames_tx.send(f);
-                    nudge.ring();
-                })
-            },
-        );
-        let (sh, t) = (shared.clone(), tell.clone());
-        sound::start("speakers", shared.clone(), move |e| t(News::Trouble(e)), move || sound::play(&sh));
+        let nudge = Arc::new(wake.again().map_err(|e| e.to_string())?);
+        let (all, t) = (shared.clone(), tell.clone());
+        let sound = Box::new(move || {
+            let (sh, tell, frames, nudge) = (all.clone(), t.clone(), frames_tx.clone(), nudge.clone());
+            let send = move |f| {
+                let _ = frames.send(f);
+                nudge.ring();
+            };
+            let trouble = move |e| tell(News::Trouble(e));
+            sound::start("microphone", all.clone(), trouble.clone(), move |turn| sound::listen(opus, &sh, turn, &send));
+            let sh = all.clone();
+            sound::start("speakers", all.clone(), trouble, move |turn| sound::play(&sh, turn));
+        });
+        sound();
 
         let sh = shared.clone();
         let nudge = wake.again().map_err(|e| e.to_string())?;
@@ -146,7 +147,7 @@ impl Call {
             }
             run.shared.over.store(true, Relaxed);
         });
-        Ok(Call { orders, wake, shared })
+        Ok(Call { orders, wake, shared, sound })
     }
 
     fn order(&self, o: Order) {
@@ -181,6 +182,7 @@ impl Call {
     pub fn ports(&self, p: Ports) {
         *self.shared.ports.lock().unwrap() = p;
         self.shared.turn.fetch_add(1, Relaxed);
+        (self.sound)();
     }
     pub fn volume(&self, user: u64, v: f32) {
         self.order(Order::Volume(user, v));
@@ -955,6 +957,30 @@ mod tests {
         }
         drop(call);
         std::thread::sleep(Duration::from_millis(300));
+    }
+
+    #[test]
+    fn a_microphone_that_hangs_can_be_replaced() {
+        // Nobody answers there, so the test says that we may speak.
+        let grant = Grant { endpoint: "ws://127.0.0.1:1".into(), ..Grant::default() };
+        let ports = |ms| Ports { tone: Some(440), hangs: Duration::from_millis(ms), ..Ports::default() };
+        let choice = Choice { bits: 64000, ports: ports(900), ..Choice::default() };
+        // The library may be missing where this is built.
+        let Ok(call) = Call::start(grant, choice, HashMap::new(), Arc::default(), |_| {}) else { return };
+        let sh = call.shared.clone();
+        sh.speak.store(true, Relaxed);
+        let time = || sh.clock.load(Relaxed);
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(time(), 0);
+        call.ports(ports(0));
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(time() > 0, "the other one does not run");
+        // And that one too, before the first answers.
+        call.ports(ports(5000));
+        std::thread::sleep(Duration::from_millis(100));
+        let then = time();
+        std::thread::sleep(Duration::from_millis(400));
+        assert_eq!(time(), then, "the first one still counts");
     }
 
     #[test]
