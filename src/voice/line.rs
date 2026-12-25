@@ -174,9 +174,9 @@ impl Line {
         self.next = Some(next + p.len);
         let n = b.len().min(self.pcm.len());
         let at = self.pcm.len() - n;
-        for i in 0..n {
+        for (i, new) in b.iter().enumerate().take(n) {
             let t = i as f32 / n as f32;
-            self.pcm[at + i] = self.pcm[at + i] * (1.0 - t) + b[i] * t;
+            self.pcm[at + i] = self.pcm[at + i] * (1.0 - t) + *new * t;
         }
     }
 }

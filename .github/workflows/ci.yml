@@ -8,7 +8,10 @@ concurrency:
   cancel-in-progress: true
 jobs:
   lint:
-    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, macos-14]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal -c clippy,rustfmt && rustup default stable
@@ -25,3 +28,13 @@ jobs:
       - run: cargo test --locked
       - run: cargo build --locked
       - run: /usr/bin/python3 tests/tour.py
+  test-mac:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - run: brew install opus && python3 -m pip install --user Pillow
+      - run: cargo test --locked
+      - run: cargo build --locked
+      - run: python3 tests/tour.py

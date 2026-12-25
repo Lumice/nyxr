@@ -2307,15 +2307,24 @@ impl App {
             return;
         }
         let body: String = body.chars().take(200).collect();
-        // Notification bodies may be read as markup.
+        // Linux notification bodies may be read as markup.
+        #[cfg(not(target_os = "macos"))]
         let body = body.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
         let tx: Tx = self.net.tx.clone();
         crate::net::spawn("notify", move || {
-            let out = std::process::Command::new("notify-send")
-                .args(["-a", "nyxr", "-t", "8000", "-A", "default=Open", "--", &title, &body])
-                .output();
-            if chan != 0 && out.is_ok_and(|o| o.stdout.starts_with(b"default")) {
-                tx(Ev::OpenChannel(chan));
+            #[cfg(target_os = "macos")]
+            {
+                crate::mac::notify(&title, &body);
+                let _ = (tx, chan);
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                let out = std::process::Command::new("notify-send")
+                    .args(["-a", "nyxr", "-t", "8000", "-A", "default=Open", "--", &title, &body])
+                    .output();
+                if chan != 0 && out.is_ok_and(|o| o.stdout.starts_with(b"default")) {
+                    tx(Ev::OpenChannel(chan));
+                }
             }
         });
     }

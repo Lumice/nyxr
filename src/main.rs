@@ -10,6 +10,8 @@ mod echo;
 mod friends;
 mod images;
 mod log;
+#[cfg(target_os = "macos")]
+mod mac;
 mod me;
 mod model;
 mod net;
@@ -24,7 +26,10 @@ mod view;
 mod voice;
 mod window;
 
-use net::{Clip, Ev, Tx};
+#[cfg(not(target_os = "macos"))]
+use net::Clip;
+use net::{Ev, Tx};
+#[cfg(not(target_os = "macos"))]
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -34,16 +39,43 @@ fn xdg(var: &str, fallback: &str) -> PathBuf {
     base.unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(fallback)).join("nyxr")
 }
 pub fn config_dir() -> PathBuf {
+    #[cfg(target_os = "macos")]
+    return xdg("XDG_CONFIG_HOME", "Library/Application Support");
+    #[cfg(not(target_os = "macos"))]
     xdg("XDG_CONFIG_HOME", ".config")
 }
 pub fn cache_dir() -> PathBuf {
+    #[cfg(target_os = "macos")]
+    return xdg("XDG_CACHE_HOME", "Library/Caches");
+    #[cfg(not(target_os = "macos"))]
     xdg("XDG_CACHE_HOME", ".cache")
+}
+
+pub fn platform_name() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "macOS"
+    } else if cfg!(target_os = "linux") {
+        "Linux"
+    } else {
+        std::env::consts::OS
+    }
+}
+
+pub fn primary_key_name() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Cmd"
+    } else {
+        "Ctrl"
+    }
 }
 
 /// Hands freed heap pages back to the system.
 pub fn give_back_memory() {
     // SAFETY: malloc_trim has no preconditions.
-    unsafe { libc::malloc_trim(0) };
+    #[cfg(target_os = "linux")]
+    unsafe {
+        libc::malloc_trim(0)
+    };
 }
 
 /// Local (day number, hour, minute, day, month 0-11, year).
@@ -126,7 +158,7 @@ fn web(u: &str) -> bool {
 /// Only web links are ever opened, never files or other schemes.
 pub fn open_url(u: &str) {
     if web(u) {
-        let mut c = Command::new("xdg-open");
+        let mut c = Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" });
         c.arg(u);
         detach(c);
     }
@@ -150,6 +182,9 @@ pub fn play(u: &str) {
 pub fn copy(s: &str) {
     let s = s.to_string();
     net::spawn("copy", move || {
+        #[cfg(target_os = "macos")]
+        mac::copy_text(&s);
+        #[cfg(not(target_os = "macos"))]
         if let Ok(mut c) = Command::new("wl-copy").stdin(Stdio::piped()).stdout(Stdio::null()).spawn() {
             if let Some(mut i) = c.stdin.take() {
                 let _ = i.write_all(s.as_bytes());
@@ -161,64 +196,83 @@ pub fn copy(s: &str) {
 
 pub fn paste(tx: Tx) {
     net::spawn("paste", move || {
-        let run = |args: &[&str]| Command::new("wl-paste").args(args).stderr(Stdio::null()).output().map(|o| o.stdout);
-        let Ok(types) = run(&["-l"]) else {
-            return tx(Ev::Failed("Pasting needs wl-clipboard installed.".into()));
-        };
-        let types = String::from_utf8_lossy(&types).into_owned();
-        let has = |t: &str| types.lines().any(|l| l == t);
-        if has("text/plain") || has("text/plain;charset=utf-8") || has("UTF8_STRING") {
-            if let Ok(b) = run(&["-n", "-t", "text"]) {
-                tx(Ev::Clipboard(Clip::Text(String::from_utf8_lossy(&b).into_owned())));
-            }
-            return;
+        #[cfg(target_os = "macos")]
+        if let Some(clip) = mac::clipboard() {
+            tx(Ev::Clipboard(clip));
         }
-        for (mime, name) in [
-            ("image/png", "image.png"),
-            ("image/jpeg", "image.jpg"),
-            ("image/gif", "image.gif"),
-            ("image/webp", "image.webp"),
-        ] {
-            if has(mime) {
-                if let Ok(data) = run(&["-t", mime]) {
-                    tx(Ev::Clipboard(Clip::File { name: name.into(), data }));
+        #[cfg(not(target_os = "macos"))]
+        {
+            let run =
+                |args: &[&str]| Command::new("wl-paste").args(args).stderr(Stdio::null()).output().map(|o| o.stdout);
+            let Ok(types) = run(&["-l"]) else {
+                return tx(Ev::Failed("Pasting needs wl-clipboard installed.".into()));
+            };
+            let types = String::from_utf8_lossy(&types).into_owned();
+            let has = |t: &str| types.lines().any(|l| l == t);
+            if has("text/plain") || has("text/plain;charset=utf-8") || has("UTF8_STRING") {
+                if let Ok(b) = run(&["-n", "-t", "text"]) {
+                    tx(Ev::Clipboard(Clip::Text(String::from_utf8_lossy(&b).into_owned())));
                 }
                 return;
+            }
+            for (mime, name) in [
+                ("image/png", "image.png"),
+                ("image/jpeg", "image.jpg"),
+                ("image/gif", "image.gif"),
+                ("image/webp", "image.webp"),
+            ] {
+                if has(mime) {
+                    if let Ok(data) = run(&["-t", mime]) {
+                        tx(Ev::Clipboard(Clip::File { name: name.into(), data }));
+                    }
+                    return;
+                }
             }
         }
     });
 }
 
-/// Uses whichever desktop file dialog is installed.
+/// Uses whichever desktop file dialog the system has.
 pub fn pick_files(tx: Tx, many: bool, to: fn(String, Vec<u8>) -> Ev) {
     net::spawn("files", move || {
-        let tries: [(&str, &[&str]); 2] = [
-            ("kdialog", &["--getopenfilename", ".", "--multiple", "--separate-output"]),
-            ("zenity", &["--file-selection", "--multiple", "--separator=\n"]),
-        ];
-        for (prog, args) in tries {
-            let args = args.iter().filter(|a| many || **a != "--multiple");
-            let Ok(o) = Command::new(prog).args(args).stderr(Stdio::null()).output() else { continue };
-            for p in String::from_utf8_lossy(&o.stdout).lines().filter(|l| !l.is_empty()) {
-                let path = PathBuf::from(p);
-                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                match std::fs::metadata(&path) {
-                    Ok(m) if m.len() > 100 << 20 => tx(Ev::Failed(format!("{name} is over 100 MB"))),
-                    _ => match std::fs::read(&path) {
-                        Ok(data) => tx(to(name, data)),
-                        Err(e) => tx(Ev::Failed(format!("{name}: {e}"))),
-                    },
-                }
+        let read = |path: PathBuf| {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            match std::fs::metadata(&path) {
+                Ok(m) if m.len() > 100 << 20 => tx(Ev::Failed(format!("{name} is over 100 MB"))),
+                _ => match std::fs::read(&path) {
+                    Ok(data) => tx(to(name, data)),
+                    Err(e) => tx(Ev::Failed(format!("{name}: {e}"))),
+                },
             }
-            return;
+        };
+        #[cfg(target_os = "macos")]
+        {
+            match mac::choose_files(many) {
+                Ok(paths) => paths.into_iter().for_each(read),
+                Err(e) => tx(Ev::Failed(format!("Could not attach files: {e}"))),
+            }
         }
-        tx(Ev::Failed("Attaching files needs kdialog or zenity installed.".into()));
+        #[cfg(not(target_os = "macos"))]
+        {
+            let tries: [(&str, &[&str]); 2] = [
+                ("kdialog", &["--getopenfilename", ".", "--multiple", "--separate-output"]),
+                ("zenity", &["--file-selection", "--multiple", "--separator=\n"]),
+            ];
+            for (prog, args) in tries {
+                let args = args.iter().filter(|a| many || **a != "--multiple");
+                let Ok(o) = Command::new(prog).args(args).stderr(Stdio::null()).output() else { continue };
+                String::from_utf8_lossy(&o.stdout).lines().filter(|l| !l.is_empty()).map(PathBuf::from).for_each(read);
+                return;
+            }
+            tx(Ev::Failed("Attaching files needs kdialog or zenity installed.".into()));
+        }
     });
 }
 
 fn main() {
     // Few arenas and a fixed mmap threshold keep freed memory from lingering.
     // SAFETY: called before any other thread exists.
+    #[cfg(target_os = "linux")]
     unsafe {
         libc::mallopt(libc::M_ARENA_MAX, 2);
         libc::mallopt(libc::M_MMAP_THRESHOLD, 128 << 10);

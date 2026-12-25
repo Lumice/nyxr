@@ -13,6 +13,49 @@ use crate::net::{Ev, Http, Net};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "macos")]
+fn smaps(arg: &str) {
+    let pid = std::process::id().to_string();
+    if let Ok(out) = std::process::Command::new("vmmap").args(["-interleaved", &pid]).output() {
+        drop(std::fs::write(arg, out.stdout));
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn smaps(arg: &str) {
+    drop(std::fs::copy("/proc/self/smaps", arg));
+}
+
+#[cfg(target_os = "macos")]
+#[allow(deprecated)]
+fn memory_lines() -> Vec<String> {
+    // SAFETY: task_info only writes this plain struct for this flavor.
+    unsafe {
+        let mut info: libc::mach_task_basic_info = std::mem::zeroed();
+        let mut count = libc::MACH_TASK_BASIC_INFO_COUNT;
+        let ok = libc::task_info(
+            libc::mach_task_self(),
+            libc::MACH_TASK_BASIC_INFO as _,
+            &mut info as *mut _ as libc::task_info_t,
+            &mut count,
+        ) == 0;
+        if !ok {
+            return vec![];
+        }
+        let rss = std::ptr::read_unaligned(std::ptr::addr_of!(info.resident_size));
+        vec![format!("Rss: {} kB", rss / 1024)]
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn memory_lines() -> Vec<String> {
+    let s = std::fs::read_to_string("/proc/self/smaps_rollup").unwrap_or_default();
+    s.lines()
+        .filter(|l| ["Rss:", "Pss:", "Private_Dirty:"].iter().any(|k| l.starts_with(k)))
+        .map(str::to_string)
+        .collect()
+}
+
 pub fn run(path: &str) {
     let cfg = Config::load();
     let (tx, rx) = mpsc::channel::<Ev>();
@@ -194,11 +237,10 @@ pub fn run(path: &str) {
                 }
                 println!("full repaint: {:.2} ms", t.elapsed().as_secs_f64() * 20.0);
             }
-            "smaps" => drop(std::fs::copy("/proc/self/smaps", arg)),
+            "smaps" => smaps(arg),
             "mem" => {
                 crate::give_back_memory();
-                let s = std::fs::read_to_string("/proc/self/smaps_rollup").unwrap_or_default();
-                for l in s.lines().filter(|l| ["Rss:", "Pss:", "Private_Dirty:"].iter().any(|k| l.starts_with(k))) {
+                for l in memory_lines() {
                     println!("mem {arg}: {l}");
                 }
             }

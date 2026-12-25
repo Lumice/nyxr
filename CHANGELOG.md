@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- macOS: a native app bundle, shortcuts, clipboard, file picker, notifications,
+  fonts, CoreAudio voice and release builds for both Mac processors.
 - Voice channels and calls: join, mute, deafen, ring a friend, see who talks, a
   volume for each person, and a choice of microphone and speakers. As their roles
   allow, moderators can mute people, move them or take them out.

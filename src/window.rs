@@ -16,6 +16,15 @@ use winit::window::{CursorIcon, Window, WindowId};
 
 type Surface = softbuffer::Surface<OwnedDisplayHandle, Rc<Window>>;
 
+/// The shortcut key people expect here: Command on a Mac, Ctrl elsewhere.
+fn primary(mods: ModifiersState) -> bool {
+    if cfg!(target_os = "macos") {
+        mods.super_key() || mods.control_key()
+    } else {
+        mods.control_key()
+    }
+}
+
 struct Win {
     app: App,
     win: Option<(Rc<Window>, Surface)>,
@@ -25,7 +34,7 @@ struct Win {
     title: String,
     cursor: CursorIcon,
     down: bool,
-    /// Ctrl+wheel travel that has not become a zoom step yet.
+    /// Primary-key wheel travel that has not become a zoom step yet.
     turn: f32,
 }
 
@@ -37,6 +46,9 @@ pub fn run() {
             // Opened from a menu there is no terminal to read this in.
             let msg = format!("Can't reach {}: {e}", cfg.instance);
             eprintln!("nyxr: {msg}");
+            #[cfg(target_os = "macos")]
+            crate::mac::notify("nyxr", &msg);
+            #[cfg(not(target_os = "macos"))]
             let _ = std::process::Command::new("notify-send").args(["-a", "nyxr", "nyxr", &msg]).status();
             std::process::exit(1);
         }
@@ -120,6 +132,7 @@ impl ApplicationHandler<Ev> for Win {
             .with_title("nyxr")
             .with_inner_size(winit::dpi::LogicalSize::new(1100.0, 740.0))
             .with_min_inner_size(winit::dpi::LogicalSize::new(380.0, 300.0));
+        #[cfg(target_os = "linux")]
         let attrs = winit::platform::wayland::WindowAttributesExtWayland::with_name(attrs, "nyxr", "nyxr");
         let win = Rc::new(el.create_window(attrs).expect("could not open a window"));
         win.set_ime_allowed(true);
@@ -212,7 +225,7 @@ impl ApplicationHandler<Ev> for Win {
                     MouseScrollDelta::LineDelta(_, y) => y * 60.0 * a.scale,
                     MouseScrollDelta::PixelDelta(p) => p.y as f32,
                 };
-                if self.mods.control_key() && !a.zooming() {
+                if primary(self.mods) && !a.zooming() {
                     self.turn += dy;
                     let step = 60.0 * a.scale;
                     if self.turn.abs() >= step {
@@ -225,7 +238,7 @@ impl ApplicationHandler<Ev> for Win {
             }
             WindowEvent::Ime(Ime::Commit(s)) => a.typed(&s),
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } if event.state == ElementState::Pressed => {
-                let (ctrl, shift, alt) = (self.mods.control_key(), self.mods.shift_key(), self.mods.alt_key());
+                let (ctrl, shift, alt) = (primary(self.mods), self.mods.shift_key(), self.mods.alt_key());
                 let k = match &event.logical_key {
                     Key::Named(n) => match n {
                         NamedKey::Enter => K::Enter,

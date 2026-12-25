@@ -365,8 +365,9 @@ impl Run {
         let secret = grant.key.as_deref().map(crypto::Secret::new);
         let base = grant.endpoint.trim_end_matches('/');
         let url = format!(
-            "{base}/rtc?access_token={}&auto_subscribe=0&sdk=rust&version=2.0.0&protocol=15&os=Linux",
-            grant.token
+            "{base}/rtc?access_token={}&auto_subscribe=0&sdk=rust&version=2.0.0&protocol=15&os={}",
+            grant.token,
+            crate::platform_name()
         );
         let mut ws = match dial(&url) {
             Ok(w) => w,

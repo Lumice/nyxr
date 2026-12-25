@@ -634,30 +634,52 @@ fn rate(channel: i32) -> i32 {
     }
 }
 
-/// The sound devices there are, as PulseAudio and PipeWire tell it.
+/// The sound devices there are, as the system's audio layer tells it.
 fn devices() -> Vec<Device> {
-    #[derive(Deserialize)]
-    struct Found {
-        name: String,
-        #[serde(default)]
-        description: String,
+    #[cfg(target_os = "macos")]
+    {
+        use coreaudio::audio_unit::macos_helpers::{
+            get_audio_device_ids, get_audio_device_supports_scope, get_device_name,
+        };
+        use coreaudio::audio_unit::Scope;
+
+        let mut v = vec![];
+        for id in get_audio_device_ids().unwrap_or_default() {
+            for (mic, scope) in [(true, Scope::Input), (false, Scope::Output)] {
+                if get_audio_device_supports_scope(id, scope).unwrap_or(false) {
+                    if let Ok(name) = get_device_name(id) {
+                        v.push(Device { mic, id: name.clone(), name });
+                    }
+                }
+            }
+        }
+        v
     }
-    let ask = |mic: bool| {
-        let what = if mic { "sources" } else { "sinks" };
-        let out = std::process::Command::new("pactl").args(["-f", "json", "list", what]).output();
-        let found: Vec<Found> = out.ok().and_then(|o| serde_json::from_slice(&o.stdout).ok()).unwrap_or_default();
-        // What the speakers play can be recorded too, but nobody means that.
-        let real = found.into_iter().filter(|f| !f.name.ends_with(".monitor"));
-        real.map(|f| Device {
-            mic,
-            name: if f.description.is_empty() { f.name.clone() } else { f.description },
-            id: f.name,
-        })
-        .collect::<Vec<_>>()
-    };
-    let mut v = ask(true);
-    v.extend(ask(false));
-    v
+    #[cfg(not(target_os = "macos"))]
+    {
+        #[derive(Deserialize)]
+        struct Found {
+            name: String,
+            #[serde(default)]
+            description: String,
+        }
+        let ask = |mic: bool| {
+            let what = if mic { "sources" } else { "sinks" };
+            let out = std::process::Command::new("pactl").args(["-f", "json", "list", what]).output();
+            let found: Vec<Found> = out.ok().and_then(|o| serde_json::from_slice(&o.stdout).ok()).unwrap_or_default();
+            // What the speakers play can be recorded too, but nobody means that.
+            let real = found.into_iter().filter(|f| !f.name.ends_with(".monitor"));
+            real.map(|f| Device {
+                mic,
+                name: if f.description.is_empty() { f.name.clone() } else { f.description },
+                id: f.name,
+            })
+            .collect::<Vec<_>>()
+        };
+        let mut v = ask(true);
+        v.extend(ask(false));
+        v
+    }
 }
 
 #[cfg(test)]

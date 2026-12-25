@@ -1,12 +1,81 @@
 #!/bin/sh
-# Installs nyxr for the current user, or under PREFIX when it is set.
+# Installs nyxr for the current user. PREFIX is the Linux prefix; APP_DIR is
+# where nyxr.app goes on a Mac.
 set -eu
 cd "$(dirname "$0")"
-prefix=${PREFIX:-$HOME/.local}
 bin=target/release/nyxr icon=assets/nyxr.svg
 # In a release download everything sits next to this script.
 [ -f nyxr ] && bin=nyxr icon=nyxr.svg
 [ -f "$bin" ] || { echo "Build it first: cargo build --release" >&2; exit 1; }
+
+if [ "$(uname -s)" = Darwin ]; then
+    out=${APP_DIR:-$HOME/Applications}
+    app=$out/nyxr.app
+    version=${VERSION:-$(awk -F'"' '/^version = / { print $2; exit }' Cargo.toml 2>/dev/null || true)}
+    version=${version:-0.0.0}
+    mkdir -p "$out"
+    rm -rf "$app"
+    mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Frameworks"
+    cp "$bin" "$app/Contents/MacOS/nyxr"
+    chmod 755 "$app/Contents/MacOS/nyxr"
+
+    # Voice uses the system opus when there is one, but an installed app should not
+    # depend on where Homebrew happened to be.
+    for lib in /opt/homebrew/lib/libopus.0.dylib /usr/local/lib/libopus.0.dylib; do
+        if [ -f "$lib" ]; then
+            cp "$lib" "$app/Contents/Frameworks/libopus.0.dylib"
+            chmod 755 "$app/Contents/Frameworks/libopus.0.dylib"
+            break
+        fi
+    done
+
+    if command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
+        tmp=$(mktemp -d)
+        trap 'rm -rf "$tmp"' EXIT HUP INT TERM
+        set -- 16 32 128 256 512
+        mkdir "$tmp/nyxr.iconset"
+        for size in "$@"; do
+            double=$((size * 2))
+            sips -z "$size" "$size" -s format png "$icon" --out "$tmp/nyxr.iconset/icon_${size}x${size}.png" >/dev/null
+            sips -z "$double" "$double" -s format png "$icon" --out "$tmp/nyxr.iconset/icon_${size}x${size}@2x.png" >/dev/null
+        done
+        iconutil -c icns -o "$app/Contents/Resources/nyxr.icns" "$tmp/nyxr.iconset"
+        rm -rf "$tmp"
+        trap - EXIT HUP INT TERM
+    fi
+
+    cat > "$app/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleDisplayName</key><string>nyxr</string>
+    <key>CFBundleExecutable</key><string>nyxr</string>
+    <key>CFBundleIconFile</key><string>nyxr.icns</string>
+    <key>CFBundleIdentifier</key><string>com.github.lumice.nyxr</string>
+    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+    <key>CFBundleName</key><string>nyxr</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>$version</string>
+    <key>CFBundleVersion</key><string>$version</string>
+    <key>LSMinimumSystemVersion</key><string>11.0</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSMicrophoneUsageDescription</key><string>nyxr uses the microphone for voice calls.</string>
+</dict>
+</plist>
+EOF
+
+    # An ad-hoc signature does not replace notarisation, but it makes the bundle
+    # complete and keeps copied libraries accepted on Apple silicon.
+    if command -v codesign >/dev/null 2>&1; then
+        codesign --force --deep --sign - "$app" >/dev/null 2>&1 || true
+    fi
+    echo "Installed to $app"
+    exit
+fi
+
+prefix=${PREFIX:-$HOME/.local}
 install -Dm755 "$bin" "$prefix/bin/nyxr"
 install -Dm644 nyxr.desktop "$prefix/share/applications/nyxr.desktop"
 install -Dm644 "$icon" "$prefix/share/icons/hicolor/scalable/apps/nyxr.svg"

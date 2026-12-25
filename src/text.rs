@@ -384,7 +384,7 @@ pub fn split_emoji(s: &str) -> Vec<(&str, bool)> {
     out
 }
 
-pub const EMOJI_FONT: &str = "Noto Color Emoji";
+pub const EMOJI_FONT: &str = if cfg!(target_os = "macos") { "Apple Color Emoji" } else { "Noto Color Emoji" };
 
 pub struct TextBlock {
     pub buf: Buffer,
@@ -479,6 +479,7 @@ pub struct Fonts {
     cache: SwashCache,
     labels: HashMap<(u64, u32, u32), TextBlock>,
     advance: HashMap<String, f32>,
+    aliases: HashMap<String, String>,
 }
 
 fn ct(c: Color) -> CtColor {
@@ -496,6 +497,7 @@ impl Fonts {
             cache: SwashCache::new(),
             labels: HashMap::new(),
             advance: HashMap::new(),
+            aliases: HashMap::new(),
         }
     }
 
@@ -531,13 +533,33 @@ impl Fonts {
         self.cache = SwashCache::new();
     }
 
+    /// The closest installed font on Macs, where the Linux theme fonts are absent.
+    fn family(&mut self, family: &str) -> String {
+        if !cfg!(target_os = "macos") {
+            return family.into();
+        }
+        if let Some(f) = self.aliases.get(family) {
+            return f.clone();
+        }
+        let choices: &[&str] = match family {
+            "Noto Sans" => &[family, ".SF NS", "Helvetica Neue"],
+            "IBM Plex Mono" | "Space Mono" | "PxPlus IBM VGA 8x16" => &[family, "Menlo", "Monaco"],
+            _ => &[family],
+        };
+        let has = |name: &str| self.pristine.faces().any(|x| x.families.iter().any(|(n, _)| n == name));
+        let found = choices.iter().copied().find(|f| has(f)).unwrap_or(family).to_string();
+        self.aliases.insert(family.into(), found.clone());
+        found
+    }
+
     /// Width of the placeholder letter, in ems.
     fn em(&mut self, family: &str) -> f32 {
         if let Some(&a) = self.advance.get(family) {
             return a;
         }
+        let picked = self.family(family);
         let mut b = Buffer::new(&mut self.fs, Metrics::new(100.0, 100.0));
-        b.set_text("M", &Attrs::new().family(Family::Name(family)), Shaping::Advanced, None);
+        b.set_text("M", &Attrs::new().family(Family::Name(&picked)), Shaping::Advanced, None);
         b.shape_until_scroll(&mut self.fs, false);
         let a = b.layout_runs().next().map_or(0.6, |r| r.line_w / 100.0);
         self.advance.insert(family.into(), a);
@@ -552,8 +574,10 @@ impl Fonts {
         name: &dyn Fn(&Span) -> (String, Option<Color>),
     ) -> TextBlock {
         let em = self.em(look.family);
+        let family = self.family(look.family);
+        let code = self.family(look.code);
         let mut spans: Vec<Span> = Vec::new();
-        let base = Attrs::new().family(Family::Name(look.family)).color(ct(look.color));
+        let base = Attrs::new().family(Family::Name(&family)).color(ct(look.color));
         let mut parts: Vec<(String, Attrs)> = Vec::new();
         for r in runs {
             let mut a = base.clone();
@@ -570,7 +594,7 @@ impl Fonts {
                 a = a.underline(cosmic_text::UnderlineStyle::Single);
             }
             if r.st & CODE != 0 {
-                a = a.family(Family::Name(look.code)).color(ct(look.code_color));
+                a = a.family(Family::Name(&code)).color(ct(look.code_color));
             }
             if let Some(s) = &r.span {
                 spans.push(s.clone());
@@ -629,7 +653,8 @@ impl Fonts {
             if self.labels.len() > 500 {
                 self.labels.clear();
             }
-            let mut a = Attrs::new().family(Family::Name(family));
+            let family = self.family(family);
+            let mut a = Attrs::new().family(Family::Name(&family));
             if bold {
                 a = a.weight(Weight::BOLD);
             }

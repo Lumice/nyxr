@@ -757,7 +757,8 @@ impl App {
         self.area_msgs = Rect::default();
         self.area_ed = Rect::default();
         if self.chan == 0 {
-            self.centre(cv, "Pick a channel, or press Ctrl+K to find one.", area, Face::Ui, c.muted);
+            let hint = format!("Pick a channel, or press {}+K to find one.", crate::primary_key_name());
+            self.centre(cv, &hint, area, Face::Ui, c.muted);
             return;
         }
         let hh = self.px(48.0);

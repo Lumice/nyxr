@@ -200,15 +200,13 @@ pub struct Http {
     token: Mutex<String>,
 }
 
-const UA: &str = concat!("nyxr/", env!("CARGO_PKG_VERSION"), " (Linux)");
-
 impl Http {
     /// Reads the instance's discovery document to find its endpoints.
     pub fn discover(instance: &str) -> Res<Http> {
         let agent = ureq::Agent::new_with_config(
             ureq::Agent::config_builder()
                 .http_status_as_error(false)
-                .user_agent(UA)
+                .user_agent(format!("nyxr/{} ({})", env!("CARGO_PKG_VERSION"), crate::platform_name()))
                 .timeout_connect(Some(Duration::from_secs(10)))
                 .timeout_global(Some(Duration::from_secs(120)))
                 .max_idle_connections(4)
@@ -648,7 +646,7 @@ fn run_gateway(
 fn identify(token: &str) -> Value {
     json!({"op": 2, "d": {
         "token": token,
-        "properties": {"os": "Linux", "browser": "nyxr", "device": "desktop", "e2ee_capable": true},
+        "properties": {"os": crate::platform_name(), "browser": "nyxr", "device": "desktop", "e2ee_capable": true},
         // Merged reactions, threads, and the Favorites collection.
         "flags": 1 << 1 | 1 << 2 | 1 << 5,
         // Things this client doesn't show, so they never cross the network.

@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/nyxr.svg" width="112" alt=""></p>
 <h1 align="center">nyxr</h1>
-<p align="center">A small native client for <a href="https://fluxer.com">Fluxer</a> on Linux.</p>
+<p align="center">A small native client for <a href="https://fluxer.com">Fluxer</a> on Linux and macOS.</p>
 
 ![The Wired theme](docs/wired.png)
 
@@ -52,8 +52,10 @@ work and school networks block.
 
 ## Install
 
-Download the latest release, unpack it and run `./install.sh`. Or build it with
-Rust:
+### Linux
+
+Download the latest Linux release, unpack it and run `./install.sh`. Or build
+it with Rust:
 
     cargo build --release
     ./install.sh
@@ -66,10 +68,29 @@ Calls need `libopus` and the PulseAudio client library, which most desktops
 already have, and PipeWire or PulseAudio. The list of microphones and speakers
 needs `pactl`.
 
+### macOS
+
+Download the Mac release for your processor, unpack it and move `nyxr.app` to
+Applications. The release is ad-hoc signed rather than notarised, so open it
+with a right-click the first time.
+
+Or build and install it with Rust:
+
+    brew install opus   # for voice calls
+    cargo build --release
+    ./install.sh
+
+This makes `~/Applications/nyxr.app`; set `APP_DIR` for another place. The
+installer puts Homebrew's opus library in the app when it finds one. Videos
+open in `mpv` when it is installed.
+
 Sign in with the button and approve the code in your browser. The session is
-stored in `~/.config/nyxr/session`, readable only by you.
+stored in `~/.config/nyxr/session` on Linux and
+`~/Library/Application Support/nyxr/session` on a Mac, readable only by you.
 
 ## Keys
+
+Use Command instead of Ctrl on a Mac.
 
 | Key | Action |
 | --- | --- |
@@ -97,8 +118,10 @@ text. Right-click messages, people, channels, servers and GIFs for more.
 ## Themes
 
 `wired` and `dusk` are built in. Add your own as
-`~/.config/nyxr/themes/NAME.toml`, then pick it with Ctrl+T. A theme only needs
-what it changes. Saved edits show up when you focus the window again.
+`~/.config/nyxr/themes/NAME.toml` on Linux or
+`~/Library/Application Support/nyxr/themes/NAME.toml` on a Mac, then pick it
+with Ctrl+T. A theme only needs what it changes. Saved edits show up when you
+focus the window again.
 
     base = "wired"
 

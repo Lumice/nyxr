@@ -1,10 +1,14 @@
-//! The two system libraries of a call: Opus packs sound, and PulseAudio's simple
-//! interface (which PipeWire speaks too) reaches the microphone and the speakers.
-//! They are loaded when a call starts, so nyxr runs without them, builds without
-//! them, and has nothing of them in memory outside a call.
+//! The sound pieces of a call: Opus packs sound, PulseAudio's simple interface
+//! (which PipeWire speaks too) reaches it on Linux, and CoreAudio does on a Mac.
+//! They are used when a call starts, so nyxr runs without them and has nothing
+//! of them in memory outside a call.
 
-use std::ffi::{c_char, c_int, c_void, CString};
-use std::ptr::{null, null_mut};
+#[cfg(not(target_os = "macos"))]
+use std::ffi::c_char;
+use std::ffi::{c_int, c_void, CString};
+use std::ptr::null;
+#[cfg(not(target_os = "macos"))]
+use std::ptr::null_mut;
 
 type Res<T> = Result<T, String>;
 
@@ -19,7 +23,8 @@ fn open(names: &[&str], what: &str) -> Res<*mut c_void> {
             return Ok(h);
         }
     }
-    Err(format!("{what} is not installed ({})", names[0]))
+    let show = names.iter().find(|n| !n.starts_with('@')).unwrap_or(&names[0]);
+    Err(format!("{what} is not installed ({show})"))
 }
 
 /// SAFETY: `T` must be the function pointer type of `name` in the library.
@@ -56,7 +61,19 @@ const LONGEST: usize = 5760;
 
 impl Opus {
     pub fn load() -> Res<Opus> {
-        let l = open(&["libopus.so.0", "libopus.so"], "Opus, which packs the sound of a call,")?;
+        #[cfg(target_os = "macos")]
+        let names = [
+            "@loader_path/../Frameworks/libopus.0.dylib",
+            "libopus.0.dylib",
+            "libopus.dylib",
+            "/opt/homebrew/lib/libopus.0.dylib",
+            "/opt/homebrew/lib/libopus.dylib",
+            "/usr/local/lib/libopus.0.dylib",
+            "/usr/local/lib/libopus.dylib",
+        ];
+        #[cfg(not(target_os = "macos"))]
+        let names = ["libopus.so.0", "libopus.so"];
+        let l = open(&names, "Opus, which packs the sound of a call,")?;
         // SAFETY: the types are those in opus.h.
         unsafe {
             Ok(Opus {
@@ -178,6 +195,7 @@ impl Drop for Decoder {
 
 // ---- PulseAudio ----
 
+#[cfg(not(target_os = "macos"))]
 #[repr(C)]
 struct Spec {
     format: c_int,
@@ -185,6 +203,7 @@ struct Spec {
     channels: u8,
 }
 
+#[cfg(not(target_os = "macos"))]
 #[repr(C)]
 struct Buffer {
     max: u32,
@@ -194,6 +213,7 @@ struct Buffer {
     fragment: u32,
 }
 
+#[cfg(not(target_os = "macos"))]
 type New = unsafe extern "C" fn(
     *const c_char,
     *const c_char,
@@ -207,6 +227,7 @@ type New = unsafe extern "C" fn(
 ) -> *mut c_void;
 
 /// A stream from the microphone or to the speakers.
+#[cfg(not(target_os = "macos"))]
 pub struct Pulse {
     p: *mut c_void,
     read: unsafe extern "C" fn(*mut c_void, *mut c_void, usize, *mut c_int) -> c_int,
@@ -214,6 +235,7 @@ pub struct Pulse {
     free: Destroy,
 }
 
+#[cfg(not(target_os = "macos"))]
 impl Pulse {
     /// An empty `device` is the one the system would pick.
     pub fn open(mic: bool, device: &str) -> Res<Pulse> {
@@ -266,9 +288,174 @@ impl Pulse {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
 impl Drop for Pulse {
     fn drop(&mut self) {
         // SAFETY: made by pa_simple_new, freed once.
         unsafe { (self.free)(self.p) };
     }
 }
+
+// ---- CoreAudio ----
+
+#[cfg(target_os = "macos")]
+mod core {
+    use super::Res;
+    use coreaudio::audio_unit::audio_format::LinearPcmFlags;
+    use coreaudio::audio_unit::macos_helpers::{
+        audio_unit_from_device_id_uninitialized, get_default_device_id, get_device_id_from_name,
+    };
+    use coreaudio::audio_unit::render_callback::{self, data};
+    use coreaudio::audio_unit::{AudioUnit, Element, SampleFormat, Scope, StreamFormat};
+    use std::cell::UnsafeCell;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::thread;
+
+    /// One producer and one consumer trading samples without a lock in CoreAudio's thread.
+    struct Ring {
+        data: Box<[UnsafeCell<f32>]>,
+        read: AtomicUsize,
+        write: AtomicUsize,
+    }
+
+    // SAFETY: one thread only writes and one only reads, and atomics keep their slots apart.
+    unsafe impl Send for Ring {}
+    unsafe impl Sync for Ring {}
+
+    impl Ring {
+        fn new(capacity: usize) -> Ring {
+            Ring {
+                data: (0..capacity).map(|_| UnsafeCell::new(0.0)).collect(),
+                read: AtomicUsize::new(0),
+                write: AtomicUsize::new(0),
+            }
+        }
+
+        fn capacity(&self) -> usize {
+            self.data.len()
+        }
+
+        /// Copies as much as there is room for. Returns how much that was.
+        fn write(&self, input: &[f32]) -> usize {
+            let mut written = 0;
+            let mut w = self.write.load(Ordering::Relaxed);
+            let r = self.read.load(Ordering::Acquire);
+            while written < input.len() && w - r < self.capacity() {
+                // SAFETY: the only writer owns this position until `write` is published.
+                unsafe { *self.data[w % self.capacity()].get() = input[written] };
+                w += 1;
+                written += 1;
+            }
+            if written != 0 {
+                self.write.store(w, Ordering::Release);
+            }
+            written
+        }
+
+        /// Copies as much as there is. Returns how much that was.
+        fn read(&self, out: &mut [f32]) -> usize {
+            let mut taken = 0;
+            let w = self.write.load(Ordering::Acquire);
+            let mut r = self.read.load(Ordering::Relaxed);
+            while taken < out.len() && r < w {
+                // SAFETY: publishing `write` happened before this read, and the only reader owns the position now.
+                out[taken] = unsafe { *self.data[r % self.capacity()].get() };
+                r += 1;
+                taken += 1;
+            }
+            if taken != 0 {
+                self.read.store(r, Ordering::Release);
+            }
+            taken
+        }
+    }
+
+    /// A stream from the microphone or to the speakers, behind Pulse's blocking shape.
+    pub struct Pulse {
+        ring: Arc<Ring>,
+        _unit: AudioUnit,
+    }
+
+    impl Pulse {
+        /// An empty `device` is the one the system would pick.
+        pub fn open(mic: bool, device: &str) -> Res<Pulse> {
+            let id = if device.is_empty() { get_default_device_id(mic) } else { get_device_id_from_name(device, mic) };
+            let Some(id) = id.filter(|id| *id != 0) else {
+                let what = if mic { "microphone" } else { "speakers" };
+                return Err(format!("could not open the {what}: not found"));
+            };
+            let why = |e: coreaudio::Error| {
+                let what = if mic { "microphone" } else { "speakers" };
+                format!("could not open the {what}: {e}")
+            };
+            let mut unit = audio_unit_from_device_id_uninitialized(id, mic).map_err(why)?;
+            let channels = if mic { 1 } else { 2 };
+            let format = StreamFormat {
+                sample_rate: 48000.0,
+                sample_format: SampleFormat::F32,
+                flags: LinearPcmFlags::IS_FLOAT | LinearPcmFlags::IS_PACKED,
+                channels,
+            };
+            let (scope, element) = if mic { (Scope::Output, Element::Input) } else { (Scope::Input, Element::Output) };
+            unit.set_stream_format(format, scope, element).map_err(why)?;
+
+            // Playback adds no more latency than PulseAudio's 40 ms target. Capture can
+            // breathe longer because the reader throws nothing away unless it is behind.
+            let ms = if mic { 200 } else { 40 };
+            let ring = Arc::new(Ring::new(48 * ms * channels as usize));
+            let shared = ring.clone();
+            let wake = thread::current();
+            type Args = render_callback::Args<data::Interleaved<f32>>;
+            if mic {
+                unit.set_input_callback(move |args: Args| {
+                    if shared.write(args.data.buffer) != 0 {
+                        wake.unpark();
+                    }
+                    Ok(())
+                })
+                .map_err(why)?;
+            } else {
+                unit.set_render_callback(move |args: Args| {
+                    let got = shared.read(args.data.buffer);
+                    args.data.buffer[got..].fill(0.0);
+                    if got != 0 {
+                        wake.unpark();
+                    }
+                    Ok(())
+                })
+                .map_err(why)?;
+            }
+            unit.initialize().map_err(why)?;
+            unit.start().map_err(why)?;
+            Ok(Pulse { ring, _unit: unit })
+        }
+
+        /// Waits until `out` is full.
+        pub fn read(&mut self, out: &mut [f32]) -> bool {
+            let mut at = 0;
+            while at < out.len() {
+                at += self.ring.read(&mut out[at..]);
+                if at < out.len() {
+                    thread::park();
+                }
+            }
+            true
+        }
+
+        /// Waits until there is room for `sound`.
+        pub fn write(&mut self, sound: &[f32]) -> bool {
+            let mut at = 0;
+            while at < sound.len() {
+                at += self.ring.write(&sound[at..]);
+                if at < sound.len() {
+                    thread::park();
+                }
+            }
+            true
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub use core::Pulse;
