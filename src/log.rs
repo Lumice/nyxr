@@ -49,6 +49,43 @@ struct Change {
     new_value: Value,
 }
 
+/// Something that was done to someone before.
+pub struct Past {
+    pub at: i64,
+    pub what: &'static str,
+    pub why: String,
+}
+
+/// What moderators did to someone, newest first. None if that isn't known.
+pub fn past(h: &crate::net::Http, guild: Id, user: Id) -> Option<Vec<Past>> {
+    let mut all = Vec::new();
+    for kind in [20, 22, 24] {
+        let l = h.get::<Log>(&format!("/guilds/{guild}/audit-logs?limit=100&action_type={kind}")).ok()?;
+        all.extend(l.audit_log_entries.iter().filter_map(|e| e.past(user)));
+    }
+    all.sort_by_key(|p| std::cmp::Reverse(p.at));
+    Some(all)
+}
+
+impl Entry {
+    fn past(&self, user: Id) -> Option<Past> {
+        if self.target_id.parse() != Ok(user) {
+            return None;
+        }
+        let what = match self.kind {
+            20 => "kicked",
+            22 => "banned",
+            24 => {
+                let c = self.changes.iter().find(|c| c.key == "communication_disabled_until")?;
+                c.new_value.as_str()?;
+                "timed out"
+            }
+            _ => return None,
+        };
+        Some(Past { at: unix_secs(self.id), what, why: self.reason.clone() })
+    }
+}
+
 impl Log {
     /// Adds an older page, or replaces everything with a new first one.
     pub fn join(mut self, new: Log) -> Log {
@@ -157,9 +194,17 @@ fn told(c: &Change) -> Option<String> {
 impl App {
     /// Fetches the log, or what is older than what is shown.
     pub fn fetch_log(&mut self, guild: Id, older: bool) {
+        let Some(Popup::Admin(a)) = &self.popup else { return };
+        let page = a.page;
+        let Page::Log(kind, by) = page else { return };
         let mut path = format!("/guilds/{guild}/audit-logs?limit={PAGE}");
+        if kind != 0 {
+            path += &format!("&action_type={kind}");
+        }
+        if by != 0 {
+            path += &format!("&user_id={by}");
+        }
         if older {
-            let Some(Popup::Admin(a)) = &self.popup else { return };
             let Some(Ok(Rows::Log(l))) = &a.rows else { return };
             let Some(e) = l.audit_log_entries.last() else { return };
             path += &format!("&before={}", e.id);
@@ -169,7 +214,7 @@ impl App {
                 l.more = l.audit_log_entries.len() >= PAGE;
                 Rows::Log(l)
             });
-            Some(Ev::AdminRows { guild, page: Page::Log, rows })
+            Some(Ev::AdminRows { guild, page, rows })
         });
     }
 
@@ -209,7 +254,31 @@ impl App {
         name.filter(|n| !n.is_empty()).unwrap_or_else(|| "something that is gone".into())
     }
 
-    pub fn log_lines(&self, g: Id, l: &Log) -> Vec<Line> {
+    pub fn log_page(&self, a: &crate::admin::Admin, kind: u32, by: Id) -> crate::admin::Listing {
+        let g = a.guild;
+        let mut top = vec![("Filter", Act::Judge(crate::judge::Do::Kinds(g, by)))];
+        if kind != 0 || by != 0 {
+            top.push(("Show all", Act::Admin(g, Page::Log(0, 0))));
+        }
+        let mut note = String::new();
+        if by != 0 {
+            note = format!("Only what {} did", self.d.user_name(by, g));
+        }
+        match &a.rows {
+            None => ("Loading".into(), top, vec![]),
+            Some(Err(e)) => (e.clone(), top, vec![]),
+            Some(Ok(Rows::Log(l))) => {
+                let rows = self.log_lines(g, l, by);
+                if rows.is_empty() {
+                    note = "Nothing like that in the log.".into();
+                }
+                (note, top, rows)
+            }
+            _ => (note, top, vec![]),
+        }
+    }
+
+    fn log_lines(&self, g: Id, l: &Log, by: Id) -> Vec<Line> {
         let mut day = String::new();
         let mut rows = Vec::new();
         for e in &l.audit_log_entries {
@@ -236,7 +305,11 @@ impl App {
             // The name of what was made or deleted is already there.
             let named = |c: &&Change| c.key == "name" && (c.old_value.is_null() || c.new_value.is_null());
             sub.extend(e.changes.iter().filter(|c| !named(c)).filter_map(told));
-            rows.push(Line { text: text.trim_end().into(), sub: sub.join(", "), ..Default::default() });
+            let mut acts = Vec::new();
+            if by == 0 && e.user_id != 0 {
+                acts.push(("Only theirs", Act::Admin(g, Page::Log(0, e.user_id))));
+            }
+            rows.push(Line { text: text.trim_end().into(), sub: sub.join(", "), acts, ..Default::default() });
         }
         if l.more {
             rows.push(Line { text: "Show older".into(), main: Some(Act::OlderLog(g)), ..Default::default() });

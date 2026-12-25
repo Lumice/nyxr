@@ -287,7 +287,7 @@ impl App {
         }
         if let Some((_, until)) = &self.toast {
             let left = until.saturating_duration_since(now);
-            let shown = crate::app::TOAST.saturating_sub(left);
+            let shown = self.toast_for.saturating_sub(left);
             if shown.as_secs_f32() < APPEAR + 0.05 || left.as_secs_f32() <= LEAVE {
                 self.dirty = self.dirty.union(&Rect::new(0, 0, self.size.0, self.px(100.0)));
                 busy = true;
@@ -318,7 +318,7 @@ impl App {
                 if left.as_secs_f32() < LEAVE {
                     return (1.0 - left.as_secs_f32() / LEAVE).powi(2);
                 }
-                let shown = crate::app::TOAST.saturating_sub(left).as_secs_f32();
+                let shown = self.toast_for.saturating_sub(left).as_secs_f32();
                 (1.0 - shown / APPEAR).max(0.0).powi(3)
             }
             _ => 0.0,

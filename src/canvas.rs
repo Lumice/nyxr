@@ -172,6 +172,27 @@ impl Canvas<'_> {
     }
 
     /// A bordered box: the border colour with the fill inset by `t`.
+    /// A line that goes along the top of `r` and turns down its left side.
+    pub fn bend(&mut self, r: Rect, rad: i32, t: i32, c: Color) {
+        let seen = self.clip.intersect(&r);
+        let (rad, half) = (rad.min(r.w).min(r.h) as f32, t as f32 / 2.0);
+        for y in seen.y..seen.bottom() {
+            for x in seen.x..seen.right() {
+                let (px, py) = ((x - r.x) as f32 + 0.5, (y - r.y) as f32 + 0.5);
+                let off = match (px < rad, py < rad) {
+                    (true, true) => ((px - rad).hypot(py - rad) - (rad - half)).abs(),
+                    (true, false) => (px - half).abs(),
+                    (false, true) => (py - half).abs(),
+                    _ => continue,
+                };
+                let a = (half + 0.5 - off).clamp(0.0, 1.0);
+                if a > 0.0 {
+                    self.fill(Rect::new(x, y, 1, 1), with_alpha(c, (a * 255.0) as u8));
+                }
+            }
+        }
+    }
+
     pub fn boxed(&mut self, r: Rect, rad: i32, t: i32, border: Color, bg: Color) {
         self.rrect(r, rad, border);
         self.rrect(r.inset(t), (rad - t).max(0), bg);

@@ -65,15 +65,15 @@ check emoji
 key esc
 press-right Profile(1003
 wait 100
-press Sure("Time out for a day
+press Judge(Open(*Quiet
 wait 100
-press Do(
+press Judge(Go
 wait 300
 press-right Profile(1004
 wait 100
-press Sure("Ban
+press Judge(Open(*Ban
 wait 100
-press Do(
+press Judge(Go
 wait 300
 press-right Profile(1003
 wait 100

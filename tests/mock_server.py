@@ -437,6 +437,25 @@ LIST = group(G0["roles"][0]["id"], [listed(USERS[2]), listed(USERS[4], doing="Wa
     group("offline", [listed(u, "offline") for u in USERS[5:6] + USERS[7:] + CROWD])
 
 INVITES, BANS = [], []
+# Accounts made and joined just now, all with much the same name.
+RAID = [{**user(0, f"free_gifts_{i}"), "id": snow(7200 + 60 * i)} for i in range(6)]
+G0["members"] += [{"user": u, "nick": None, "avatar": None, "joined_at": None, "roles": []} for u in RAID]
+
+
+def search_members(g, b):
+    """What a moderator sees of a server's members, the newest first."""
+    def one(i, x):
+        u = x["user"]
+        new = u in RAID
+        return {"id": f"{g['id']}:{u['id']}", "user_id": u["id"], "username": u["username"], "discriminator": "0001", "global_name": u.get("global_name"), "nickname": x["nick"],
+                "role_ids": x["roles"], "joined_at": int(time.time() - (600 + 30 * i if new else 86400 * (3 + i))), "is_bot": bool(u.get("bot"))}
+    young = b.get("user_created_at_gte")
+    v = [x for x in g["members"] if (b.get("query") or "").lower() in (x["user"]["username"] + (x["nick"] or "")).lower() and (not young or x["user"] in RAID)]
+    v = sorted((one(i, x) for i, x in enumerate(v)), key=lambda m: -m["joined_at"])
+    at = b.get("offset", 0)
+    return {"guild_id": g["id"], "members": v[at:at + b["limit"]], "total_result_count": len(v), "page_result_count": len(v), "indexing": False}
+
+
 BONDS = {"1002": {"id": "1002", "type": 1, "nickname": "Teddy", "user": USERS[2]}, "1001": {"id": "1001", "type": 1, "nickname": None, "user": USERS[1]}}
 
 
@@ -456,6 +475,8 @@ def audit():
     for i in range(60):
         k, target, options, changes = kinds[i % len(kinds)]
         out.append({"id": snow(600 + i * 9000), "action_type": k, "user_id": USERS[1 + i % 3]["id"], "target_id": target, "options": options, "changes": changes, **({"reason": "Spam"} if k == 22 else {})})
+    past = [(22, "for spam", 40, []), (20, "", 90, []), (24, "Shouting", 3, [{"key": "communication_disabled_until", "new_value": "2026-01-01T00:00:00Z"}])]
+    out += [{"id": snow(86400 * days), "action_type": k, "user_id": "1001", "target_id": "1003", "options": {}, "changes": c, "reason": why} for k, why, days, c in past]
     return out
 
 
@@ -649,7 +670,8 @@ class H(BaseHTTPRequestHandler):
         if self.headers.get("X-Fluxer-Features") != "channel_threads,polls,stage_channels":
             LOG.append("NO THREADS HEADER " + path)
         if method != "GET":
-            LOG.append([method, path, b])
+            why = self.headers.get("X-Audit-Log-Reason")
+            LOG.append([method, path, {**(b or {}), "!why": unquote(why)} if why else b])
         with lock:
             return self.rest(method, path, q, b)
 
@@ -868,7 +890,8 @@ class H(BaseHTTPRequestHandler):
         if a := self.bonds(method, path, b):
             return self.out(*a)
         if m := re.fullmatch(r"/guilds/(\d+)/audit-logs", path):
-            v = [e for e in AUDIT if int(e["id"]) < int(q.get("before", 1 << 63))][:int(q["limit"])]
+            v = [e for e in AUDIT if q.get("action_type") in (None, str(e["action_type"])) and q.get("user_id") in (None, e["user_id"])]
+            v = [e for e in v if int(e["id"]) < int(q.get("before", 1 << 63))][:int(q["limit"])]
             return self.out({"audit_log_entries": v, "users": USERS, "webhooks": []})
         if a := self.threads(method, path, q, b):
             return self.out(*a)
@@ -1089,6 +1112,10 @@ class H(BaseHTTPRequestHandler):
         """Server settings: applies a change and tells everyone about it."""
         if m := re.fullmatch(r"/channels/(\d+)/messages/pins", path):
             return ({"items": [{"message": x, "pinned_at": "2026-01-01T00:00:00Z"} for x in MSGS[m[1]] if x.get("pinned")], "has_more": False},)
+        if m := re.fullmatch(r"/channels/(\d+)/messages/bulk-delete", path):
+            MSGS[m[1]] = [x for x in MSGS[m[1]] if x["id"] not in b["message_ids"]]
+            emit("MESSAGE_DELETE_BULK", {"channel_id": m[1], "ids": b["message_ids"]})
+            return b"", 204
         if m := re.fullmatch(r"/channels/(\d+)/pins/(\d+)", path):
             x = next(x for x in MSGS[m[1]] if x["id"] == m[2])
             x["pinned"] = method == "PUT"
@@ -1158,7 +1185,7 @@ class H(BaseHTTPRequestHandler):
                 r["position"] = next((x["position"] for x in b if x["id"] == r["id"]), r["position"])
             emit("GUILD_ROLE_UPDATE_BULK", {"guild_id": m[1], "roles": g["roles"]})
             return b"", 204
-        m = re.fullmatch(r"/guilds/(\d+)(?:/(\w+)(?:/(@?\w+)(?:/roles/(\d+))?)?)?", path)
+        m = re.fullmatch(r"/guilds/(\d+)(?:/([\w-]+)(?:/(@?\w+)(?:/roles/(\d+))?)?)?", path)
         if not m:
             return None
         g = next(g for g in GUILDS if g["id"] == m[1])
@@ -1173,7 +1200,14 @@ class H(BaseHTTPRequestHandler):
                 return (BANS,)
             BANS[:] = [x for x in BANS if x["user"]["id"] != i]
             if method == "PUT":
-                BANS.append({"user": next(u for u in USERS if u["id"] == i), "reason": None})
+                u = next((x["user"] for x in g["members"] if x["user"]["id"] == i), None) or next((u for u in USERS if u["id"] == i), {**user(0, "stranger"), "id": i})
+                last = b.get("ban_duration_seconds") or 0
+                BANS.append({"user": u, "reason": b.get("reason"), "moderator_id": ME["id"], "banned_at": iso(), "expires_at": iso(-last) if last else None})
+                if u in RAID:
+                    g["members"] = [x for x in g["members"] if x["user"] is not u]
+                    emit("GUILD_MEMBER_REMOVE", {"guild_id": g["id"], "user": u})
+        elif kind == "members-search":
+            return (search_members(g, b),)
         elif kind == "channels":
             c = channel(g["id"], b["name"], b["type"], b.get("parent_id"), 9)
             g["channels"].append(c)
@@ -1195,7 +1229,11 @@ class H(BaseHTTPRequestHandler):
             g["emojis"].remove(e) if method == "DELETE" else e.update(b)
             emit("GUILD_EMOJIS_UPDATE", {"guild_id": g["id"], "emojis": g["emojis"]})
         elif kind == "members":
-            x = next(x for x in g["members"] if x["user"]["id"] == (ME["id"] if i == "@me" else i))
+            x = next((x for x in g["members"] if x["user"]["id"] == (ME["id"] if i == "@me" else i)), None)
+            if not x:
+                return {"code": "UNKNOWN_MEMBER", "message": "Unknown member"}, 404
+            if method == "GET":
+                return (x,)
             if rid:
                 x["roles"] = [r for r in x["roles"] if r != rid] + ([rid] if method == "PUT" else [])
             elif method == "PATCH" and i == "@me":

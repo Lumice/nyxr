@@ -213,6 +213,13 @@ fn inline(s: &str, st: u8, span: Option<&Span>, depth: u8, out: &mut Vec<Run>) {
                     used = n;
                 }
             }
+            ':' => {
+                if let Some((e, n)) = shortcode(rest) {
+                    flush(out);
+                    push(out, e, st, span.cloned());
+                    used = n;
+                }
+            }
             '@' => {
                 for w in ["@everyone", "@here"] {
                     if rest.starts_with(w) {
@@ -375,6 +382,38 @@ pub fn only_emoji(blocks: &[Block]) -> bool {
         }
     }
     (1..=20).contains(&n)
+}
+
+/// Names that Fluxer has for emoji and the library doesn't, or has for another one.
+/// Each line is a name and its emoji.
+const NAMES: &str = include_str!("../assets/emoji-names.txt");
+
+pub fn emoji_names() -> impl Iterator<Item = (&'static str, &'static str)> {
+    NAMES.lines().filter_map(|l| l.split_once(' '))
+}
+
+/// The emoji of a name as Fluxer knows it, without the colons.
+pub fn emoji_named(name: &str) -> Option<&'static str> {
+    let own = emoji_names().find(|n| n.0 == name).map(|n| n.1);
+    own.or_else(|| emojis::get_by_shortcode(name).map(|e| e.as_str()))
+}
+
+/// Reads `:name:` at the start of some text, and a skin tone after it. Gives the emoji
+/// and how much of the text it takes.
+fn shortcode(s: &str) -> Option<(&'static str, usize)> {
+    let name = s.strip_prefix(':')?.split_once(':')?.0;
+    if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"_+-".contains(&b)) {
+        return None;
+    }
+    let (e, n) = (emoji_named(name)?, name.len() + 2);
+    let tone = s[n..].strip_prefix(":skin-tone-").filter(|t| t.as_bytes().get(1) == Some(&b':'));
+    let tone = tone.and_then(|t| {
+        use emojis::SkinTone::*;
+        let i = t.as_bytes()[0].checked_sub(b'1')?;
+        [Light, MediumLight, Medium, MediumDark, Dark].get(i as usize).copied()
+    });
+    let toned = tone.and_then(|t| emojis::get(e)?.with_skin_tone(t));
+    Some(toned.map_or((e, n), |t| (t.as_str(), n + 13)))
 }
 
 fn emojiish(c: char, next: Option<char>) -> bool {
@@ -1084,6 +1123,20 @@ mod tests {
             parse(&s.repeat(200));
         }
         parse(&"*a_".repeat(1300));
+    }
+
+    #[test]
+    fn names_of_emoji_in_messages() {
+        let say = |s: &str| plain(s, &|_| String::new());
+        assert_eq!(say("I :heart: it, :slight_smile:"), "I ❤\u{fe0f} it, 🙂");
+        assert_eq!(
+            say("a:heart:b `:heart:` \\:heart: :nope: 12:30:45 ::"),
+            "a❤\u{fe0f}b :heart: :heart: :nope: 12:30:45 ::"
+        );
+        assert_eq!(say(":wave::skin-tone-3: :heart::skin-tone-9:"), "👋🏽 ❤\u{fe0f}:skin-tone-9:");
+        assert_eq!(say("https://a.example/:heart:/b"), "https://a.example/:heart:/b");
+        assert!(only_emoji(&parse(":heart: :+1:")));
+        assert!(emoji_names().all(|(n, e)| split_emoji(e).iter().all(|p| p.1) && emoji_named(n) == Some(e)));
     }
 
     #[test]

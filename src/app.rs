@@ -229,6 +229,7 @@ pub enum Act {
     Sure(String, Box<Req>),
     Ask(Box<Ask>),
     Answer,
+    Judge(crate::judge::Do),
     Admin(Id, Page),
     PersonMenu(Id),
     Invite(Id),
@@ -273,6 +274,10 @@ pub enum Act {
     StopWatching,
     /// Whether it fills the window.
     WatchFull(bool),
+    /// Whether the screen floats over the chat.
+    WatchFloat(bool),
+    /// Shows all of the screen again.
+    WatchFit,
     WatchMenu,
     /// How loud someone is, as a row to drag in.
     Volume(Id),
@@ -284,6 +289,8 @@ pub enum Act {
     Servers(crate::join::Do),
     Group(crate::group::Do),
     Folders(crate::folders::Do),
+    /// Where channels and roles stand.
+    Order(crate::order::Do),
     /// Starts or stops trying the microphone.
     TryMic,
     /// The next key becomes the one to hold for talking.
@@ -318,6 +325,7 @@ pub enum Popup {
     Ask(Ask),
     Way(crate::links::Way),
     Admin(Admin),
+    Case(Box<crate::judge::Case>),
     Threads(Threads),
     Friends { circle: Circle, scroll: f32 },
     Menu { x: i32, y: i32, items: Vec<(String, Act)> },
@@ -652,8 +660,12 @@ pub struct Config {
     pub volumes: HashMap<Id, i32>,
     /// The kinds of mention the inbox leaves out, as bits.
     pub inbox_off: u8,
+    /// The reasons a moderator gave last.
+    pub reasons: Vec<String>,
     /// Server folders that are open, by ID.
     pub folders: HashSet<i64>,
+    /// How wide the channel list and the member list are.
+    pub lists: [i32; 2],
     pub keys: crate::keys::Keys,
     /// Hides personal details and invite links, and keeps quiet.
     pub streamer: bool,
@@ -708,6 +720,13 @@ impl Config {
             folders: (t.get("folders").and_then(|v| v.as_array()).into_iter().flatten())
                 .filter_map(|v| v.as_integer())
                 .collect(),
+            lists: [0, 1].map(|i| {
+                let v = t.get("lists").and_then(|v| v.get(i)).and_then(|v| v.as_integer());
+                v.map_or(crate::haul::LISTS[i], |v| v.clamp(150, 440) as i32)
+            }),
+            reasons: (t.get("reasons").and_then(|v| v.as_array()).into_iter().flatten())
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect(),
             keys: crate::keys::Keys::load(t.get("keys").and_then(|v| v.as_table())),
             streamer: t.get("streamer").and_then(|v| v.as_bool()).unwrap_or(false),
             theme: s("theme").unwrap_or_else(|| "wired".into()),
@@ -738,6 +757,8 @@ impl Config {
         }
         t.insert("inbox_off".into(), i64::from(self.inbox_off).into());
         t.insert("folders".into(), self.folders.iter().copied().collect::<Vec<i64>>().into());
+        t.insert("lists".into(), self.lists.iter().map(|w| i64::from(*w)).collect::<Vec<i64>>().into());
+        t.insert("reasons".into(), self.reasons.clone().into());
         t.insert("noise_removal".into(), self.clean.into());
         t.insert("noise_strength".into(), i64::from(self.strength).into());
         t.insert("streamer".into(), self.streamer.into());
@@ -882,7 +903,7 @@ pub struct App {
     /// The last click on a message: when, where, and which in a row.
     clicked: Option<(Instant, (i32, i32), u8)>,
     /// When a selection held at the edge scrolls on.
-    pull_at: Option<Instant>,
+    pub pull_at: Option<Instant>,
     pub ed: Editor<'static>,
     pub ed_text: String,
     pub drafts: HashMap<Id, Draft>,
@@ -912,8 +933,19 @@ pub struct App {
     pub voice: crate::calls::Voices,
     pub talk: crate::talk::Talk,
     pub watch: Option<crate::watch::Watch>,
+    /// Where the screen floats, and what it covers.
+    pub floats: Option<crate::watch::Float>,
+    pub cover: Rect,
+    pub haul: crate::haul::Haul,
     pub sounds: crate::sounds::Sounds,
     pub toast: Option<(String, Instant)>,
+    /// How long it is shown, and what its button takes back.
+    pub toast_for: Duration,
+    pub undo: Vec<Req>,
+    /// The messages that are selected, while they are.
+    pub picks: Option<crate::judge::Picks>,
+    /// Whether Shift is down.
+    pub shift: bool,
     pub offline: Option<String>,
     pub typing: Vec<(Id, Id, Instant)>,
     /// The moving dots on screen, which one is lit, and when the next one is.
@@ -926,7 +958,7 @@ pub struct App {
     tidy_at: Option<Instant>,
     /// When "today" turns into "yesterday".
     pub midnight: Option<Instant>,
-    search_at: Option<Instant>,
+    pub search_at: Option<Instant>,
     pub tip: Option<crate::tips::Tip>,
     /// Where icons are, their drawings by size, and the one whose name shows.
     pub signs: Vec<(Rect, crate::icons::Sign)>,
@@ -1034,8 +1066,15 @@ impl App {
             voice: Default::default(),
             talk: Default::default(),
             watch: None,
+            floats: None,
+            cover: Rect::default(),
+            haul: Default::default(),
             sounds: Default::default(),
             toast: None,
+            toast_for: TOAST,
+            undo: Vec::new(),
+            picks: None,
+            shift: false,
             offline: None,
             typing: Vec::new(),
             dots: Vec::new(),
@@ -1130,6 +1169,7 @@ impl App {
 
     pub fn say(&mut self, s: impl Into<String>) {
         self.toast = Some((s.into(), Instant::now() + TOAST));
+        (self.toast_for, self.undo) = (TOAST, Vec::new());
         self.toast_moves();
         self.all();
     }
@@ -1310,6 +1350,12 @@ impl App {
                     items.push((format!("{} {s}", e.as_str()), format!("{} ", e.as_str()), None));
                 }
             }
+            for (s, e) in text::emoji_names().filter(|n| n.0.contains(&word)) {
+                // Another name of it may be in the list already.
+                if !items.iter().any(|i| i.2.is_none() && i.1.trim_end() == e) {
+                    items.push((format!("{e} {s}"), format!("{e} "), None));
+                }
+            }
             items.sort_by_key(|(n, ..)| {
                 let n = n.rsplit(' ').next().unwrap_or(n).to_lowercase();
                 (n != word, !n.starts_with(&word))
@@ -1380,7 +1426,7 @@ impl App {
             if let Some(e) = self.d.emoji_for(n, self.chan) {
                 return Some(emoji_token(e));
             }
-            emojis::get_by_shortcode(n).map(|e| e.as_str().into())
+            text::emoji_named(n).map(str::to_string)
         })
     }
 
@@ -1519,7 +1565,7 @@ impl App {
         self.stash(old);
         self.typed_at = None;
         self.chan = id;
-        self.sel = None;
+        (self.sel, self.picks) = (None, None);
         self.cfg.last = id;
         if guild != 0 {
             // A thread nobody follows is forgotten on the way out.
@@ -2049,6 +2095,7 @@ impl App {
             Ev::MentionGone(id) => self.unmention(id),
             Ev::Delete { channel, ids } => {
                 ids.iter().for_each(|id| self.unmention(*id));
+                self.unpick(&ids);
                 if let Some(c) = self.d.channels.get_mut(&channel).filter(|c| c.is_thread()) {
                     c.message_count = c.message_count.saturating_sub(ids.len() as u32);
                     self.lay.forget(channel);
@@ -2321,6 +2368,9 @@ impl App {
                 self.devices = Some(r);
                 self.all();
             }
+            Ev::Case { guild, user, joined, past } => self.case_came(guild, user, joined, past),
+            Ev::Judged { text, undo } => self.judged(text, undo),
+            Ev::People { guild, have, rows } => self.members_came(guild, have, rows),
             Ev::AdminRows { guild, page, rows } => {
                 let top = self.popup.as_mut().filter(|p| p.stays());
                 if let Some(Popup::Admin(a)) = top.or(self.under.as_deref_mut()) {
@@ -2441,6 +2491,7 @@ impl App {
                 self.all();
             }
             Ev::Drag(d) => self.file_drag(d),
+            Ev::Misplaced(old, e) => self.misplaced(old, e),
             Ev::Preview { id, got, large } => self.previewed(id, got, large),
             Ev::OpenChannel(c) => self.open(c),
         }
@@ -2864,6 +2915,8 @@ impl App {
             Act::Watch(conn) => self.watch(&conn),
             Act::StopWatching => self.stop_watching(),
             Act::WatchFull(on) => drop(self.watch_size(on)),
+            Act::WatchFloat(on) => self.watch_float(on),
+            Act::WatchFit => self.watch_fit(),
             Act::WatchMenu => {
                 let items = self.watch_items();
                 self.popup = Some(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
@@ -2879,6 +2932,7 @@ impl App {
             Act::Servers(d) => self.join_act(d),
             Act::Group(d) => self.group_act(d),
             Act::Folders(d) => self.folder_act(d),
+            Act::Order(d) => self.order_act(d),
             Act::TryMic => self.try_mic(),
             Act::TalkKey => self.choose_key(),
             Act::View(p) => {
@@ -3005,9 +3059,11 @@ impl App {
                 items.extend(self.thread_items(id));
                 items.extend(self.invite_items(id));
                 items.extend(self.quiet_items(id));
+                items.push(crate::admin::gap());
+                items.extend(self.group_items(id));
                 items.extend(self.hook_items(id));
                 items.extend(self.channel_items(id));
-                items.extend(self.group_items(id));
+                items.push(crate::admin::gap());
                 if self.d.channels.get(&id).is_some_and(|c| c.has_text() || c.is_forum()) {
                     items.push(("Copy link".into(), Act::CopyText(self.channel_link(id))));
                 }
@@ -3121,6 +3177,7 @@ impl App {
             Act::Ask(a) => self.over(Popup::Ask(*a)),
             Act::Answer => self.answer(),
             Act::Admin(g, p) => self.admin(g, p),
+            Act::Judge(d) => self.judge(d),
             Act::PersonMenu(u) => {
                 let items = self.person_items(u);
                 self.over(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
@@ -3241,10 +3298,12 @@ impl App {
                         items.push((format!("Notify for {name}"), a));
                     }
                 }
-                items.extend(self.first_channel(g).into_iter().flat_map(|c| self.invite_items(c)));
-                items.extend(self.guild_items(g));
+                items.push(crate::admin::gap());
                 items.extend(self.move_items(crate::folders::What::Server(g)));
                 items.push(("Copy server ID".into(), Act::CopyText(g.to_string())));
+                items.push(crate::admin::gap());
+                items.extend(self.first_channel(g).into_iter().flat_map(|c| self.invite_items(c)));
+                items.extend(self.guild_items(g));
                 self.popup = Some(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
             }
             Act::Notify(g, c, change) => {
@@ -3394,6 +3453,7 @@ impl App {
         if self.d.can_react(chan) {
             items.push(("Add reaction".into(), Act::Picker(Tab::Emoji, Some(id))));
         }
+        items.push(crate::admin::gap());
         if m.webhook_id == 0 {
             items.push(("More about this person".into(), Act::PersonMenu(m.author.id)));
             items.push(("Copy user ID".into(), Act::CopyText(m.author.id.to_string())));
@@ -3401,6 +3461,7 @@ impl App {
         if self.sel.is_some() {
             items.insert(0, ("Copy selection".into(), Act::CopyText(self.selected())));
         }
+        items.push(crate::admin::gap());
         self.kept_ask();
         let mut fav = |what: &str, k: Keep| {
             let s = match self.stars.find(&k) {
@@ -3434,6 +3495,7 @@ impl App {
         items.push(("Mark as unread".into(), Act::MarkUnread(id)));
         items.push(("Copy link".into(), Act::CopyText(format!("{web}/channels/{g}/{chan}/{id}"))));
         items.push(("Copy message ID".into(), Act::CopyText(id.to_string())));
+        items.push(crate::admin::gap());
         items.extend(self.message_items(&m));
         items.extend(self.poll_items(&m));
         if m.author.id == me {
@@ -3505,7 +3567,8 @@ impl App {
     /// Whether the pointer is there. Remembers what may light up.
     pub fn hot(&self, r: &Rect) -> bool {
         self.glows.borrow_mut().push(*r);
-        r.contains(self.mouse.0, self.mouse.1)
+        let (x, y) = self.mouse;
+        r.contains(x, y) && !self.cover.contains(x, y) && !self.haul.moves()
     }
 
     /// Returns whether the pointer is over something clickable.
@@ -3592,8 +3655,11 @@ impl App {
             self.grab(Some(g));
             return;
         }
-        if self.pick_up() {
+        if self.watch_down() || self.pick_up() || self.haul_pick() {
             return;
+        }
+        if self.picking() && self.popup.is_none() && self.area_msgs.contains(x, y) {
+            return self.click(false);
         }
         if matches!(self.hit(x, y), Some(Hit { act: Act::Grab, .. })) {
             (self.press, self.dragged) = (Some((x, y)), false);
@@ -3627,6 +3693,9 @@ impl App {
         }
         if self.voice.carry.is_some() {
             return self.carry_on();
+        }
+        if self.watch_pull() || self.haul_on() {
+            return;
         }
         let Some((x, y)) = self.press else { return };
         let (mx, my) = self.mouse;
@@ -3669,7 +3738,7 @@ impl App {
             }
             return self.cfg.save();
         }
-        if self.grab(None) || self.put_down() {
+        if self.grab(None) || self.watch_up() || self.put_down() || self.haul_drop() {
             return;
         }
         let Some(at) = self.press.take() else { return };
@@ -3732,6 +3801,9 @@ impl App {
             Some(_) => return,
             None => {}
         }
+        if self.watch_wheel(dy) {
+            return;
+        }
         if self.area_right.contains(x, y) {
             let scroll = match (&mut self.search, &mut self.people) {
                 (Some(s), _) => &mut s.scroll,
@@ -3769,6 +3841,9 @@ impl App {
             }
             return;
         }
+        if e.k == K::Esc && self.haul_cancel() {
+            return;
+        }
         if e.k == K::Esc && self.voice.carry.take().is_some() {
             return self.all();
         }
@@ -3778,6 +3853,9 @@ impl App {
         let ch = if e.ctrl && e.k == K::Char { e.text.to_lowercase() } else { String::new() };
         if self.popup.is_some() {
             return self.popup_key(e);
+        }
+        if self.pick_key(&e) {
+            return;
         }
         if self.sel.is_some() && e.k == K::Esc {
             self.sel = None;
@@ -3895,6 +3973,11 @@ impl App {
         let soon = Some(Instant::now() + Duration::from_millis(350));
         match &mut self.popup {
             Some(Popup::Ask(a)) => a.q += &line,
+            Some(Popup::Case(_)) => return self.case_paste(&line),
+            Some(Popup::Admin(a)) if a.page.searches() => {
+                a.q += &line;
+                return self.admin_typed();
+            }
             Some(Popup::Places(p)) => p.paste(&line),
             Some(Popup::Switcher { q, sel }) => {
                 *q += &line;
@@ -3958,6 +4041,12 @@ impl App {
         }
         if self.form().is_some() {
             return self.form_key(e);
+        }
+        if matches!(self.popup, Some(Popup::Case(_))) {
+            return self.case_key(&e);
+        }
+        if matches!(self.popup, Some(Popup::Admin(_))) {
+            return self.admin_key(&e);
         }
         if matches!(self.popup, Some(Popup::Maker(_))) {
             return self.maker_key(&e);
@@ -4154,6 +4243,11 @@ impl App {
             crate::give_back_memory();
         }
         if self.search_at.is_some_and(|t| t <= now) {
+            if let Some(Popup::Admin(a)) = &self.popup {
+                let g = a.guild;
+                self.search_at = None;
+                self.fetch_people(g, false);
+            }
             self.fetch_grid(false);
         }
         if self.midnight.is_some_and(|t| t <= now) {

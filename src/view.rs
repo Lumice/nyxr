@@ -5,8 +5,9 @@
 use crate::app::*;
 use crate::calls::Seat;
 use crate::canvas::{with_alpha, Canvas, Color, Rect};
-use crate::folders::{Do, Item};
+use crate::folders::{Do, Item, What};
 use crate::friends::Circle;
+use crate::haul::Load;
 use crate::icons::Sign;
 use crate::images::{ImgReq, Pic};
 use crate::keep::Keep;
@@ -55,6 +56,8 @@ pub(crate) enum Pk {
     Star(Box<Keep>),
     /// The card for an invite code, drawn from what is known by then.
     Invite(String),
+    /// The line from someone's picture up to what they answer.
+    Bend(Color),
     /// Lights up under the pointer, with this corner radius.
     Hover(i32),
     /// A label and whether it is the main action. The part's act is its own.
@@ -341,6 +344,8 @@ impl App {
         self.stop_trying();
         self.hits.clear();
         self.signs.clear();
+        self.haul.spots.clear();
+        self.watch_covers();
         self.glows.get_mut().clear();
         self.texts.clear();
         self.dots.clear();
@@ -372,7 +377,10 @@ impl App {
                 };
                 self.centre(cv, &s, Rect::new(0, 0, w, h), Face::Ui, t.colors.muted);
             }
-            Screen::Main => self.main_view(cv),
+            Screen::Main => {
+                self.main_view(cv);
+                self.watch_over(cv);
+            }
         }
         self.popup_moves();
         if self.popup.is_some() {
@@ -381,6 +389,7 @@ impl App {
             self.tip_view(cv);
             self.hint_view(cv);
         }
+        self.haul_view(cv);
         self.carry_view(cv);
         self.popup_gone(cv);
         self.steer_view(cv);
@@ -402,11 +411,18 @@ impl App {
         let Some((s, _)) = self.toast.clone() else { return };
         let t = self.theme.clone();
         let max = self.size.0 - self.px(40.0);
-        let w = (self.tw(&s, Face::Ui) + self.px(28.0)).min(max);
+        let back = if self.undo.is_empty() { 0 } else { self.tw("Undo", Face::Ui) + self.px(28.0) };
+        let w = (self.tw(&s, Face::Ui) + self.px(28.0) + back).min(max);
         let y = self.px(56.0) - (self.toast_off() * self.px(90.0) as f32) as i32;
         let r = Rect::new((self.size.0 - w) / 2, y, w, self.px(34.0));
         cv.boxed(r, self.px(t.shape.radius as f32), self.px(1.0), t.colors.accent, t.colors.raised);
-        self.centre(cv, &s, r.inset(self.px(8.0)), Face::Ui, t.colors.bright);
+        let text = Rect::new(r.x, r.y, r.w - back, r.h);
+        self.centre(cv, &s, text.inset(self.px(8.0)), Face::Ui, t.colors.bright);
+        if back > 0 {
+            self.on(r, Act::Block);
+            let b = Rect::new(r.right() - back, r.y, back, r.h).inset(self.px(3.0));
+            self.button(cv, b, "Undo", Act::Judge(crate::judge::Do::Undo), true);
+        }
     }
 
     fn login_view(&mut self, cv: &mut Canvas, code: Option<(String, String)>, error: Option<String>, busy: bool) {
@@ -446,7 +462,7 @@ impl App {
         }
         let rail = self.px(60.0);
         // Narrow windows give the space to the conversation.
-        let side = if w < self.px(640.0) { 0 } else { self.px(232.0).min(w / 3) };
+        let side = if w < self.px(640.0) { 0 } else { self.px(self.cfg.lists[0] as f32).min(w / 3) };
         self.rail_view(cv, Rect::new(0, 0, rail, h));
         if side > 0 {
             self.side_view(cv, Rect::new(rail, 0, side, h));
@@ -460,7 +476,7 @@ impl App {
         let list = self.search.is_none() && self.cfg.people && many;
         let mut right = match (self.search.is_some(), list) {
             (true, _) => self.px(340.0),
-            (_, true) => self.px(224.0),
+            (_, true) => self.px(self.cfg.lists[1] as f32),
             _ => 0,
         };
         if left - right < self.px(340.0) {
@@ -564,6 +580,7 @@ impl App {
         }
         let total = entries.len() as i32 * (s + gap) + gap;
         self.rail_scroll = self.rail_scroll.min((total - list.h).max(0) as f32);
+        self.haul.rail = list;
         let old = cv.push_clip(list);
         let mut y = gap - self.rail_scroll as i32;
         // One pass over the channels instead of one per guild.
@@ -582,6 +599,11 @@ impl App {
             y += s + gap;
             if r.intersect(&list).empty() {
                 continue;
+            }
+            match (&tile, p) {
+                (_, Place::Guild(g)) => self.haul_spot(r, list, Load::Server(What::Server(g)), true),
+                (Some(f), _) => self.haul_spot(r, list, Load::Server(What::Folder(f.key)), true),
+                _ => {}
             }
             if let Some(f) = &tile {
                 if f.key == -1 {
@@ -750,11 +772,16 @@ impl App {
             let s = if place == Place::Favs { "Right-click a channel to add it here." } else { "Nothing here yet." };
             self.txt(cv, s, area.x + self.px(14.0), y + rh / 2, area.w - self.px(24.0), Face::Small, c.muted);
         }
+        let order = self.haul_channels();
         for (id, who) in rows {
             let r = Rect::new(area.x + self.px(6.0), y, area.w - self.px(13.0), rh - self.px(1.0));
             y += rh;
             if r.intersect(&list).empty() {
                 continue;
+            }
+            if order {
+                let thread = self.d.channels.get(&id).filter(|c| c.is_thread()).map(|c| c.parent_id);
+                self.haul_spot(r, list, Load::Channel(thread.unwrap_or(id)), who.is_none() && thread.is_none());
             }
             if self.d.channels.get(&id).is_some_and(|c| c.is_voice()) {
                 let person = who.as_ref().and_then(|c| self.d.voices.get(c)).map(|v| Seat::Person(v.user_id));
@@ -1024,6 +1051,12 @@ impl App {
             return r.y - self.px(8.0);
         }
         self.hush = None;
+        if self.picking() {
+            let h = self.px(42.0);
+            let r = Rect::new(area.x + pad, area.bottom() - foot - h, area.w - 2 * pad, h);
+            self.pick_bar(cv, r);
+            return r.y - self.px(8.0);
+        }
         let inner = self.px(8.0);
         let ew = area.w - 2 * pad - 2 * inner - btn - 3 * self.px(46.0);
         let changed = self.ed.with_buffer(|b| b.size().0 != Some(ew.max(40) as f32));
@@ -1035,7 +1068,7 @@ impl App {
             self.ed.with_buffer(|b| (b.layout_runs().count().max(1) as i32, b.metrics().line_height as i32));
         let shown = lines.min(9);
         let box_h = (shown * lh + 2 * inner).max(btn);
-        let ctx_h = self.px(26.0);
+        let ctx_h = self.px(30.0);
         let has_ctx = self.reply.is_some() || self.editing.is_some();
         let files_w = area.w - 2 * pad - 2 * inner;
         let files_h = self.strip_height(files_w);
@@ -1046,15 +1079,24 @@ impl App {
         let mut y = outer.y;
         let tx = outer.x + inner + self.px(4.0);
         if has_ctx {
-            let s = match (self.reply, self.editing) {
-                (Some(id), _) => {
-                    let guild = self.guild_of(self.chan);
-                    let who = self.log().msgs.iter().find(|m| m.id == id).map(|m| m.author.id);
-                    format!("Replying to {}", who.map_or("a message".into(), |u| self.d.user_name(u, guild)))
+            let (mut x, cy, end) = (tx, y + ctx_h / 2, outer.right() - self.px(40.0));
+            let of = self.reply.and_then(|id| self.log().msgs.iter().find(|m| m.id == id).cloned());
+            let what = if self.reply.is_some() { "Replying to" } else { "Editing your message" };
+            x += self.txt(cv, what, x, cy, end - x, Face::Small, c.muted) + self.px(8.0);
+            if let Some(m) = of {
+                let guild = self.guild_of(self.chan);
+                let (who, col, said) = self.quoted(&m, guild);
+                let s = self.px(16.0);
+                self.avatar(cv, Rect::new(x, cy - s / 2, s, s), &m.author, guild);
+                x += s + self.px(6.0);
+                let tint = col.map_or(c.text, |r| t.readable(r));
+                x += self.txt(cv, &who, x, cy, end - x, Face::Small, tint) + self.px(8.0);
+                if end - x > self.px(30.0) {
+                    self.txt(cv, &said, x, cy, end - x, Face::Small, c.muted);
                 }
-                _ => "Editing your message".into(),
-            };
-            self.txt(cv, &s, tx, y + ctx_h / 2, outer.w - self.px(60.0), Face::Small, c.accent);
+                self.on(Rect::new(tx, y, end - tx, ctx_h), Act::Jump(m.id));
+            }
+            cv.fill(Rect::new(outer.x + inner, y + ctx_h - 1, outer.w - 2 * inner, 1), c.border);
             let r = Rect::new(outer.right() - self.px(30.0), y + self.px(3.0), self.px(24.0), ctx_h - self.px(4.0));
             self.button(cv, r, "x", Act::CancelCtx, false);
             y += ctx_h;
@@ -1437,8 +1479,15 @@ impl App {
         if self.flash.is_some_and(|f| f.0 == m.id) {
             cv.fill(r, with_alpha(c.accent, 50));
         }
+        if self.reply == Some(m.id) {
+            cv.fill(r, with_alpha(c.accent, 24));
+            cv.fill(Rect::new(r.x, r.y, self.px(2.0), r.h), c.accent);
+        }
         if hot {
             cv.fill(r, c.hover);
+        }
+        if self.picked(m.id) {
+            cv.fill(r, with_alpha(c.accent, 40));
         }
         self.hits.push(Hit { r: clip, act: Act::Row, alt: Some(Act::MsgMenu(m.id)) });
         self.poll_seen(m);
@@ -1447,6 +1496,10 @@ impl App {
         let area = self.area_msgs;
         self.parts_view(cv, &lay.parts, (r.x, r.y), area, m.id, guild);
         self.lay.lays.insert(m.id, (f, lay, used));
+        if self.picking() {
+            self.pick_view(cv, m.id, r);
+            return false;
+        }
         hot
     }
 
@@ -1490,6 +1543,7 @@ impl App {
                     }
                 }
                 Pk::Avatar(u) => self.avatar(cv, pr, u, guild),
+                Pk::Bend(col) => cv.bend(pr, self.px(7.0), self.px(2.0), *col),
                 Pk::Here(m, under) => self.mark_view(cv, pr, *m, *under),
                 Pk::Icon(url, name, id) => self.icon(cv, pr, url.clone(), name, *id, self.px(6.0)),
                 Pk::Label(s, face, col) => {
@@ -2019,6 +2073,36 @@ impl App {
         r
     }
 
+    /// Whose message is answered, their colour, and what it says.
+    fn quoted(&self, r: &Message, guild: Id) -> (String, Option<Color>, String) {
+        if r.webhook_id == 0 && self.d.blocked(r.author.id) {
+            return (String::new(), None, "A message from someone you blocked".into());
+        }
+        let (who, col) = if r.webhook_id != 0 {
+            (r.author.display().into(), None)
+        } else {
+            let col = self.d.guild(guild).and_then(|g| g.color_of(r.author.id));
+            (self.d.user_name(r.author.id, guild), col)
+        };
+        let said = crate::polls::brief(r).unwrap_or_else(|| text::plain(&r.content, &|s| self.d.mention(s, guild).0));
+        let mut s: String = self.veil(&said).split_whitespace().collect::<Vec<_>>().join(" ");
+        if s.is_empty() {
+            let kinds = r.attachments.iter().map(|a| a.media.content_type.split('/').next().unwrap_or(""));
+            s = match kinds.collect::<Vec<_>>()[..] {
+                _ if !r.message_snapshots.is_empty() => "A forwarded message",
+                _ if !r.stickers.is_empty() => "A sticker",
+                ["image"] => "A picture",
+                ["video"] => "A video",
+                ["audio"] => "A sound",
+                [_] => "A file",
+                [] => "Something without text",
+                _ => "Several files",
+            }
+            .into();
+        }
+        (who, col, s.chars().take(200).collect())
+    }
+
     fn lay_message(&mut self, m: &Message, f: u8, width: i32) -> Lay {
         let t = self.theme.clone();
         let c = &t.colors;
@@ -2090,28 +2174,41 @@ impl App {
             return Lay { h: y + th + self.px(6.0), parts: out };
         }
         if m.kind == 19 {
-            let h = self.px(20.0);
-            let (s, act) = match &m.referenced_message {
-                Some(r) if r.webhook_id == 0 && self.d.blocked(r.author.id) => {
-                    ("re someone you blocked".into(), Some(Act::Jump(r.id)))
-                }
-                Some(r) => {
-                    let who = if r.webhook_id != 0 {
-                        r.author.display().into()
-                    } else {
-                        self.d.user_name(r.author.id, guild)
-                    };
-                    let said = crate::polls::brief(r)
-                        .unwrap_or_else(|| text::plain(&r.content, &|s| self.d.mention(s, guild).0));
-                    let mut s = self.veil(&said).into_owned();
-                    if s.is_empty() {
-                        s = if r.message_snapshots.is_empty() { "an attachment" } else { "a forwarded message" }.into();
-                    }
-                    (format!("re {who}: {}", s.chars().take(160).collect::<String>()), Some(Act::Jump(r.id)))
-                }
-                None => ("re a deleted message".into(), None),
+            let h = self.px(22.0);
+            let (who, col, said) = match &m.referenced_message {
+                Some(r) => self.quoted(r, guild),
+                None => (String::new(), None, "The message was deleted".into()),
             };
-            out.push(Part { r: Rect::new(x, y, w, h), k: Pk::Label(s, Face::Small, c.muted), act });
+            // A line from the picture of whoever answers to what they answer.
+            if f & HEAD != 0 {
+                let r = Rect::new(self.px(32.0), y + h / 2, x - self.px(36.0), h - h / 2 - self.px(1.0));
+                out.push(Part { r, k: Pk::Bend(c.faint), act: None });
+            }
+            let at = out.len();
+            let (s, small) = (self.px(16.0), self.px(6.0));
+            let mut nx = x;
+            if let Some(r) = &m.referenced_message {
+                if r.webhook_id != 0 || !self.d.blocked(r.author.id) {
+                    let ar = Rect::new(nx, y + (h - s) / 2, s, s);
+                    out.push(Part { r: ar, k: Pk::Avatar(Box::new(r.author.clone())), act: None });
+                    nx += s + small;
+                }
+            }
+            let tint = col.map_or(c.text, |r| t.readable(r));
+            for (s, col) in [(who, tint), (said, c.muted)] {
+                let room = x + w - nx;
+                if s.is_empty() || room < small {
+                    continue;
+                }
+                let sw = self.tw(&s, Face::MsgSmall).min(room);
+                out.push(Part { r: Rect::new(nx, y, sw + 1, h), k: Pk::Label(s, Face::MsgSmall, col), act: None });
+                nx += sw + small;
+            }
+            if let Some(r) = &m.referenced_message {
+                let r2 = Rect::new(x - small / 2, y + 1, nx - x, h - 2);
+                let act = Some(Act::Jump(r.id));
+                out.insert(at, Part { r: r2, k: Pk::Hover(self.px(t.shape.radius as f32)), act });
+            }
             y += h;
         }
         if f & HEAD != 0 {
@@ -2669,6 +2766,7 @@ impl App {
             Popup::Profile(s) => s.scroll = self.profile_view(cv, s),
             Popup::Settings { page, scroll } => *scroll = self.settings_view(cv, *page, *scroll),
             Popup::Admin(a) => self.admin_view(cv, a),
+            Popup::Case(c) => self.case_view(cv, c),
             Popup::Maker(m) => self.maker_view(cv, m),
             Popup::Threads(t) => self.threads_view(cv, t),
             Popup::Friends { circle, scroll } => *scroll = self.friends_view(cv, *circle, *scroll),
@@ -3067,13 +3165,29 @@ impl App {
         let t = self.theme.clone();
         let c = &t.colors;
         let p = self.px(5.0);
+        // Lines only stand between groups that are there.
+        let line = |a: &(String, Act)| a.0.is_empty() && matches!(a.1, Act::Block);
+        let mut all: Vec<&(String, Act)> = Vec::new();
+        for a in items {
+            if !line(a) || all.last().is_some_and(|b| !line(b)) {
+                all.push(a);
+            }
+        }
+        while all.last().is_some_and(|a| line(a)) {
+            all.pop();
+        }
+        let items = all;
         // In a small window the rows move together, so that all of them fit.
         let rh = self.px(30.0).min((self.size.1 - 4 * p) / items.len().max(1) as i32);
         let mut w = self.px(150.0);
-        for (s, _) in items {
+        for (s, _) in &items {
             w = w.max(self.tw(s, Face::Ui) + self.px(34.0));
         }
-        let tall = |a: &Act| if matches!(a, Act::Volume(_)) { rh * 5 / 3 } else { rh };
+        let tall = |a: &Act| match a {
+            Act::Volume(_) => rh * 5 / 3,
+            Act::Block => rh / 3,
+            _ => rh,
+        };
         if items.iter().any(|(_, a)| matches!(a, Act::Volume(_))) {
             w = w.max(self.px(220.0));
         }
@@ -3091,12 +3205,19 @@ impl App {
                 self.volume_row(cv, row, *u);
                 continue;
             }
+            if s.is_empty() {
+                cv.fill(Rect::new(row.x, row.y + row.h / 2, row.w, self.px(1.0)), c.border);
+                self.on(row, Act::Block);
+                continue;
+            }
             // While a volume is dragged, nothing else lights up.
             let hot = self.hot(&row) && self.slide.is_none();
             if hot {
                 cv.rrect(row, self.px(t.shape.radius as f32), c.selected);
             }
-            let danger = asks && i == 0 || matches!(a, Act::Delete(_) | Act::AskDelete(_) | Act::Sure(..));
+            let danger = asks && i == 0
+                || matches!(a, Act::Delete(_) | Act::AskDelete(_) | Act::Sure(..))
+                || matches!(a, Act::Judge(crate::judge::Do::Open(_, _, d)) if *d != crate::judge::Deed::Quiet);
             let col = if hot {
                 c.selected_text
             } else if danger {
@@ -3394,7 +3515,7 @@ impl App {
             .iter()
             .filter_map(|k| {
                 if let Some(n) = k.strip_prefix("unicode:") {
-                    return emojis::get_by_shortcode(n).or_else(|| emojis::get(n)).map(uni);
+                    return text::emoji_named(n).and_then(emojis::get).or_else(|| emojis::get(n)).map(uni);
                 }
                 let id: Id = k.rsplit(':').next()?.parse().ok()?;
                 self.d.guilds.iter().flat_map(|g| &g.emojis).find(|e| e.id == id).cloned()
@@ -3412,7 +3533,11 @@ impl App {
             for s in &mut sections {
                 s.1.retain(|e| e.id != 0 && e.name.to_lowercase().contains(&q));
             }
-            let hit = emojis::iter().filter(|e| e.name().contains(&q) || e.shortcodes().any(|s| s.contains(&q)));
+            let also: HashSet<&str> = text::emoji_names().filter(|n| n.0.contains(&q)).map(|n| n.1).collect();
+            let named = |e: &&'static emojis::Emoji| {
+                e.name().contains(&q) || also.contains(e.as_str()) || e.shortcodes().any(|s| s.contains(&q))
+            };
+            let hit = emojis::iter().filter(named);
             sections.push(("Emoji".into(), hit.map(uni).collect()));
         }
         for (title, items) in sections.into_iter().filter(|s| !s.1.is_empty()) {

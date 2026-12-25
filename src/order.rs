@@ -1,12 +1,25 @@
 //! Where channels and roles stand, and who may use a channel.
 
-use crate::admin::{req, Admin, Line, Listing, Page, PERMS};
+use crate::admin::{ask, gap, heading, req, sure, Admin, Line, Listing, Page, PERMS, ROLES};
 use crate::app::*;
+use crate::haul::Old;
 use crate::model::*;
+use crate::net::Ev;
 use serde_json::{json, Value};
 
+#[derive(Clone, Copy, Debug)]
+pub enum Do {
+    /// Menus: for a channel or a role in the settings, and for making a channel.
+    Channel(Id),
+    Role(Id, Id),
+    New(Id),
+    /// One place up or down.
+    Step(Id, bool),
+    RoleStep(Id, Id, bool),
+}
+
 /// The groups a category keeps apart: writing, talking, and categories themselves.
-fn rank(c: &Channel) -> u8 {
+pub fn rank(c: &Channel) -> u8 {
     match c.kind {
         2 | 13 => 1,
         4 => 2,
@@ -25,21 +38,49 @@ impl Data {
         v
     }
 
+    /// The category a channel is in, or 0.
+    pub fn home(&self, c: &Channel) -> Id {
+        if self.channels.get(&c.parent_id).is_some_and(|p| p.kind == 4) {
+            c.parent_id
+        } else {
+            0
+        }
+    }
+
+    /// The channels of a category that `c` can stand between, without itself.
+    pub fn peers(&self, c: &Channel, home: Id) -> Vec<Id> {
+        let all = self.siblings(c.guild_id, home);
+        all.iter().filter(|x| rank(x) == rank(c) && x.id != c.id).map(|x| x.id).collect()
+    }
+
+    /// Which channel stands before `c` once it is number `n` of its peers in a category.
+    pub fn before(&self, c: &Channel, home: Id, n: usize) -> Id {
+        let peers = self.peers(c, home);
+        if let Some(above) = n.min(peers.len()).checked_sub(1) {
+            return peers[above];
+        }
+        let all: Vec<&Channel> = self.siblings(c.guild_id, home).into_iter().filter(|x| x.id != c.id).collect();
+        let first = all.iter().position(|x| peers.first() == Some(&x.id));
+        let above = &all[..first.unwrap_or(all.len())];
+        above.iter().rfind(|x| rank(x) < rank(c) || first.is_some()).map_or(0, |x| x.id)
+    }
+
+    /// Which of its peers a channel is now.
+    pub fn number(&self, c: &Channel) -> usize {
+        let all = self.siblings(c.guild_id, self.home(c));
+        all.iter().filter(|x| rank(x) == rank(c)).position(|x| x.id == c.id).unwrap_or(0)
+    }
+
     /// Where a channel goes when it is moved by one place: its category, and the
     /// channel before it there. None if it is already at the end.
     fn moved(&self, id: Id, up: bool) -> Option<(Id, Id)> {
         let c = self.channels.get(&id)?;
-        let home = if self.channels.get(&c.parent_id).is_some_and(|p| p.kind == 4) { c.parent_id } else { 0 };
-        let all = self.siblings(c.guild_id, home);
-        let same: Vec<Id> = all.iter().filter(|x| rank(x) == rank(c)).map(|x| x.id).collect();
-        let i = same.iter().position(|x| *x == id)?;
-        let rest: Vec<Id> = all.iter().map(|x| x.id).filter(|x| *x != id).collect();
-        if !up && i + 1 < same.len() {
-            return Some((home, same[i + 1]));
+        let (home, n) = (self.home(c), self.number(c));
+        if !up && n < self.peers(c, home).len() {
+            return Some((home, self.before(c, home, n + 1)));
         }
-        if up && i > 0 {
-            let at = rest.iter().position(|x| *x == same[i - 1])?;
-            return Some((home, if at == 0 { 0 } else { rest[at - 1] }));
+        if up && n > 0 {
+            return Some((home, self.before(c, home, n - 1)));
         }
         if c.kind == 4 {
             return None;
@@ -49,14 +90,25 @@ impl Data {
         homes.extend(self.siblings(c.guild_id, 0).iter().filter(|x| x.kind == 4).map(|x| x.id));
         let h = homes.iter().position(|x| *x == home)?;
         let to = *homes.get(if up { h.checked_sub(1)? } else { h + 1 })?;
-        let there = self.siblings(c.guild_id, to);
-        let last = |most: u8| there.iter().rfind(|x| rank(x) <= most).map_or(0, |x| x.id);
-        let before = match (up, rank(c)) {
-            (true, r) => last(r),
-            (false, 0) => 0,
-            (false, r) => last(r - 1),
-        };
-        Some((to, before))
+        Some((to, self.before(c, to, if up { usize::MAX } else { 0 })))
+    }
+
+    /// Puts a channel where Fluxer will put it, and gives what stood where before.
+    fn settle(&mut self, id: Id, home: Id, before: Id) -> Vec<(Id, Id, i32)> {
+        let Some(c) = self.channels.get(&id) else { return vec![] };
+        let mut all: Vec<Id> = self.siblings(c.guild_id, home).iter().map(|x| x.id).filter(|x| *x != id).collect();
+        let at = all.iter().position(|x| *x == before).map_or(0, |i| i + 1);
+        all.insert(at, id);
+        let mut old = Vec::new();
+        for (i, x) in all.into_iter().enumerate() {
+            let Some(c) = self.channels.get_mut(&x) else { continue };
+            old.push((x, c.parent_id, c.position));
+            c.position = i as i32;
+            if x == id {
+                c.parent_id = home;
+            }
+        }
+        old
     }
 }
 
@@ -71,40 +123,160 @@ fn says(o: Option<&Overwrite>, bit: u8) -> Option<bool> {
 }
 
 impl App {
-    /// Buttons that move a channel by one place.
-    pub fn move_acts(&self, id: Id) -> Vec<(&'static str, Act)> {
-        let Some(c) = self.d.channels.get(&id) else { return vec![] };
-        let word = |id: Id| if id == 0 { Value::Null } else { json!(id.to_string()) };
-        let step = |name, up| {
-            let (parent, before) = self.d.moved(id, up)?;
-            // Permissions stay as they are, so a move never opens a channel up.
-            let b = json!([{"id": id.to_string(), "parent_id": word(parent), "preceding_sibling_id": word(before),
-                            "lock_permissions": false}]);
-            Some((name, Act::Do(Box::new(req("PATCH", format!("/guilds/{}/channels", c.guild_id), b, "")))))
-        };
-        [step("Up", true), step("Down", false)].into_iter().flatten().collect()
+    /// "Move up" and "Move down" for a channel, where there is somewhere to go.
+    fn step_items(&self, id: Id) -> Vec<(String, Act)> {
+        [("Move up", true), ("Move down", false)]
+            .into_iter()
+            .filter(|(_, up)| self.d.moved(id, *up).is_some())
+            .map(|(s, up)| (s.to_string(), Act::Order(Do::Step(id, up))))
+            .collect()
     }
 
-    /// Buttons that move a role by one place. `roles` is highest first, and only
-    /// those this account may move.
-    pub fn role_moves(&self, g: Id, roles: &[Id], id: Id) -> Vec<(&'static str, Act)> {
-        let Some(i) = roles.iter().position(|r| *r == id) else { return vec![] };
-        let step = |name, a: usize, b: usize| {
-            let mut v = roles.to_vec();
-            v.swap(a, b);
-            let n = v.len();
-            let v: Vec<Value> =
-                v.iter().enumerate().map(|(i, r)| json!({"id": r.to_string(), "position": n - i})).collect();
-            (name, Act::Do(Box::new(req("PATCH", format!("/guilds/{g}/roles"), json!(v), ""))))
+    /// Puts a channel into a category, behind another channel there.
+    pub fn move_channel(&mut self, id: Id, home: Id, before: Id) {
+        let g = self.guild_of(id);
+        let word = |id: Id| if id == 0 { Value::Null } else { json!(id.to_string()) };
+        // Permissions stay as they are, so a move never opens a channel up.
+        let b = json!([{"id": id.to_string(), "parent_id": word(home), "preceding_sibling_id": word(before),
+                        "lock_permissions": false}]);
+        let old = Old::Channels(self.d.settle(id, home, before));
+        self.reorder(format!("/guilds/{g}/channels"), b, old);
+    }
+
+    /// The roles this account may move, highest first.
+    pub fn my_roles(&self, g: Id) -> Vec<Id> {
+        let (Some(guild), rank) = (self.d.guild(g), self.d.rank(g, self.d.me.id)) else { return vec![] };
+        let mut v: Vec<&Role> = guild.roles.values().filter(|r| r.id != g && r.position < rank).collect();
+        v.sort_by_key(|r| (-r.position, r.id));
+        v.iter().map(|r| r.id).collect()
+    }
+
+    /// Makes a role number `n` of those this account may move.
+    pub fn move_role(&mut self, g: Id, id: Id, n: usize) {
+        let mut all = self.my_roles(g);
+        all.retain(|r| *r != id);
+        all.insert(n.min(all.len()), id);
+        let len = all.len();
+        let b: Vec<Value> =
+            all.iter().enumerate().map(|(i, r)| json!({"id": r.to_string(), "position": len - i})).collect();
+        let Some(guild) = self.d.guilds.iter_mut().find(|x| x.id == g) else { return };
+        let old: Vec<(Id, i32)> = all.iter().filter_map(|r| Some((*r, guild.roles.get(r)?.position))).collect();
+        let mut places: Vec<i32> = old.iter().map(|o| o.1).collect();
+        places.sort_by_key(|p| std::cmp::Reverse(*p));
+        for (r, p) in all.iter().zip(places) {
+            guild.roles.entry(*r).and_modify(|x| x.position = p);
+        }
+        self.reorder(format!("/guilds/{g}/roles"), json!(b), Old::Roles(g, old));
+    }
+
+    /// Asks for an order that is shown already.
+    fn reorder(&mut self, path: String, body: Value, old: Old) {
+        self.net.side(move |h| h.call("PATCH", &path, Some(body)).err().map(|e| Ev::Misplaced(old, e)));
+        self.all();
+    }
+
+    /// Fluxer didn't take a new order: back to the old one.
+    pub fn misplaced(&mut self, old: Old, e: String) {
+        match old {
+            Old::Channels(v) => {
+                for (id, home, at) in v {
+                    self.d.channels.entry(id).and_modify(|c| (c.parent_id, c.position) = (home, at));
+                }
+            }
+            Old::Roles(g, v) => {
+                if let Some(guild) = self.d.guilds.iter_mut().find(|x| x.id == g) {
+                    for (id, at) in v {
+                        guild.roles.entry(id).and_modify(|r| r.position = at);
+                    }
+                }
+            }
+            Old::Servers(v) => {
+                self.d.set.guild_folders = v;
+                self.order_guilds();
+            }
+        }
+        self.say(e);
+        self.all();
+    }
+
+    pub fn order_act(&mut self, d: Do) {
+        let items = match d {
+            Do::Step(id, up) => {
+                self.back_to_page();
+                if let Some((home, before)) = self.d.moved(id, up) {
+                    self.move_channel(id, home, before);
+                }
+                return;
+            }
+            Do::RoleStep(g, id, up) => {
+                self.back_to_page();
+                let at = self.my_roles(g).iter().position(|r| *r == id).unwrap_or(0);
+                return self.move_role(g, id, if up { at.saturating_sub(1) } else { at + 1 });
+            }
+            Do::Channel(id) => {
+                let g = self.guild_of(id);
+                let mut v = self.channel_items(id);
+                let last = v.pop();
+                if self.d.can_in(id, ROLES) {
+                    v.push(("Who can use it".into(), Act::Admin(g, Page::Access(id, 0))));
+                }
+                v.extend(self.hook_items(id));
+                v.push(gap());
+                v.extend(self.step_items(id));
+                v.push(gap());
+                v.extend(last);
+                v
+            }
+            Do::Role(g, id) => {
+                let mut v = vec![("Permissions".into(), Act::Admin(g, Page::Role(id)))];
+                let all = self.my_roles(g);
+                if let (Some(i), Some(r)) =
+                    (all.iter().position(|r| *r == id), self.d.guild(g).and_then(|x| x.roles.get(&id)))
+                {
+                    let edit = req("PATCH", format!("/guilds/{g}/roles/{id}"), json!({}), "");
+                    v.push(("Rename".into(), ask(format!("Rename {}", r.name), &r.name, "Role name", "name", edit)));
+                    v.push(gap());
+                    if i > 0 {
+                        v.push(("Move up".into(), Act::Order(Do::RoleStep(g, id, true))));
+                    }
+                    if i + 1 < all.len() {
+                        v.push(("Move down".into(), Act::Order(Do::RoleStep(g, id, false))));
+                    }
+                    if !r.managed {
+                        v.push(gap());
+                        let del = req("DELETE", format!("/guilds/{g}/roles/{id}"), Value::Null, "");
+                        v.push(("Delete role".into(), sure(format!("Delete the role {}", r.name), del)));
+                    }
+                }
+                v.push(("Copy role ID".into(), Act::CopyText(id.to_string())));
+                v
+            }
+            Do::New(g) => {
+                let make = |kind: u8| req("POST", format!("/guilds/{g}/channels"), json!({"type": kind}), "");
+                let one = |s: &str, kind, what: &str, hint| {
+                    (s.to_string(), ask(format!("New {what}"), "", hint, "name", make(kind)))
+                };
+                let mut v = vec![
+                    one("Text channel", 0, "text channel", "Channel name"),
+                    one("Voice channel", 2, "voice channel", "Channel name"),
+                    one("Stage", 13, "stage", "Channel name"),
+                ];
+                if self.d.guild(g).is_some_and(|x| x.threads) {
+                    v.insert(1, one("Forum", 15, "forum", "Forum name"));
+                }
+                v.push(gap());
+                v.push(one("Category", 4, "category", "Category name"));
+                v
+            }
         };
-        let mut v = Vec::new();
-        if i > 0 {
-            v.push(step("Up", i, i - 1));
+        self.over(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
+    }
+
+    /// From a menu to the page below it.
+    fn back_to_page(&mut self) {
+        if matches!(self.popup, Some(Popup::Menu { .. })) {
+            self.popup = self.under.take().map(|p| *p);
         }
-        if i + 1 < roles.len() {
-            v.push(step("Down", i, i + 1));
-        }
-        v
     }
 
     /// Whom a channel treats differently from the rest of the server.
@@ -149,31 +321,30 @@ impl App {
             let b = json!({"type": kind, "allow": allow.to_string(), "deny": deny.to_string()});
             Act::Do(Box::new(req("PUT", path.clone(), b, "")))
         };
-        let col = &self.theme.colors;
-        let rows = PERMS.iter().filter(|p| applies(c, p.0)).map(|&(bit, text)| {
-            let b = 1u64 << bit;
-            let is = says(now, bit);
-            let mut acts = Vec::new();
-            // Nobody can hand out what they don't have themselves.
-            if self.d.can_in(chan, bit) {
-                for (label, want, act) in [
-                    ("Allow", Some(true), put(allow | b, deny & !b)),
-                    ("Deny", Some(false), put(allow & !b, deny | b)),
-                    ("As usual", None, put(allow & !b, deny & !b)),
-                ] {
-                    if is != want {
-                        acts.push((label, act));
-                    }
-                }
+        let mut rows = Vec::new();
+        for (title, all) in PERMS {
+            let all: Vec<_> = all.iter().filter(|p| applies(c, p.0)).collect();
+            if !all.is_empty() {
+                rows.push(heading(title));
             }
-            let (sub, tint) = match is {
-                Some(true) => ("allowed here", Some(col.accent)),
-                Some(false) => ("denied here", Some(col.danger)),
-                None => ("", None),
-            };
-            Line { text: text.into(), sub: sub.into(), col: tint, acts, ..Default::default() }
-        });
-        (format!("{name} in {}{}", c.mark(), c.name), top, rows.collect())
+            for (bit, text) in all {
+                let b = 1u64 << bit;
+                let mut acts = Vec::new();
+                let is = says(now, *bit);
+                for (label, want, act) in [
+                    ("Deny", Some(false), put(allow & !b, deny | b)),
+                    ("Default", None, put(allow & !b, deny & !b)),
+                    ("Allow", Some(true), put(allow | b, deny & !b)),
+                ] {
+                    // Nobody can hand out what they don't have themselves.
+                    let may = is != want && self.d.can_in(chan, *bit);
+                    acts.push((label, if may { act } else { Act::Block }));
+                }
+                let on = [Some(false), None, Some(true)].iter().position(|w| *w == is);
+                rows.push(Line { text: (*text).into(), acts, chosen: on, ..Default::default() });
+            }
+        }
+        (format!("{name} in {}{}", c.mark(), c.name), top, rows)
     }
 }
 

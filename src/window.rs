@@ -236,7 +236,10 @@ impl ApplicationHandler<Ev> for Win {
             WindowEvent::HoveredFileCancelled => a.file_drag(Drag::Left),
             WindowEvent::DroppedFile(path) => self.dropped.push(path),
             WindowEvent::Focused(on) => a.focus(on),
-            WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
+            WindowEvent::ModifiersChanged(m) => {
+                self.mods = m.state();
+                a.shift = self.mods.shift_key();
+            }
             WindowEvent::CursorMoved { position: p, .. } => {
                 let (x, y) = (p.x as i32, p.y as i32);
                 let hand = a.pointer(x, y);
@@ -246,6 +249,7 @@ impl ApplicationHandler<Ev> for Win {
                 a.pull();
                 let icon = match (a.over_text(), hand) {
                     _ if a.motion.steer.is_some() => CursorIcon::AllScroll,
+                    _ if a.grip_icon().is_some() => a.grip_icon().unwrap_or_default(),
                     (true, _) => CursorIcon::Text,
                     (_, true) => CursorIcon::Pointer,
                     _ => CursorIcon::Default,

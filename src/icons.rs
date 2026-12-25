@@ -33,6 +33,8 @@ pub enum Sign {
     Ignore,
     Larger,
     Smaller,
+    Float,
+    Dock,
     Stop,
     Mute,
     Unmute,
@@ -171,6 +173,12 @@ const INWARD: &[S] = &[
     Line(&[(14.5, 20.0), (14.5, 14.5), (20.0, 14.5)]),
 ];
 const CROSS: &[S] = &[Line(&[(5.5, 5.5), (18.5, 18.5)]), Line(&[(18.5, 5.5), (5.5, 18.5)])];
+const FLOAT: &[S] = &[
+    Line(&[(20.5, 10.5), (20.5, 5.0), (3.5, 5.0), (3.5, 19.0), (9.5, 19.0)]),
+    Line(&[(12.5, 13.5), (20.5, 13.5), (20.5, 19.0), (12.5, 19.0), (12.5, 13.5)]),
+];
+const DOCK: &[S] =
+    &[Line(&[(3.5, 5.0), (20.5, 5.0), (20.5, 19.0), (3.5, 19.0), (3.5, 5.0)]), Line(&[(3.5, 13.0), (20.5, 13.0)])];
 const INBOX: &[S] = &[
     Line(&[(3.5, 13.5), (6.5, 5.0), (17.5, 5.0), (20.5, 13.5), (20.5, 19.0), (3.5, 19.0), (3.5, 13.5)]),
     Line(&[(3.5, 13.5), (8.5, 13.5)]),
@@ -276,6 +284,8 @@ impl Sign {
             Sign::Ignore => ("ignore", "Ignore", None, CROSS),
             Sign::Larger => ("full", "Fill the window", None, OUTWARD),
             Sign::Smaller => ("small", "Smaller", None, INWARD),
+            Sign::Float => ("float", "Let it float", None, FLOAT),
+            Sign::Dock => ("dock", "Put it above the chat", None, DOCK),
             Sign::Stop => ("stop", "Stop watching", None, CROSS),
             Sign::Mute => ("mute", "Mute", Some(Cmd::Mute), MIC),
             Sign::Unmute => ("unmute", "Unmute", Some(Cmd::Mute), NO_MIC),
@@ -458,7 +468,7 @@ impl App {
 mod tests {
     use super::*;
 
-    const ALL: [Sign; 41] = [
+    const ALL: [Sign; 43] = [
         Sign::Favourites,
         Sign::Messages,
         Sign::Add,
@@ -480,6 +490,8 @@ mod tests {
         Sign::Ignore,
         Sign::Larger,
         Sign::Smaller,
+        Sign::Float,
+        Sign::Dock,
         Sign::Stop,
         Sign::Mute,
         Sign::Unmute,
