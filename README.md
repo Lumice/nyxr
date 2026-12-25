@@ -42,6 +42,7 @@ Unofficial. Not made or endorsed by Fluxer.
 - Voice channels and calls, with noise and echo removal that run on your
   computer, and a volume for each person
 - Message formatting, spoilers, link previews, mentions, notifications
+- A question before a link or video leads to a site you didn't see named
 - Member list, message search with filters, and pinned messages
 - Select and copy text across messages
 - Full profiles, and a clear tag on bots and webhooks

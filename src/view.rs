@@ -72,6 +72,7 @@ pub struct Cache {
     /// Search results, laid out for this width.
     pub found: Vec<TextBlock>,
     found_w: i32,
+    day: i64,
 }
 
 impl Cache {
@@ -79,6 +80,14 @@ impl Cache {
         self.lays.clear();
         self.heights.clear();
         self.found.clear();
+    }
+    /// "today" is part of what is laid out. Says whether it is another day.
+    pub fn turn(&mut self, day: i64) -> bool {
+        let new = std::mem::replace(&mut self.day, day) != day;
+        if new {
+            self.clear();
+        }
+        new
     }
     pub fn forget(&mut self, id: Id) {
         self.lays.remove(&id);
@@ -319,9 +328,19 @@ impl App {
         self.stop_trying();
         self.hits.clear();
         self.signs.clear();
+        self.glows.get_mut().clear();
         self.texts.clear();
         self.dots.clear();
         let whole = cv.clip == Rect::new(0, 0, self.size.0, self.size.1);
+        let (day, hour, min, ..) = crate::local(crate::now());
+        if self.lay.turn(day) {
+            self.midnight = None;
+            if !whole {
+                self.all();
+            }
+        }
+        let left = 86400 - 3600 * hour - 60 * min;
+        self.midnight.get_or_insert_with(|| Instant::now() + Duration::from_secs(left.max(60) as u64));
         let anims = std::mem::take(&mut self.anims);
         // Partial repaints skip most pictures, which are still in use.
         self.imgs.frame += u64::from(whole);
@@ -520,12 +539,13 @@ impl App {
         let mut y = gap - self.rail_scroll as i32;
         // One pass over the channels instead of one per guild.
         let mut pings: HashMap<Id, (u32, bool)> = HashMap::new();
-        for ch in self.d.channels.values() {
-            let e = pings.entry(ch.guild_id).or_default();
-            let muted = self.d.muted(ch.id);
-            if !muted {
-                e.0 += self.d.mentions(ch.id);
-                e.1 |= self.d.unread(ch.id);
+        let shown = !area.intersect(&old).empty();
+        for ch in self.d.channels.values().filter(|_| shown) {
+            let (n, new) = (self.d.mentions(ch.id), self.d.unread(ch.id));
+            if (n > 0 || new) && !self.d.muted(ch.id) {
+                let e = pings.entry(ch.guild_id).or_default();
+                e.0 += n;
+                e.1 |= new;
             }
         }
         for (p, name, url, id, tile) in entries {
@@ -1326,13 +1346,14 @@ impl App {
         let Some(first) = news.next() else { return };
         let n = 1 + news.count();
         let whole = first.id != log.msgs[0].id || !log.more;
+        let over = if log.newer { "More than " } else { "" };
         let what = if n == 1 { "message" } else { "messages" };
         // Only a full history knows the number and where it starts.
         let (s, to) = if whole {
             let t = unix_secs(first.id);
             let today = crate::local(t).0 == crate::local(crate::now()).0;
             let when = if today { crate::clock(t) } else { crate::day_name(t) };
-            (format!("{n} new {what} since {when}"), first.id)
+            (format!("{over}{n} new {what} since {when}"), first.id)
         } else {
             (format!("More than {n} new {what}"), log.mark)
         };
@@ -1463,7 +1484,7 @@ impl App {
         let rects = text::span_rects(b, r.x, r.y);
         for (i, sr) in &rects {
             let act = match &b.spans[*i] {
-                Span::Link(u) => Some(Act::Url(u.clone())),
+                Span::Link(u) => Some(self.leads(!b.veiled.contains(i), u)),
                 Span::Channel(c) if self.d.channels.contains_key(c) || guild_threads => Some(Act::Open(*c)),
                 Span::User(u) => Some(Act::Profile(*u)),
                 Span::Spoiler if !shown => Some(Act::Spoiler(msg)),
@@ -1526,7 +1547,7 @@ impl App {
         self.fonts.layout(&runs, &look, 4000, &|_| (String::new(), None))
     }
 
-    pub(crate) fn rich(&mut self, runs: &[Run], size: f32, col: Color, w: i32, guild: Id, big: bool) -> TextBlock {
+    pub fn rich(&mut self, runs: &[Run], size: f32, col: Color, w: i32, guild: Id, big: bool) -> TextBlock {
         let t = self.theme.clone();
         let c = &t.colors;
         let k = self.cfg.size(Sz::Emoji);
@@ -1663,7 +1684,7 @@ impl App {
         let r = Rect::new(x, y, mw, mh);
         let req = ImgReq { url: sized(&m.proxy_url, mw as u32, anim), w: mw as u32, h: mh as u32, animate: anim };
         let act = if video {
-            Act::Play(open.into())
+            self.original(open, &m.proxy_url, true)
         } else {
             let z = Zoom {
                 proxy: m.proxy_url.clone(),
@@ -1696,18 +1717,20 @@ impl App {
         // nothing to show for it.
         let usable = |m: &Option<Media>| m.clone().filter(|m| !m.proxy_url.is_empty() && m.width > 0 && m.height > 0);
         let bare = e.title.is_empty() && e.description.is_empty();
+        // Fluxer passes films on, so that the other site doesn't learn who watches.
+        let film = usable(&e.video).filter(|m| m.content_type.starts_with("video/")).map(|m| m.proxy_url);
         if e.kind == "gifv" || (e.kind == "image" && bare) {
             // The still or animated thumbnail is far cheaper than its video.
             if let Some(m) = usable(&e.thumbnail).or_else(|| usable(&e.image)) {
                 return self.media(out, &m, x, y, w, &e.url, e.kind == "gifv", false);
             }
             if let Some(m) = usable(&e.video) {
-                return self.media(out, &m, x, y, w, &m.url, false, true);
+                return self.media(out, &m, x, y, w, film.as_ref().unwrap_or(&m.url), false, true);
             }
         }
         if e.kind == "video" && bare {
             if let Some(m) = usable(&e.video).or_else(|| usable(&e.thumbnail)) {
-                return self.media(out, &m, x, y, w, &e.url, false, true);
+                return self.media(out, &m, x, y, w, film.as_ref().unwrap_or(&e.url), false, true);
             }
         }
         let w = w.min(self.px(480.0));
@@ -1790,7 +1813,8 @@ impl App {
         if small.is_none() {
             let is_video = video.is_some() || e.kind == "video";
             if let Some(m) = image.or(thumb) {
-                iy = self.media(out, &m, ix, iy, iw, if e.url.is_empty() { &m.url } else { &e.url }, false, is_video);
+                let open = film.as_ref().unwrap_or(if e.url.is_empty() { &m.url } else { &e.url });
+                iy = self.media(out, &m, ix, iy, iw, open, false, is_video);
             }
         }
         let mut foot = e.footer.as_ref().map(|f| f.name.clone()).unwrap_or_default();
@@ -2482,6 +2506,7 @@ impl App {
             Popup::Switcher { q, sel } => self.switcher_view(cv, q, *sel),
             Popup::Zoom(z) => self.zoom_view(cv, z),
             Popup::Ask(a) => self.ask_view(cv, a),
+            Popup::Way(w) => self.way_view(cv, w),
             Popup::Picker { tab, q, react, scroll } => *scroll = self.picker_view(cv, *tab, q, *react, *scroll),
             Popup::Profile(s) => s.scroll = self.profile_view(cv, s),
             Popup::Settings { page, scroll } => *scroll = self.settings_view(cv, *page, *scroll),
@@ -2710,7 +2735,7 @@ impl App {
                 let link = !a.url.is_empty();
                 let tw = self.tw(&a.name, Face::Ui).min(iw) + 1;
                 let k = Pk::Label(a.name.clone(), Face::Ui, if link { c.link } else { c.text });
-                let act = link.then(|| Act::Url(a.url.clone()));
+                let act = link.then(|| self.leads(crate::links::plain(&a.name, &a.url), &a.url));
                 out.push(Part { r: Rect::new(ix, y, tw, self.px(24.0)), k, act });
                 y += self.px(24.0);
             }
@@ -2847,8 +2872,9 @@ impl App {
     fn menu_view(&mut self, cv: &mut Canvas, x: i32, y: i32, items: &[(String, Act)]) {
         let t = self.theme.clone();
         let c = &t.colors;
-        let rh = self.px(30.0);
         let p = self.px(5.0);
+        // In a small window the rows move together, so that all of them fit.
+        let rh = self.px(30.0).min((self.size.1 - 4 * p) / items.len().max(1) as i32);
         let mut w = self.px(150.0);
         for (s, _) in items {
             w = w.max(self.tw(s, Face::Ui) + self.px(34.0));
@@ -2985,7 +3011,7 @@ impl App {
         self.button(cv, less, "-", Act::ZoomBy(-1), false);
         self.button(cv, pc, &format!("{shown}%"), Act::ZoomBy(0), false);
         self.button(cv, more, "+", Act::ZoomBy(1), false);
-        self.button(cv, orig, "Open original", Act::Url(z.open.clone()), false);
+        self.button(cv, orig, "Open original", self.original(&z.open, &z.proxy, false), false);
     }
 
     fn picker_view(&mut self, cv: &mut Canvas, tab: Tab, q: &str, react: Option<Id>, scroll: f32) -> f32 {

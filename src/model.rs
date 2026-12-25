@@ -278,6 +278,16 @@ pub struct GuildProps {
     pub icon: String,
     #[serde(deserialize_with = "oid")]
     pub owner_id: Id,
+    /// 0 for all messages, 1 for only mentions.
+    pub default_message_notifications: Option<i32>,
+    #[serde(deserialize_with = "nul")]
+    pub features: Vec<String>,
+}
+impl GuildProps {
+    /// Servers that notify only for mentions, whatever they chose.
+    pub fn large(&self) -> bool {
+        self.features.iter().any(|f| f == "LARGE_GUILD_OVERRIDE" || f == "VERY_LARGE_GUILD")
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -300,6 +310,8 @@ pub struct GuildIn {
     /// Missing for a server that is only being looked at.
     #[serde(deserialize_with = "nul")]
     pub joined_at: String,
+    #[serde(deserialize_with = "nul")]
+    pub member_count: u32,
     pub unavailable: bool,
 }
 
@@ -422,6 +434,7 @@ pub struct Message {
     pub attachments: Vec<Attachment>,
     pub stickers: Vec<Emoji>,
     pub reactions: Vec<Reaction>,
+    #[serde(deserialize_with = "reply")]
     pub referenced_message: Option<Box<Message>>,
     #[serde(deserialize_with = "nul")]
     pub message_reference: Option<Reference>,
@@ -433,6 +446,21 @@ pub struct Message {
     pub nonce: serde_json::Value,
 }
 
+/// What a message answers, but not what that one answered in turn: nothing shows it,
+/// and a long chain would not fit on the stack.
+fn reply<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Box<Message>>, D::Error> {
+    thread_local! {
+        static INSIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    if INSIDE.get() {
+        return serde::de::IgnoredAny::deserialize(d).map(|_| None);
+    }
+    INSIDE.set(true);
+    let m = Option::deserialize(d);
+    INSIDE.set(false);
+    m
+}
+
 #[derive(Deserialize, Clone, Copy, Default)]
 #[serde(default)]
 pub struct Reference {
@@ -441,7 +469,7 @@ pub struct Reference {
 }
 
 /// Message Update may leave fields out, so it is applied over the old message.
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Clone, Default)]
 #[serde(default)]
 pub struct MessagePatch {
     #[serde(deserialize_with = "id")]
@@ -466,6 +494,9 @@ pub struct ReadState {
     pub mention_count: u32,
     #[serde(alias = "message_id", deserialize_with = "oid")]
     pub last_message_id: Id,
+    /// Marked by hand, which may also go back.
+    #[serde(deserialize_with = "nul")]
+    pub manual: bool,
 }
 
 #[derive(Deserialize, Default, Clone)]
@@ -498,6 +529,9 @@ pub struct Settings {
     /// Servers whose members can't start a direct message.
     #[serde(deserialize_with = "ids")]
     pub restricted_guilds: Vec<Id>,
+    /// Sites that open without a question.
+    #[serde(deserialize_with = "nul")]
+    pub trusted_domains: Vec<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -616,7 +650,7 @@ pub struct VoiceState {
     pub member: Option<Box<Member>>,
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Clone, Default)]
 #[serde(default)]
 pub struct ReactionEv {
     #[serde(deserialize_with = "id")]
@@ -946,6 +980,7 @@ pub struct ThreadPerson {
     pub presence: Option<Presence>,
 }
 
+#[derive(Default)]
 pub struct Guild {
     pub id: Id,
     pub owner: Id,
@@ -959,6 +994,9 @@ pub struct Guild {
     pub threads: bool,
     /// Everything older than this ID was there before this account came.
     pub joined: Id,
+    /// What the server wants people to be notified about.
+    pub level: i32,
+    pub large: bool,
 }
 impl Guild {
     /// Remembers someone. Says whether they look different from before.
@@ -1043,6 +1081,21 @@ mod tests {
             assert_eq!(iso_secs(&iso(t)), Some(t));
         }
         assert_eq!(iso(1_709_208_001), "2024-02-29T12:00:01.000Z");
+    }
+
+    #[test]
+    fn a_long_chain_of_replies_fits_on_the_stack() {
+        let one = |id: u32| format!(r#"{{"id":"{id}","channel_id":"2","author":{{"id":"3"}},"referenced_message":"#);
+        let deep: String = (1..5000).map(one).collect::<String>() + "null" + &"}".repeat(4999);
+        let read = move || serde_json::from_str::<Message>(&deep);
+        // As large as the threads that read them.
+        let m = std::thread::Builder::new().stack_size(512 << 10).spawn(read).unwrap().join().unwrap().unwrap();
+        let r = m.referenced_message.unwrap();
+        assert_eq!((m.id, r.id), (1, 2));
+        assert!(r.referenced_message.is_none());
+        // The next message is read the same way.
+        let m: Message = serde_json::from_str(&(one(1) + &one(2) + "null}}")).unwrap();
+        assert!(m.referenced_message.is_some());
     }
 
     #[test]

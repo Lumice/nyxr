@@ -39,6 +39,9 @@ press Settings(Look
 shot settings.png
 wait 300
 check settings
+move 600 400
+wheel -2000
+wait 100
 press Flip(Smooth
 wait 100
 moving off

@@ -18,6 +18,7 @@ mod inbox;
 mod join;
 mod keep;
 mod keys;
+mod links;
 mod log;
 mod maker;
 mod me;
@@ -47,6 +48,10 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 fn xdg(var: &str, fallback: &str) -> PathBuf {
+    // Tests can't get at anyone's own files, not even by mistake.
+    if cfg!(test) {
+        return PathBuf::from("/dev/null/nyxr");
+    }
     let base = std::env::var_os(var).map(PathBuf::from).filter(|p| p.is_absolute());
     base.unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(fallback)).join("nyxr")
 }

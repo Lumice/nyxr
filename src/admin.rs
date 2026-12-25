@@ -499,11 +499,12 @@ impl App {
         if !self.popup.as_ref().is_some_and(Popup::stays) {
             self.popup = self.under.take().map(|p| *p);
         }
+        let from = self.chan;
         self.net.side(move |h| {
             let body = (!r.body.is_null()).then_some(r.body);
             let res = h.call(r.method, &r.path, body);
             if let (true, Ok(c)) = (r.open, res.as_ref().map(|b| serde_json::from_slice(b).unwrap_or_default())) {
-                return Some(Ev::Fetched(Box::new(c), 0));
+                return Some(Ev::Fetched(Box::new(c), 0, from));
             }
             Some(Ev::Done(res.map(|_| r.done)))
         });
@@ -998,7 +999,7 @@ mod tests {
             stickers: vec![],
             members: [(1, member(roles)), (3, member(&[20]))].into(),
             threads: true,
-            joined: 0,
+            ..Default::default()
         });
         d
     }

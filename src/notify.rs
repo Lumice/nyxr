@@ -39,6 +39,9 @@ fn config(m: &Muting) -> Value {
 /// One channel's settings in full: what nyxr doesn't know of goes back as it came.
 fn wire(o: &Override) -> Value {
     let mut v = o.rest.clone();
+    if let Some(n) = o.unread_badges {
+        v.insert("unread_badges".into(), n.into());
+    }
     v.entry("collapsed").or_insert(json!(false));
     v.insert("muted".into(), o.muted.into());
     v.insert("mute_config".into(), config(&o.mute_config));

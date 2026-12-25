@@ -384,11 +384,33 @@ pub fn split_emoji(s: &str) -> Vec<(&str, bool)> {
     out
 }
 
+/// Text without the marks that turn the direction of what comes after them. With those,
+/// an address or the name of a file reads as another one.
+pub fn clean(s: &str) -> std::borrow::Cow<'_, str> {
+    let turns = |c: char| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    if s.contains(turns) {
+        s.replace(turns, "").into()
+    } else {
+        s.into()
+    }
+}
+
+/// The same for names, which also have to stay on one line.
+pub fn line(s: &str) -> std::borrow::Cow<'_, str> {
+    let ends = |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}');
+    match clean(s) {
+        s if s.contains(ends) => s.replace(ends, " ").into(),
+        s => s,
+    }
+}
+
 pub const EMOJI_FONT: &str = "Noto Color Emoji";
 
 pub struct TextBlock {
     pub buf: Buffer,
     pub spans: Vec<Span>,
+    /// The links among them whose text is not their address.
+    pub veiled: Vec<usize>,
     pub w: i32,
     pub h: i32,
 }
@@ -585,9 +607,11 @@ impl Fonts {
     ) -> TextBlock {
         let em = self.em(look.family);
         let mut spans: Vec<Span> = Vec::new();
+        let mut veiled = Vec::new();
         let base = Attrs::new().family(Family::Name(look.family)).color(ct(look.color));
         let mut parts: Vec<(String, Attrs)> = Vec::new();
         for r in runs {
+            let shown = clean(&r.text);
             let mut a = base.clone();
             if r.st & BOLD != 0 {
                 a = a.weight(Weight::BOLD);
@@ -613,16 +637,21 @@ impl Fonts {
                         parts.push(("M".into(), a));
                         continue;
                     }
-                    Span::Link(_) => a = a.color(ct(look.link)),
+                    Span::Link(u) => {
+                        if !crate::links::plain(&shown, u) {
+                            veiled.push(spans.len() - 1);
+                        }
+                        a = a.color(ct(look.link))
+                    }
                     Span::User(_) | Span::Role(_) | Span::Channel(_) | Span::Everyone => {
                         let (t, c) = if r.text.is_empty() { name(s) } else { (r.text.clone(), None) };
-                        parts.push((t, a.color(ct(c.unwrap_or(look.mention)))));
+                        parts.push((line(&t).into_owned(), a.color(ct(c.unwrap_or(look.mention)))));
                         continue;
                     }
                     Span::Spoiler | Span::Code => {}
                 }
             }
-            for (t, emoji) in split_emoji(&r.text) {
+            for (t, emoji) in split_emoji(&shown) {
                 let mut a = a.clone();
                 if emoji && r.st & CODE == 0 {
                     a = a.family(Family::Name(EMOJI_FONT));
@@ -638,10 +667,10 @@ impl Fonts {
         buf.set_wrap(Wrap::WordOrGlyph);
         buf.set_size(Some(width.max(1) as f32), None);
         buf.set_rich_text(parts.iter().map(|(t, a)| (t.as_str(), a.clone())), &base, Shaping::Advanced, None);
-        self.finish(buf, spans)
+        TextBlock { spans, veiled, ..self.finish(buf) }
     }
 
-    fn finish(&mut self, mut buf: Buffer, spans: Vec<Span>) -> TextBlock {
+    fn finish(&mut self, mut buf: Buffer) -> TextBlock {
         buf.shape_until_scroll(&mut self.fs, false);
         let (mut w, mut h) = (0f32, 0f32);
         for r in buf.layout_runs() {
@@ -649,7 +678,7 @@ impl Fonts {
             h = h.max(r.line_top + r.line_height);
         }
         self.learn(&buf);
-        TextBlock { buf, spans, w: w.ceil() as i32, h: h.ceil() as i32 }
+        TextBlock { buf, spans: vec![], veiled: vec![], w: w.ceil() as i32, h: h.ceil() as i32 }
     }
 
     fn label(&mut self, s: &str, family: &str, size: f32, bold: bool, max_w: i32) -> (u64, u32, u32) {
@@ -669,12 +698,12 @@ impl Fonts {
             buf.set_wrap(Wrap::None);
             buf.set_ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1)));
             buf.set_size(Some(max_w.max(1) as f32), None);
-            let one = self.known(&s.replace('\n', " ")).into_owned();
+            let one = self.known(&line(s)).into_owned();
             let parts = split_emoji(&one)
                 .into_iter()
                 .map(|(t, e)| (t, if e { a.clone().family(Family::Name(EMOJI_FONT)) } else { a.clone() }));
             buf.set_rich_text(parts, &a, Shaping::Advanced, None);
-            let t = self.finish(buf, Vec::new());
+            let t = self.finish(buf);
             self.labels.insert(key, t);
         }
         key
@@ -967,6 +996,20 @@ mod font_tests {
             uni: 1.0,
         };
         f.layout(&[Run { text: s.into(), st: 0, span: None }], &look, 300, &|_| Default::default())
+    }
+
+    #[test]
+    fn a_name_is_one_line_and_reads_from_its_beginning() {
+        let mut f = Fonts::new();
+        for s in ["Mira x", "Mira\u{2029}x", "Mira\u{2028}x", "Mira\u{85}x", "Mira\rx", "Mira\nx", "Mira\u{b}x"] {
+            let k = f.label(s, "IBM Plex Mono", 15.0, false, 300);
+            assert_eq!((f.labels[&k].buf.lines.len(), f.labels[&k].h), (1, 20), "{s:?}");
+        }
+        let k = f.label("photo\u{202e}gnp.exe", "IBM Plex Mono", 15.0, false, 300);
+        assert_eq!(f.labels[&k].buf.lines[0].text(), "photognp.exe");
+        let b = block(&mut f, "\u{202e}https://evil.example/moc.knab//:sptth");
+        let run = b.buf.layout_runs().next().unwrap();
+        assert!(run.glyphs.windows(2).all(|g| g[0].x < g[1].x && g[0].start < g[1].start));
     }
 
     #[test]

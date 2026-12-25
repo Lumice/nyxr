@@ -214,14 +214,19 @@ impl App {
 
     /// Finds a thread this client hasn't heard of, and opens it.
     pub fn fetch_thread(&mut self, id: Id, msg: Id, quiet: bool) {
+        let from = self.chan;
         self.net.side(move |h| match h.get::<Channel>(&format!("/channels/{id}")) {
-            Ok(c) if c.is_thread() => Some(Ev::Fetched(Box::new(c), msg)),
+            Ok(c) if c.is_thread() => Some(Ev::Fetched(Box::new(c), msg, from)),
             _ if quiet => None,
             _ => Some(Ev::Failed("That conversation isn't there, or you can't see it.".into())),
         });
     }
 
-    pub fn fetched(&mut self, c: Channel, msg: Id) {
+    pub fn fetched(&mut self, c: Channel, msg: Id, from: Id) {
+        // Whoever went elsewhere meanwhile stays there.
+        if self.chan != from {
+            return;
+        }
         let id = c.id;
         self.put_channel(c);
         if !self.d.channels.contains_key(&id) {
@@ -535,6 +540,25 @@ impl App {
         }
     }
 
+    /// In a new session, what the forum listed isn't known any more.
+    pub fn forum_anew(&mut self) {
+        let Some(f) = &mut self.forum else { return };
+        f.ids.clear();
+        (f.asked_old, f.more, f.busy, f.error, f.done) = (false, false, false, None, None);
+        f.round += 1;
+        f.at = (!f.q.trim().is_empty()).then(Instant::now);
+    }
+
+    /// Asks again for what failed to load.
+    pub fn forum_heal(&mut self) {
+        if let Some(f) = &mut self.forum {
+            f.posts.retain(|_, p| p.is_some());
+            if f.error.is_some() {
+                self.forum_anew();
+            }
+        }
+    }
+
     fn forum_came(&mut self, id: Id, round: u32, append: bool, res: Result<Box<ThreadPage>, String>) {
         let guild = self.guild_of(id);
         if !self.forum.as_ref().is_some_and(|f| f.id == id && f.round == round) {
@@ -742,7 +766,7 @@ impl App {
                 if self.chan == forum {
                     self.files.clear();
                     self.clear_editor();
-                    self.fetched(*c, 0);
+                    self.fetched(*c, 0, self.chan);
                 } else {
                     self.drop_draft(forum);
                     self.put_channel(*c);
@@ -1089,7 +1113,7 @@ mod tests {
             stickers: vec![],
             members: [(1, mem)].into(),
             threads: true,
-            joined: 0,
+            ..Default::default()
         });
         for (id, kind) in [(5, 0), (6, 15)] {
             d.channels.insert(id, Channel { id, kind, guild_id: 9, ..Default::default() });

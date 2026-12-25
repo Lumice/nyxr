@@ -6,7 +6,8 @@ Serves discovery, the REST routes the client uses, pictures and the gateway on
 one port. Everything lives in memory. Needs Pillow for the pictures.
 Messages with special text trigger things: "!drop" closes the gateway,
 "!ping" makes someone mention you, "!fail" is rejected, "!befriend" brings a
-friend request, "!callme" makes the other person of a direct message call you.
+friend request, "!callme" makes the other person of a direct message call you,
+"!film" brings a film from another site, and a page with one.
 """
 import argparse, base64, colorsys, functools, hashlib, hmac, io, json, math, random, re, socketserver, struct, sys, threading, time
 from http.server import BaseHTTPRequestHandler
@@ -586,6 +587,11 @@ class H(BaseHTTPRequestHandler):
                 threading.Timer(.2, lambda: emit("CALL_CREATE", {**call, "voice_states": [in_voice(who, m[1])]})).start()
             if text == "!befriend":
                 threading.Timer(.2, lambda: bond("1003", 3)).start()
+            if text == "!film":
+                site = lambda host, kind: {"type": "video", "title": f"A film from {host}", "url": f"https://{host}/watch", "thumbnail": pic("dunes", 320, 180),
+                                           "video": {**pic("film.mp4", 320, 180, kind), "url": f"https://{host}/film.mp4"}}
+                embeds = [site("films.example", "video/mp4"), site("tube.example", "text/html")]
+                threading.Timer(.2, lambda: self.post(message(m[1], USERS[1], "", embeds=embeds))).start()
             if text == "!ping":
                 threading.Timer(.2, lambda: self.post(message(m[1], USERS[1], "hey <@1000>", mentions=[ME]))).start()
             x = message(m[1], ME, text, nonce=b.get("nonce"))

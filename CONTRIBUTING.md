@@ -32,6 +32,7 @@ needs the `livekit-server` program and the Python packages `livekit` and `numpy`
 | File | Does |
 | --- | --- |
 | `src/app.rs` | State, input, and what each click does |
+| `src/app_tests.rs` | Tests of what the app does with events, without a server |
 | `src/view.rs` | Layout and drawing |
 | `src/admin.rs` | Server settings and moderation |
 | `src/order.rs`, `src/log.rs` | Moving channels and roles, channel permissions, the audit log |
@@ -49,6 +50,7 @@ needs the `livekit-server` program and the Python packages `livekit` and `numpy`
 | `src/streamer.rs` | What streamer mode hides |
 | `src/server.rs`, `src/webhooks.rs` | Server settings and stickers, webhooks |
 | `src/text.rs` | Message formatting, text shaping and fonts |
+| `src/links.rs` | Where a link leads, and asking before it opens |
 | `src/ask.rs` | Asking for names and roles without going over the limit |
 | `src/tips.rs` | Who reacted |
 | `src/icons.rs` | Icons and their names |

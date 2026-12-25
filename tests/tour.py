@@ -65,6 +65,8 @@ EXPECT = {
                r'PATCH /guilds/\d+/vanity-url \{"code": null\}', r'POST /guilds/\d+/stickers .*"name": "picked", "tags": \[\]',
                r'PATCH /guilds/\d+/stickers/\d+ .*"name": "Big wave"', r'PATCH /guilds/\d+/stickers/\d+ .*"tags": \["sea", "swell"\]',
                r'PATCH /guilds/\d+/stickers/\d+ .*"description": "Said at dawn"', r'DELETE /guilds/\d+/stickers/\d+ '],
+    "links": [r'opened https://evil\.example/x', r'opened https://plain\.example/', r'PATCH /users/@me/settings .*"trusted_domains": \["evil\.example"\]',
+              r'opened https://evil\.example/again', r'opened http://127\.0\.0\.1:\d+/files/film\.mp4', r'opened https://tube\.example/watch'],
     "panels": [r'POST /users/@me/channels .*1004', r'POST /channels/\d+/messages .*hello Okonkwo',
                r'PATCH /users/@me/guilds/\d+/settings '],
     "inbox": [r'GET /users/@me/mentions .*"everyone": "false"', r'DELETE /users/@me/mentions/\d+ ', r'POST /channels/\d+/messages/\d+/ack .*"mention_count": 0',
@@ -118,7 +120,7 @@ def run(tour, binary, out):
     bad += [f"{name}: {n} stale pixels" for name, n in checks if n != "0"]
     bad += [x for x in log if isinstance(x, str)]
     sent = [f"{x[0]} {x[1]} {json.dumps(x[2])}" for x in log if isinstance(x, list)]
-    sent += re.findall("^(?:copied |log |composer: ).*", p.stdout, re.M)
+    sent += re.findall("^(?:copied |opened |log |composer: ).*", p.stdout, re.M)
     bad += [f"no request like {e}" for e in EXPECT.get(tour.stem, []) if not any(re.search(e, s) for s in sent)]
     bad += [f"must not be sent: {s}" for s in sent if any(re.search(n, s) for n in NEVER)]
     if opt.verbose:
@@ -135,7 +137,7 @@ opt = ap.parse_args()
 tours = [t for t in sorted((HERE / "tours").glob("*.txt")) if opt.only in (None, t.stem)]
 if not tours:
     sys.exit("no such tour")
-with concurrent.futures.ThreadPoolExecutor() as pool:
+with concurrent.futures.ThreadPoolExecutor(12) as pool:
     results = list(pool.map(lambda t: run(t, pathlib.Path(opt.bin).resolve(), opt.out and opt.out.resolve()), tours))
 for name, bad in results:
     print(f"{'FAIL' if bad else 'ok  '} {name}")

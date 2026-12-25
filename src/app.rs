@@ -115,6 +115,9 @@ pub enum Act {
     Collapse(Id),
     Url(String),
     Play(String),
+    /// Says where a link leads before it opens, and then opens it, always or once.
+    Out(crate::links::Way),
+    Go(crate::links::Way, bool),
     Zoom(Box<Zoom>),
     Spoiler(Id),
     React(Id, Emoji),
@@ -273,6 +276,7 @@ pub enum Popup {
     Picker { tab: Tab, q: String, react: Option<Id>, scroll: f32 },
     Switcher { q: String, sel: usize },
     Ask(Ask),
+    Way(crate::links::Way),
     Admin(Admin),
     Threads(Threads),
     Friends { circle: Circle, scroll: f32 },
@@ -314,6 +318,10 @@ pub struct Sheet {
     pub data: Option<Result<Box<Profile>, String>>,
 }
 
+/// How long the loaded history gets by messages that arrive while someone
+/// reads further up.
+const MOST: usize = 500;
+
 /// The loaded part of one channel's history, oldest first.
 #[derive(Default)]
 pub struct Log {
@@ -321,6 +329,8 @@ pub struct Log {
     pub more: bool,
     /// Set after jumping back in time: there are newer messages not loaded.
     pub newer: bool,
+    /// The newest message that came meanwhile and wasn't kept.
+    missed: Id,
     pub loading: bool,
     /// The last request; answers to older ones are dropped.
     want: Option<At>,
@@ -538,7 +548,7 @@ impl Data {
         pick(self.over(c).and_then(|o| o.message_notifications))
             .or_else(|| pick(parent.and_then(|o| o.message_notifications)))
             .or_else(|| pick(self.gset.get(&c.guild_id).map(|g| g.message_notifications)))
-            .unwrap_or(1)
+            .unwrap_or_else(|| self.guild(c.guild_id).map_or(0, |g| if g.large { 1 } else { g.level }))
     }
 
     pub fn find_emoji(&self, name: &str, guild: Id) -> Option<&Emoji> {
@@ -793,6 +803,8 @@ pub struct App {
     ack_at: Option<Instant>,
     /// When to hand back memory that opening a channel left behind.
     tidy_at: Option<Instant>,
+    /// When "today" turns into "yesterday".
+    pub midnight: Option<Instant>,
     search_at: Option<Instant>,
     pub tip: Option<crate::tips::Tip>,
     /// Where icons are, their drawings by size, and the one whose name shows.
@@ -823,6 +835,8 @@ pub struct App {
     pub mouse: (i32, i32),
     pub focused: bool,
     pub hits: Vec<Hit>,
+    /// Everything on screen that lights up under the pointer.
+    pub glows: std::cell::RefCell<Vec<Rect>>,
     pub side_scroll: f32,
     pub rail_scroll: f32,
     pub anims: Vec<(u64, Rect)>,
@@ -883,6 +897,7 @@ impl App {
             typed_at: None,
             ack_at: None,
             tidy_at: None,
+            midnight: None,
             search_at: None,
             tip: None,
             signs: vec![],
@@ -906,6 +921,7 @@ impl App {
             mouse: (-1, -1),
             focused: true,
             hits: Vec::new(),
+            glows: Default::default(),
             people: None,
             binding: None,
             devices: None,
@@ -1103,7 +1119,11 @@ impl App {
                 self.typed_at = Some(now);
                 let path = format!("/channels/{}/typing", self.chan);
                 // Whether others see the dots is not worth an error message.
-                self.net.job(move |h| h.call("POST", &path, None).err().and(None));
+                self.net.job(move |h| {
+                    // Held up for longer, they would come after the message.
+                    let late = now.elapsed() > Duration::from_secs(3);
+                    (!late).then(|| h.call("POST", &path, None)).and(None)
+                });
             }
         }
         self.all();
@@ -1261,7 +1281,7 @@ impl App {
         let path = format!("/channels/{}/messages", self.chan);
         self.pending.push(Pending { nonce: nonce.clone(), channel: self.chan, text: shown });
         if files.is_empty() {
-            self.net.job(move |h| {
+            self.net.post(move |h| {
                 let res = h.call("POST", &path, Some(body)).map(|_| ());
                 Some(Ev::Sent { nonce, res })
             });
@@ -1346,11 +1366,7 @@ impl App {
                 subs.insert(left.to_string(), json!({"active": false, "typing": false, "member_list_channels": {}}));
             }
             if guild != 0 {
-                let mut sub = json!({"active": true, "typing": true});
-                if self.d.guild(guild).is_some_and(|g| g.threads) {
-                    sub["threads"] = json!(true);
-                }
-                subs.insert(guild.to_string(), sub);
+                subs.insert(guild.to_string(), self.listen(guild));
             }
             self.net.gateway(14, json!({"subscriptions": subs}));
         }
@@ -1366,8 +1382,12 @@ impl App {
             log.mark = mark;
             log.told = false;
             log.scroll = 0.0;
-            if !log.loaded {
+            if log.newer {
+                self.act(Act::Bottom);
+            } else if !log.loaded {
                 self.load(At::Newest);
+            } else {
+                log.error = None;
             }
         }
         if self.logs.len() > 4 {
@@ -1375,10 +1395,61 @@ impl App {
                 self.logs.remove(&k);
             }
         }
+        // Pins belong to their channel; what was searched for stays.
+        let pins = format!("pins {id}");
+        self.search = self.search.take().filter(|s| !s.pins || s.done.as_ref() == Some(&pins));
         self.lay.clear();
         self.revealed.clear();
         self.want_ack();
         self.all();
+    }
+
+    /// What to hear of the open server.
+    fn listen(&self, guild: Id) -> Value {
+        let mut sub = json!({"active": true, "typing": true});
+        if self.d.guild(guild).is_some_and(|g| g.threads) {
+            sub["threads"] = json!(true);
+        }
+        sub
+    }
+
+    /// Whatever was asked while the line was dead never reached the gateway.
+    fn listen_again(&mut self) {
+        let here = self.guild_of(self.chan);
+        let mut subs = serde_json::Map::new();
+        for g in self.trail.iter().map(|c| self.guild_of(*c)).filter(|g| *g != 0) {
+            let off = json!({"active": false, "typing": false, "member_list_channels": {}});
+            subs.insert(g.to_string(), if g == here { self.listen(g) } else { off });
+        }
+        if let Some(p) = &mut self.people {
+            p.asked.clear();
+            if let Some(sub) = subs.get_mut(&p.guild.to_string()).filter(|_| p.thread) {
+                sub["thread_member_lists"] = json!([p.chan.to_string()]);
+            }
+        }
+        if !subs.is_empty() {
+            self.net.gateway(14, json!({"subscriptions": subs}));
+        }
+    }
+
+    /// A large server says nothing until it is opened, so something may have
+    /// come after its history was read and before it began to speak.
+    fn catch_up(&mut self) {
+        let end = self.d.channels.get(&self.chan).map_or(0, |c| c.last_message_id);
+        let Some(log) = self.logs.get_mut(&self.chan).filter(|l| !l.newer) else { return };
+        if log.loading {
+            log.missed = end;
+        } else if let Some(last) = log.msgs.last().map(|m| m.id).filter(|l| *l < end) {
+            self.load(At::After(last));
+        }
+    }
+
+    /// Asks again for history that failed to load.
+    fn heal(&mut self) {
+        let Some(log) = self.logs.get_mut(&self.chan) else { return };
+        if log.error.take().is_some() && !log.loaded {
+            self.load(At::Newest);
+        }
     }
 
     pub fn load(&mut self, at: At) {
@@ -1398,7 +1469,7 @@ impl App {
             At::After(id) => path += &format!("&after={id}"),
             At::Around(id) => path += &format!("&around={id}"),
         }
-        self.net.job(move |h| Some(Ev::Messages { channel, at, res: h.get(&path) }));
+        self.net.side(move |h| Some(Ev::Messages { channel, at, res: h.get(&path) }));
     }
 
     /// Shows one message of the open channel, fetching its surroundings if needed.
@@ -1670,16 +1741,24 @@ impl App {
         }
     }
 
+    /// Remembers an account. Messages show its name and picture.
+    fn know(&mut self, u: &User) {
+        if u.id == 0 {
+            return;
+        }
+        let old = self.d.users.insert(u.id, u.clone());
+        if old.is_some_and(|o| o.display() != u.display() || o.avatar != u.avatar) {
+            self.lay.clear();
+        }
+    }
+
     pub fn learn(&mut self, m: &Message) {
-        let mut put = |u: &User| {
-            if u.id != 0 && m.webhook_id == 0 {
-                self.d.users.insert(u.id, u.clone());
+        if m.webhook_id == 0 {
+            self.know(&m.author);
+            m.mentions.iter().for_each(|u| self.know(u));
+            if let Some(r) = &m.referenced_message {
+                self.know(&r.author);
             }
-        };
-        put(&m.author);
-        m.mentions.iter().for_each(&mut put);
-        if let Some(r) = &m.referenced_message {
-            put(&r.author);
         }
         if let (Some(mb), 0) = (&m.member, m.webhook_id) {
             if let Some(g) = self.d.guilds.iter_mut().find(|g| g.id == m.guild_id) {
@@ -1699,6 +1778,9 @@ impl App {
             Ev::Resumed => {
                 self.ask.cut(Instant::now());
                 self.offline = None;
+                self.listen_again();
+                self.heal();
+                self.forum_heal();
                 self.all();
             }
             Ev::Offline(why) => {
@@ -1744,27 +1826,26 @@ impl App {
                     self.all();
                 }
                 self.lay.forget(p.id);
+                for u in p.mentions.iter().flatten() {
+                    self.know(u);
+                    if p.channel_id == self.chan {
+                        self.ask.want(self.guild_of(self.chan), u.id);
+                    }
+                }
+                if let Some(s) = &mut self.search {
+                    if let Some(i) = s.hits.iter().position(|m| m.id == p.id) {
+                        amend(&mut s.hits[i], (*p).clone());
+                        if s.pins && p.pinned == Some(false) {
+                            s.hits.remove(i);
+                            s.total = s.total.saturating_sub(1);
+                        }
+                        self.lay.found.clear();
+                        self.all();
+                    }
+                }
                 if let Some(m) = self.logs.get_mut(&p.channel_id).and_then(|l| l.msgs.iter_mut().find(|m| m.id == p.id))
                 {
-                    let p = *p;
-                    if let Some(c) = p.content {
-                        m.content = c;
-                    }
-                    if p.edited_timestamp.is_some() {
-                        m.edited_timestamp = p.edited_timestamp;
-                    }
-                    if let Some(e) = p.embeds {
-                        m.embeds = e;
-                    }
-                    if let Some(a) = p.attachments {
-                        m.attachments = a;
-                    }
-                    if let Some(p) = p.pinned {
-                        m.pinned = p;
-                    }
-                    if let Some(u) = p.mentions {
-                        m.mentions = u;
-                    }
+                    amend(m, *p);
                     self.all();
                 }
             }
@@ -1777,6 +1858,19 @@ impl App {
                 if let Some(c) = self.d.channels.get_mut(&channel).filter(|c| c.is_thread()) {
                     c.message_count = c.message_count.saturating_sub(ids.len() as u32);
                     self.lay.forget(channel);
+                }
+                if channel == self.chan && self.reply.is_some_and(|r| ids.contains(&r)) {
+                    self.reply = None;
+                    self.say("The message you were answering was deleted.");
+                }
+                if let Some(s) = &mut self.search {
+                    let n = s.hits.len();
+                    s.hits.retain(|m| !ids.contains(&m.id));
+                    if n != s.hits.len() {
+                        s.total = s.total.saturating_sub((n - s.hits.len()) as u32);
+                        self.lay.found.clear();
+                        self.all();
+                    }
                 }
                 if let Some(l) = self.logs.get_mut(&channel) {
                     l.msgs.retain(|m| !ids.contains(&m.id));
@@ -1795,6 +1889,10 @@ impl App {
                     self.all();
                 }
             }
+            Ev::NotReacted { ev, add, why } => {
+                self.on_ev(Ev::Reaction { ev, add });
+                self.say(why);
+            }
             Ev::ReactionsCleared { channel, message, emoji } => {
                 if let Some(m) = self.logs.get_mut(&channel).and_then(|l| l.msgs.iter_mut().find(|m| m.id == message)) {
                     m.reactions.retain(|r| emoji.as_ref().is_some_and(|e| *e != r.emoji));
@@ -1803,8 +1901,11 @@ impl App {
                 }
             }
             Ev::Ack(r) => {
-                self.d.reads.insert(r.id, (r.last_message_id, r.mention_count));
-                self.all();
+                // The answer to an older one may come after more was read.
+                if r.manual || r.last_message_id >= self.d.reads.get(&r.id).map_or(0, |o| o.0) {
+                    self.d.reads.insert(r.id, (r.last_message_id, r.mention_count));
+                    self.all();
+                }
             }
             Ev::Typing { channel, guild, user, member } => {
                 if let Some(m) = member {
@@ -1843,7 +1944,7 @@ impl App {
             Ev::ThreadSync(t) => self.sync_threads(*t),
             Ev::Joined(id, m) => self.joined(id, m),
             Ev::ThreadPeople(t) => self.thread_people(*t),
-            Ev::Fetched(c, msg) => self.fetched(*c, msg),
+            Ev::Fetched(c, msg, from) => self.fetched(*c, msg, from),
             Ev::Threads { to, append, res } => self.threads_came(to, append, res),
             Ev::Posts { forum, res } => {
                 if self.forum.as_ref().is_some_and(|f| f.id == forum) {
@@ -1871,18 +1972,30 @@ impl App {
                 self.all();
             }
             Ev::GuildUp(g) => {
+                let id = g.id;
                 self.put_guild(*g);
                 self.order_guilds();
                 self.arrived();
                 self.lay.clear();
+                // Fluxer sends servers that are slow to load after READY.
+                let last = self.cfg.last;
+                if self.chan == 0 && self.popup.is_none() && id != 0 && self.guild_of(last) == id {
+                    self.open(last);
+                }
+                if self.guild_of(self.chan) == id {
+                    self.catch_up();
+                }
                 self.all();
             }
             Ev::GuildProps { id, props } => {
+                let large = props.large();
                 if let Some(g) = self.d.guilds.iter_mut().find(|g| g.id == id) {
                     (g.name, g.icon) = (props.name, props.icon);
                     if props.owner_id != 0 {
                         g.owner = props.owner_id;
                     }
+                    g.level = props.default_message_notifications.unwrap_or(g.level);
+                    g.large |= large;
                 }
                 self.all();
             }
@@ -1926,11 +2039,17 @@ impl App {
             Ev::Members { guild, members, nonce } => {
                 self.ask.answered(nonce);
                 if let Some(g) = self.d.guilds.iter_mut().find(|g| g.id == guild) {
+                    let mut new = false;
                     for m in members {
-                        if !m.user.username.is_empty() {
+                        if !m.user.username.is_empty() && self.d.users.get(&m.user.id) != Some(&m.user) {
                             self.d.users.insert(m.user.id, m.user.clone());
+                            new = true;
                         }
-                        g.meet(m.user.id, m);
+                        new |= g.meet(m.user.id, m);
+                    }
+                    // Someone typing brings along who they are each time.
+                    if !new {
+                        return;
                     }
                     if guild == self.guild_of(self.chan) || self.popup.is_some() {
                         self.lay.clear();
@@ -2138,7 +2257,7 @@ impl App {
         if g.unavailable {
             return;
         }
-        let threads = g.threads.is_some();
+        let (threads, large) = (g.threads.is_some(), g.properties.large());
         let mut who = g.members;
         if let Some(v) = g.voice_states {
             self.d.voices.retain(|_, v| v.guild_id != g.id);
@@ -2172,6 +2291,7 @@ impl App {
             }
             members.insert(m.user.id, m.into());
         }
+        let was = old.map(|i| (self.d.guilds[i].level, self.d.guilds[i].large)).unwrap_or_default();
         let g = Guild {
             id: g.id,
             owner: g.properties.owner_id,
@@ -2183,10 +2303,15 @@ impl App {
             members,
             threads,
             joined,
+            level: g.properties.default_message_notifications.unwrap_or(was.0),
+            large: was.1 || g.member_count > 250 || large,
         };
         match old {
             Some(i) => self.d.guilds[i] = g,
-            None => self.d.guilds.push(g),
+            None => {
+                self.d.guilds.push(g);
+                self.order_guilds();
+            }
         }
     }
 
@@ -2238,6 +2363,7 @@ impl App {
         // Messages may have been missed, so history is fetched again.
         self.logs.clear();
         self.people = None;
+        self.forum_anew();
         self.asked.clear();
         self.ask = Asker::default();
         self.lay.clear();
@@ -2274,6 +2400,7 @@ impl App {
                     self.learn(m);
                 }
                 let end = self.d.channels.get(&channel).map_or(0, |c| c.last_message_id);
+                let back = log.newer;
                 match at {
                     At::Newest => {
                         // Messages that arrived while this was on its way.
@@ -2293,8 +2420,19 @@ impl App {
                     }
                     At::After(id) => {
                         v.retain(|m| m.id > id);
-                        log.newer = full && !v.is_empty();
-                        log.grew.extend(v.iter().map(|m| m.id));
+                        // What came meanwhile is in the page, or after it.
+                        let i = log.msgs.partition_point(|m| m.id <= id);
+                        let after = log.msgs.split_off(i);
+                        if !full {
+                            let last = v.last().map_or(id, |m| m.id);
+                            v.extend(after.into_iter().filter(|m| m.id > last));
+                        }
+                        // One more look for what came while this was on its way.
+                        let last = v.last().map_or(id, |m| m.id);
+                        log.newer = full && !v.is_empty() || last < std::mem::take(&mut log.missed);
+                        if log.scroll > 0.0 || back {
+                            log.grew.extend(v.iter().map(|m| m.id));
+                        }
                         log.msgs.append(&mut v);
                     }
                     At::Around(id) => {
@@ -2312,7 +2450,12 @@ impl App {
                         log.msgs = v;
                     }
                 }
+                let late = !log.newer && log.msgs.last().is_some_and(|m| m.id < log.missed);
+                log.missed = if log.newer { log.missed } else { 0 };
                 self.logs.insert(channel, log);
+                if late && channel == self.chan {
+                    self.catch_up();
+                }
             }
             Err(e) => log.error = Some(e),
         }
@@ -2336,7 +2479,8 @@ impl App {
         if let Some(n) = m.nonce.as_str().filter(|_| mine) {
             self.pending.retain(|p| p.nonce != n);
         }
-        let ping = !mine && self.d.pings_me(&m);
+        let blocked = self.d.blocked(m.author.id);
+        let ping = !mine && !blocked && self.d.pings_me(&m);
         if ping {
             self.mention_came(&m);
         }
@@ -2353,8 +2497,13 @@ impl App {
         let read = self.d.reads.entry(chan).or_insert((0, 0));
         if mine {
             *read = (id, 0);
-        } else if ping || c.is_dm() {
+        } else if ping || c.is_dm() && !blocked {
             read.1 += 1;
+        }
+        // What blocked people write is as good as read, unless more is new.
+        let skip = blocked && caught_up && read.1 == 0;
+        if skip {
+            self.ack(chan);
         }
         let looking = self.focused && self.chan == chan;
         // Besides followed threads, new posts of a forum are worth telling.
@@ -2366,35 +2515,36 @@ impl App {
                     1 => ping,
                     _ => false,
                 };
-        if !mine
-            && !looking
-            && !muted
-            && loud
-            && !self.d.blocked(m.author.id)
-            && m.flags & (1 << 12) == 0
-            && self.d.set.status != "dnd"
-        {
+        if !mine && !looking && !muted && loud && !blocked && m.flags & (1 << 12) == 0 && self.d.set.status != "dnd" {
             self.notify(&m, &c);
         }
         let mut back = false;
         if let Some(log) = self.logs.get_mut(&chan).filter(|l| l.loaded || l.loading) {
             // Read up to here: what comes while nobody looks is new.
-            if !mine && caught_up && (!looking || log.scroll > 0.0) {
+            if !mine && !blocked && caught_up && (!looking || log.scroll > 0.0) {
                 (log.mark, log.told) = (before, false);
-            } else if mine {
+            } else if mine || skip && log.mark >= before {
                 // Whoever answers has seen what was new.
                 log.mark = id;
             }
+            let away = log.scroll > 0.0 && !mine && self.chan == chan;
+            // Nothing moves for someone reading further up, but the end of the
+            // channel isn't kept without limit.
+            log.newer |= away && log.msgs.len() >= MOST;
             if log.newer {
                 // The end of the channel isn't loaded; it is fetched on the way back.
+                log.missed = id;
                 back = mine && self.chan == chan;
             } else if !log.msgs.iter().any(|x| x.id == id) {
-                if log.scroll > 0.0 && !mine {
+                if away {
                     log.grew.push(id);
                 } else {
                     log.scroll = 0.0;
-                    if log.msgs.len() > 150 {
-                        log.msgs.drain(..log.msgs.len() - 80);
+                    // An older page on its way belongs before the oldest of these.
+                    if log.msgs.len() > 150 && !log.loading {
+                        for old in log.msgs.drain(..log.msgs.len() - 80) {
+                            self.lay.forget(old.id);
+                        }
                         log.more = true;
                     }
                 }
@@ -2444,7 +2594,8 @@ impl App {
         if self.headless || !self.cfg.notify || self.cfg.streamer {
             return;
         }
-        let body: String = body.chars().take(200).collect();
+        let title = text::line(&title).into_owned();
+        let body: String = text::line(body).chars().take(200).collect();
         // Notification bodies may be read as markup.
         let body = body.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
         let tx: Tx = self.net.tx.clone();
@@ -2511,6 +2662,8 @@ impl App {
             Act::Url(u) | Act::Play(u) if self.headless => println!("opened {u}"),
             Act::Url(u) => crate::open_url(&u),
             Act::Play(u) => crate::play(&u),
+            Act::Out(w) => self.over(Popup::Way(w)),
+            Act::Go(w, always) => self.go(w, always),
             Act::Zoom(z) => self.over(Popup::Zoom(*z)),
             Act::Spoiler(m) => {
                 self.revealed.insert(m);
@@ -2527,8 +2680,12 @@ impl App {
                     .is_some_and(|m| m.reactions.iter().any(|r| r.me && r.emoji == e));
                 let path = format!("/channels/{chan}/messages/{id}/reactions/{}/@me", crate::tips::code(&e));
                 let ev = ReactionEv { user_id: me, channel_id: chan, message_id: id, emoji: e };
+                let back = ev.clone();
                 self.on_ev(Ev::Reaction { ev, add: !on });
-                self.net.fire(if on { "DELETE" } else { "PUT" }, path, None);
+                self.net.job(move |h| {
+                    let why = h.call(if on { "DELETE" } else { "PUT" }, &path, None).err()?;
+                    Some(Ev::NotReacted { ev: back, add: on, why })
+                });
             }
             Act::Reply(id) => {
                 (self.reply, self.editing) = (Some(id), None);
@@ -2891,6 +3048,8 @@ impl App {
             Act::Bottom => {
                 let log = self.log();
                 log.scroll = 0.0;
+                self.heal();
+                let log = self.log();
                 if log.newer {
                     *log = Log { mark: log.mark, told: log.told, used: log.used, ..Default::default() };
                     self.load(At::Newest);
@@ -3047,22 +3206,20 @@ impl App {
         self.hits.iter().rev().find(|h| h.r.contains(x, y))
     }
 
+    /// Whether the pointer is there. Remembers what may light up.
     pub fn hot(&self, r: &Rect) -> bool {
+        self.glows.borrow_mut().push(*r);
         r.contains(self.mouse.0, self.mouse.1)
     }
 
     /// Returns whether the pointer is over something clickable.
     pub fn pointer(&mut self, x: i32, y: i32) -> bool {
-        let old = self.hit(self.mouse.0, self.mouse.1).map(|h| h.r).unwrap_or_default();
-        self.mouse = (x, y);
-        let new = self.hit(x, y);
-        let click = new.is_some_and(|h| !matches!(h.act, Act::Row | Act::Block));
-        let new = new.map(|h| h.r).unwrap_or_default();
-        if old != new {
-            // The hover toolbar sticks out above its message.
-            let grow = |r: Rect, d: i32| if r.empty() { r } else { Rect::new(r.x, r.y - d, r.w, r.h + 2 * d) };
-            let d = self.px(24.0);
-            self.dirty = self.dirty.union(&grow(old, d)).union(&grow(new, d));
+        let old = std::mem::replace(&mut self.mouse, (x, y));
+        let click = self.hit(x, y).is_some_and(|h| !matches!(h.act, Act::Row | Act::Block));
+        // The bar of a server stands beside it, that of a message above it.
+        let (dx, dy) = (self.px(12.0), self.px(24.0));
+        for r in self.glows.borrow().iter().filter(|r| r.contains(old.0, old.1) != r.contains(x, y)) {
+            self.dirty = self.dirty.union(&Rect::new(r.x - dx, r.y - dy, r.w + 2 * dx, r.h + 2 * dy));
         }
         self.tip_follow();
         self.hint_follow();
@@ -3271,6 +3428,9 @@ impl App {
         } else if self.area_msgs.contains(x, y) {
             let l = self.log();
             l.scroll = (l.scroll + dy).max(0.0);
+            if l.loaded {
+                l.error = None;
+            }
             self.all();
         } else if let Some(f) = self.forum.as_mut().filter(|f| f.id == self.chan && f.area.contains(x, y)) {
             f.scroll = (f.scroll - dy).max(0.0);
@@ -3550,6 +3710,7 @@ impl App {
             self.ack_at,
             self.search_at,
             self.tidy_at,
+            self.midnight,
             self.pull_at,
             self.hush,
             self.forum.as_ref().and_then(|f| f.at),
@@ -3638,6 +3799,10 @@ impl App {
         if self.search_at.is_some_and(|t| t <= now) {
             self.fetch_grid(false);
         }
+        if self.midnight.is_some_and(|t| t <= now) {
+            self.midnight = None;
+            self.all();
+        }
         let n = self.typing.len();
         self.typing.retain(|t| t.2 > now);
         if n != self.typing.len() {
@@ -3648,7 +3813,7 @@ impl App {
             for (k, r) in std::mem::take(&mut self.anims) {
                 let Some(a) = self.imgs.anim(k) else { continue };
                 if !done.contains(&k) && a.next <= now {
-                    a.step(now);
+                    self.imgs.step(k, now);
                     done.push(k);
                 }
                 if done.contains(&k) {
@@ -3660,13 +3825,37 @@ impl App {
     }
 
     pub fn title(&self) -> String {
-        let n: u32 = self.d.channels.keys().filter(|c| !self.d.muted(**c)).map(|c| self.d.mentions(*c)).sum();
+        let d = &self.d;
+        let pings = d.reads.iter().filter(|(c, r)| r.1 > 0 && d.channels.contains_key(c) && !d.muted(**c));
+        let n: u32 = pings.map(|(_, r)| r.1).sum();
         let base = if self.chan == 0 { "nyxr".into() } else { format!("{} - nyxr", self.d.chan_name(self.chan)) };
         if n > 0 {
             format!("({n}) {base}")
         } else {
             base
         }
+    }
+}
+
+/// Changes a message to what its update says.
+fn amend(m: &mut Message, p: MessagePatch) {
+    if let Some(c) = p.content {
+        m.content = c;
+    }
+    if p.edited_timestamp.is_some() {
+        m.edited_timestamp = p.edited_timestamp;
+    }
+    if let Some(e) = p.embeds {
+        m.embeds = e;
+    }
+    if let Some(a) = p.attachments {
+        m.attachments = a;
+    }
+    if let Some(p) = p.pinned {
+        m.pinned = p;
+    }
+    if let Some(u) = p.mentions {
+        m.mentions = u;
     }
 }
 
@@ -3879,6 +4068,10 @@ fn shortcodes(s: &str, find: &dyn Fn(&str) -> Option<String>) -> String {
     }
     out
 }
+
+#[cfg(test)]
+#[path = "app_tests.rs"]
+mod flow;
 
 #[cfg(test)]
 mod tests {

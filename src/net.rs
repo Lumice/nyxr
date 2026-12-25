@@ -13,7 +13,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
-use tungstenite::{stream::MaybeTlsStream, Message as Ws, WebSocket};
+use tungstenite::{protocol::WebSocketConfig, stream::MaybeTlsStream, Message as Ws, WebSocket};
 
 pub type Tx = Arc<dyn Fn(Ev) + Send + Sync>;
 type Res<T> = Result<T, String>;
@@ -39,6 +39,12 @@ pub enum Ev {
     Reaction {
         ev: ReactionEv,
         add: bool,
+    },
+    /// Fluxer refused a reaction that already shows.
+    NotReacted {
+        ev: ReactionEv,
+        add: bool,
+        why: String,
     },
     /// Who reacted with an emoji, or None if that could not be read.
     Reactors {
@@ -184,7 +190,8 @@ pub enum Ev {
     Joined(Id, Option<ThreadMember>),
     ThreadPeople(Box<ThreadPeople>),
     /// A channel that was asked for, to open at a message, if not 0.
-    Fetched(Box<Channel>, Id),
+    /// A thread that was asked for, a message in it, and where that was.
+    Fetched(Box<Channel>, Id, Id),
     /// Threads that aren't active, or posts that were searched for.
     Threads {
         to: crate::threads::List,
@@ -232,20 +239,24 @@ pub struct Http {
 
 const UA: &str = concat!("nyxr/", env!("CARGO_PKG_VERSION"), " (Linux)");
 
+fn agent() -> ureq::Agent {
+    ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .user_agent(UA)
+            .timeout_connect(Some(Duration::from_secs(10)))
+            .timeout_global(Some(Duration::from_secs(120)))
+            .max_idle_connections(4)
+            .max_idle_connections_per_host(3)
+            .max_idle_age(Duration::from_secs(60))
+            .build(),
+    )
+}
+
 impl Http {
     /// Reads the instance's discovery document to find its endpoints.
     pub fn discover(instance: &str) -> Res<Http> {
-        let agent = ureq::Agent::new_with_config(
-            ureq::Agent::config_builder()
-                .http_status_as_error(false)
-                .user_agent(UA)
-                .timeout_connect(Some(Duration::from_secs(10)))
-                .timeout_global(Some(Duration::from_secs(120)))
-                .max_idle_connections(4)
-                .max_idle_connections_per_host(3)
-                .max_idle_age(Duration::from_secs(60))
-                .build(),
-        );
+        let agent = agent();
         let mut r = agent.get(format!("{instance}/.well-known/fluxer")).call().map_err(|e| e.to_string())?;
         let v: Value = r.body_mut().read_json().map_err(|e| e.to_string())?;
         let ep = |k: &str| v["endpoints"][k].as_str().unwrap_or_default().trim_end_matches('/').to_string();
@@ -299,9 +310,7 @@ impl Http {
             let mut r = sent.map_err(|e| e.to_string())?;
             let status = r.status().as_u16();
             if status == 429 && attempt < 2 {
-                let wait =
-                    r.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<f64>().ok());
-                std::thread::sleep(Duration::from_secs_f64(wait.unwrap_or(2.0).clamp(0.2, 30.0)));
+                std::thread::sleep(pause(r.headers().get("retry-after").and_then(|v| v.to_str().ok())));
                 continue;
             }
             let data = r.body_mut().with_config().limit(32 << 20).read_to_vec().map_err(|e| e.to_string())?;
@@ -347,6 +356,12 @@ enum Body {
     Files(Value, Vec<(String, Vec<u8>)>),
 }
 
+/// How long to wait before asking again, from what Fluxer says about it.
+fn pause(says: Option<&str>) -> Duration {
+    let secs = says.and_then(|v| v.parse::<f64>().ok()).filter(|v| !v.is_nan()).unwrap_or(2.0);
+    Duration::from_secs_f64(secs.clamp(0.2, 30.0))
+}
+
 pub fn enc(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
@@ -358,10 +373,25 @@ pub fn enc(s: &str) -> String {
 
 type Job = Box<dyn FnOnce(&Http) -> Option<Ev> + Send>;
 
+/// A thread that does one job after the other.
+fn queue(name: &str, http: &Arc<Http>, tx: &Tx) -> mpsc::Sender<Job> {
+    let (jobs, rx) = mpsc::channel::<Job>();
+    let (h, t) = (http.clone(), tx.clone());
+    spawn(name, move || {
+        for job in rx {
+            if let Some(e) = job(&h) {
+                t(e);
+            }
+        }
+    });
+    jobs
+}
+
 /// Handle the interface uses to start network work. Nothing here blocks.
 pub struct Net {
     pub http: Arc<Http>,
     api: mpsc::Sender<Job>,
+    post: mpsc::Sender<Job>,
     img: mpsc::Sender<ImgReq>,
     cmd: Option<(mpsc::Sender<Value>, UnixStream)>,
     pub tx: Tx,
@@ -374,15 +404,7 @@ pub fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
 impl Net {
     pub fn start(http: Http, tx: Tx) -> Net {
         let http = Arc::new(http);
-        let (api, rx) = mpsc::channel::<Job>();
-        let (h, t) = (http.clone(), tx.clone());
-        spawn("api", move || {
-            for job in rx {
-                if let Some(e) = job(&h) {
-                    t(e);
-                }
-            }
-        });
+        let (api, post) = (queue("api", &http, &tx), queue("post", &http, &tx));
         let (img, rx) = mpsc::channel::<ImgReq>();
         let rx = Arc::new(Mutex::new(rx));
         for _ in 0..3 {
@@ -394,11 +416,16 @@ impl Net {
                 t(Ev::Image(key, images::fetch(&h, &req)));
             });
         }
-        Net { http, api, img, cmd: None, tx }
+        Net { http, api, post, img, cmd: None, tx }
     }
 
     pub fn job(&self, f: impl FnOnce(&Http) -> Option<Ev> + Send + 'static) {
         let _ = self.api.send(Box::new(f));
+    }
+    /// Messages keep their order, but wait for nothing else. Fluxer may hold
+    /// up another request, such as a reaction, for half a minute.
+    pub fn post(&self, f: impl FnOnce(&Http) -> Option<Ev> + Send + 'static) {
+        let _ = self.post.send(Box::new(f));
     }
     /// A request whose result only matters when it fails.
     pub fn fire(&self, method: &'static str, path: String, body: Option<Value>) {
@@ -538,7 +565,10 @@ pub fn dial(url: &str) -> Res<Sock> {
             Ok(s) => {
                 let _ = s.set_nodelay(true);
                 let _ = s.set_read_timeout(Some(Duration::from_secs(15)));
-                let (ws, _) = tungstenite::client_tls(url, s).map_err(|e| e.to_string())?;
+                // With many servers, READY may be longer than the usual 16 MB.
+                let most = WebSocketConfig::default().max_frame_size(Some(64 << 20));
+                let (ws, _) =
+                    tungstenite::client_tls_with_config(url, s, Some(most), None).map_err(|e| e.to_string())?;
                 return Ok(ws);
             }
             Err(e) => err = e.to_string(),
@@ -684,7 +714,7 @@ fn identify(token: &str) -> Value {
         "flags": 1 << 1 | 1 << 2 | 1 << 5,
         // Things this client doesn't show, so they never cross the network.
         "ignored_events": [
-            "PRESENCE_UPDATE", "GUILD_AUDIT_LOG_ENTRY_CREATE",
+            "GUILD_AUDIT_LOG_ENTRY_CREATE",
             "FAVORITE_MEME_CREATE", "FAVORITE_MEME_UPDATE", "FAVORITE_MEME_DELETE", "INVITE_CREATE", "INVITE_DELETE",
             "WEBHOOKS_UPDATE", "CHANNEL_PINS_UPDATE", "SESSIONS_REPLACE", "GUILD_MEMBER_ADD",
             "GUILD_MEMBER_REMOVE", "GUILD_BAN_ADD", "GUILD_BAN_REMOVE",
@@ -739,6 +769,9 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
         properties: Option<GuildProps>,
         name: Option<String>,
         icon: Option<String>,
+        default_message_notifications: Option<i32>,
+        #[serde(deserialize_with = "nul")]
+        features: Vec<String>,
     }
     let ev = match name {
         "READY" => p::<Ready>(d).map(|r| {
@@ -876,6 +909,8 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
                         name,
                         icon: x.icon.unwrap_or_default(),
                         owner_id: x.owner_id,
+                        default_message_notifications: x.default_message_notifications,
+                        features: x.features,
                     }));
                     props.map(|props| Ev::GuildProps { id: x.id, props })
                 }
@@ -909,5 +944,78 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
     };
     if let Some(e) = ev {
         tx(e);
+    }
+}
+
+/// The network for tests: requests go to `api`, and what would go to the
+/// gateway comes out at the end.
+#[cfg(test)]
+pub fn fake(api: String) -> (Net, mpsc::Receiver<Ev>, mpsc::Receiver<Value>) {
+    let s = String::new;
+    let http = Http {
+        api,
+        media: s(),
+        gateway: s(),
+        web: s(),
+        invite: s(),
+        per_server: None,
+        token: Mutex::default(),
+        agent: agent(),
+    };
+    let (tx, rx) = mpsc::channel();
+    let tx = Mutex::new(tx);
+    let mut net = Net::start(http, Arc::new(move |e| drop(tx.lock().unwrap().send(e))));
+    let (cmd, sent) = mpsc::channel();
+    net.cmd = Some((cmd, UnixStream::pair().unwrap().0));
+    (net, rx, sent)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Longer than the 16 MB the library takes by default.
+    #[test]
+    fn a_very_long_ready_arrives() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("ws://{}", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let mut ws = tungstenite::accept(l.accept().unwrap().0).unwrap();
+            let _ = ws.send(Ws::text("x".repeat(17 << 20)));
+            let _ = ws.read();
+        });
+        assert_eq!(dial(&url).unwrap().read().unwrap().len(), 17 << 20);
+    }
+
+    /// What is ignored never comes, so nothing may wait for it.
+    #[test]
+    fn nothing_that_is_used_is_ignored() {
+        let v = identify("t");
+        let ignored: Vec<&str> =
+            v["d"]["ignored_events"].as_array().unwrap().iter().map(|e| e.as_str().unwrap()).collect();
+        let d = r#"{"id": "5", "user": {"id": "5"}, "status": "idle"}"#;
+        let told = |name: &str| {
+            let (tx, rx) = mpsc::channel();
+            let tx: Tx = {
+                let tx = Mutex::new(tx);
+                Arc::new(move |e| drop(tx.lock().unwrap().send(e)))
+            };
+            dispatch(name, d, &tx, &mut Session { id: String::new(), seq: None, me: 1 });
+            rx.try_recv().is_ok()
+        };
+        assert!(told("PRESENCE_UPDATE") && told("USER_UPDATE"));
+        for name in ignored {
+            assert!(!told(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_pause_before_asking_again_is_always_a_length_of_time() {
+        for (says, secs) in
+            [("1.5", 1.5), ("0", 0.2), ("-1", 0.2), ("nan", 2.0), ("inf", 30.0), ("1e99", 30.0), ("soon", 2.0)]
+        {
+            assert_eq!(pause(Some(says)), Duration::from_secs_f64(secs), "{says}");
+        }
+        assert_eq!(pause(None), Duration::from_secs(2));
     }
 }

@@ -82,11 +82,43 @@
 - A bar says how many messages are new above and leads to the first one.
   Messages that arrive while you are away get a "new" line too.
 - Messages can be marked as unread.
+- A link whose text is not its address says where it leads before it opens. You
+  can choose to always open a site. The list is shared with your Fluxer account.
+- Linked videos play through Fluxer, so the other site doesn't see your address.
+  Where that can't be done, nyxr asks first.
+- Fixed: a small file could take hundreds of MB as a picture, or freeze the
+  window. Animations that are too large stand still, and only as many run at the
+  same time as fit in memory.
+- Fixed: a picture without a size, and an odd answer from the server, could end
+  the program.
+- Fixed: names with hidden characters could take two lines or read backwards.
 - Fixed: channels you had never opened did not show as unread, and a timed mute
   went on after its end.
 - Fixed: channels you can't write in looked as if you could. nyxr now follows
   the permissions of each channel, and timeouts.
 - Fixed: role and nickname changes did not show until a restart.
+- Fixed: after a short loss of connection, a large server could stay silent
+  until you opened it again.
+- Fixed: one request that Fluxer held up, such as a reaction, also held up your
+  messages and the history of other channels.
+- Fixed: friends who came online or left kept their old status.
+- Fixed: servers notify as they are set up. Before, only mentions did, unless
+  you had chosen something yourself.
+- Fixed: highlights under the pointer stayed behind or didn't show.
+- Fixed: a channel left scrolled up kept every new message in memory.
+- Fixed: messages could be missing after scrolling up and back down, or at the
+  end of a large server's channel that was just opened.
+- Fixed: history and forum posts that failed to load are asked for again.
+- Fixed: a server that Fluxer sends late now finds its place and opens.
+- Fixed: people you blocked made channels unread and counted as mentions.
+- Fixed: a reaction that Fluxer refuses goes away again.
+- Fixed: pins of one channel stayed open in the next. Pins and search results
+  now follow edits and deletions.
+- Fixed: "today" stayed "today" after midnight.
+- Fixed: opening a thread could pull you back after you had gone elsewhere.
+- Fixed: long menus didn't fit a small window.
+- Fixed: saved pictures could take more than 64 MB while nyxr kept running.
+- Less work for each mouse move, and for each person who types.
 
 ## 0.1.0
 
