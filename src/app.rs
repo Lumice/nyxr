@@ -949,7 +949,7 @@ pub struct App {
     /// The window shows a theme that isn't saved yet.
     pub trying: bool,
     /// The last click on a message: when, where, and which in a row.
-    clicked: Option<(Instant, (i32, i32), u8)>,
+    pub clicked: Option<(Instant, (i32, i32), u8)>,
     /// When a selection held at the edge scrolls on.
     pub pull_at: Option<Instant>,
     pub ed: Editor<'static>,

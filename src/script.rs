@@ -46,6 +46,7 @@ pub fn run(path: &str) {
         let raw = arg;
         let arg = &fill(&a, raw);
         let n: Vec<i32> = arg.split(' ').filter_map(|s| s.parse().ok()).collect();
+        let began = Instant::now();
         let mut wait = 60;
         let mut playing = 0;
         match cmd {
@@ -364,6 +365,10 @@ pub fn run(path: &str) {
             if Instant::now() >= end || playing > 0 && a.anims.len() >= playing {
                 break;
             }
+        }
+        // A slow machine doesn't turn a double click into two clicks.
+        if let Some(c) = &mut a.clicked {
+            c.0 += began.elapsed().saturating_sub(Duration::from_millis(wait));
         }
     }
 }
