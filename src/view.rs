@@ -3415,8 +3415,8 @@ impl App {
             all.pop();
         }
         let items = all;
-        // In a small window the rows move together, so that all of them fit.
-        let rh = self.px(30.0).min((self.size.1 - 4 * p) / items.len().max(1) as i32);
+        // A message with many files can have dozens of actions. Scroll before the lines touch.
+        let rh = ((self.size.1 - 4 * p) / items.len().max(1) as i32).clamp(self.px(22.0), self.px(30.0));
         let mut w = self.px(150.0);
         for (s, _) in &items {
             w = w.max(self.tw(s, Face::Ui) + self.px(34.0));
@@ -3430,26 +3430,35 @@ impl App {
             w = w.max(self.px(220.0));
         }
         let w = w.min(self.px(360.0)).min(self.size.0 - 2 * p);
-        let h = items.iter().map(|(_, a)| tall(a)).sum::<i32>() + 2 * p;
+        let total = items.iter().map(|(_, a)| tall(a)).sum::<i32>();
+        let h = (total + 2 * p).min(self.size.1 - 2 * p);
         let r = Rect::new(x.min(self.size.0 - w - p).max(0), y.min(self.size.1 - h - p).max(0), w, h);
         self.panel(cv, r);
         // A question: the thing to confirm, then the way out.
         let asks = items.len() == 2 && matches!(items[1].1, Act::Close);
-        let mut y = r.y + p;
+        let view = r.inset(p);
+        self.menu_scroll = self.menu_scroll.min((total - view.h).max(0) as f32);
+        let mut y = view.y - self.menu_scroll as i32;
+        let old = cv.push_clip(view);
         for (i, (s, a)) in items.iter().enumerate() {
             let row = Rect::new(r.x + p, y, r.w - 2 * p, tall(a));
             y += row.h;
+            let seen = row.intersect(&view);
+            if seen.empty() {
+                continue;
+            }
             if let Act::Volume(u) = a {
                 self.volume_row(cv, row, *u);
+                self.hits.last_mut().unwrap().r = seen;
                 continue;
             }
             if s.is_empty() {
                 cv.fill(Rect::new(row.x, row.y + row.h / 2, row.w, self.px(1.0)), c.border);
-                self.on(row, Act::Block);
+                self.on(seen, Act::Block);
                 continue;
             }
             // While a volume is dragged, nothing else lights up.
-            let hot = self.hot(&row) && self.slide.is_none();
+            let hot = self.hot(&seen) && self.slide.is_none();
             if hot {
                 cv.rrect(row, self.px(t.shape.radius as f32), c.selected);
             }
@@ -3464,7 +3473,13 @@ impl App {
                 c.text
             };
             self.txt(cv, s, row.x + self.px(10.0), row.y + rh / 2, row.w - self.px(16.0), Face::Ui, col);
-            self.on(row, a.clone());
+            self.on(seen, a.clone());
+        }
+        cv.clip = old;
+        if total > view.h && !view.empty() {
+            let thumb = (view.h * view.h / total).max(p);
+            let top = self.menu_scroll as i32 * (view.h - thumb) / (total - view.h);
+            cv.fill(Rect::new(view.right(), view.y + top, self.px(2.0), thumb), c.muted);
         }
     }
 

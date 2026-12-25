@@ -147,3 +147,54 @@ fn message_buttons_do_not_take_clicks_on_the_server_list() {
     let bar = d.a.bar.unwrap().2;
     assert_eq!(bar.intersect(&r), bar);
 }
+
+#[test]
+fn short_settings_keep_the_pages_and_their_contents_in_reach() {
+    let mut d = many_channels();
+    for (w, h, scale) in [(420, 500, 2.0), (1180, 500, 1.5)] {
+        d.a.resize(w, h, scale);
+        d.a.open_settings(crate::me::Page::Look);
+        d.paint();
+        on_screen(&d);
+        assert!(d.a.hits.iter().any(|h| matches!(h.act, Act::Make(crate::maker::Do::New))));
+        if let Some(menu) = d.a.hits.iter().find(|h| matches!(h.act, Act::More(_))) {
+            d.a.act(menu.act.clone());
+            d.paint();
+            on_screen(&d);
+        }
+        let status = d.a.hits.iter().find(|h| matches!(h.act, Act::Settings(crate::me::Page::Status))).unwrap();
+        d.a.act(status.act.clone());
+        assert!(matches!(d.a.popup, Some(Popup::Settings { page: crate::me::Page::Status, .. })));
+    }
+}
+
+#[test]
+fn narrow_inbox_filters_remain_reachable() {
+    let mut d = many_channels();
+    d.a.resize(700, 600, 2.0);
+    d.a.inbox_act(crate::inbox::Do::Open);
+    d.paint();
+    on_screen(&d);
+    let menu = d.a.hits.iter().find(|h| matches!(h.act, Act::More(_))).unwrap();
+    d.a.act(menu.act.clone());
+    d.paint();
+    on_screen(&d);
+    assert_eq!(d.a.hits.iter().filter(|h| matches!(h.act, Act::Inbox(crate::inbox::Do::Filter(_)))).count(), 3);
+}
+
+#[test]
+fn a_long_menu_scrolls_without_squeezing_its_rows_together() {
+    let mut d = many_channels();
+    let items = (0..40).map(|id| (format!("Save file {id}"), Act::Open(id))).collect();
+    d.a.popup = Some(Popup::Menu { x: 400, y: 450, items });
+    d.paint();
+    let first = d.a.hits.iter().find(|h| matches!(h.act, Act::Open(0))).unwrap();
+    assert!(first.r.h >= d.a.px(20.0));
+    assert!(!d.a.hits.iter().any(|h| matches!(h.act, Act::Open(39))));
+    d.a.wheel(-5000.0);
+    d.paint();
+    on_screen(&d);
+    assert!(!d.a.hits.iter().any(|h| matches!(h.act, Act::Open(0))));
+    let last = d.a.hits.iter().find(|h| matches!(h.act, Act::Open(39))).unwrap();
+    assert!(last.r.h >= d.a.px(20.0));
+}
