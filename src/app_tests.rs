@@ -921,3 +921,157 @@ fn recording_needs_permission_to_attach_and_stops_when_it_is_lost() {
     d.a.tick();
     assert!(d.a.recorder.is_none());
 }
+
+#[test]
+fn formatting_keeps_the_selection_and_paste_uses_its_label() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let a = &mut d.a;
+    let key = |a: &mut App, text: &str, shift| {
+        a.key(KeyIn { k: K::Char, text: text.into(), ctrl: true, shift, alt: false });
+    };
+    for (name, shift, mark) in [
+        ("b", false, "**"),
+        ("i", false, "*"),
+        ("u", false, "__"),
+        ("s", true, "~~"),
+        ("e", true, "`"),
+        ("p", true, "||"),
+    ] {
+        a.set_editor("café");
+        key(a, "a", false);
+        key(a, name, shift);
+        assert_eq!(a.ed_text, format!("{mark}café{mark}"));
+        assert_eq!(a.ed.copy_selection().as_deref(), Some("café"));
+        key(a, name, shift);
+        assert_eq!(a.ed_text, "café");
+        a.set_editor("");
+        key(a, name, shift);
+        a.typed("x");
+        assert_eq!(a.ed_text, format!("{mark}x{mark}"));
+    }
+    a.set_editor("a\nb");
+    key(a, "a", false);
+    key(a, "e", true);
+    assert_eq!(a.ed_text, "```\na\nb\n```");
+    key(a, "e", true);
+    assert_eq!(a.ed_text, "a\nb");
+    a.set_editor("**word**");
+    key(a, "a", false);
+    key(a, "b", false);
+    assert_eq!(a.ed_text, "word");
+    key(a, "b", false);
+    key(a, "i", false);
+    assert_eq!(a.ed_text, "***word***");
+    key(a, "i", false);
+    key(a, "b", false);
+    a.pasted(" https://example.org/a_(b) ");
+    assert_eq!(a.ed_text, "[word](<https://example.org/a_(b)>)");
+    for label in ["x\ny", "a[b]", "https://example.org", " "] {
+        a.set_editor(label);
+        key(a, "a", false);
+        a.pasted("https://example.net");
+        assert_eq!(a.ed_text, "https://example.net");
+    }
+}
+
+#[test]
+fn quick_reactions_use_available_favourites_without_moving_reply() {
+    let mut d = desk();
+    d.open(GENERAL, 970..1001);
+    d.a.d.prefs.emoji = vec!["custom:10:999".into(), "unicode:wave".into()];
+    d.a.d.prefs.frequent = vec!["unicode:wave".into(), "unicode:heart".into()];
+    d.paint();
+    let area = d.a.area_msgs;
+    d.a.pointer(area.x + 120, area.y + area.h / 2);
+    d.paint();
+    let reply = |a: &App| a.hits.iter().find(|h| matches!(h.act, Act::Reply(_))).unwrap().r;
+    let before = reply(&d.a);
+    let quick: Vec<_> =
+        d.a.hits
+            .iter()
+            .filter_map(|h| match &h.act {
+                Act::Quick(id, e) => Some((*id, e.clone())),
+                _ => None,
+            })
+            .collect();
+    assert_eq!(quick.len(), 3);
+    for ((_, e), name) in quick.iter().zip(["wave", "heart", "thumbsup"]) {
+        assert_eq!(Some(e.name.as_str()), text::emoji_named(name));
+    }
+    d.a.act(Act::Flip(me::Flip::QuickReactions));
+    d.paint();
+    assert!(!d.a.hits.iter().any(|h| matches!(h.act, Act::Quick(..))));
+    assert_eq!(reply(&d.a), before);
+    let (id, e) = quick[0].clone();
+    d.a.act(Act::Quick(id, e));
+    assert!(d.a.log().msgs.iter().find(|m| m.id == id).unwrap().reactions[0].me);
+}
+
+#[test]
+fn reaction_shorthand_adds_once_and_prefers_a_reply() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let a = &mut d.a;
+    for _ in 0..2 {
+        a.set_editor("  +:wave::skin-tone-3:  ");
+        a.send();
+        assert!(a.ed_text.is_empty());
+        assert!(a.pending.is_empty());
+        let reactions = &a.log().msgs.last().unwrap().reactions;
+        assert_eq!(reactions.len(), 1);
+        assert!(reactions[0].me);
+        assert_eq!(reactions[0].count, 1);
+        assert_eq!(emojis::get(&reactions[0].emoji.name).unwrap().skin_tone(), Some(emojis::SkinTone::Medium));
+    }
+    a.d.guilds.iter_mut().find(|g| g.id == TEA).unwrap().emojis.push(Emoji {
+        id: 888,
+        name: "Wave".into(),
+        ..Default::default()
+    });
+    a.act(Act::Reply(990));
+    a.set_editor("+:wave~1:");
+    a.send();
+    assert!(a.reply.is_none());
+    assert_eq!(a.log().msgs[0].reactions[0].emoji.id, 888);
+    a.typed("+:heart");
+    a.accept(0);
+    assert!(a.ed_text.is_empty());
+    assert_eq!(a.log().msgs.last().unwrap().reactions.len(), 2);
+    for s in ["+:wave", "+:wave: more", "x+:wave:", "+:wave::skin-tone-6:", "+:madeup:"] {
+        assert!(!a.shorthand(s));
+    }
+    a.editing = Some(990);
+    assert!(!a.shorthand("+:wave:"));
+    a.editing = None;
+    a.add_file("note".into(), crate::upload::Source::Memory(Arc::new(vec![1])));
+    assert!(!a.shorthand("+:wave:"));
+    a.files.clear();
+    a.log().msgs.clear();
+    assert!(!a.shorthand("+:wave:"));
+}
+
+#[test]
+fn sticker_suggestions_only_send_the_chosen_sticker() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let a = &mut d.a;
+    a.d.global_emoji = false;
+    for g in &mut a.d.guilds {
+        g.stickers = from(json!([{"id": g.id, "name": "Dancer", "tags": ["Wave"], "description": null}]));
+    }
+    a.typed("/sticker wa");
+    let list = a.comp.as_ref().unwrap();
+    assert!(list.stickers);
+    assert_eq!(list.items.len(), 1);
+    a.accept(0);
+    assert_eq!(a.pending[0].body["sticker_ids"], json!([TEA.to_string()]));
+    assert!(a.pending[0].body.get("content").is_none());
+    assert!(a.ed_text.is_empty());
+    a.typed("text /sticker");
+    assert!(a.comp.is_none());
+    a.editing = Some(990);
+    a.set_editor("");
+    a.typed("/sticker");
+    assert!(a.comp.is_none());
+}

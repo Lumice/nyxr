@@ -1426,6 +1426,7 @@ impl App {
         let Some(comp) = &self.comp else { return };
         let items: Vec<_> = comp.items.iter().map(|i| (i.0.clone(), i.2.clone())).collect();
         let sel = comp.sel;
+        let stickers = comp.stickers;
         let t = self.theme.clone();
         let c = &t.colors;
         let rh = self.px(28.0);
@@ -1443,7 +1444,7 @@ impl App {
             let mut x = row.x + self.px(8.0);
             if let Some(e) = e.filter(|e| !e.name.is_empty()) {
                 let s = self.px(20.0);
-                let req = self.emoji_req(&e, s);
+                let req = if stickers { self.sticker_req(&e, s) } else { self.emoji_req(&e, s) };
                 self.pic(cv, Rect::new(x, row.y + (rh - s) / 2, s, s), &req, 0);
                 x += s + self.px(8.0);
             }
@@ -1756,7 +1757,8 @@ impl App {
             if self.shift && self.may_delete(m) {
                 acts.push((Sign::Delete, Act::Delete(m.id)));
             }
-            if self.d.can_react(m.channel_id) {
+            let react = self.d.can_react(m.channel_id);
+            if react {
                 acts.push((Sign::React, Act::Picker(Tab::Emoji, Some(m.id))));
             }
             if self.d.silenced(m.channel_id).is_none() && !matches!(m.kind, 18 | 21) {
@@ -1773,10 +1775,22 @@ impl App {
             }
             let n = acts.len() as i32;
             let y = (r.y - bh / 2).min(self.area_msgs.bottom() - bh).max(self.area_msgs.y + self.px(2.0));
-            let bar = Rect::new(r.right() - self.px(EDGE) - n * bw, y, n * bw, bh);
+            let x = r.right() - self.px(EDGE) - n * bw;
+            let cell = self.px(32.0);
+            let room = (x - r.x - self.px(EDGE)) / cell;
+            let quick = if react && self.cfg.quick_reactions && room > 0 {
+                self.quick_reactions(room.min(3) as usize)
+            } else {
+                Vec::new()
+            };
+            let extra = quick.len() as i32 * cell;
+            let bar = Rect::new(x - extra, y, n * bw + extra, bh);
             cv.boxed(bar, self.px(t.shape.radius as f32), self.px(1.0), c.border, c.raised);
+            for (i, e) in quick.into_iter().enumerate() {
+                self.quick_button(cv, Rect::new(bar.x + i as i32 * cell, y, cell, bh), m.id, e);
+            }
             for (i, (s, a)) in acts.into_iter().enumerate() {
-                self.sign_button(cv, Rect::new(bar.x + i as i32 * bw, bar.y, bw, bh), s, a);
+                self.sign_button(cv, Rect::new(x + i as i32 * bw, y, bw, bh), s, a);
             }
             bar
         }
@@ -3951,7 +3965,7 @@ impl App {
         let fav = &self.d.prefs.stickers;
         let mut v: Vec<(bool, bool, Emoji)> = Vec::new();
         for g in &self.d.guilds {
-            let hit = g.stickers.iter().filter(|s| s.name.to_lowercase().contains(&q));
+            let hit = g.stickers.iter().filter(|s| s.matches(&q)).map(|s| &s.image);
             v.extend(hit.map(|s| (!fav.contains(&s.id), g.id != here, s.clone())));
         }
         v.sort_by_key(|s| (s.0, s.1));

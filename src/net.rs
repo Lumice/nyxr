@@ -123,7 +123,7 @@ pub enum Ev {
     },
     Stickers {
         guild: Id,
-        stickers: Vec<Emoji>,
+        stickers: Vec<crate::stickers::GuildSticker>,
     },
     Members {
         guild: Id,
@@ -1085,7 +1085,7 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
         unavailable: bool,
         emoji: Emoji,
         emojis: Vec<Emoji>,
-        stickers: Vec<Emoji>,
+        stickers: Vec<crate::stickers::GuildSticker>,
         role: Role,
         roles: Vec<Role>,
         members: Vec<Member>,

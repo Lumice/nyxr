@@ -191,7 +191,10 @@ fn inline(s: &str, st: u8, span: Option<&Span>, depth: u8, out: &mut Vec<Run>) {
             }
             '[' if depth < 8 => {
                 if let Some((label, tail)) = rest[1..].split_once("](") {
-                    if let Some((url, _)) = tail.split_once(')') {
+                    // Parentheses inside an angle-delimited address belong to the URL.
+                    let end = if tail.starts_with('<') { tail.find(">)").map(|i| i + 1) } else { tail.find(')') };
+                    if let Some(end) = end {
+                        let url = &tail[..end];
                         let u = url.trim_matches(['<', '>']);
                         let web = ["https://", "http://", "fluxer:/"].iter().any(|s| u.starts_with(s));
                         if web && !label.is_empty() && !label.contains('\n') && !u.contains(char::is_whitespace) {
@@ -407,7 +410,7 @@ pub fn emoji_named(name: &str) -> Option<&'static str> {
 
 /// Reads `:name:` at the start of some text, and a skin tone after it. Gives the emoji
 /// and how much of the text it takes.
-fn shortcode(s: &str) -> Option<(&'static str, usize)> {
+pub(crate) fn shortcode(s: &str) -> Option<(&'static str, usize)> {
     let name = s.strip_prefix(':')?.split_once(':')?.0;
     if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"_+-".contains(&b)) {
         return None;
@@ -1130,6 +1133,7 @@ mod tests {
         assert_eq!(show("<@12> <:hi:9> <a:yo:8>"), "Para[@u12| |@ehi| |@eyo]");
         assert_eq!(show("a < b > c <@x>"), "Para[a < b > c <@x>]");
         assert_eq!(show("(https://a.b/c_(d)), ok"), "Para[(|https://a.b/c_(d)@https://a.b/c_(d)|), ok]");
+        assert_eq!(show("[t](<https://a.b/(c)>)!"), "Para[t@https://a.b/(c)|!]");
         assert_eq!(show("[t](https://a.b)"), "Para[t@https://a.b]");
         assert_eq!(show("[t](javascript:x)"), "Para[[t](javascript:x)]");
         assert_eq!(show("`a **b**` c"), "Para[a **b**/16@code| c]");

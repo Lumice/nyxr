@@ -51,6 +51,7 @@ pub enum Flip {
     Clean,
     Echo,
     Icons,
+    QuickReactions,
     Smooth,
     Streamer,
     Push,
@@ -360,6 +361,7 @@ impl App {
             Flip::Clean => self.set_clean(),
             Flip::Echo => self.set_echo(),
             Flip::Icons => self.cfg.icons = !self.cfg.icons,
+            Flip::QuickReactions => self.cfg.quick_reactions = !self.cfg.quick_reactions,
             Flip::Smooth => self.cfg.smooth = !self.cfg.smooth,
             Flip::Streamer => {
                 self.cfg.streamer = !self.cfg.streamer;
@@ -469,6 +471,11 @@ impl App {
                 v.extend(self.theme_lines());
                 v.push(head("Buttons"));
                 v.push(switch("Icons instead of words", self.cfg.icons, Act::Flip(Flip::Icons)));
+                v.push(switch(
+                    "Quick reactions on messages",
+                    self.cfg.quick_reactions,
+                    Act::Flip(Flip::QuickReactions),
+                ));
                 v.push(head("Profile pictures"));
                 for (name, f) in
                     [("As the theme has them", Faces::Theme), ("Round", Faces::Round), ("Square", Faces::Square)]

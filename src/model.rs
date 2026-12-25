@@ -328,7 +328,7 @@ pub struct GuildIn {
     pub roles: Vec<Role>,
     pub channels: Vec<Channel>,
     pub emojis: Vec<Emoji>,
-    pub stickers: Vec<Emoji>,
+    pub stickers: Vec<crate::stickers::GuildSticker>,
     pub members: Vec<Member>,
     /// Missing where a server can't have threads.
     #[serde(deserialize_with = "nul")]
@@ -1094,7 +1094,7 @@ pub struct Guild {
     pub icon: String,
     pub roles: HashMap<Id, Role>,
     pub emojis: Vec<Emoji>,
-    pub stickers: Vec<Emoji>,
+    pub stickers: Vec<crate::stickers::GuildSticker>,
     pub members: HashMap<Id, Mem>,
     /// Whether it can have threads and forums.
     pub threads: bool,

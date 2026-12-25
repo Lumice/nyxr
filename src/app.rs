@@ -139,6 +139,7 @@ pub enum Act {
     Zoom(Box<Zoom>),
     Spoiler(Id),
     React(Id, Emoji),
+    Quick(Id, Emoji),
     Reply(Id),
     ReplyMention(bool),
     Edit(Id),
@@ -720,6 +721,7 @@ pub struct Config {
     pub echo: bool,
     /// Whether buttons have icons instead of words.
     pub icons: bool,
+    pub quick_reactions: bool,
     pub faces: Faces,
     /// Whether things glide instead of jumping.
     pub smooth: bool,
@@ -782,6 +784,7 @@ impl Config {
             strength: loud("noise_strength").min(100),
             echo: on("echo_removal"),
             icons: on("icons"),
+            quick_reactions: on("quick_reactions"),
             faces: match t.get("faces").and_then(|v| v.as_str()) {
                 Some("round") => Faces::Round,
                 Some("square") => Faces::Square,
@@ -845,6 +848,7 @@ impl Config {
         t.insert("streamer".into(), self.streamer.into());
         t.insert("echo_removal".into(), self.echo.into());
         t.insert("icons".into(), self.icons.into());
+        t.insert("quick_reactions".into(), self.quick_reactions.into());
         match self.faces {
             Faces::Theme => {}
             Faces::Round => drop(t.insert("faces".into(), "round".into())),
@@ -912,6 +916,7 @@ pub struct Complete {
     /// Byte offset of the trigger character in the cursor's line.
     pub start: usize,
     pub items: Vec<(String, String, Option<Emoji>)>,
+    pub stickers: bool,
     pub sel: usize,
 }
 
@@ -1420,7 +1425,7 @@ impl App {
         self.all();
     }
 
-    fn edited(&mut self) {
+    pub(crate) fn edited(&mut self) {
         self.ed.shape_as_needed(&mut self.fonts.fs, false);
         self.ed_text = self.ed_string();
         self.complete();
@@ -1445,7 +1450,11 @@ impl App {
         let line = self.ed.with_buffer(|b| b.lines.get(c.line).map(|l| l.text().to_string()).unwrap_or_default());
         let Some(before) = line.get(..c.index) else { return };
         if c.line == 0 && before.trim_start().starts_with('/') {
-            self.comp = self.slash_complete(before);
+            let query = before.trim_start().strip_prefix("/sticker").filter(|q| q.starts_with(' '));
+            self.comp = match query {
+                Some(q) if before.len() == self.ed_text.len() => self.suggest_stickers(q),
+                _ => self.slash_complete(before),
+            };
             if self.comp.is_some() {
                 return;
             }
@@ -1510,7 +1519,7 @@ impl App {
         }
         items.truncate(8);
         if !items.is_empty() {
-            self.comp = Some(Complete { start, items, sel: 0 });
+            self.comp = Some(Complete { start, items, sel: 0, stickers: false });
         }
     }
 
@@ -1526,6 +1535,15 @@ impl App {
     fn accept(&mut self, i: usize) {
         let Some(c) = self.comp.take() else { return };
         let Some((label, ins, e)) = c.items.into_iter().nth(i) else { return };
+        if c.stickers {
+            if let Some(sticker) = e {
+                self.pick_suggestion(sticker.id);
+            }
+            return;
+        }
+        if self.complete_reaction(&ins, e.as_ref()) {
+            return;
+        }
         if let (true, Some(e)) = (label.starts_with(['@', '#']) && ins.starts_with(label.as_str()), e) {
             self.picked.retain(|p| p.0 != label);
             self.picked.push((label, e.id));
@@ -1572,6 +1590,9 @@ impl App {
             return;
         }
         let typed = self.ed_string();
+        if self.shorthand(&typed) {
+            return;
+        }
         let content = self.encode(&typed);
         if let Some(id) = self.editing {
             if content.is_empty() {
@@ -1612,8 +1633,11 @@ impl App {
         }
         let files = std::mem::take(&mut self.files).into_iter().map(crate::attach::Waiting::part).collect();
         self.post(body, files, typed);
-        self.set_editor("");
-        self.picked.clear();
+        self.sent_text();
+    }
+
+    pub fn sent_text(&mut self) {
+        self.clear_editor();
         self.typed_at = None;
         self.save_drafts();
     }
@@ -3254,7 +3278,7 @@ impl App {
                 self.revealed.insert(m);
                 self.lay.forget(m);
             }
-            Act::React(id, e) => {
+            Act::React(id, e) | Act::Quick(id, e) => {
                 let me = self.d.me.id;
                 let chan = self.chan;
                 let on = self
@@ -3782,7 +3806,7 @@ impl App {
     }
 
     fn fav_sticker(&mut self, id: Id) {
-        let Some(g) = self.d.guilds.iter().find(|g| g.stickers.iter().any(|s| s.id == id)) else { return };
+        let Some(g) = self.d.guilds.iter().find(|g| g.stickers.iter().any(|s| s.image.id == id)) else { return };
         let key = format!("{}:{id}", g.id);
         self.change_prefs(move |p| {
             prefs::toggle_pick(p, prefs::STICKER_PICKER, &key, |k| prefs::last_id(k) == Some(id))
@@ -3818,7 +3842,7 @@ impl App {
         items.push(crate::admin::gap());
         items.push(self.bookmark_entry(&m));
         self.kept_ask();
-        let known = |s: &&Emoji| self.d.guilds.iter().any(|g| g.stickers.iter().any(|o| o.id == s.id));
+        let known = |s: &&Emoji| self.d.guilds.iter().any(|g| g.stickers.iter().any(|o| o.image.id == s.id));
         for s in m.stickers.iter().filter(known) {
             let on = self.d.prefs.stickers.contains(&s.id);
             let what = if on { "Remove this sticker from favourites" } else { "Favourite this sticker" };
@@ -4455,7 +4479,8 @@ impl App {
                     s.q += &line;
                     self.offer();
                 } else if !self.forum_text(&line) && self.d.silenced(self.chan).is_none() {
-                    self.insert(&t);
+                    let link = crate::format::masked_link(&self.ed, &t);
+                    self.insert(link.as_deref().unwrap_or(&t));
                 }
             }
         }

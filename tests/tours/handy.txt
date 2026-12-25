@@ -22,7 +22,7 @@ move 670 594
 wait 50
 over upper half
 check upper half
-move 600 594
+move 500 594
 wait 50
 over left it
 check left it
@@ -65,6 +65,9 @@ check star
 faces sticker
 key esc
 press Settings(Look
+wait 200
+press Flip(QuickReactions
+wheel -160
 wait 200
 press Faces(Round
 wait 200

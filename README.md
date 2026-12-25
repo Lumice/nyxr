@@ -27,7 +27,8 @@ Unofficial. Not made or endorsed by Fluxer.
 
 ## What it does
 
-- Servers and direct messages: send, reply, edit, delete, react
+- Servers and direct messages: send, reply, edit, delete, react. Three quick
+  reactions sit on each message, and `+:wave:` reacts to the last one
 - Pictures, files, GIFs, stickers and emoji, including animated ones
 - Attach by dialog, paste or drag and drop, several files at once, with a
   preview, a description and a spoiler cover for each. Save received files
@@ -252,9 +253,9 @@ pasting, Up, Shift+Enter and Esc stay as they are.
 | Key | Action |
 | --- | --- |
 | Ctrl+K | Find a channel or person |
-| Ctrl+I | Inbox: mentions and unread channels |
+| Ctrl+Shift+I | Inbox: mentions and unread channels |
 | Ctrl+F | Search messages. Filters such as `from:@me`, `has:` and `during:` are offered as you type |
-| Ctrl+U | Show or hide the member list |
+| Ctrl+Shift+U | Show or hide the member list |
 | Ctrl+Shift+M | Mute or unmute yourself in a call |
 | Ctrl+Shift+D | Deafen: hear nobody and be muted |
 | Right Ctrl, held | Speak, with push to talk on. Pick another key in Settings, Voice |
@@ -269,6 +270,8 @@ pasting, Up, Shift+Enter and Esc stay as they are.
 | Up | Edit your last message |
 | Ctrl+Enter | Post the poll you are writing. Tab and Enter move between its fields |
 | Shift+Enter | New line |
+| Ctrl+B, Ctrl+I, Ctrl+U | Bold, italic or underlined, for what you selected or type next |
+| Ctrl+Shift+S, Ctrl+Shift+E, Ctrl+Shift+P | Struck through, code, or a spoiler |
 | Tab, Shift+Tab | Move between everything you can click. From the text box, Shift+Tab goes to the messages |
 | Arrows, Enter | Move in lists and menus, and choose. Shift+Enter does what a right-click would |
 | Ctrl+Tab | Leave the fields of a form for its buttons |

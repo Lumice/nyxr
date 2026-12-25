@@ -18,6 +18,7 @@ pub struct Prefs {
     pub agreed: Vec<crate::age::Gate>,
     pub channels: Vec<FavChannel>,
     pub emoji: Vec<String>,
+    pub frequent: Vec<String>,
     pub stickers: Vec<Id>,
 }
 
@@ -89,13 +90,36 @@ fn put_bytes(out: &mut Vec<u8>, no: u64, data: &[u8]) {
     out.extend_from_slice(data);
 }
 
+/// Fluxer keeps separate use counts for reactions. Older accounts may have
+/// only the general emoji counts. Break ties with the date of the last use.
+fn frequent(picker: &[FieldRef<'_>]) -> Vec<String> {
+    let source = if picker.iter().any(|f| f.no == 4) { 4 } else { 1 };
+    let mut ranked: Vec<_> = picker
+        .iter()
+        .filter(|f| f.no == source)
+        .filter_map(|f| {
+            let pair = fields(f.data)?;
+            let key = pair.iter().find(|f| f.no == 1)?.data;
+            let stats = fields(pair.iter().find(|f| f.no == 2)?.data)?;
+            let number = |n| stats.iter().find(|f| f.no == n).map_or(0, |f| f.num);
+            Some((number(1), number(2), key))
+        })
+        .collect();
+    ranked.sort_unstable_by_key(|&(count, last, _)| std::cmp::Reverse((count, last)));
+    ranked.into_iter().take(42).map(|(_, _, key)| text(key)).collect()
+}
+
 impl Prefs {
     pub fn parse(b64: &str) -> Option<Prefs> {
         let bytes = unbase64(b64)?;
         let mut p = Prefs::default();
         for f in fields(&bytes)? {
             match f.no {
-                EMOJI_PICKER => p.emoji.extend(fields(f.data)?.iter().filter(|f| f.no == 2).map(|f| text(f.data))),
+                EMOJI_PICKER => {
+                    let picker = fields(f.data)?;
+                    p.emoji.extend(picker.iter().filter(|f| f.no == 2).map(|f| text(f.data)));
+                    p.frequent = frequent(&picker);
+                }
                 STICKER_PICKER => p
                     .stickers
                     .extend(fields(f.data)?.iter().filter(|f| f.no == 2).filter_map(|f| last_id(&text(f.data)))),
@@ -333,6 +357,20 @@ mod tests {
         let on = toggle_pick(&orig, EMOJI_PICKER, "unicode:wave", |_| false).unwrap();
         assert_eq!(Prefs::parse(&on).unwrap().emoji, ["unicode:wave"]);
         assert!(toggle_pick("####", EMOJI_PICKER, "x", |_| false).is_none());
+    }
+
+    #[test]
+    fn reaction_counts_come_before_general_usage() {
+        let mut picker = Vec::new();
+        for (kind, key, count) in [(1, "wave", 20), (4, "heart", 2), (4, "tada", 4)] {
+            let mut item = Vec::new();
+            put_bytes(&mut item, 1, key.as_bytes());
+            put_bytes(&mut item, 2, &[8, count]);
+            put_bytes(&mut picker, kind, &item);
+        }
+        let mut bytes = Vec::new();
+        put_bytes(&mut bytes, EMOJI_PICKER, &picker);
+        assert_eq!(Prefs::parse(&base64(&bytes)).unwrap().frequent, ["tada", "heart"]);
     }
 
     #[test]

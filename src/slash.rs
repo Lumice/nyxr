@@ -79,7 +79,7 @@ impl App {
         }
         items.sort_by_key(|i| !i.0[1..].starts_with(&query));
         items.truncate(8);
-        (!items.is_empty()).then_some(Complete { start: before.len() - word.len(), items, sel: 0 })
+        (!items.is_empty()).then_some(Complete { start: before.len() - word.len(), items, sel: 0, stickers: false })
     }
 
     /// Returns the ordinary message body, or None when handled here.

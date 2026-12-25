@@ -17,7 +17,7 @@ key ctrl+k
 type logs
 key enter
 wait 800
-key ctrl+i
+key ctrl+shift+i
 press Bookmark(Open)
 wait 600
 check saved
@@ -39,7 +39,7 @@ press-right MsgMenu($mine)
 wait 500
 press Bookmark(Save(*true
 wait 600
-key ctrl+i
+key ctrl+shift+i
 press Bookmark(Open)
 wait 600
 press Bookmark(Remove(

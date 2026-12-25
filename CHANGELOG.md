@@ -48,6 +48,14 @@
 - Channels for adults ask before they open, and stay shut where your account may
   not see them.
 - Private notes keep their line breaks.
+- Make text bold, italic, underlined, struck through, code or a spoiler with the
+  keyboard. **The inbox moved from Ctrl+I to Ctrl+Shift+I, and the member list from
+  Ctrl+U to Ctrl+Shift+U.** All of these can be changed under Keys.
+- Paste a link over selected words to turn them into a link.
+- Three quick reactions on the message under the pointer: your favourites, then the
+  ones you use most. Turn them off in Settings.
+- Send `+:wave:` to react to the last message, or to the one you are replying to.
+- Type `/sticker` and a word to find a sticker without opening the picker.
 - Typing takes about a quarter of the processor time it did.
 - Small windows keep the buttons, menus and settings within reach, and long menus
   scroll.
