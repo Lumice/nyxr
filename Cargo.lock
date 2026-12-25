@@ -1569,6 +1569,8 @@ dependencies = [
  "tungstenite",
  "unicode-script",
  "ureq",
+ "wayland-backend",
+ "wayland-client",
  "webpki-roots 1.0.12",
  "windows-sys 0.61.2",
  "winit",

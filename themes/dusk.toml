@@ -20,6 +20,10 @@ mention = "#dcb77a"
 mention_bg = "#dcb77a17"
 code_bg = "#231e30"
 code_text = "#e6dff2"
+code_keyword = "#c3a6ff"
+code_string = "#a5c48d"
+code_number = "#e0a878"
+code_comment = "#7d7490"
 danger = "#cf705e"
 
 [fonts]

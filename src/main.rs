@@ -6,12 +6,17 @@
 mod admin;
 mod app;
 mod ask;
+mod attach;
 mod calls;
 mod canvas;
+mod compose;
 mod denoise;
 mod devices;
+#[cfg(target_os = "linux")]
+mod dnd;
 mod echo;
 mod folders;
+mod forward;
 mod friends;
 mod group;
 mod here;
@@ -19,12 +24,14 @@ mod icons;
 mod images;
 mod inbox;
 mod join;
+mod jump;
 mod keep;
 mod keys;
 mod links;
 mod log;
 mod maker;
 mod me;
+mod mention;
 mod model;
 mod motion;
 mod net;
@@ -34,11 +41,14 @@ mod order;
 mod os;
 mod polls;
 mod prefs;
+mod save;
 mod script;
 mod server;
 mod sounds;
 mod stage;
 mod streamer;
+mod syntax;
+mod system;
 mod talk;
 mod text;
 mod theme;
@@ -52,7 +62,6 @@ mod window;
 
 use net::{Ev, Tx};
 pub use os::{cache_dir, config_dir, give_back_memory, local};
-use std::path::Path;
 
 const MONTHS: [&str; 12] = [
     "January",
@@ -132,21 +141,9 @@ pub fn paste(tx: Tx) {
     net::spawn("paste", move || os::paste(&tx));
 }
 
-/// Reads a file to send.
-pub fn attach(path: &Path) -> Result<(String, Vec<u8>), String> {
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    match std::fs::metadata(path) {
-        Ok(m) if m.len() > 100 << 20 => Err(format!("{name} is over 100 MB")),
-        _ => match std::fs::read(path) {
-            Ok(data) => Ok((name, data)),
-            Err(e) => Err(format!("{name}: {e}")),
-        },
-    }
-}
-
 pub fn pick_files(tx: Tx, many: bool, to: fn(String, Vec<u8>) -> Ev) {
     net::spawn("files", move || match os::pick(many) {
-        Ok(paths) => paths.iter().for_each(|p| tx(attach(p).map_or_else(Ev::Failed, |(name, data)| to(name, data)))),
+        Ok(paths) => attach::read_files(&paths, &tx, to),
         Err(e) => tx(Ev::Failed(e)),
     });
 }

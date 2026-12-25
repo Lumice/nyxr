@@ -1,9 +1,11 @@
 //! Drives the client without a window, for tests and screenshots.
 //! One command per line: size W H, wait MS, hold and pull (at X Y, or in the middle of TEXT), release, move X Y, click X Y, right X Y,
 //! press ACTION, press-right ACTION and hover ACTION (the start of an `Act`, such as `Open(12)` or `Admin(*Bans`;
-//! `$chan` stands for the open channel),
+//! `$chan` stands for the open channel and
+//! `$mine` for your newest message there),
 //! drag-text TEXT (selects the message text containing it), wheel N, travel -1|1, type TEXT, key NAME, theme NAME, focus 0|1, attach TEXT,
-//! check NAME (partial repaints match a full one), shot FILE, text, log, lit, typing, where, strangers, speed, mem, cpu,
+//! drag 0|1 (files held over the window), drop PATH|PATH (letting go of them), restart,
+//! check NAME (partial repaints match a full one), shot FILE, text, log, lit, typing, where, toast, strangers, speed, mem, cpu,
 //! until-playing N (waits for that many moving pictures), playing NAME (says how many there are),
 //! paste TEXT, theme-file NAME (what is in it, and which theme is used), theme-write NAME TEXT,
 //! slide ACTION PERCENT (holds a row, drags to that part of its width and stays there until `release`),
@@ -13,12 +15,14 @@
 //! talking ID ID (these people are heard in our call, which works from then on), tally (the open channel's polls).
 
 use crate::app::{App, Config, KeyIn, K};
+use crate::attach::Drag;
 use crate::canvas::{Canvas, Rect};
 use crate::net::{Ev, Http, Net};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
-pub fn run(path: &str) {
+/// The client as it comes up, with a fresh connection.
+fn start() -> (App, mpsc::Receiver<Ev>) {
     let cfg = Config::load();
     let (tx, rx) = mpsc::channel::<Ev>();
     let tx = Mutex::new(tx);
@@ -26,12 +30,18 @@ pub fn run(path: &str) {
     let net = Net::start(http, Arc::new(move |e| drop(tx.lock().unwrap().send(e))));
     let mut a = App::new(net, cfg, 1.0);
     a.headless = true;
+    (a, rx)
+}
+
+pub fn run(path: &str) {
+    let (mut a, mut rx) = start();
     let mut buf: Vec<u32> = Vec::new();
     let mut cpu = 0.0;
     for line in std::fs::read_to_string(path).expect("script").lines() {
         let mut it = line.splitn(2, ' ');
         let (cmd, arg) = (it.next().unwrap_or(""), it.next().unwrap_or(""));
-        let arg = &arg.replace("$chan", &a.chan.to_string());
+        let mine = a.logs.get(&a.chan).and_then(|l| l.msgs.iter().rev().find(|m| m.author.id == a.d.me.id));
+        let arg = &arg.replace("$chan", &a.chan.to_string()).replace("$mine", &mine.map_or(0, |m| m.id).to_string());
         let n: Vec<i32> = arg.split(' ').filter_map(|s| s.parse().ok()).collect();
         let mut wait = 60;
         let mut playing = 0;
@@ -50,7 +60,13 @@ pub fn run(path: &str) {
                 let mid = |r: &Rect| (r.x + r.w / 2, r.y + r.h / 2);
                 let found = a.hits.iter().enumerate().rev().find(|(i, h)| {
                     let (x, y) = mid(&h.r);
-                    named(&h.act, arg) && a.hits.iter().rposition(|o| o.r.contains(x, y)) == Some(*i)
+                    // A right press is for what has a menu: found by its action or by that.
+                    let fits = match (cmd, &h.alt) {
+                        ("press-right", Some(x)) => named(&h.act, arg) || named(x, arg),
+                        ("press-right", None) => false,
+                        _ => named(&h.act, arg),
+                    };
+                    fits && a.hits.iter().rposition(|o| o.r.contains(x, y)) == Some(*i)
                 });
                 let Some((x, y)) = found.map(|(_, h)| mid(&h.r)) else {
                     eprintln!("nothing to press for {arg}");
@@ -209,6 +225,16 @@ pub fn run(path: &str) {
                 std::fs::create_dir_all(crate::theme::dir()).expect("folder");
                 std::fs::write(crate::theme::file(name).expect("name"), src.replace("\\n", "\n")).expect("file");
             }
+            // Closes the client and opens it again, signed in as before.
+            "restart" => {
+                a.save_drafts();
+                let size = (a.size.0, a.size.1, a.base);
+                (a, rx) = start();
+                a.resize(size.0, size.1, size.2);
+            }
+            // Stands in for dragging files over the window and letting go.
+            "drag" => a.file_drag(if arg == "1" { Drag::Over } else { Drag::Left }),
+            "drop" => a.file_drag(Drag::Files(arg.split('|').map(std::path::PathBuf::from).collect())),
             "attach" => {
                 a.on_ev(Ev::Clipboard(crate::net::Clip::File { name: "note.txt".into(), data: arg.as_bytes().into() }))
             }
@@ -238,9 +264,16 @@ pub fn run(path: &str) {
                 let n = who.filter(|u| !g.members.contains_key(u)).count();
                 println!("log strangers {arg}: {n}");
             }
+            // Stands in for choosing where in the save dialog.
+            "savedir" => a.save_to = Some(arg.into()),
+            "toast" => println!("log toast {arg}: {}", a.toast.as_ref().map_or("", |t| &t.0)),
             "where" => println!("log where {arg}: {}", a.d.chan_name(a.chan)),
             "tally" => println!("log tally {arg}: {}", a.poll_tally()),
-            "text" => println!("composer: {:?}", a.ed_string()),
+            "text" => {
+                let files = a.files.len();
+                let (reply, edit) = (a.reply.is_some(), a.editing.is_some());
+                println!("log composer {arg}: {:?} reply {reply} edit {edit} files {files}", a.ed_string());
+            }
             "speed" => {
                 let t = Instant::now();
                 for _ in 0..50 {
@@ -263,7 +296,7 @@ pub fn run(path: &str) {
                     println!("mem {arg}: {l}");
                 }
             }
-            "" => {}
+            "" | "#" => {}
             _ => {
                 eprintln!("unknown command {cmd}");
                 std::process::exit(1);

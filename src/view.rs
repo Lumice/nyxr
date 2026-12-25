@@ -11,6 +11,7 @@ use crate::images::{ImgReq, Pic};
 use crate::keep::Keep;
 use crate::model::*;
 use crate::net::At;
+use crate::system::{self, Tap};
 use crate::text::{self, Kind, Look, Run, Span, TextBlock};
 use crate::theme::{Rule, Theme};
 use cosmic_text::{Buffer, Cursor, Edit, Editor, Metrics};
@@ -181,7 +182,7 @@ fn span(secs: u32) -> String {
     format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
 }
 
-fn bytes(n: u64) -> String {
+pub(crate) fn bytes(n: u64) -> String {
     match n {
         0..=1023 => format!("{n} B"),
         1024..=1_048_575 => format!("{} KB", n / 1024),
@@ -370,6 +371,7 @@ impl App {
             self.tip_view(cv);
             self.hint_view(cv);
         }
+        self.let_go_of_large();
         self.toast_view(cv);
         for (k, r) in anims {
             // Animations outside the repainted part are still running.
@@ -447,7 +449,9 @@ impl App {
             right = if self.search.is_some() { left } else { 0 };
         }
         if right < left {
-            self.chat_view(cv, Rect::new(x, 0, left - right, h));
+            let chat = Rect::new(x, 0, left - right, h);
+            self.chat_view(cv, chat);
+            self.drop_view(cv, chat);
         } else {
             (self.area_msgs, self.area_ed) = (Rect::default(), Rect::default());
         }
@@ -993,7 +997,9 @@ impl App {
         let box_h = (shown * lh + 2 * inner).max(btn);
         let ctx_h = self.px(26.0);
         let has_ctx = self.reply.is_some() || self.editing.is_some();
-        let extra = if has_ctx { ctx_h } else { 0 } + if self.files.is_empty() { 0 } else { ctx_h };
+        let files_w = area.w - 2 * pad - 2 * inner;
+        let files_h = self.strip_height(files_w);
+        let extra = if has_ctx { ctx_h } else { 0 } + files_h;
         let outer = Rect::new(area.x + pad, area.bottom() - foot - box_h - extra, area.w - 2 * pad, box_h + extra);
         let rad = self.px(t.shape.radius as f32);
         cv.boxed(outer, rad, self.px(t.shape.border as f32), c.border, c.input);
@@ -1013,27 +1019,8 @@ impl App {
             self.button(cv, r, "x", Act::CancelCtx, false);
             y += ctx_h;
         }
-        if !self.files.is_empty() {
-            let names: Vec<(usize, String)> = self
-                .files
-                .iter()
-                .enumerate()
-                .map(|(i, f)| (i, format!("{} ({}) x", f.0, bytes(f.1.len() as u64))))
-                .collect();
-            let mut x = tx;
-            for (i, n) in names {
-                let w = (self.tw(&n, Face::Small) + self.px(12.0)).min(self.px(220.0));
-                if x + w > outer.right() {
-                    break;
-                }
-                let r = Rect::new(x, y + self.px(3.0), w, ctx_h - self.px(6.0));
-                cv.rrect(r, rad.min(r.h / 2), if self.hot(&r) { c.hover } else { c.raised });
-                self.txt(cv, &n, x + self.px(6.0), r.y + r.h / 2, w - self.px(12.0), Face::Small, c.text);
-                self.on(r, Act::Unattach(i));
-                x += w + self.px(6.0);
-            }
-            y += ctx_h;
-        }
+        self.strip_view(cv, (outer.x + inner, y), files_w);
+        y += files_h;
         let by = outer.bottom() - btn;
         let small = self.px(3.0);
         let polls = self.can_poll(self.chan);
@@ -1090,11 +1077,17 @@ impl App {
             })
             .collect();
         let slow = self.d.channels.get(&self.chan).map_or(0, |c| c.rate_limit_per_user);
+        self.slow_at = Rect::default();
+        self.slow_shown = crate::compose::wait_text(self.slow_left(self.chan));
         if slow > 0 && !self.d.can_in(self.chan, crate::admin::HURRY) {
-            let s = format!("slow mode, one message every {}", span(slow));
+            let (s, col) = match self.slow_shown.as_str() {
+                "" => (format!("slow mode, one message every {}", span(slow)), c.faint),
+                left => (format!("slow mode, wait {left}"), c.accent),
+            };
             let w = self.tw(&s, Face::Small);
             let x = outer.right() - w - self.px(4.0);
-            self.txt(cv, &s, x, area.bottom() - foot / 2, w + 1, Face::Small, c.faint);
+            self.txt(cv, &s, x, area.bottom() - foot / 2, w + 1, Face::Small, col);
+            self.slow_at = Rect::new(outer.x, area.bottom() - foot, outer.w, foot);
         }
         // Everyone in the colour of their role.
         let mut line: Vec<(String, Color)> = Vec::new();
@@ -1152,6 +1145,7 @@ impl App {
         let r = Rect::new(area.x + self.px(14.0), bottom - h, w, h);
         self.panel(cv, r);
         for (i, (s, e)) in items.into_iter().enumerate() {
+            let id = e.as_ref().map(|e| e.id);
             let row = Rect::new(r.x + self.px(4.0), r.y + self.px(4.0) + i as i32 * rh, r.w - self.px(8.0), rh);
             let on = i == sel;
             if on || self.hot(&row) {
@@ -1164,7 +1158,10 @@ impl App {
                 self.pic(cv, Rect::new(x, row.y + (rh - s) / 2, s, s), &req, 0);
                 x += s + self.px(8.0);
             }
-            let col = if on { c.selected_text } else { c.text };
+            // A role is written in its colour, which tells it from a person.
+            let guild = self.d.guild(self.guild_of(self.chan));
+            let role = id.and_then(|id| guild?.roles.get(&id)).filter(|r| r.color != 0);
+            let col = if on { c.selected_text } else { role.map_or(c.text, |r| 0xff00_0000 | r.color) };
             self.txt(cv, &s, x, row.y + rh / 2, row.right() - x, Face::Ui, col);
             self.on(row, Act::Complete(i));
         }
@@ -1198,7 +1195,7 @@ impl App {
         if log.mark != 0 && p.id <= log.mark && m.id > log.mark {
             f |= NEW | HEAD;
         }
-        let plain = |k: u8| matches!(k, 0 | 19);
+        let plain = |k: u8| !system::is(k);
         if m.author.id != p.author.id
             || m.author.username != p.author.username
             || b - a > 420
@@ -1265,11 +1262,7 @@ impl App {
             }
         }
         // Messages being sent sit under the newest one.
-        let mut foot = 0;
-        let mine: Vec<String> = self.pending.iter().filter(|p| p.channel == chan).map(|p| p.text.clone()).collect();
-        if !mine.is_empty() {
-            foot = mine.len() as i32 * self.px(22.0) + self.px(6.0);
-        }
+        let foot = self.pending_height(chan);
         // Walk up from the newest message. When the top of what is loaded
         // turns out to be on screen, the scroll position was too large.
         for _ in 0..2 {
@@ -1315,12 +1308,8 @@ impl App {
         }
         let bottom = area.bottom() - pad - foot + log.scroll as i32;
         self.new_seen(&mut log, area, bottom);
-        let mut fy = area.bottom() - pad - down + log.scroll as i32 + self.px(6.0);
-        for s in mine {
-            let s = if s.is_empty() { "Sending".into() } else { s };
-            self.txt(cv, &s, area.x + self.px(64.0), fy + self.px(11.0), area.w - self.px(80.0), Face::Ui, c.faint);
-            fy += self.px(22.0);
-        }
+        let fy = area.bottom() - pad - down + log.scroll as i32 + self.px(6.0);
+        self.pending_view(cv, chan, area.x + self.px(64.0), fy, area.w - self.px(80.0));
         let need = top_seen && log.more && !log.loading && log.error.is_none();
         let oldest = log.msgs.first().map_or(0, |m| m.id);
         let fresh = log.newer && !log.loading && log.error.is_none() && log.scroll < area.h as f32;
@@ -1524,16 +1513,22 @@ impl App {
         for (i, sr) in &rects {
             let act = match &b.spans[*i] {
                 Span::Link(u) => Some(self.leads(!b.veiled.contains(i), u)),
+                Span::Jump(u) => Some(Act::Url(u.clone())),
                 Span::Channel(c) if self.d.channels.contains_key(c) || guild_threads => Some(Act::Open(*c)),
-                Span::User(u) => Some(Act::Profile(*u)),
+                Span::User(u) | Span::Tap(Tap::Person(u)) => Some(Act::Profile(*u)),
+                Span::Tap(Tap::Message(c, m)) => Some(Act::Goto(*c, *m)),
+                Span::Tap(Tap::Thread(t)) if self.d.channels.contains_key(t) || guild_threads => Some(Act::Open(*t)),
+                Span::Tap(Tap::Pins) => Some(Act::Pins),
                 Span::Spoiler if !shown => Some(Act::Spoiler(msg)),
                 _ => None,
             };
             match &b.spans[*i] {
                 Span::Code => cv.fill(*sr, c.code_bg),
-                Span::User(_) | Span::Role(_) | Span::Everyone | Span::Channel(_) => cv.fill(*sr, c.mention_bg),
+                Span::User(_) | Span::Role(_) | Span::Everyone | Span::Channel(_) | Span::Jump(_) => {
+                    cv.fill(*sr, c.mention_bg)
+                }
                 Span::Spoiler => cv.fill(*sr, if shown { c.raised } else { c.faint }),
-                Span::Link(_) if self.hot(sr) => {
+                Span::Link(_) | Span::Tap(_) if self.hot(sr) => {
                     cv.fill(Rect::new(sr.x, sr.bottom() - self.px(3.0), sr.w, self.px(1.0)), c.link)
                 }
                 _ => {}
@@ -1579,6 +1574,7 @@ impl App {
             link: col,
             mention: col,
             code_color: col,
+            tint: [col; 4],
             emoji: size,
             uni: 1.0,
         };
@@ -1603,6 +1599,7 @@ impl App {
             link: c.link,
             mention: c.mention,
             code_color: c.code_text,
+            tint: [c.code_keyword, c.code_string, c.code_number, c.code_comment],
             emoji: emoji + 2.0 * self.scale,
         };
         let d = &self.d;
@@ -1884,6 +1881,7 @@ impl App {
         &mut self,
         out: &mut Vec<Part>,
         s: &Snapshot,
+        msg: Id,
         x: i32,
         mut y: i32,
         w: i32,
@@ -1911,6 +1909,15 @@ impl App {
                 let s = format!("{} is no longer available", a.filename);
                 out.push(Part { r, k: Pk::Label(s, Face::Ui, c.muted), act: None });
                 y += self.px(26.0);
+            } else if u64::from(a.media.flags) & crate::attach::SPOILER != 0 && !self.revealed.contains(&msg) {
+                // Neither the picture nor the name is given away.
+                let r = Rect::new(x, y + self.px(2.0), w.min(self.px(380.0)), self.px(64.0));
+                let rad = self.px(t.shape.radius as f32);
+                out.push(Part { r, k: Pk::Box(c.border, c.raised, rad), act: Some(Act::Spoiler(msg)) });
+                let s = "Spoiler. Click to show.".to_string();
+                out.push(Part { r, k: Pk::Centre(s, Face::Ui, c.muted), act: None });
+                y = r.bottom() + self.px(6.0);
+                continue;
             } else if ((img && k != "image/svg+xml") || vid) && a.media.width > 0 && a.media.height > 0 {
                 let from = out.len();
                 y = self.media(out, &a.media, x, y + self.px(2.0), w, &a.media.url, false, vid);
@@ -1932,6 +1939,12 @@ impl App {
                 let sr = Rect::new(ir.x, ir.bottom() - self.px(2.0), ir.w, self.px(18.0));
                 out.push(Part { r: sr, k: Pk::Label(bytes(a.size), Face::Small, c.muted), act: None });
                 y = r.bottom() + self.px(6.0);
+            }
+            if !a.description.is_empty() {
+                let h = self.px(20.0);
+                let line = a.description.replace('\n', " ");
+                out.push(Part { r: Rect::new(x, y, w, h), k: Pk::Label(line, Face::Small, c.muted), act: None });
+                y += h + self.px(2.0);
             }
         }
         for (n, e) in s.embeds.iter().enumerate() {
@@ -2025,32 +2038,14 @@ impl App {
         if m.kind == crate::polls::RESULT {
             return self.poll_result(m, x, y, w, guild);
         }
-        if !matches!(m.kind, 0 | 19) {
-            let who = self.d.user_name(m.author.id, guild);
-            let s = match m.kind {
-                1 => format!("{who} added someone"),
-                2 => format!("{who} left or removed someone"),
-                3 => format!("{who} started a call"),
-                4 => format!("{who} renamed this to {}", m.content),
-                5 => format!("{who} changed the icon"),
-                6 => format!("{who} pinned a message"),
-                7 => format!("{who} joined"),
-                12 => format!("{who} followed an announcement channel"),
-                18 => format!("{who} started a thread: {}", m.content),
-                27 => format!("{who} started the stage: {}", m.content),
-                28 => format!("The stage is over: {}", m.content),
-                29 => format!("{who} went on stage"),
-                30 => format!("{who} raised a hand"),
-                31 => format!("{who} changed what the stage is about: {}", m.content),
-                21 => "The message this thread started from is gone.".into(),
-                _ if m.content.is_empty() => format!("{who} did something this version can't show"),
-                _ => m.content.clone(),
-            };
-            let r = Rect::new(x, y, w, self.px(24.0));
-            let to = m.message_reference.map_or(0, |r| r.channel_id);
-            let act = (m.kind == 18 && to != 0).then_some(Act::Open(to));
-            out.push(Part { r, k: Pk::Label(format!("{s}  {when}"), Face::Ui, c.muted), act });
-            return Lay { h: y + self.px(26.0), parts: out };
+        if system::is(m.kind) {
+            // Muted text that wraps, with the time after it.
+            let mut runs = system::line(m, &self.d, guild);
+            runs.push(Run { text: format!("  {when}"), st: 0, span: None });
+            let text = self.rich(&runs, self.theme.fonts.size * 0.95, c.muted, w, guild, false);
+            let (tw, th) = (text.w, text.h);
+            out.push(Part { r: Rect::new(x, y + self.px(3.0), tw, th), k: Pk::Text(text, c.muted), act: None });
+            return Lay { h: y + th + self.px(6.0), parts: out };
         }
         if m.kind == 19 {
             let h = self.px(20.0);
@@ -2068,7 +2063,7 @@ impl App {
                         .unwrap_or_else(|| text::plain(&r.content, &|s| self.d.mention(s, guild).0));
                     let mut s = self.veil(&said).into_owned();
                     if s.is_empty() {
-                        s = "an attachment".into();
+                        s = if r.message_snapshots.is_empty() { "an attachment" } else { "a forwarded message" }.into();
                     }
                     (format!("re {who}: {}", s.chars().take(160).collect::<String>()), Some(Act::Jump(r.id)))
                 }
@@ -2126,7 +2121,7 @@ impl App {
             attachments: m.attachments.clone(),
             stickers: m.stickers.clone(),
         };
-        y = self.body(&mut out, &own, x, y, w, guild, tail, Some((m.channel_id, m.id)));
+        y = self.body(&mut out, &own, m.id, x, y, w, guild, tail, Some((m.channel_id, m.id)));
         y = self.poll_parts(&mut out, m, x, y, w);
         for code in self.invite_codes(m) {
             let r = Rect::new(x, y + self.px(2.0), w.min(self.px(420.0)), self.invite_height());
@@ -2135,10 +2130,24 @@ impl App {
         }
         for s in &m.message_snapshots {
             let r = Rect::new(x, y, w, self.px(20.0));
-            out.push(Part { r, k: Pk::Label("Forwarded".into(), Face::Small, c.muted), act: None });
+            // Where it came from is named only to someone who can see it there.
+            let from = m.message_reference.filter(|r| r.kind == 1 && self.d.sees(r.channel_id));
+            let (label, act) = match from {
+                Some(r) => {
+                    let ch = self.d.channels.get(&r.channel_id);
+                    let (mark, there) = ch.map_or(("", 0), |c| (c.mark(), c.guild_id));
+                    let mut s = format!("Forwarded from {mark}{}", self.d.chan_name(r.channel_id));
+                    if let Some(g) = self.d.guild(there).filter(|g| g.id != guild) {
+                        s = format!("{s} in {}", g.name);
+                    }
+                    (s, Some(Act::Goto(r.channel_id, r.message_id)))
+                }
+                None => ("Forwarded".into(), None),
+            };
+            out.push(Part { r, k: Pk::Label(label, Face::Small, c.muted), act });
             let start = r.bottom();
             let dx = self.px(12.0);
-            y = self.body(&mut out, s, x + dx, start, w - dx, guild, None, None);
+            y = self.body(&mut out, s, m.id, x + dx, start, w - dx, guild, None, None);
             out.push(Part {
                 r: Rect::new(x, start, self.px(3.0), y - start),
                 k: Pk::Box(c.border, c.border, 0),
@@ -2561,6 +2570,7 @@ impl App {
         match &mut p {
             Popup::Menu { x, y, items } => self.menu_view(cv, *x, *y, items),
             Popup::Switcher { q, sel } => self.switcher_view(cv, q, *sel),
+            Popup::Forward(f) => self.forward_view(cv, f),
             Popup::Zoom(z) => self.zoom_view(cv, z),
             Popup::Ask(a) => self.ask_view(cv, a),
             Popup::Way(w) => self.way_view(cv, w),
@@ -3031,12 +3041,18 @@ impl App {
         let bar = self.px(52.0);
         let (iw, ih) = z.fitted(self.size, self.scale);
         let r = z.rect(self.size, self.scale);
+        let local = z.proxy.starts_with("waiting:");
         let req = ImgReq { url: sized(&z.proxy, iw as u32, z.anim), w: iw as u32, h: ih as u32, animate: z.anim };
-        if !self.pic(cv, r, &req, 0) {
+        if local {
+            match &self.large {
+                Some(i) => cv.image(r, i, 0),
+                None => self.centre(cv, "Loading", r, Face::Ui, c.muted),
+            }
+        } else if !self.pic(cv, r, &req, 0) {
             self.centre(cv, "This picture could not be loaded.", r, Face::Ui, c.muted);
         }
         // Up close, a sharper one replaces the blurred one once it is there.
-        let k = z.sharp(iw);
+        let k = if local { 1.0 } else { z.sharp(iw) };
         if k > 1.0 {
             let (sw, sh) = ((iw as f32 * k) as u32, (ih as f32 * k) as u32);
             let req = ImgReq { url: sized(&z.proxy, sw, false), w: sw, h: sh, animate: false };
@@ -3053,12 +3069,9 @@ impl App {
         let shown = (r.w as f32 / self.scale / z.w.max(1) as f32 * 100.0).round();
         let (b, s, gap) = (self.px(150.0), self.px(38.0), self.px(4.0));
         let pw = self.px(64.0);
-        let all = Rect::new(
-            (w - b - 2 * s - pw - 3 * gap) / 2,
-            h - bar + self.px(8.0),
-            b + 2 * s + pw + 3 * gap,
-            self.px(34.0),
-        );
+        // A picture not yet sent has no original to open.
+        let width = if local { 2 * s + pw + 2 * gap } else { b + 2 * s + pw + 3 * gap };
+        let all = Rect::new((w - width) / 2, h - bar + self.px(8.0), width, self.px(34.0));
         self.panel(cv, all);
         let mut x = all.x;
         let mut next = |w: i32| {
@@ -3069,7 +3082,12 @@ impl App {
         self.button(cv, less, "-", Act::ZoomBy(-1), false);
         self.button(cv, pc, &format!("{shown}%"), Act::ZoomBy(0), false);
         self.button(cv, more, "+", Act::ZoomBy(1), false);
-        self.button(cv, orig, "Open original", self.original(&z.open, &z.proxy, false), false);
+        if !local {
+            self.button(cv, orig, "Open original", self.original(&z.open, &z.proxy, false), false);
+            let w = self.tw("Save", Face::Ui) + self.px(24.0);
+            let save = Rect::new(orig.x - w - self.px(8.0), orig.y, w, orig.h);
+            self.button(cv, save, "Save", Act::Save(z.open.clone(), crate::save::name_in(&z.open)), false);
+        }
     }
 
     fn picker_view(&mut self, cv: &mut Canvas, tab: Tab, q: &str, react: Option<Id>, scroll: f32) -> f32 {

@@ -1,0 +1,45 @@
+size 1100 1000
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 900
+type !system
+key enter
+wait 1500
+move -1 -1
+shot system.png
+check system
+# Without the list of people, the only names to press are the lines' own.
+press People
+wait 300
+press Profile(
+wait 500
+shot system-profile.png
+press CopyText(
+wait 200
+key esc
+press People
+wait 300
+press Pins
+wait 900
+shot system-pins.png
+press CloseSearch
+wait 300
+press Goto(
+wait 900
+log after-pin
+shot system-jump.png
+press Bottom
+wait 500
+press Open(
+wait 900
+where thread
+theme dusk
+key ctrl+k
+type gen
+key enter
+wait 900
+shot system-dusk.png

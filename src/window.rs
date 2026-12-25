@@ -2,6 +2,7 @@
 //! the screen. It sleeps until something happens.
 
 use crate::app::{App, Config, KeyIn, Sz, K};
+use crate::attach::Drag;
 use crate::canvas::{Canvas, Rect};
 use crate::net::{Ev, Http, Net};
 use std::num::NonZeroU32;
@@ -12,6 +13,8 @@ use winit::application::ApplicationHandler;
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHandle};
 use winit::keyboard::{Key, ModifiersState, NamedKey, PhysicalKey};
+#[cfg(target_os = "linux")]
+use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
 use winit::window::{CursorIcon, Window, WindowId};
 
 type Surface = softbuffer::Surface<OwnedDisplayHandle, Rc<Window>>;
@@ -29,6 +32,11 @@ struct Win {
     down: bool,
     /// Ctrl+wheel travel that has not become a zoom step yet.
     turn: f32,
+    /// Files dropped on an X11 or Windows window, which arrive one by one.
+    dropped: Vec<std::path::PathBuf>,
+    /// The same for Wayland, which winit leaves to us.
+    #[cfg(target_os = "linux")]
+    dnd: Option<crate::dnd::Dnd>,
 }
 
 pub fn run() {
@@ -55,10 +63,22 @@ pub fn run() {
         cursor: CursorIcon::Default,
         down: false,
         turn: 0.0,
+        dropped: Vec::new(),
+        #[cfg(target_os = "linux")]
+        dnd: None,
     };
     if let Err(e) = el.run_app(&mut w) {
         eprintln!("nyxr: {e}");
     }
+}
+
+#[cfg(target_os = "linux")]
+fn listen_for_drops(el: &ActiveEventLoop, win: &Window, tx: crate::net::Tx) -> Option<crate::dnd::Dnd> {
+    let display = el.display_handle().ok()?.as_raw();
+    let surface = win.window_handle().ok()?.as_raw();
+    let (RawDisplayHandle::Wayland(d), RawWindowHandle::Wayland(s)) = (display, surface) else { return None };
+    // SAFETY: both belong to the open window, and `exiting` stops the listener first.
+    unsafe { crate::dnd::Dnd::start(d.display, s.surface, tx) }
 }
 
 impl Win {
@@ -94,6 +114,9 @@ impl Win {
 
     /// Called after every batch of events: repaint if needed, then sleep.
     fn settle(&mut self, el: &ActiveEventLoop) {
+        if !self.dropped.is_empty() {
+            self.app.file_drag(Drag::Files(std::mem::take(&mut self.dropped)));
+        }
         if self.app.quit {
             return el.exit();
         }
@@ -131,8 +154,21 @@ impl ApplicationHandler<Ev> for Win {
         let surf = Surface::new(&ctx, win.clone()).expect("window surface");
         let s = win.inner_size();
         self.app.resize(s.width as i32, s.height as i32, win.scale_factor() as f32);
+        #[cfg(target_os = "linux")]
+        {
+            self.dnd = listen_for_drops(el, &win, self.app.net.tx.clone());
+        }
         self.win = Some((win, surf));
         self.settle(el);
+    }
+
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        self.app.save_drafts();
+        // It reads from the connection, which closes with the event loop.
+        #[cfg(target_os = "linux")]
+        if let Some(d) = self.dnd.take() {
+            d.stop();
+        }
     }
 
     fn new_events(&mut self, _: &ActiveEventLoop, cause: StartCause) {
@@ -174,6 +210,9 @@ impl ApplicationHandler<Ev> for Win {
                 let (w, h) = a.size;
                 a.resize(w, h, scale_factor as f32);
             }
+            WindowEvent::HoveredFile(_) => a.file_drag(Drag::Over),
+            WindowEvent::HoveredFileCancelled => a.file_drag(Drag::Left),
+            WindowEvent::DroppedFile(path) => self.dropped.push(path),
             WindowEvent::Focused(on) => a.focus(on),
             WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
             WindowEvent::CursorMoved { position: p, .. } => {

@@ -27,6 +27,15 @@ Unofficial. Not made or endorsed by Fluxer.
 
 - Servers and direct messages: send, reply, edit, delete, react
 - Pictures, files, GIFs, stickers and emoji, including animated ones
+- Attach by dialog, paste or drag and drop, several files at once, with a
+  preview, a description and a spoiler cover for each. Save received files
+- Forward messages to other channels and people
+- Unsent text is kept for each channel, also over a restart. A message that
+  could not be sent stays, to be sent again, changed or removed
+- Links to Fluxer channels and messages open inside nyxr
+- Colours in code blocks
+- Completion for people, roles, channels, `@everyone` and emoji, as far as your
+  roles allow
 - Threads and forums: posts with tags, search, archived ones, and who follows
 - Polls: vote, change or remove your vote, see who voted where Fluxer shows it,
   write your own and end it early
@@ -74,7 +83,8 @@ Unofficial. Not made or endorsed by Fluxer.
 
 Not yet: video, screen sharing, and the list of who listens to a stage. Making
 folders, or moving a server into or out of one. Filtering public servers by
-category. Signing another device out (Fluxer asks for your password, which nyxr
+category. Adding a comment to a forwarded message. Files over 100 MB can't be
+attached. Signing another device out (Fluxer asks for your password, which nyxr
 never does). The key for push to talk works while the nyxr window has focus:
 niri, for one, offers programs no keys beyond that.
 
@@ -93,7 +103,8 @@ Rust:
 Both install to `~/.local`. Set `PREFIX` for another place.
 
 Optional programs it uses when present: `wl-clipboard` (paste and copy),
-`notify-send` (notifications), `mpv` (videos), `kdialog` or `zenity` (attach).
+`notify-send` (notifications), `mpv` (videos), `kdialog` or `zenity` (attach and
+save).
 Calls need `libopus` and the PulseAudio client library, which most desktops
 already have, and PipeWire or PulseAudio. The list of microphones and speakers
 needs `pactl`.
@@ -152,6 +163,7 @@ pasting, Up, Shift+Enter and Esc stay as they are.
 | Up | Edit your last message |
 | Ctrl+Enter | Post the poll you are writing. Tab and Enter move between its fields |
 | Shift+Enter | New line |
+| Ctrl+Enter | Send a forwarded message to the places you ticked |
 | Esc | Close, or cancel a reply or edit |
 | Ctrl+Q | Quit |
 
@@ -166,8 +178,8 @@ written by hand. An empty value takes a key away:
     saved = ""
 
 Click a name or avatar for the profile. Double-click a word or drag to select
-text. Right-click messages, people, channels, categories, servers and GIFs for
-more.
+text. Right-click messages, people, channels, categories, servers, GIFs and
+waiting files for more.
 
 ## Themes
 

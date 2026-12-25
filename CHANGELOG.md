@@ -36,6 +36,20 @@
   box; a half-written one is kept until you post or discard it. End your own
   early. Search, pins, replies and notifications name the poll.
 - The "Create polls" permission of a role can now be changed.
+- Forward messages to other channels and people, and see where forwarded ones
+  came from.
+- Unsent text, the reply it belongs to and waiting files stay with their
+  channel. Text and replies are also there after a restart.
+- A message or edit that could not be saved stays, with retry, edit and remove.
+- Links to channels and messages inside Fluxer open in nyxr. "Copy link" for
+  channels, threads, posts and messages.
+- Attach by paste or drag and drop, several files at once, with previews.
+  Descriptions, spoiler covers, upload progress, the instance's size limit
+  checked before upload, and saving received files.
+- Colours in code blocks.
+- Every kind of system message Fluxer has is written out as a sentence.
+- Completion for roles, channels, `@everyone` and `@here`, following your
+  permissions. Other servers' emoji only where you may use them.
 - Voice channels and calls: join, mute, deafen, ring a friend, see who talks, a
   volume for each person, and a choice of microphone and speakers. As their roles
   allow, moderators can mute people, move them or take them out.
@@ -68,7 +82,7 @@
 - Channels and roles can be moved, and each channel can allow or deny what a
   role may do there.
 - The audit log.
-- Slow mode is shown where it applies.
+- Slow mode shows how long to wait, and holds your message until then.
 - Member list with roles, who is online and what they are doing.
 - Message search with `from:`, `in:` and `has:`. A result opens the
   conversation at that message, and history now loads in both directions.

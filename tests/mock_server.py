@@ -71,6 +71,28 @@ def message(cid, author, content, ago=0.0, **kw):
     return m
 
 
+def system_lines(server, cid):
+    """One of every line Fluxer writes itself, and one from a newer Fluxer."""
+    who, other = USERS[1], USERS[2]
+    at = {"channel_id": cid, "message_id": MSGS[cid][0]["id"]}
+    now = time.time()
+    iso = lambda t: time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(t))
+    poll = [{"name": k, "value": v} for k, v in [("poll_question_text", "Where to next?"), ("total_votes", "8"),
+            ("victor_answer_id", "1"), ("victor_answer_text", "The north ridge"), ("victor_answer_votes", "5")]]
+    lines = [(7, {}), (6, {"message_reference": at}), (18, {"content": "Spare parts", "message_reference": {"channel_id": THREADS[0]["id"]}}),
+             (1, {"mentions": [other]}), (2, {"mentions": [other]}), (2, {"mentions": [who]}), (4, {"content": "base camp"}), (5, {}),
+             (12, {"content": "Relay Works #news"}),
+             (3, {"call": {"participants": [who["id"]], "ended_timestamp": iso(now + 3900)}}),
+             (3, {"call": {"participants": [who["id"], ME["id"]], "ended_timestamp": iso(now + 125)}}),
+             (3, {"call": {"participants": [who["id"]], "ended_timestamp": None}}),
+             (46, {"message_reference": at, "embeds": [{"type": "poll_result", "fields": poll}]}),
+             (27, {"content": "Open questions", "mention_everyone": True}), (31, {"content": "Night routes"}), (29, {}), (30, {}),
+             (28, {"content": "Night routes"}), (28, {"flags": 1 << 24}), (21, {}), (77, {})]
+    for kind, more in lines:
+        server.post(message(cid, who, more.pop("content", ""), 0, type=kind, **more))
+    server.post(message(cid, who, "A note from **Fluxer** itself.", 0, type=99))
+
+
 def pic(name, w, h, kind="image/png", flags=0):
     u = f"{BASE}/files/{name}?w0={w}&h0={h}"
     return {"url": u, "proxy_url": u, "width": w, "height": h, "content_type": kind, "flags": flags}
@@ -336,6 +358,28 @@ FORUM["last_message_id"] = max((t["id"] for t in THREADS if t["parent_id"] == FO
 READ[FORUM["id"]] = {"id": FORUM["id"], "last_message_id": next(t["id"] for t in THREADS if t["name"].startswith("Move the")), "mention_count": 0}
 
 
+def links():
+    """A message with every sort of link into Fluxer."""
+    at = f"{BASE}/channels/{G0['id']}"
+    dm = f"{BASE}/channels/@me/{DMS[1]['id']}"
+    relay, general = MSGS[RELAY["id"]], MSGS[GEN["id"]]
+    return "\n".join([
+        f"channel {at}/{RELAY['id']}",
+        f"message {at}/{GEN['id']}/{general[0]['id']}",
+        f"thread {at}/{SIDE['id']}",
+        f"panel {at}/{RELAY['id']}/threads/{FROM['id']}",
+        f"direct {dm}",
+        f"person {BASE}/users/1001",
+        f"server {BASE}/channels/{GUILDS[1]['id']}",
+        f"hidden {at}/999999",
+        f"elsewhere {BASE}/channels/111/222",
+        f"official https://web.fluxer.app/channels/{G0['id']}/{relay[0]['channel_id']}/{relay[0]['id']}",
+        f"app fluxer://channels/{G0['id']}/{GEN['id']}",
+        f"[my own words]({at}/{RELAY['id']})",
+        f"other https://fluxer.com.example.org/channels/{G0['id']}/{RELAY['id']}",
+    ])
+
+
 def pb(no, data):
     data = data if isinstance(data, bytes) else data.encode()
     def var(n):
@@ -415,6 +459,7 @@ def audit():
 
 
 SOCKS = {}
+STALE, FLAKY = set(), set()
 LOG = []
 # What the server settings page shows, per server.
 SETUP = {}
@@ -571,7 +616,7 @@ class H(BaseHTTPRequestHandler):
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         path = unquote(u.path)
         if path == "/.well-known/fluxer":
-            return self.out({"endpoints": {"api_public": f"{BASE}/api", "gateway": BASE.replace("http", "ws") + "/gw", "media": BASE, "webapp": BASE, "invite": "https://fluxer.example"}, "limits": {"version": 2, "rules": [{"id": "default", "overrides": {}},
+            return self.out({"endpoints": {"api_public": f"{BASE}/api", "gateway": BASE.replace("http", "ws") + "/gw", "media": BASE, "webapp": BASE, "invite": "https://fluxer.example"}, "features": {"self_hosted": False}, "limits": {"version": 2, "rules": [{"id": "default", "overrides": {"max_attachment_file_size": 2 << 20, "feature_global_expressions": 1}},
                 {"id": "premium", "filters": {"traits": ["premium"]}, "overrides": {"feature_per_guild_profiles": 1}}]}})
         if not path.startswith("/api/v1"):
             if self.headers.get("Authorization"):
@@ -623,6 +668,17 @@ class H(BaseHTTPRequestHandler):
             text = b.get("content", "")
             if text == "!fail":
                 return self.out({"message": "You can't post here"}, 403)
+            # Refused once, taken the second time.
+            if text.startswith("!flaky") and text not in FLAKY:
+                FLAKY.add(text)
+                return self.out({"message": "Try that again"}, 503)
+            # The session ends a moment later, and resuming is refused.
+            if text == "!lose":
+                def lose():
+                    STALE.add(1)
+                    for s in list(SOCKS.values()):
+                        s.close()
+                threading.Timer(1.2, lose).start()
             if text == "!drop":
                 for s in list(SOCKS.values()):
                     s.close()
@@ -630,6 +686,20 @@ class H(BaseHTTPRequestHandler):
                 who = next(c for c in DMS if c["id"] == m[1])["recipients"][0]
                 call = {"channel_id": m[1], "message_id": snow(), "region": None, "ringing": [ME["id"]]}
                 threading.Timer(.2, lambda: emit("CALL_CREATE", {**call, "voice_states": [in_voice(who, m[1])]})).start()
+            # The channel is put into slow mode.
+            if text == "!slow":
+                c = next(c for g in GUILDS for c in g["channels"] if c["id"] == m[1])
+                c["rate_limit_per_user"] = 6
+                threading.Timer(.2, lambda: emit("CHANNEL_UPDATE", c)).start()
+            if text == "!code":
+                blocks = ['rust\n// count them\nfn main() { let n: u32 = 42; println!("{n} ships"); }',
+                          "py\ndef add(a, b=1.5):\n    return a + b  # sum", 'json\n{"on": true, "left": 3}']
+                threading.Timer(.2, lambda: self.post(message(m[1], USERS[1], "".join(f"```{b}\n```" for b in blocks), 0))).start()
+            if text == "!system":
+                threading.Timer(.2, lambda: system_lines(self, m[1])).start()
+            # A friend there is no conversation with yet.
+            if text == "!pals":
+                threading.Timer(.2, lambda: bond("1005", 1)).start()
             if text == "!befriend":
                 threading.Timer(.2, lambda: bond("1003", 3)).start()
             if text == "!film":
@@ -656,14 +726,23 @@ class H(BaseHTTPRequestHandler):
             if text == "!pings":
                 for i in range(3):
                     threading.Timer(.8 + .1 * i, lambda: self.post(message(m[1], USERS[1], "hey <@1000>", mentions=[ME]))).start()
+            if text == "!links":
+                threading.Timer(.2, lambda: self.post(message(m[1], USERS[1], links(), 0))).start()
             if text == "!ping":
                 threading.Timer(.2, lambda: self.post(message(m[1], USERS[1], "hey <@1000>", mentions=[ME]))).start()
             x = message(m[1], ME, text, nonce=b.get("nonce"))
-            for name, n in b.get("_files", []):
-                x["attachments"].append({"id": snow(), "filename": name, "size": n, **pic(name, 640, 360)})
+            for i, (name, n) in enumerate(b.get("_files", [])):
+                said = next((a for a in b.get("attachments", []) if a["id"] == i), {})
+                kept = {k: said[k] for k in ("description", "flags") if k in said}
+                x["attachments"].append({"id": snow(), "filename": name, "size": n, **pic(name, 640, 360), **kept})
             for sid in b.get("sticker_ids", []):
                 x["stickers"] += [s for g in GUILDS for s in g["stickers"] if s["id"] == str(sid)]
-            if r := b.get("message_reference"):
+            if (r := b.get("message_reference")) and r.get("type") == 1:
+                assert not text and not b.get("_files")
+                source = next(y for y in MSGS[r["channel_id"]] if y["id"] == r["message_id"])
+                x["message_reference"] = r
+                x["message_snapshots"] = [{k: source[k] for k in ("content", "attachments", "embeds", "stickers", "type", "timestamp") if k in source}]
+            elif r:
                 x["type"] = 19
                 x["referenced_message"] = next((y for y in msgs if y["id"] == str(r["message_id"])), None)
             if text.startswith("https://klipy.com/gifs/"):
@@ -681,6 +760,8 @@ class H(BaseHTTPRequestHandler):
                 msgs.remove(x)
                 emit("MESSAGE_DELETE", {"channel_id": m[1], "id": m[2]})
                 return self.out(b"", 204)
+            if method == "PATCH" and "!fail" in b["content"]:
+                return self.out({"message": "You can't say that"}, 403)
             if method == "PATCH":
                 x["content"] = b["content"]
                 x["edited_timestamp"] = "2026-01-01T00:00:00Z"
@@ -997,7 +1078,9 @@ class H(BaseHTTPRequestHandler):
             INVITES[:] = [i for i in INVITES if i["code"] != m[1]]
             return b"", 204
         if m := re.fullmatch(r"/channels/(\d+)", path):
-            c = next(c for g in GUILDS for c in g["channels"] if c["id"] == m[1])
+            c = next((c for g in GUILDS for c in g["channels"] if c["id"] == m[1]), None)
+            if not c:
+                return {"message": "Unknown channel"}, 404
             if method == "DELETE":
                 next(g for g in GUILDS if g["id"] == c["guild_id"])["channels"].remove(c)
                 emit("CHANNEL_DELETE", c)
@@ -1195,6 +1278,9 @@ class H(BaseHTTPRequestHandler):
         LOG.append(["WS", f["op"], f["d"] if f["op"] != 2 else "identify"])
         if f["op"] == 1:
             self.frame({"op": 11})
+        elif f["op"] == 6 and STALE:
+            STALE.clear()
+            self.frame({"op": 9, "d": False})
         elif f["op"] in (2, 6):
             with lock:
                 SOCKS[id(self)] = self

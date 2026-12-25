@@ -74,6 +74,10 @@ colors!(
     mention_bg,
     code_bg,
     code_text,
+    code_keyword,
+    code_string,
+    code_number,
+    code_comment,
     danger,
     on_danger,
     avatar_text,
@@ -162,7 +166,16 @@ pub fn parse(name: &str, src: &str) -> Result<Theme, String> {
     let mut full: toml::Table = base.parse().map_err(|e| format!("{e}"))?;
     for (k, v) in over {
         match (full.get_mut(&k).and_then(|t| t.as_table_mut()), v) {
-            (Some(t), toml::Value::Table(v)) => t.extend(v),
+            (Some(t), toml::Value::Table(v)) => {
+                // Code in the colours of another theme may not be readable here.
+                let other = ["bg", "code_bg", "code_text"].iter().any(|k| v.contains_key(*k));
+                let gone =
+                    ["code_keyword", "code_string", "code_number", "code_comment"].map(|k| (k, !v.contains_key(k)));
+                t.extend(v);
+                if let Some(plain) = t.get("code_text").cloned().filter(|_| other) {
+                    gone.iter().filter(|g| g.1).for_each(|g| drop(t.insert(g.0.into(), plain.clone())));
+                }
+            }
             _ => return Err(format!("unknown section {k:?}")),
         }
     }
@@ -289,6 +302,9 @@ mod tests {
         let t = parse("x", "[colors]\non_accent = \"#123456\"").unwrap();
         assert_eq!((t.colors.on_danger, t.colors.avatar_text), (0xff12_3456, 0xffff_ffff));
         assert_eq!((t.colors.avatars[1], t.shape.contrast), (0xfff0_b100, 3.0));
+        // Code stays in one colour on a theme that knows no others.
+        let t = parse("x", "[colors]\nbg = \"#ffffff\"\ncode_text = \"#101010\"\ncode_string = \"#202020\"").unwrap();
+        assert_eq!((t.colors.code_keyword, t.colors.code_string), (0xff10_1010, 0xff20_2020));
     }
 
     #[test]

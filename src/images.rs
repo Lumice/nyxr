@@ -143,12 +143,12 @@ pub fn fetch(h: &Http, r: &ImgReq) -> Option<Decoded> {
 }
 
 /// What decoding a still picture may take for a moment. A photo of 40 megapixels fits.
-const MOST: u64 = 128 << 20;
+pub(crate) const MOST: u64 = 128 << 20;
 /// Pictures that take more than this are decoded one after the other.
 const SMALL: u64 = 4 << 20;
 static LARGE: Mutex<()> = Mutex::new(());
 
-fn limits(alloc: u64) -> image::Limits {
+pub(crate) fn limits(alloc: u64) -> image::Limits {
     let mut l = image::Limits::default();
     l.max_image_width = Some(8192);
     l.max_image_height = Some(8192);
@@ -274,7 +274,7 @@ fn fit(im: &impl GenericImageView<Pixel = Rgba<u8>>, w: u32, h: u32) -> Img {
     }
 }
 
-fn premul(im: &impl GenericImageView<Pixel = Rgba<u8>>) -> Img {
+pub(crate) fn premul(im: &impl GenericImageView<Pixel = Rgba<u8>>) -> Img {
     let mut px = Vec::with_capacity(im.width() as usize * im.height() as usize);
     px.extend(im.pixels().map(|(_, _, p)| {
         let [r, g, b, a] = p.0.map(|v| v as u32);

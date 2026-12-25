@@ -47,10 +47,27 @@ EXPECT = {
              r'log voice-settings quieter: gain (?!100)[1-9]\d .* trying Some\(0\.[3-6]', r'log voice-settings closed: .* trying None',
              r'log talk-key ControlRight 1: held false', r'log talk-key F9 1: held true', r'log talk-key Unfocused 0: held false', r'log talk-key F9 0: held false'],
     "unread": [r'POST /channels/\d+/messages/\d+/ack .*"manual": true', r'POST /channels/\d+/messages/\d+/ack .*"mention_count": 0}'],
+    "jump": [r'log where channel: relay', r'log where message: general', r'log where thread: Spare parts', r'log where panel: Cable or weather\?',
+              r'log where direct: Teddy', r'log where server: (welcome|general)', r'log toast hidden: That conversation isn.t there, or you can.t see it', r'log toast elsewhere: You don.t have access', r'log where hidden: general',
+              r'log where official: relay', r'log where app: general', r'log where words: relay', r'opened https://fluxer\.com\.example\.org/channels/',
+              r'copied "http://127\.0\.0\.1:\d+/channels/\d+/\d+"', r'copied "http://127\.0\.0\.1:\d+/channels/@me/\d+"', r'copied "http://127\.0\.0\.1:\d+/channels/\d+/\d+/\d+"'],
     "finding": [r'log down: 2\d\d messages, scroll 0, ', r'POST /search/messages .*"author_id": \["1001"\].*"content": "the"', r'"page": 2',
                 r'WS 14 .*"member_list_channels": \{"\d+": \[\[0, 99\], \[100, 199\]\]', r'WS 14 .*"member_list_channels": \{"\d+": \[\]\}'],
     "writing": [r'POST /channels/\d+/messages .*hello \*\*there\*\* .*<@1001>', r'PATCH /channels/\d+/messages/\d+ .*to be edited now',
                 r'(PUT|DELETE) /channels/\d+/messages/\d+/reactions/', r'POST .*note\.txt', r'POST .*klipy\.com/gifs/', r'POST .*back again'],
+    "files": [r'POST /channels/\d+/messages .*look at these.*"holiday photo\.png".*"tall\.png"', r'log toast folder: a folder is a folder',
+              r'POST /channels/\d+/messages .*"description": "The relay box, freshly painted", "filename": "tall\.png", "flags": 8', r'log toast saved: Saved to saved/tall\.png', r'log toast large: too large\.bin is 3\.0 MB\. Files here can be up to 2\.0 MB\.'],
+    "drafts": [r'log composer elsewhere: "" reply false edit false files 0', r'log composer back: "hi @Mira how are you" reply true edit false files 1',
+               r'log composer restarted: "hi @Mira how are you" reply true edit false files 0', r'POST /channels/\d+/messages .*"content": "hi <@1001> how are you".*"message_reference"',
+               r'log composer sent: "" reply false edit false files 0', r'log composer editing: ".*" reply false edit true', r'log composer cancelled: "half a new message" reply false edit false',
+               r'log composer after-edit: "half a new message" reply false edit false', r'log composer reworked: ".* !fail" reply false edit true', r'log composer kept: "half a new message" reply false edit false',
+               r'log composer refused: "" reply false edit false files 0', r'log composer resent: "typing on"', r'log composer all-back: "!fail" reply true edit false files 1', r'log composer after-session: "" reply false edit false files 0', r'log composer taken-back: "!fail\\nnew words"',
+               r'log composer reconnected: "!lose again" reply false edit true', r'PATCH /channels/\d+/messages/\d+ .*"!lose again"', r'log composer reconnected-reply: "with everything" reply true edit false files 1'],
+    "forward": [r'POST /channels/\d+/messages .*"message_reference": \{"channel_id": "\d+", "guild_id": "\d+", "message_id": "\d+", "type": 1\}',
+                r'POST /users/@me/channels .*"recipient_id"', r'log toast sent: (Forwarded to|Not forwarded)', r'log where there: off-topic', r'log where source: general'],
+    "system": [r'copied "\d+"', r'log after-pin: \d+ messages, scroll [1-9]', r'log where thread: Cable or weather\?'],
+    "mentions": [r'POST /channels/\d+/messages .*"content": "@everyone <@&8000> <#\d+>"', r'log composer editing: "@everyone @Operators #relay" reply false edit true'],
+    "slowmode": [r'log composer held: "two"', r'log composer later: ""', r'POST /channels/\d+/messages .*"content": "two"'],
     "friends": [r'POST /users/@me/relationships .*"discriminator": "0005", "username": "sasha"|POST /users/@me/relationships .*"username": "sasha", "discriminator": "0005"', r'DELETE /users/@me/relationships/1005 ', r'PATCH /users/@me/relationships/1001 .*"nickname": "Mimi"',
                 r'PUT /users/@me/relationships/1003 .*"type": 1', r'PUT /users/@me/relationships/1004 .*"type": 2', r'DELETE /users/@me/relationships/1004 ', r'POST /users/@me/relationships/1006 '],
     "order": [r'PATCH /guilds/\d+/channels .*"lock_permissions": false', r'PATCH /guilds/\d+/roles .*"id": "8001", "position": 2|PATCH /guilds/\d+/roles .*"position": 2, "id": "8001"', r'PUT /channels/\d+/permissions/\d+ .*"allow": "0", "deny": "2048", "type": 0',
@@ -67,7 +84,7 @@ EXPECT = {
                  r'PATCH /webhooks/\d+ .*"avatar": "data:image/png', r'PATCH /webhooks/\d+ .*"avatar": null', r'PATCH /webhooks/\d+ .*"channel_id": "\d+"',
                  r'DELETE /webhooks/\d+ ', r'copied "http://127.0.0.1:\d+/api/webhooks/\d+/\*\*\*"'],
     "notes": [r'PUT /users/@me/notes/1001 .*"Likes soldering and tea"', r'PUT /users/@me/notes/1001 \{"note": null\}', r'PUT /users/@me/notes/1003 .*"Owes me a coffee"'],
-    "keys": [r'composer: "gen"', r'log where by new keys: off-topic', r'log where by old keys: general'],
+    "keys": [r'log composer .*: "gen"', r'log where by new keys: off-topic', r'log where by old keys: general'],
     "here": [r'PATCH /guilds/\d+/members/@me .*"nick": "Nyx on watch"', r'PATCH /guilds/\d+/members/@me .*"bio": "Keeps the night log.', r'PATCH /guilds/\d+/members/@me .*"avatar": "data:image/png',
              r'PATCH /guilds/\d+/members/@me .*"banner": "data:image/png', r'PATCH /guilds/\d+/members/@me \{"banner": null\}'],
     "notify": [r'PATCH /users/@me/guilds/\d+/settings .*"channel_overrides": .*"selected_time_window": 3600000',
@@ -104,7 +121,19 @@ EXPECT = {
 
 
 # Requests no tour may make.
-NEVER = [r"nothing of this may be sent", r'"accent_color": 0,', r' /invites/(hidden|code) ']
+NEVER = [r"nothing of this may be sent", r'"accent_color": 0,', r' /invites/(hidden|code) ', r"opened http://127\.0\.0\.1:\d+/(channels|users)/", r"opened (https://web\.fluxer\.app|fluxer:)"]
+
+
+def sample_files(where):
+    """What the files tour drops on the window."""
+    wide = (HERE.parent / "docs/wired.png").read_bytes()
+    (where / "holiday photo.png").write_bytes(wide)
+    (where / "tall.png").write_bytes((HERE.parent / "docs/profile.png").read_bytes())
+    (where / "notes.txt").write_text("things to pack\n")
+    (where / "a long name for a file that goes on and on and on.txt").write_text("x")
+    (where / "a folder").mkdir(exist_ok=True)
+    # Over the 2 MB the mock server allows.
+    (where / "too large.bin").write_bytes(bytes(3 << 20))
 
 
 def free_port():
@@ -122,6 +151,8 @@ def run(tour, binary, out):
         (conf / "config.toml").write_text(f'instance = "{base}"\n')
         env = {**os.environ, "XDG_CONFIG_HOME": d, "XDG_CACHE_HOME": d + "/cache",
                "APPDATA": d, "LOCALAPPDATA": str(pathlib.Path(d, "cache"))}
+        if tour.stem in ("drafts", "files"):
+            sample_files(pathlib.Path(out or d))
         server = subprocess.Popen([sys.executable, HERE / "mock_server.py", "--port", str(port), *(["--lose"] if tour.stem == "returning" else [])], stdout=subprocess.PIPE, text=True)
         try:
             server.stdout.readline()
@@ -145,7 +176,7 @@ def run(tour, binary, out):
     bad += [f"{name}: {n} stale pixels" for name, n in checks if n != "0"]
     bad += [x for x in log if isinstance(x, str)]
     sent = [f"{x[0]} {x[1]} {json.dumps(x[2])}" for x in log if isinstance(x, list)]
-    sent += re.findall("^(?:copied |opened |log |composer: ).*", p.stdout, re.M)
+    sent += re.findall("^(?:copied |opened |log ).*", p.stdout, re.M)
     bad += [f"no request like {e}" for e in EXPECT.get(tour.stem, []) if not any(re.search(e, s) for s in sent)]
     bad += [f"must not be sent: {s}" for s in sent if any(re.search(n, s) for n in NEVER)]
     if opt.verbose:

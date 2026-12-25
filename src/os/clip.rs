@@ -114,15 +114,7 @@ pub fn paste(tx: &Tx) {
         let files = open.files();
         // Reading them may take a while.
         drop(open);
-        for f in files {
-            if f.is_dir() {
-                let name = f.file_name().unwrap_or_default().to_string_lossy();
-                tx(Ev::Failed(format!("{name} is a folder. Pack it into a zip file to send it.")));
-                continue;
-            }
-            tx(crate::attach(&f).map_or_else(Ev::Failed, |(name, data)| Ev::Clipboard(Clip::File { name, data })));
-        }
-        return;
+        return crate::attach::read_files(&files, tx, crate::attach::attached);
     }
     // Browsers and drawing programs add the picture the way it is in a file.
     for (format, name) in [("PNG", "image.png"), ("JFIF", "image.jpg"), ("GIF", "image.gif")] {

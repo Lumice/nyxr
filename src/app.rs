@@ -4,6 +4,7 @@
 use crate::admin::{Admin, Ask, Page, Req, Rows};
 use crate::ask::Asker;
 use crate::canvas::Rect;
+use crate::compose::{Aside, Draft, Pending};
 use crate::friends::Circle;
 use crate::images::Store;
 use crate::keep::{Keep, Kept};
@@ -12,6 +13,7 @@ use crate::me;
 use crate::model::*;
 use crate::net::{enc, At, Clip, Ev, Net, Tx};
 use crate::prefs::{self, Prefs};
+use crate::system;
 use crate::text::{self, Fonts, Span};
 use crate::theme::{self, Theme};
 use crate::threads::{self, Forum, Threads};
@@ -19,6 +21,7 @@ use cosmic_text::{Action, Attrs, Buffer, Edit, Editor, Family, Metrics, Motion, 
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -178,6 +181,24 @@ pub enum Act {
     Close,
     Attach,
     Unattach(usize),
+    /// Opens a picture that is waiting to be sent.
+    ShowFile(u64),
+    /// What can be done with a file that waits to be sent.
+    /// A received file to put on disk: its address and name.
+    Save(String, String),
+    FileMenu(u64),
+    FileSpoiler(u64),
+    FileAbout(u64),
+    /// Opens the list of places to forward a message to.
+    Forward(Id),
+    ForwardPick(crate::forward::Dest),
+    ForwardSend,
+    /// Tries a message that did not go out again.
+    Resend(String),
+    /// Puts it back into the composer.
+    Rework(String),
+    /// Gives it up.
+    Unsend(String),
     CancelCtx,
     Login,
     Logout,
@@ -280,6 +301,7 @@ pub const TOAST: Duration = Duration::from_secs(6);
 pub enum Popup {
     Picker { tab: Tab, q: String, react: Option<Id>, scroll: f32 },
     Switcher { q: String, sel: usize },
+    Forward(Box<crate::forward::Forward>),
     Ask(Ask),
     Way(crate::links::Way),
     Admin(Admin),
@@ -395,18 +417,16 @@ impl Spot {
     }
 }
 
-pub struct Pending {
-    pub nonce: String,
-    pub channel: Id,
-    pub text: String,
-}
-
 #[derive(Default)]
 pub struct Data {
     pub me: User,
     pub guilds: Vec<Guild>,
     pub channels: HashMap<Id, Channel>,
     pub users: HashMap<Id, User>,
+    /// The largest file this account may send here, or 0 while not known.
+    pub max_file: u64,
+    /// Whether emoji work outside the server they belong to.
+    pub global_emoji: bool,
     pub reads: HashMap<Id, (Id, u32)>,
     pub gset: HashMap<Id, GuildSettings>,
     /// Friends, open requests and blocked people.
@@ -422,6 +442,8 @@ pub struct Data {
     pub set: Settings,
     /// Private notes about people.
     pub notes: HashMap<Id, String>,
+    /// Where links into the instance can point.
+    pub hosts: Vec<String>,
 }
 
 impl Data {
@@ -464,6 +486,7 @@ impl Data {
                 Some(r) => (format!("@{}", r.name), (r.color != 0).then_some(0xff00_0000 | r.color)),
                 None => ("@unknown role".into(), None),
             },
+            Span::Link(u) => (self.link_label(u).unwrap_or_default(), None),
             _ => (String::new(), None),
         }
     }
@@ -557,11 +580,6 @@ impl Data {
             .or_else(|| pick(parent.and_then(|o| o.message_notifications)))
             .or_else(|| pick(self.gset.get(&c.guild_id).map(|g| g.message_notifications)))
             .unwrap_or_else(|| self.guild(c.guild_id).map_or(0, |g| if g.large { 1 } else { g.level }))
-    }
-
-    pub fn find_emoji(&self, name: &str, guild: Id) -> Option<&Emoji> {
-        let here = self.guild(guild).into_iter();
-        here.chain(self.guilds.iter()).flat_map(|g| &g.emojis).find(|e| e.name == name)
     }
 }
 
@@ -813,13 +831,29 @@ pub struct App {
     pull_at: Option<Instant>,
     pub ed: Editor<'static>,
     pub ed_text: String,
-    drafts: HashMap<Id, String>,
+    pub drafts: HashMap<Id, Draft>,
+    pub drafts_read: bool,
+    /// What the drafts file holds, so that it is only written when that changes.
+    pub drafts_written: String,
+    /// The new message put aside while an old one is edited.
+    pub aside: Option<Aside>,
+    /// Until when slow mode keeps us from writing in a channel.
+    pub cool: HashMap<Id, Instant>,
+    /// The time left as it is on screen, and where.
+    pub slow_shown: String,
+    pub slow_at: Rect,
     /// Mentions picked in the composer: the visible "@name" and who it means.
-    picked: Vec<(String, Id)>,
+    pub picked: Vec<(String, Id)>,
     pub comp: Option<Complete>,
     pub reply: Option<Id>,
     pub editing: Option<Id>,
-    pub files: Vec<(String, Vec<u8>)>,
+    pub files: Vec<crate::attach::Waiting>,
+    /// Something that can be attached is being dragged over the window.
+    pub dragging: bool,
+    /// Where saved files go without asking. Only scripts set it.
+    pub save_to: Option<std::path::PathBuf>,
+    /// The waiting picture that is open large.
+    pub large: Option<crate::canvas::Img>,
     pub pending: Vec<Pending>,
     pub voice: crate::calls::Voices,
     pub talk: crate::talk::Talk,
@@ -855,6 +889,8 @@ pub struct App {
     pub grid_busy: bool,
     /// Beginnings of names that suggestions were asked for.
     asked: HashSet<(Id, Id)>,
+    /// Linked threads that were asked for.
+    pub linked: HashSet<Id>,
     pub ask: Asker,
     pub revealed: HashSet<Id>,
     pub size: (i32, i32),
@@ -882,7 +918,7 @@ pub struct App {
     pub area_rail: Rect,
     pub area_ed: Rect,
     theme_time: Option<std::time::SystemTime>,
-    nonce: u64,
+    pub nonce: u64,
     pub quit: bool,
     pub headless: bool,
 }
@@ -914,11 +950,20 @@ impl App {
             ed,
             ed_text: String::new(),
             drafts: HashMap::new(),
+            drafts_read: false,
+            drafts_written: String::new(),
+            aside: None,
+            cool: HashMap::new(),
+            slow_shown: String::new(),
+            slow_at: Rect::default(),
             picked: Vec::new(),
             comp: None,
             reply: None,
             editing: None,
             files: Vec::new(),
+            dragging: false,
+            save_to: None,
+            large: None,
             pending: Vec::new(),
             voice: Default::default(),
             talk: Default::default(),
@@ -946,6 +991,7 @@ impl App {
             stars: Kept::default(),
             grid_busy: false,
             asked: HashSet::new(),
+            linked: HashSet::new(),
             ask: Asker::default(),
             revealed: HashSet::new(),
             size: (1000, 700),
@@ -1116,6 +1162,7 @@ impl App {
             self.want_ack();
         } else {
             self.let_go();
+            self.save_drafts();
             // Nothing animates in the background, so its memory can go too.
             self.fonts.trim();
             crate::give_back_memory();
@@ -1129,7 +1176,7 @@ impl App {
         self.ed.with_buffer(|b| b.lines.iter().map(|l| l.text()).collect::<Vec<_>>().join("\n"))
     }
 
-    fn set_editor(&mut self, s: &str) {
+    pub fn set_editor(&mut self, s: &str) {
         let th = self.theme.clone();
         let a = Attrs::new().family(Family::Name(&th.fonts.ui));
         self.ed.with_buffer_mut(|b| b.set_text(s, &a, Shaping::Advanced, None));
@@ -1170,7 +1217,7 @@ impl App {
         let c = self.ed.cursor();
         let line = self.ed.with_buffer(|b| b.lines.get(c.line).map(|l| l.text().to_string()).unwrap_or_default());
         let Some(before) = line.get(..c.index) else { return };
-        let Some(start) = before.rfind([':', '@']) else { return };
+        let Some(start) = before.rfind([':', '@', '#']) else { return };
         let word = before[start + 1..].to_lowercase();
         let glued = before[..start].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == ':');
         if glued || word.contains(char::is_whitespace) || word.len() > 32 {
@@ -1184,7 +1231,8 @@ impl App {
             }
             let mut seen = HashSet::new();
             let here = self.d.guild(guild).into_iter();
-            for e in here.chain(self.d.guilds.iter().filter(|g| g.id != guild)).flat_map(|g| &g.emojis) {
+            let other = |g: &&Guild| g.id != guild && self.d.may_use_emoji(self.chan, g.id);
+            for e in here.chain(self.d.guilds.iter().filter(other)).flat_map(|g| &g.emojis) {
                 if e.name.to_lowercase().contains(&word) && seen.insert(e.name.clone()) {
                     items.push((e.name.clone(), format!(":{}: ", e.name), Some(e.clone())));
                 }
@@ -1198,6 +1246,8 @@ impl App {
                 let n = n.rsplit(' ').next().unwrap_or(n).to_lowercase();
                 (n != word, !n.starts_with(&word))
             });
+        } else if before[start..].starts_with('#') {
+            items = self.d.channel_mentions(self.chan, &word);
         } else {
             let mut ids: Vec<Id> = match self.d.guild(guild) {
                 Some(g) => g.members.keys().copied().collect(),
@@ -1216,6 +1266,10 @@ impl App {
                 self.asked.insert((guild, text_key(&word)));
                 self.net.gateway(8, json!({"guild_id": guild.to_string(), "query": word, "limit": 8}));
             }
+            // A few places are kept for everyone, here and roles.
+            let more = self.d.group_mentions(self.chan, &word);
+            items.truncate(8 - more.len().min(4));
+            items.extend(more);
         }
         items.truncate(8);
         if !items.is_empty() {
@@ -1226,7 +1280,7 @@ impl App {
     fn accept(&mut self, i: usize) {
         let Some(c) = self.comp.take() else { return };
         let Some((label, ins, e)) = c.items.into_iter().nth(i) else { return };
-        if let (true, Some(e)) = (label.starts_with('@'), e) {
+        if let (true, Some(e)) = (label.starts_with(['@', '#']) && ins.starts_with(label.as_str()), e) {
             self.picked.retain(|p| p.0 != label);
             self.picked.push((label, e.id));
         }
@@ -1245,10 +1299,10 @@ impl App {
         let mut picked = self.picked.clone();
         picked.sort_by_key(|p| std::cmp::Reverse(p.0.len()));
         for (n, id) in picked {
-            s = s.replace(&n, &format!("<@{id}>"));
+            s = s.replace(&n, &self.mention_token(&n, id));
         }
         shortcodes(&s, &|n| {
-            if let Some(e) = self.d.find_emoji(n, self.guild_of(self.chan)) {
+            if let Some(e) = self.d.emoji_for(n, self.chan) {
                 return Some(emoji_token(e));
             }
             emojis::get_by_shortcode(n).map(|e| e.as_str().into())
@@ -1278,19 +1332,38 @@ impl App {
                 self.act(Act::AskDelete(id));
                 return;
             }
-            let path = format!("/channels/{}/messages/{id}", self.chan);
-            self.net.fire("PATCH", path, Some(json!({"content": content})));
+            self.nonce += 1;
+            let p = Pending {
+                nonce: self.nonce.to_string(),
+                channel: self.chan,
+                text: typed,
+                picked: self.picked.clone(),
+                reply: None,
+                edit: Some(id),
+                body: json!({"content": content}),
+                files: Default::default(),
+                gone: 0,
+                error: None,
+            };
+            // A second try at the same message replaces the first.
+            self.pending.retain(|p| p.edit != Some(id));
             self.act(Act::CancelCtx);
+            return self.queue(p);
+        }
+        // Kept in the composer until the wait is over; the time left stands under it.
+        if content.is_empty() && self.files.is_empty() || self.slow_left(self.chan) > 0 {
             return;
         }
-        if content.is_empty() && self.files.is_empty() {
-            return;
+        let mut body = json!({"content": content});
+        if !self.files.is_empty() {
+            body["attachments"] = crate::attach::listed(&self.files).into();
         }
-        let files = std::mem::take(&mut self.files);
-        self.post(json!({"content": content}), files, typed);
+        let files = std::mem::take(&mut self.files).into_iter().map(crate::attach::Waiting::part).collect();
+        self.post(body, files, typed);
         self.set_editor("");
         self.picked.clear();
         self.typed_at = None;
+        self.save_drafts();
     }
 
     fn post(&mut self, mut body: Value, files: Vec<(String, Vec<u8>)>, shown: String) {
@@ -1308,24 +1381,31 @@ impl App {
         if let Some(why) = self.d.silenced(self.chan) {
             return self.say(why);
         }
+        let wait = self.slow_left(self.chan);
+        if wait > 0 {
+            return self.say(format!("Slow mode: wait {}.", crate::compose::wait_text(wait)));
+        }
         self.nonce += 1;
         let nonce = self.nonce.to_string();
         body["nonce"] = nonce.clone().into();
-        if let Some(r) = self.reply.take() {
+        let reply = self.reply.take();
+        if let Some(r) = reply {
             body["message_reference"] = json!({"message_id": r.to_string()});
         }
-        let path = format!("/channels/{}/messages", self.chan);
-        self.pending.push(Pending { nonce: nonce.clone(), channel: self.chan, text: shown });
-        if files.is_empty() {
-            self.net.post(move |h| {
-                let res = h.call("POST", &path, Some(body)).map(|_| ());
-                Some(Ev::Sent { nonce, res })
-            });
-        } else {
-            body["attachments"] =
-                files.iter().enumerate().map(|(i, f)| json!({"id": i, "filename": f.0})).collect::<Vec<_>>().into();
-            self.net.side(move |h| Some(Ev::Sent { nonce, res: h.upload(&path, body, files).map(|_| ()) }));
-        }
+        let picked = self.picked.clone();
+        let p = Pending {
+            nonce,
+            channel: self.chan,
+            text: shown,
+            picked,
+            reply,
+            edit: None,
+            body,
+            files: Arc::new(files),
+            gone: 0,
+            error: None,
+        };
+        self.queue(p);
         self.log().scroll = 0.0;
         self.all();
     }
@@ -1358,16 +1438,7 @@ impl App {
             self.at = self.trail.len() - 1;
         }
         let old = self.chan;
-        if self.editing.is_none() {
-            let t = self.ed_string();
-            if t.trim().is_empty() {
-                self.drafts.remove(&old);
-            } else {
-                self.drafts.insert(old, t);
-            }
-        }
-        (self.reply, self.editing) = (None, None);
-        self.files.clear();
+        self.stash(old);
         self.typed_at = None;
         self.chan = id;
         self.sel = None;
@@ -1378,8 +1449,8 @@ impl App {
             self.cfg.been.insert(guild, c.map_or(id, |c| c.parent_id));
         }
         self.cfg.save();
-        let draft = self.drafts.get(&id).cloned().unwrap_or_default();
-        self.set_editor(&draft);
+        self.unstash(id);
+        self.save_drafts();
 
         let left = self.guild_of(old);
         if left != guild {
@@ -1399,6 +1470,7 @@ impl App {
                 }
                 self.ask.forget(left);
                 self.asked.retain(|a| a.0 != left);
+                self.linked.clear();
                 subs.insert(left.to_string(), json!({"active": false, "typing": false, "member_list_channels": {}}));
             }
             if guild != 0 {
@@ -1983,6 +2055,11 @@ impl App {
             Ev::Joined(id, m) => self.joined(id, m),
             Ev::ThreadPeople(t) => self.thread_people(*t),
             Ev::Fetched(c, msg, from) => self.fetched(*c, msg, from),
+            Ev::Linked(c) => {
+                self.put_channel(*c);
+                self.lay.clear();
+                self.all();
+            }
             Ev::Threads { to, append, res } => self.threads_came(to, append, res),
             Ev::Posts { forum, res } => {
                 if self.forum.as_ref().is_some_and(|f| f.id == forum) {
@@ -2205,21 +2282,8 @@ impl App {
                 }
                 self.all();
             }
-            Ev::Sent { nonce, res } => {
-                let p = self.pending.iter().position(|p| p.nonce == nonce).map(|i| self.pending.remove(i));
-                if let Err(e) = res {
-                    // Give the text back so nothing typed is ever lost.
-                    if let Some(p) = p {
-                        if p.channel == self.chan && self.ed_string().trim().is_empty() {
-                            self.set_editor(&p.text);
-                        } else if p.channel != self.chan {
-                            self.drafts.entry(p.channel).or_insert(p.text);
-                        }
-                    }
-                    self.say(format!("Not sent: {e}"));
-                }
-                self.all();
-            }
+            Ev::Sent { nonce, res } => self.sent(&nonce, res),
+            Ev::Progress { nonce, pct } => self.progress(&nonce, pct),
             Ev::Failed(e) => self.say(e),
             Ev::Poll(n) => self.poll_news(n),
             Ev::Gifs { q, res } => {
@@ -2277,17 +2341,14 @@ impl App {
             }
             Ev::Clipboard(Clip::Text(t)) => self.pasted(&t),
             Ev::Clipboard(Clip::File { name, data }) => {
-                if self.forum.as_ref().is_some_and(|f| f.id == self.chan && !f.writing) {
-                    self.say("Start a post first, then add files to it.");
-                } else if let Some(why) = self.d.silenced(self.chan) {
-                    self.say(why);
-                } else if !self.d.can_attach(self.chan) {
-                    self.say("You can't attach files in this channel.");
-                } else if self.files.len() < 10 {
-                    self.files.push((name, data));
+                match self.no_files() {
+                    Some(why) => self.say(why),
+                    None => self.add_file(name, data),
                 }
                 self.all();
             }
+            Ev::Drag(d) => self.file_drag(d),
+            Ev::Preview { id, got, large } => self.previewed(id, got, large),
             Ev::OpenChannel(c) => self.open(c),
         }
     }
@@ -2369,7 +2430,13 @@ impl App {
         self.offline = None;
         self.stars = Kept::default();
         self.polls.session = r.session_id;
-        let mut old = std::mem::replace(&mut self.d, Data { me: r.user.clone(), ..Default::default() });
+        let limits = &self.net.http.limits;
+        let max_file = crate::attach::max_size(limits, &r.traits);
+        // An instance that names no limits is taken to have none.
+        let global_emoji =
+            limits.is_null() || crate::attach::limit(limits, &r.traits, "feature_global_expressions", 0) > 0;
+        let mut old =
+            std::mem::replace(&mut self.d, Data { me: r.user.clone(), max_file, global_emoji, ..Default::default() });
         if old.me.id != self.d.me.id {
             old = Data::default();
         }
@@ -2401,25 +2468,27 @@ impl App {
         self.d.reads = r.read_states.into_iter().map(|r| (r.id, (r.last_message_id, r.mention_count))).collect();
         self.d.gset = r.user_guild_settings.into_iter().map(|s| (s.guild_id, s)).collect();
         self.settings(r.user_settings);
+        self.d.hosts = self.net.http.hosts.clone();
         self.screen = Screen::Main;
         // Messages may have been missed, so history is fetched again.
         self.logs.clear();
         self.people = None;
         self.forum_anew();
         self.asked.clear();
+        self.linked.clear();
         self.ask = Asker::default();
         self.lay.clear();
         let want = if self.chan != 0 { self.chan } else { self.cfg.last };
-        let draft = self.ed_string();
+        // Everything in the composer waits under its channel while that reopens.
+        if self.chan != 0 {
+            self.stash(self.chan);
+        }
+        self.load_drafts();
         self.chan = 0;
         if self.d.channels.contains_key(&want) {
             self.open(want);
-            if !draft.is_empty() {
-                self.set_editor(&draft);
-            }
         } else if want != 0 {
             // Perhaps a thread that isn't followed.
-            self.drafts.insert(want, draft);
             self.fetch_thread(want, 0, true);
         }
         self.rejoin();
@@ -2441,6 +2510,7 @@ impl App {
                 for m in &v {
                     self.learn(m);
                 }
+                self.links_seen(v.iter().map(|m| m.content.as_str()));
                 let end = self.d.channels.get(&channel).map_or(0, |c| c.last_message_id);
                 let back = log.newer;
                 match at {
@@ -2494,6 +2564,14 @@ impl App {
                 }
                 let late = !log.newer && log.msgs.last().is_some_and(|m| m.id < log.missed);
                 log.missed = if log.newer { log.missed } else { 0 };
+                // Slow mode still holds for what was sent before nyxr started.
+                if at == At::Newest {
+                    let me = self.d.me.id;
+                    let mine = log.msgs.iter().rev().find(|m| m.author.id == me && matches!(m.kind, 0 | 19));
+                    if let Some(id) = mine.map(|m| m.id) {
+                        self.cool_from(channel, crate::now() - crate::model::unix_secs(id));
+                    }
+                }
                 self.logs.insert(channel, log);
                 if late && channel == self.chan {
                     self.catch_up();
@@ -2516,11 +2594,15 @@ impl App {
             people_in(&m).skip(1).for_each(|u| self.ask.want(guild, u));
         }
         self.take_threads(m.channel_id, std::iter::once(&mut m));
+        self.links_seen(std::iter::once(m.content.as_str()));
         let (id, chan) = (m.id, m.channel_id);
         let mine = m.author.id == self.d.me.id;
         self.typing.retain(|t| (t.0, t.1) != (chan, m.author.id));
         if let Some(n) = m.nonce.as_str().filter(|_| mine) {
             self.pending.retain(|p| p.nonce != n);
+        }
+        if mine && matches!(m.kind, 0 | 19) {
+            self.cool_from(chan, 0);
         }
         let blocked = self.d.blocked(m.author.id);
         let ping = !mine && !blocked && self.d.pings_me(&m);
@@ -2620,8 +2702,13 @@ impl App {
             None if c.kind == 3 => format!("{who} in {}", self.d.chan_name(c.id)),
             None => who,
         };
-        let mut body =
-            crate::polls::brief(m).unwrap_or_else(|| text::plain(&m.content, &|s| self.d.mention(s, m.guild_id).0));
+        let mut body = if let Some(b) = crate::polls::brief(m) {
+            b
+        } else if system::is(m.kind) {
+            system::line(m, &self.d, m.guild_id).into_iter().map(|r| r.text).collect()
+        } else {
+            text::plain(&m.content, &|s| self.d.mention(s, m.guild_id).0)
+        };
         if !self.cfg.preview {
             body = "Sent a message".into();
         }
@@ -2703,6 +2790,7 @@ impl App {
                 }
                 self.cfg.save();
             }
+            Act::Url(u) if self.own_link(&u) => self.follow_link(&u),
             Act::Url(u) | Act::Play(u) if self.headless => println!("opened {u}"),
             Act::Url(u) => crate::open_url(&u),
             Act::Play(u) => crate::play(&u),
@@ -2732,7 +2820,8 @@ impl App {
                 });
             }
             Act::Reply(id) => {
-                (self.reply, self.editing) = (Some(id), None);
+                self.end_edit();
+                self.reply = Some(id);
                 self.popup = None;
             }
             Act::Edit(id) => {
@@ -2740,17 +2829,28 @@ impl App {
                 if let Some(s) = self.log().msgs.iter().find(|m| m.id == id).map(|m| m.content.clone()) {
                     // Show names instead of raw IDs while editing.
                     let mut s = s;
+                    let mut picked = Vec::new();
                     for b in text::parse(&s.clone()) {
                         for r in b.runs {
-                            if let Some(Span::User(u)) = r.span {
-                                let n = format!("@{}", self.d.user_name(u, guild));
-                                s = s.replace(&format!("<@{u}>"), &n);
-                                self.picked.push((n, u));
+                            let (raw, id) = match r.span {
+                                Some(Span::User(u)) => (format!("<@{u}>"), u),
+                                Some(Span::Role(r)) => (format!("<@&{r}>"), r),
+                                Some(Span::Channel(c)) => (format!("<#{c}>"), c),
+                                _ => continue,
+                            };
+                            // What has no name here stays as it was written.
+                            let known = match r.span {
+                                Some(Span::Role(r)) => self.d.guild(guild).is_some_and(|g| g.roles.contains_key(&r)),
+                                Some(Span::Channel(c)) => self.d.channels.contains_key(&c),
+                                _ => true,
+                            };
+                            if let Some(n) = r.span.filter(|_| known).map(|sp| self.d.mention(&sp, guild).0) {
+                                s = s.replace(&raw, &n);
+                                picked.push((n, id));
                             }
                         }
                     }
-                    (self.editing, self.reply) = (Some(id), None);
-                    self.set_editor(&s);
+                    self.begin_edit(id, &s, picked);
                 }
                 self.popup = None;
             }
@@ -2796,6 +2896,9 @@ impl App {
                 items.extend(self.hook_items(id));
                 items.extend(self.channel_items(id));
                 items.extend(self.group_items(id));
+                if self.d.channels.get(&id).is_some_and(|c| c.has_text() || c.is_forum()) {
+                    items.push(("Copy link".into(), Act::CopyText(self.channel_link(id))));
+                }
                 items.push(("Copy channel ID".into(), Act::CopyText(id.to_string())));
                 self.popup = Some(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
             }
@@ -2914,24 +3017,37 @@ impl App {
             Act::HookCopy(id) => self.hook_copy(id),
             Act::HookPicture(id, choose) => self.hook_picture(id, choose),
             Act::Attach => self.pick(true, |name, data| Ev::Clipboard(Clip::File { name, data })),
+            Act::ShowFile(id) => self.show_waiting(id),
+            Act::Save(url, name) => self.save_file(url, name),
+            Act::FileMenu(id) => self.file_menu(id),
+            Act::FileSpoiler(id) => self.file_spoiler(id),
+            Act::FileAbout(id) => self.file_about(id),
+            Act::Forward(id) => self.start_forward(id),
+            Act::ForwardPick(d) => self.forward_pick(d),
+            Act::ForwardSend => self.forward_send(),
             Act::Unattach(i) => {
                 if i < self.files.len() {
                     self.files.remove(i);
                 }
             }
             Act::CancelCtx => {
-                if self.editing.take().is_some() {
-                    self.set_editor("");
-                    self.picked.clear();
+                if self.editing.is_some() {
+                    self.end_edit();
+                } else {
+                    self.reply = None;
                 }
-                self.reply = None;
             }
+            Act::Resend(n) => self.retry(&n),
+            Act::Rework(n) => self.rework(&n),
+            Act::Unsend(n) => self.unsend(&n),
             Act::Login => {
                 self.screen = Screen::Login { code: None, error: None, busy: true };
                 self.net.login();
             }
             Act::Logout => {
                 let _ = std::fs::remove_file(token_path());
+                crate::compose::forget_saved();
+                self.drafts_read = false;
                 self.quit = true;
             }
             Act::Jump(id) => self.jump(id),
@@ -3151,6 +3267,9 @@ impl App {
         if open && !matches!(m.kind, 18 | 21) {
             items.push(("Reply".into(), Act::Reply(id)));
         }
+        if matches!(m.kind, 0 | 19) {
+            items.push(("Forward".into(), Act::Forward(id)));
+        }
         items.extend(self.start_items(&m));
         if self.d.can_react(chan) {
             items.push(("Add reaction".into(), Act::Picker(Tab::Emoji, Some(id))));
@@ -3179,6 +3298,14 @@ impl App {
             if e.image.is_some() || e.video.is_some() || e.thumbnail.is_some() {
                 fav(if e.kind == "gifv" { "this GIF" } else { "this preview" }, Keep::embed(chan, id, n, e));
             }
+        }
+        let forwarded = m.message_snapshots.iter().flat_map(|s| &s.attachments);
+        for a in m.attachments.iter().chain(forwarded).filter(|a| !a.media.url.is_empty()) {
+            let mut short: String = a.filename.chars().take(28).collect();
+            if short.len() < a.filename.len() {
+                short.push_str("...");
+            }
+            items.push((format!("Save {short}"), Act::Save(a.media.url.clone(), a.filename.clone())));
         }
         if !m.content.is_empty() {
             items.push(("Copy text".into(), Act::CopyText(m.content.clone())));
@@ -3631,6 +3758,10 @@ impl App {
                 *q += &line;
                 *sel = 0;
             }
+            Some(Popup::Forward(f)) => {
+                f.q += &line;
+                f.sel = 0;
+            }
             Some(Popup::Picker { q, .. }) => {
                 *q += &line;
                 self.search_at = soon;
@@ -3690,6 +3821,9 @@ impl App {
         }
         if matches!(self.popup, Some(Popup::Places(_))) {
             return self.join_key(&e);
+        }
+        if matches!(self.popup, Some(Popup::Forward(_))) {
+            return self.forward_key(e);
         }
         let mut search = false;
         if self.zooming() {
@@ -3781,6 +3915,7 @@ impl App {
             self.midnight,
             self.pull_at,
             self.hush,
+            self.slow_wake(),
             self.forum.as_ref().and_then(|f| f.at),
             self.tip.as_ref().and_then(|t| t.at),
             self.hint.as_ref().and_then(|h| h.at),
@@ -3857,6 +3992,7 @@ impl App {
         if self.pull_at.is_some_and(|t| t <= now) {
             self.pull();
         }
+        self.slow_tick();
         if self.hush.is_some_and(|t| t <= now) {
             self.hush = None;
             self.all();
@@ -3929,6 +4065,9 @@ fn amend(m: &mut Message, p: MessagePatch) {
     }
     if let Some(u) = p.mentions {
         m.mentions = u;
+    }
+    if p.call.is_some() {
+        m.call = p.call;
     }
 }
 

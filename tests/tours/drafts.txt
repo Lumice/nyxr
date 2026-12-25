@@ -1,0 +1,143 @@
+size 1100 740
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 900
+type first line
+key enter
+wait 600
+press-right MsgMenu($mine)
+wait 100
+press Reply(
+type hi @mir
+key tab
+type how are you
+drop notes.txt
+wait 300
+key ctrl+k
+type off-t
+key enter
+wait 900
+text elsewhere
+type yes
+key enter
+wait 600
+key ctrl+k
+type gen
+key enter
+wait 900
+text back
+check back
+restart
+wait 3500
+text restarted
+check restarted
+shot restarted.png
+drop notes.txt
+wait 300
+key enter
+wait 800
+text sent
+# Editing an old message puts the new one aside.
+type half a new message
+press-right MsgMenu($mine)
+wait 100
+press Edit(
+text editing
+key esc
+text cancelled
+press-right MsgMenu($mine)
+wait 100
+press Edit(
+type  !fail
+key enter
+wait 800
+text after-edit
+check edit-refused
+shot edit-refused.png
+press Rework(
+text reworked
+key esc
+text kept
+# A refused message stays with what it carried, and can be sent again.
+key ctrl+a
+key back
+press-right MsgMenu($mine)
+wait 100
+press Reply(
+type !flaky long story
+drop notes.txt
+wait 300
+key enter
+wait 800
+text refused
+check refused
+shot refused.png
+type typing on
+press Resend(
+wait 800
+text resent
+key ctrl+a
+key back
+# Everything it carried comes back with it.
+press-right MsgMenu($mine)
+wait 100
+press Reply(
+type !fail
+drop notes.txt
+wait 300
+key enter
+wait 600
+press Rework(
+wait 100
+text all-back
+key ctrl+a
+key back
+press Unattach(0)
+key esc
+# Or taken back, in front of what has been typed since.
+type !fail
+key enter
+wait 600
+type new words
+press Rework(
+text taken-back
+key ctrl+a
+key back
+type !fail
+key enter
+wait 600
+press Unsend(
+check removed
+# What was sent does not come back when the session ends.
+type !lose
+key enter
+wait 6000
+text after-session
+# A session that ends in the middle of an edit leaves it an edit.
+type !lose
+key enter
+wait 300
+press-right MsgMenu($mine)
+wait 100
+press Edit(
+type  again
+wait 6000
+text reconnected
+key enter
+wait 800
+# And a reply keeps its file.
+type !lose
+key enter
+wait 300
+press-right MsgMenu($mine)
+wait 100
+press Reply(
+type with everything
+drop notes.txt
+wait 6000
+text reconnected-reply
+check reconnected

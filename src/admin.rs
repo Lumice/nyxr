@@ -102,6 +102,15 @@ pub struct Ask {
     req: Req,
 }
 
+impl Ask {
+    /// For the description of a file that waits to be sent. Nothing is
+    /// asked of Fluxer: `path` holds which file it is.
+    pub fn describe(title: String, q: String, file: u64) -> Ask {
+        let req = req("", file.to_string(), Value::Null, "");
+        Ask { title, q, hint: "What it shows", field: "describe", req }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Page {
     Roles,
@@ -539,6 +548,12 @@ impl App {
         let Some(Popup::Ask(a)) = &self.popup else { return };
         let mut r = a.req.clone();
         let q = a.q.trim();
+        if a.field == "describe" {
+            let (file, text) = (r.path.parse().unwrap_or(0), q.to_string());
+            self.popup = None;
+            self.describe(file, &text);
+            return self.all();
+        }
         if a.field == "handle" && !q.is_empty() {
             r.body = crate::friends::handle(q);
             self.request(r);

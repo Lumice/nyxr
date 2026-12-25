@@ -348,6 +348,8 @@ pub struct Attachment {
     pub id: Id,
     pub filename: String,
     pub size: u64,
+    #[serde(deserialize_with = "nul")]
+    pub description: String,
     #[serde(flatten)]
     pub media: Media,
 }
@@ -451,6 +453,7 @@ pub struct Message {
     #[serde(deserialize_with = "nul")]
     pub thread: Option<Box<Channel>>,
     pub message_snapshots: Vec<Snapshot>,
+    pub call: Option<Call>,
     #[serde(deserialize_with = "nul")]
     pub nonce: serde_json::Value,
     pub poll: Option<Box<crate::polls::Poll>>,
@@ -478,6 +481,18 @@ pub struct Reference {
     pub channel_id: Id,
     #[serde(deserialize_with = "oid")]
     pub message_id: Id,
+    /// 1 for a forwarded message, 0 for a reply.
+    #[serde(rename = "type", deserialize_with = "nul")]
+    pub kind: u8,
+}
+
+/// What a call message says about its call.
+#[derive(Deserialize, Clone, Default)]
+#[serde(default)]
+pub struct Call {
+    #[serde(deserialize_with = "ids")]
+    pub participants: Vec<Id>,
+    pub ended_timestamp: Option<String>,
 }
 
 /// Message Update may leave fields out, so it is applied over the old message.
@@ -494,6 +509,7 @@ pub struct MessagePatch {
     pub attachments: Option<Vec<Attachment>>,
     pub mentions: Option<Vec<User>>,
     pub pinned: Option<bool>,
+    pub call: Option<Call>,
     pub thread: Option<Box<Channel>>,
     pub poll: Option<Box<crate::polls::Poll>>,
 }
@@ -622,6 +638,9 @@ pub struct Here {
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct Ready {
+    /// Taken from `user`, which other people's records don't have.
+    #[serde(skip)]
+    pub traits: Vec<String>,
     pub session_id: String,
     pub user: User,
     pub guilds: Vec<GuildIn>,

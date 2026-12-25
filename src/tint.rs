@@ -148,6 +148,7 @@ pub fn derive(bg: Color, text: Color, accent: Color) -> Colors {
         let c = from_hsv([(hue[0] + i as f32 / 6.0).fract(), 0.45, quiet]);
         (0..=40).map(|i| mix(c, BLACK, i as f32 / 40.0)).find(|c| contrast(*c, WHITE) >= BODY).unwrap_or(BLACK)
     });
+    let code = [raised, over(raised, hover)];
     Colors {
         bg,
         sidebar,
@@ -169,6 +170,10 @@ pub fn derive(bg: Color, text: Color, accent: Color) -> Colors {
         mention_bg,
         code_bg: raised,
         code_text: text,
+        code_keyword: readable(accent, &code, BODY),
+        code_string: readable(0xff6f_ae72, &code, BODY),
+        code_number: readable(0xffd0_9050, &code, BODY),
+        code_comment: readable(mix(text, bg, 0.45), &code, HINT),
         danger,
         on_danger: letters(danger),
         avatar_text: WHITE,
@@ -202,6 +207,11 @@ pub mod tests {
         want("text", c.text, &on, body);
         want("bright", c.bright, &on, body);
         want("code", c.code_text, &[c.code_bg, over(c.code_bg, c.hover)], body);
+        let code = [c.code_bg, over(c.code_bg, c.hover)];
+        for (what, col) in [("keywords", c.code_keyword), ("strings", c.code_string), ("numbers", c.code_number)] {
+            want(what, col, &code, body.min(BODY));
+        }
+        want("comments", c.code_comment, &code, HINT);
         want("muted", c.muted, &on, muted);
         let chosen = [c.bg, c.sidebar, c.rail, c.raised].map(|b| over(b, c.selected));
         want("selected text", c.selected_text, &chosen, body);

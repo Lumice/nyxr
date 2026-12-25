@@ -142,6 +142,11 @@ pub enum Ev {
         nonce: String,
         res: Res<()>,
     },
+    /// How much of a message's files has gone out, in percent.
+    Progress {
+        nonce: String,
+        pct: u8,
+    },
     Failed(String),
     Gifs {
         q: String,
@@ -194,6 +199,8 @@ pub enum Ev {
     /// A channel that was asked for, to open at a message, if not 0.
     /// A thread that was asked for, a message in it, and where that was.
     Fetched(Box<Channel>, Id, Id),
+    /// A thread that a message links to, to show its name.
+    Linked(Box<Channel>),
     /// Threads that aren't active, or posts that were searched for.
     Threads {
         to: crate::threads::List,
@@ -210,6 +217,14 @@ pub enum Ev {
     Direct(Box<Channel>),
     Image(u64, Option<Decoded>),
     Clipboard(Clip),
+    /// Something dragged onto the window.
+    Drag(crate::attach::Drag),
+    /// A small or large picture of a file waiting to be sent, and its own size.
+    Preview {
+        id: u64,
+        got: Option<(crate::canvas::Img, u32, u32)>,
+        large: bool,
+    },
     OpenChannel(Id),
     Poll(crate::polls::News),
 }
@@ -235,6 +250,10 @@ pub struct Http {
     pub gateway: String,
     pub web: String,
     pub invite: String,
+    /// Where links into this instance can point.
+    pub hosts: Vec<String>,
+    /// The instance's rules on how much an account may do.
+    pub limits: Value,
     token: Mutex<String>,
     /// Who may style their profile per server: see `here::gate`.
     pub per_server: Option<Vec<Vec<String>>>,
@@ -256,6 +275,26 @@ fn agent() -> ureq::Agent {
     )
 }
 
+/// Two minutes, and time for it all at 20 kB a second.
+fn upload_limit(bytes: usize) -> Duration {
+    Duration::from_secs(120 + bytes as u64 / 20_000)
+}
+
+/// What marks this account out for the instance's limits, such as "premium".
+/// Only one's own account carries it, so the other people don't need the field.
+fn own_traits(ready: &str) -> Vec<String> {
+    #[derive(serde::Deserialize, Default)]
+    #[serde(default)]
+    struct Own {
+        traits: Vec<String>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Only {
+        user: Own,
+    }
+    serde_json::from_str::<Only>(ready).map(|o| o.user.traits).unwrap_or_default()
+}
+
 impl Http {
     /// Reads the instance's discovery document to find its endpoints.
     pub fn discover(instance: &str) -> Res<Http> {
@@ -274,6 +313,8 @@ impl Http {
             web: ep("webapp"),
             invite: ep("invite"),
             per_server: crate::here::gate(&v["limits"]),
+            hosts: crate::jump::hosts(&v, instance),
+            limits: v["limits"].clone(),
             token: Mutex::new(String::new()),
             agent,
         })
@@ -284,7 +325,7 @@ impl Http {
     }
 
     /// `code` is set to Fluxer's name for what went wrong.
-    fn run(&self, method: &str, path: &str, body: Body, code: &mut String) -> Res<Vec<u8>> {
+    fn run(&self, method: &str, path: &str, body: Body<'_>, code: &mut String) -> Res<Vec<u8>> {
         let url = format!("{}/v1{path}", self.api);
         for attempt in 0..3 {
             // Without these, Fluxer says that threads don't exist, and leaves the
@@ -300,16 +341,28 @@ impl Http {
                 Body::Json(v) => self
                     .agent
                     .run(b.header("Content-Type", "application/json").body(v.to_string()).map_err(|e| e.to_string())?),
-                Body::Files(payload, files) => {
+                Body::Files(payload, files, tell) => {
                     let p = payload.to_string();
                     let names: Vec<String> = (0..files.len()).map(|i| format!("files[{i}]")).collect();
                     let mut form = ureq::unversioned::multipart::Form::new().text("payload_json", &p);
-                    for (n, (name, data)) in names.iter().zip(files) {
+                    for (n, (name, data)) in names.iter().zip(*files) {
                         form = form.part(n, ureq::unversioned::multipart::Part::bytes(data).file_name(name));
                     }
-                    let mut rq = self.agent.post(&url).header(know, what);
+                    // A large file on a slow line takes longer than any request
+                    // should, so the limit grows with what there is to send.
+                    let bytes: usize = files.iter().map(|f| f.1.len()).sum();
+                    let rq = self.agent.post(&url).config().timeout_global(None);
+                    let rq = rq.timeout_send_body(Some(upload_limit(bytes)));
+                    let rq = rq.timeout_recv_response(Some(Duration::from_secs(120)));
+                    let mut rq = rq.timeout_recv_body(Some(Duration::from_secs(60))).build().header(know, what);
                     rq = rq.header("Authorization", self.token.lock().unwrap().clone());
-                    rq.send(form)
+                    // Read through a counter, for the progress line. With the
+                    // length given, it goes out as it would have otherwise.
+                    let total = form.content_length().unwrap_or(0);
+                    let kind = format!("multipart/form-data; boundary={}", form.boundary());
+                    rq = rq.header("Content-Type", kind).header("Content-Length", total);
+                    let mut counted = Counted { inner: &mut form, done: 0, total, pct: 0, tell: *tell };
+                    rq.send(ureq::SendBody::from_reader(&mut counted))
                 }
             };
             let mut r = sent.map_err(|e| e.to_string())?;
@@ -344,8 +397,24 @@ impl Http {
         let done = self.run(method, path, Body::Json(body), &mut code);
         done.map(|_| ()).map_err(|e| (code, e))
     }
-    pub fn upload(&self, path: &str, payload: Value, files: Vec<(String, Vec<u8>)>) -> Res<Vec<u8>> {
-        self.run("POST", path, Body::Files(payload, files), &mut String::new())
+    /// `tell` hears how many percent have gone out, each time that changes.
+    pub fn upload(&self, path: &str, payload: Value, files: &[(String, Vec<u8>)], tell: &dyn Fn(u8)) -> Res<Vec<u8>> {
+        self.run("POST", path, Body::Files(payload, files, tell), &mut String::new())
+    }
+
+    /// Writes what is at `url` into `to`, without holding it in memory.
+    pub fn download(&self, url: &str, to: &mut dyn std::io::Write) -> Res<()> {
+        let rq = self.agent.get(url).config().timeout_global(None);
+        let rq = rq.timeout_recv_response(Some(Duration::from_secs(60)));
+        let mut rq = rq.timeout_recv_body(Some(Duration::from_secs(3600))).build();
+        if url.starts_with(&format!("{}/", self.api)) {
+            rq = rq.header("Authorization", self.token.lock().unwrap().clone());
+        }
+        let mut r = rq.call().map_err(|e| e.to_string())?;
+        if !r.status().is_success() {
+            return Err(format!("HTTP {}", r.status()));
+        }
+        std::io::copy(&mut r.body_mut().as_reader(), to).map(drop).map_err(|e| e.to_string())
     }
 
     pub fn media_bytes(&self, url: &str) -> Res<Vec<u8>> {
@@ -363,10 +432,32 @@ impl Http {
     }
 }
 
-enum Body {
+enum Body<'a> {
     None,
     Json(Value),
-    Files(Value, Vec<(String, Vec<u8>)>),
+    Files(Value, &'a [(String, Vec<u8>)], &'a dyn Fn(u8)),
+}
+
+/// A body that says how far it has been read, which is how far it has been sent.
+struct Counted<'a> {
+    inner: &'a mut dyn std::io::Read,
+    done: u64,
+    total: u64,
+    pct: u8,
+    tell: &'a dyn Fn(u8),
+}
+
+impl std::io::Read for Counted<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.done += n as u64;
+        let pct = (self.done * 100 / self.total.max(1)).min(100) as u8;
+        if pct != self.pct {
+            self.pct = pct;
+            (self.tell)(pct);
+        }
+        Ok(n)
+    }
 }
 
 /// How long to wait before asking again, from what Fluxer says about it.
@@ -769,7 +860,8 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
         features: Vec<String>,
     }
     let ev = match name {
-        "READY" => p::<Ready>(d).map(|r| {
+        "READY" => p::<Ready>(d).map(|mut r| {
+            r.traits = own_traits(d);
             ses.id = r.session_id.clone();
             ses.me = r.user.id;
             Ev::Ready(Box::new(r))
@@ -963,6 +1055,8 @@ pub fn fake(api: String) -> (Net, mpsc::Receiver<Ev>, mpsc::Receiver<Value>) {
         web: s(),
         invite: s(),
         per_server: None,
+        hosts: vec![],
+        limits: Value::Null,
         token: Mutex::default(),
         agent: agent(),
     };
@@ -1021,5 +1115,13 @@ mod tests {
             assert_eq!(pause(Some(says)), Duration::from_secs_f64(secs), "{says}");
         }
         assert_eq!(pause(None), Duration::from_secs(2));
+    }
+
+    #[test]
+    fn a_large_upload_gets_longer() {
+        let secs = |bytes| upload_limit(bytes).as_secs();
+        assert_eq!(secs(0), 120);
+        // 40 MB must survive a line that needs half an hour for it.
+        assert!(secs(40 << 20) > 1800);
     }
 }

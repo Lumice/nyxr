@@ -59,7 +59,7 @@ impl App {
 
     /// What a click on a link does. `plain` says whether its text is its address.
     pub fn leads(&self, plain: bool, u: &str) -> Act {
-        if plain || self.trusted(u) {
+        if plain || self.trusted(u) || self.own_link(u) {
             Act::Url(u.into())
         } else {
             Act::Out(Way { url: u.into(), play: false })

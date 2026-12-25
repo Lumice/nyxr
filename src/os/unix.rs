@@ -176,6 +176,14 @@ pub fn paste(tx: &Tx) {
     };
     let types = String::from_utf8_lossy(&types).into_owned();
     let has = |t: &str| types.lines().any(|l| l == t);
+    // Files copied in a file manager come before their names as text.
+    if has("text/uri-list") {
+        let list = run(&["-t", "text/uri-list"]).unwrap_or_default();
+        let paths = crate::attach::uri_paths(&String::from_utf8_lossy(&list));
+        if !paths.is_empty() {
+            return crate::attach::read_files(&paths, tx, crate::attach::attached);
+        }
+    }
     if has("text/plain") || has("text/plain;charset=utf-8") || has("UTF8_STRING") {
         if let Ok(b) = run(&["-n", "-t", "text"]) {
             tx(Ev::Clipboard(Clip::Text(String::from_utf8_lossy(&b).into_owned())));

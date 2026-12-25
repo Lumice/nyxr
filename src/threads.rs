@@ -739,15 +739,15 @@ impl App {
             b["applied_tags"] = f.picked.iter().map(|t| t.to_string()).collect::<Vec<_>>().into();
         }
         // Kept until it worked, so a refused post can be sent again.
-        let files = self.files.clone();
-        let list: Vec<Value> = files.iter().enumerate().map(|(i, f)| json!({"id": i, "filename": f.0})).collect();
+        let files: Vec<(String, Vec<u8>)> = self.files.iter().map(|f| (f.name.clone(), f.data.to_vec())).collect();
+        let list: Vec<Value> = crate::attach::listed(&self.files);
         self.net.side(move |h| {
             let path = format!("/channels/{id}/threads");
             let r = if files.is_empty() {
                 h.call("POST", &path, Some(b))
             } else {
                 b["message"]["attachments"] = list.into();
-                h.upload(&path, b, files)
+                h.upload(&path, b, &files, &|_| {})
             };
             Some(Ev::Posted(id, r.and_then(|b| serde_json::from_slice(&b).map(Box::new).map_err(|e| e.to_string()))))
         });

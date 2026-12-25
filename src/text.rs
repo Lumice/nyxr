@@ -18,6 +18,8 @@ pub const CODE: u8 = 16;
 #[derive(Clone, PartialEq)]
 pub enum Span {
     Link(String),
+    /// A link to a place in Fluxer, shown by its name. Made by the layout.
+    Jump(String),
     User(Id),
     Role(Id),
     Channel(Id),
@@ -25,6 +27,10 @@ pub enum Span {
     Emoji(Emoji),
     Spoiler,
     Code,
+    /// A word of a code block in its own colour.
+    Tint(crate::syntax::Tint),
+    /// A word of a system line that opens something.
+    Tap(crate::system::Tap),
 }
 
 #[derive(Clone)]
@@ -75,7 +81,7 @@ fn angle(s: &str) -> Option<(usize, String, Span)> {
     if let Some(r) = t.strip_prefix('#') {
         return Some((n, String::new(), Span::Channel(r.parse().ok()?)));
     }
-    if t.starts_with("http://") || t.starts_with("https://") {
+    if ["http://", "https://", "fluxer:/"].iter().any(|s| t.starts_with(s)) {
         return (!t.contains(char::is_whitespace)).then(|| (n, t.to_string(), Span::Link(t.to_string())));
     }
     if let Some(r) = t.strip_prefix("t:") {
@@ -185,7 +191,7 @@ fn inline(s: &str, st: u8, span: Option<&Span>, depth: u8, out: &mut Vec<Run>) {
                 if let Some((label, tail)) = rest[1..].split_once("](") {
                     if let Some((url, _)) = tail.split_once(')') {
                         let u = url.trim_matches(['<', '>']);
-                        let web = u.starts_with("https://") || u.starts_with("http://");
+                        let web = ["https://", "http://", "fluxer:/"].iter().any(|s| u.starts_with(s));
                         if web && !label.is_empty() && !label.contains('\n') && !u.contains(char::is_whitespace) {
                             flush(out);
                             inline(label, st, Some(&Span::Link(u.into())), depth + 8, out);
@@ -194,7 +200,10 @@ fn inline(s: &str, st: u8, span: Option<&Span>, depth: u8, out: &mut Vec<Run>) {
                     }
                 }
             }
-            'h' if !prev.is_alphanumeric() && (rest.starts_with("https://") || rest.starts_with("http://")) => {
+            'h' | 'f'
+                if !prev.is_alphanumeric()
+                    && ["https://", "http://", "fluxer:/"].iter().any(|s| rest.starts_with(s)) =>
+            {
                 let n = link_len(rest);
                 if n > 8 {
                     flush(out);
@@ -225,6 +234,24 @@ fn inline(s: &str, st: u8, span: Option<&Span>, depth: u8, out: &mut Vec<Run>) {
     push(out, &s[plain..], st, span.cloned());
 }
 
+/// A code block as runs, the parts to colour on their own.
+fn tinted(lang: &str, code: &str) -> Vec<Run> {
+    let run = |text: &str, span| Run { text: text.into(), st: CODE, span };
+    let mut out = Vec::new();
+    let mut done = 0;
+    for (r, tint) in crate::syntax::tint(lang, code) {
+        if r.start > done {
+            out.push(run(&code[done..r.start], None));
+        }
+        out.push(run(&code[r.clone()], Some(Span::Tint(tint))));
+        done = r.end;
+    }
+    if done < code.len() || out.is_empty() {
+        out.push(run(&code[done..], None));
+    }
+    out
+}
+
 pub fn parse(src: &str) -> Vec<Block> {
     let mut out: Vec<Block> = Vec::new();
     let mut rest = src.trim_end();
@@ -241,14 +268,13 @@ pub fn parse(src: &str) -> Vec<Block> {
         if let Some(body) = rest.strip_prefix("```") {
             if let Some(e) = body.find("```") {
                 flush(&mut para, &mut out);
-                let mut code = &body[..e];
+                let (mut code, mut name) = (&body[..e], "");
                 if let Some((lang, tail)) = code.split_once('\n') {
                     if !lang.contains(char::is_whitespace) && !tail.trim().is_empty() {
-                        code = tail;
+                        (code, name) = (tail, lang);
                     }
                 }
-                let run = Run { text: code.trim_matches('\n').into(), st: CODE, span: None };
-                out.push(Block { kind: Kind::Code, runs: vec![run] });
+                out.push(Block { kind: Kind::Code, runs: tinted(name, code.trim_matches('\n')) });
                 rest = body[e + 3..].trim_start_matches('\n');
                 continue;
             }
@@ -310,6 +336,10 @@ pub fn plain(src: &str, name: &dyn Fn(&Span) -> String) -> String {
             match &r.span {
                 Some(Span::Emoji(e)) => s += &format!(":{}:", e.name),
                 Some(Span::Spoiler) => s += "▒▒▒",
+                Some(sp @ Span::Link(u)) if r.text == *u => {
+                    let n = name(sp);
+                    s += if n.is_empty() { u } else { &n };
+                }
                 Some(sp) if r.text.is_empty() => s += &name(sp),
                 _ => s += &r.text,
             }
@@ -424,6 +454,8 @@ pub struct Look<'a> {
     pub link: Color,
     pub mention: Color,
     pub code_color: Color,
+    /// Keywords, strings, numbers and comments in code.
+    pub tint: [Color; 4],
     pub emoji: f32,
     /// Size of unicode emoji relative to the text.
     pub uni: f32,
@@ -613,6 +645,11 @@ impl Fonts {
         for r in runs {
             let shown = clean(&r.text);
             let mut a = base.clone();
+            // A bare link to somewhere in Fluxer shows where it leads.
+            let jump = match &r.span {
+                Some(s @ Span::Link(u)) if r.text == *u => Some((u, name(s).0)).filter(|j| !j.1.is_empty()),
+                _ => None,
+            };
             if r.st & BOLD != 0 {
                 a = a.weight(Weight::BOLD);
             }
@@ -627,6 +664,11 @@ impl Fonts {
             }
             if r.st & CODE != 0 {
                 a = a.family(Family::Name(look.code)).color(ct(look.code_color));
+            }
+            if let Some((u, label)) = jump {
+                spans.push(Span::Jump(u.clone()));
+                parts.push((self.known(&label).into_owned(), a.color(ct(look.mention)).metadata(spans.len())));
+                continue;
             }
             if let Some(s) = &r.span {
                 spans.push(s.clone());
@@ -648,7 +690,11 @@ impl Fonts {
                         parts.push((line(&t).into_owned(), a.color(ct(c.unwrap_or(look.mention)))));
                         continue;
                     }
-                    Span::Spoiler | Span::Code => {}
+                    Span::Tint(t) => a = a.color(ct(look.tint[*t as usize])),
+                    // Names stay as the line, the rest looks like a link.
+                    Span::Tap(crate::system::Tap::Person(_)) => {}
+                    Span::Tap(_) => a = a.color(ct(look.link)),
+                    Span::Jump(_) | Span::Spoiler | Span::Code => {}
                 }
             }
             for (t, emoji) in split_emoji(&shown) {
@@ -899,7 +945,7 @@ mod tests {
     #[test]
     fn blocks() {
         assert_eq!(show("# T\nx\n> q1\n> q2"), "Head(1)[T/1]Para[x]Quote[q1|\n|q2]");
-        assert_eq!(show("a```rust\nfn x\n```b"), "Para[a]Code[fn x/16]Para[b]");
+        assert_eq!(show("a```rust\nfn x\n```b"), "Para[a]Code[fn/16@other| x/16]Para[b]");
         assert_eq!(show("- a\n- b"), "Para[• a\n• b]");
         assert_eq!(show("```open"), "Para[```open]");
     }
@@ -994,6 +1040,7 @@ mod font_tests {
             code_color: color,
             emoji: 20.0,
             uni: 1.0,
+            tint: [color; 4],
         };
         f.layout(&[Run { text: s.into(), st: 0, span: None }], &look, 300, &|_| Default::default())
     }
