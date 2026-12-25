@@ -27,8 +27,8 @@ jobs:
     strategy:
       matrix:
         include:
-          - { os: macos-13, arch: x86_64 }
-          - { os: macos-14, arch: arm64 }
+          - { os: macos-26-intel, arch: x86_64 }
+          - { os: macos-26, arch: arm64 }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -45,7 +45,7 @@ jobs:
           ditto -c -k --sequesterRsrc --keepParent bundle/nyxr.app dist/$z
           (cd dist && shasum -a 256 $z > $z.sha256)
       - uses: actions/upload-artifact@v4
-        with: { name: mac-${{ matrix.arch }}, path: dist/ }
+        with: { name: "mac-${{ matrix.arch }}", path: dist/ }
   release:
     needs: [linux, mac]
     runs-on: ubuntu-24.04
