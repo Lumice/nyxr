@@ -1,0 +1,24 @@
+size 1100 740
+wait 300
+press Login
+wait 3000
+press View(Dms)
+press Friends(
+press Friends(Online)
+type @ThEo#0002
+hover Message(1002)
+check by-handle
+shot online-friends.png
+theme dusk
+key ctrl+back
+type teddy
+hover FullProfile(1002)
+check by-nickname
+shot friend-nickname.png
+theme page
+key ctrl+back
+type unknown
+check nobody
+shot friend-missing.png
+press Friends(Friends)
+hover Message(1001)

@@ -352,7 +352,7 @@ pub enum Popup {
     Case(Box<crate::judge::Case>),
     Report(Box<crate::report::Report>),
     Threads(Threads),
-    Friends { circle: Circle, scroll: f32 },
+    Friends { circle: Circle, q: String, scroll: f32 },
     Menu { x: i32, y: i32, items: Vec<(String, Act)> },
     Zoom(Zoom),
     Profile(Sheet),
@@ -4166,6 +4166,10 @@ impl App {
                 a.q += &line;
                 return self.admin_typed();
             }
+            Some(Popup::Friends { q, scroll, .. }) => {
+                *q += &line;
+                *scroll = 0.0;
+            }
             Some(Popup::Places(p)) => p.paste(&line),
             Some(Popup::Switcher { q, sel }) => {
                 *q += &line;
@@ -4296,6 +4300,11 @@ impl App {
                     return self.answer();
                 }
                 edit_line(&mut a.q, &e);
+            }
+            Some(Popup::Friends { q, scroll, .. }) => {
+                if edit_line(q, &e) {
+                    *scroll = 0.0;
+                }
             }
             Some(Popup::Picker { q, scroll, .. }) => {
                 if e.k == K::Enter {

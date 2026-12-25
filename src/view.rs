@@ -2937,7 +2937,7 @@ impl App {
             Popup::Report(r) => self.report_view(cv, r),
             Popup::Maker(m) => self.maker_view(cv, m),
             Popup::Threads(t) => self.threads_view(cv, t),
-            Popup::Friends { circle, scroll } => *scroll = self.friends_view(cv, *circle, *scroll),
+            Popup::Friends { circle, q, scroll } => *scroll = self.friends_view(cv, *circle, q, *scroll),
             Popup::Inbox(i) => self.inbox_view(cv, i),
             Popup::News { all, scroll } => *scroll = self.news_view(cv, *all, *scroll),
             Popup::Places(p) => self.join_view(cv, p),
