@@ -1,0 +1,69 @@
+size 1100 740
+wait 300
+press Login
+wait 3500
+key ctrl+k
+type Mira
+key enter
+wait 1200
+press Poll(Plus
+wait 200
+shot poll-menu.png
+press Poll(New
+wait 300
+shot poll-form-dm.png
+press Poll(Discard
+wait 300
+key ctrl+k
+type general rain
+key enter
+wait 1200
+press Poll(Plus
+press Poll(New
+wait 300
+press Poll(Post
+wait 300
+shot poll-form-empty.png
+type Which way up?
+key enter
+type Left
+key enter
+type Right
+key enter
+type Straight on
+press Poll(Emoji(0)
+wait 500
+shot poll-form-emoji.png
+press Emoji(Emoji
+wait 300
+press Poll(Multi(true)
+wait 200
+press Poll(Anonymous(true)
+wait 200
+press Poll(Hours(72)
+wait 200
+check form
+shot poll-form.png
+theme dusk
+shot poll-form-dusk.png
+theme wired
+click 5 5
+wait 300
+check closed
+press Poll(Plus
+press Poll(New
+wait 300
+shot poll-form-again.png
+size 1100 420
+wait 300
+key tab
+wait 200
+check small form
+shot poll-form-small.png
+size 1100 740
+wait 300
+key ctrl+enter
+wait 1500
+tally made
+check made
+shot poll-made.png

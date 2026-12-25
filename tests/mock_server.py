@@ -429,6 +429,10 @@ def emit(t, d):
             s.event(t, d)
 
 
+import mock_polls
+mock_polls.setup(sys.modules[__name__])
+
+
 SKIES = [((38, 28, 72), (236, 146, 120), (255, 226, 178)), ((22, 40, 74), (128, 178, 196), (244, 240, 214)),
          ((52, 30, 66), (198, 120, 158), (252, 214, 190)), ((20, 50, 62), (150, 196, 160), (250, 238, 190)),
          ((26, 24, 58), (120, 108, 190), (232, 222, 255))]
@@ -582,7 +586,7 @@ class H(BaseHTTPRequestHandler):
                 h = max(1, h * int(q["width"]) // w); w = int(q["width"])
             return self.out(picture(path, w, h, q.get("animated") == "true"), kind="image/webp")
         path = path[7:]
-        if self.headers.get("X-Fluxer-Features") != "channel_threads,stage_channels":
+        if self.headers.get("X-Fluxer-Features") != "channel_threads,polls,stage_channels":
             LOG.append("NO THREADS HEADER " + path)
         if method != "GET":
             LOG.append([method, path, b])
@@ -598,6 +602,8 @@ class H(BaseHTTPRequestHandler):
             return self.out({"status": "completed", "token": "mock-token"})
         if self.headers.get("Authorization") != "mock-token":
             return self.out({"message": "Unauthorized"}, 401)
+        if a := mock_polls.rest(self, method, path, q, b):
+            return self.out(*a)
         if m := re.fullmatch(r"/channels/(\d+)/call/(ring|stop-ringing)", path):
             c = next(c for c in DMS if c["id"] == m[1])
             states = [v for v in VOICE.values() if v["channel_id"] == m[1]]

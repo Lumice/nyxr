@@ -41,6 +41,7 @@ pub enum Sign {
     RaiseHand,
     LowerHand,
     Attach,
+    Plus,
     Emoji,
     Saved,
     Save,
@@ -257,6 +258,7 @@ impl Sign {
             Sign::RaiseHand => ("raise hand", "Ask to speak", None, HAND),
             Sign::LowerHand => ("lower hand", "Lower your hand", None, NO_HAND),
             Sign::Attach => ("+", "Attach a file", None, PLUS),
+            Sign::Plus => ("+", "Attach a file or make a poll", None, PLUS),
             Sign::Emoji => (":)", "Emoji", Some(Cmd::Emoji), SMILE),
             Sign::Saved => ("★", "Saved media", Some(Cmd::Saved), STAR),
             Sign::Save => ("☆", "Add to favourites", None, STAR),
@@ -426,7 +428,7 @@ impl App {
 mod tests {
     use super::*;
 
-    const ALL: [Sign; 36] = [
+    const ALL: [Sign; 37] = [
         Sign::Favourites,
         Sign::Messages,
         Sign::Add,
@@ -456,6 +458,7 @@ mod tests {
         Sign::RaiseHand,
         Sign::LowerHand,
         Sign::Attach,
+        Sign::Plus,
         Sign::Emoji,
         Sign::Saved,
         Sign::Save,

@@ -32,6 +32,7 @@ mod notes;
 mod notify;
 mod order;
 mod os;
+mod polls;
 mod prefs;
 mod script;
 mod server;

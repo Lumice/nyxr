@@ -1,0 +1,108 @@
+size 1100 1900
+wait 300
+press Login
+wait 3500
+key ctrl+k
+type antennas rain
+key enter
+wait 1500
+check opened
+tally start
+theme dusk
+shot polls-dusk.png
+theme wired
+shot polls-wired.png
+press Poll(Peek(
+wait 300
+check peek
+shot poll-peek.png
+press Poll(Peek(
+wait 300
+press Poll(Choose(*, 12)
+wait 200
+check chosen
+press Poll(Vote(
+wait 800
+press Poll(Choose(*, 21)
+press Poll(Choose(*, 22)
+press Poll(Vote(
+wait 800
+press Poll(Choose(*, 31)
+press Poll(Vote(
+wait 500
+press Poll(Choose(*, 61)
+press Poll(Vote(
+wait 500
+press Poll(Choose(*, 71)
+press Poll(Vote(
+wait 800
+tally voted
+shot poll-refused.png
+type !votes
+key enter
+wait 6000
+tally others
+check others
+shot polls-voted.png
+press Poll(Voters(*, 11)
+wait 800
+check voters
+shot poll-voters.png
+press Poll(Voters(*, 12)
+wait 600
+check voters two
+key esc
+press Poll(Voters(*, 41)
+wait 800
+wheel -3000
+wait 200
+press Poll(MoreVoters
+wait 800
+check more voters
+shot poll-voters-more.png
+key esc
+press Poll(Unvote(
+wait 600
+press Poll(Unvote(
+wait 600
+tally removed
+check removed
+press Poll(Choose(*, 13)
+press Poll(Vote(
+wait 800
+type !drop
+key enter
+wait 5000
+tally reconnected
+press-right Poll(Choose(*, 51)
+wait 200
+press Sure(
+wait 200
+shot poll-end-ask.png
+press Do(
+wait 1200
+tally ended
+check ended
+shot polls-ended.png
+press Jump(
+wait 800
+check jumped
+type !soon
+key enter
+wait 1500
+tally soon
+shot poll-soon.png
+wait 9000
+tally soon over
+check soon over
+size 420 900
+wait 700
+check narrow
+shot polls-narrow.png
+size 1100 740
+wait 700
+press Pins
+wait 800
+shot poll-pins.png
+press CloseSearch
+wait 300

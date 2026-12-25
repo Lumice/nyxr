@@ -34,7 +34,7 @@ const HEAD: u8 = 1;
 const DAY: u8 = 2;
 const NEW: u8 = 4;
 
-enum Pk {
+pub(crate) enum Pk {
     Text(TextBlock, Color),
     /// Text that is part of a control and can't be selected.
     Mark(TextBlock, Color),
@@ -50,17 +50,21 @@ enum Pk {
     Star(Box<Keep>),
     /// The card for an invite code, drawn from what is known by then.
     Invite(String),
+    /// Lights up under the pointer, with this corner radius.
+    Hover(i32),
+    /// A label and whether it is the main action. The part's act is its own.
+    Button(String, bool),
 }
 
-struct Part {
-    r: Rect,
-    k: Pk,
-    act: Option<Act>,
+pub(crate) struct Part {
+    pub r: Rect,
+    pub k: Pk,
+    pub act: Option<Act>,
 }
 
-struct Lay {
-    h: i32,
-    parts: Vec<Part>,
+pub(crate) struct Lay {
+    pub h: i32,
+    pub parts: Vec<Part>,
 }
 
 #[derive(Default)]
@@ -331,6 +335,7 @@ impl App {
         self.glows.get_mut().clear();
         self.texts.clear();
         self.dots.clear();
+        self.polls_unseen();
         let whole = cv.clip == Rect::new(0, 0, self.size.0, self.size.1);
         let (day, hour, min, ..) = crate::local(crate::now());
         if self.lay.turn(day) {
@@ -1031,9 +1036,14 @@ impl App {
         }
         let by = outer.bottom() - btn;
         let small = self.px(3.0);
-        if self.d.can_attach(self.chan) {
+        let polls = self.can_poll(self.chan);
+        if polls || self.d.can_attach(self.chan) {
             let r = Rect::new(outer.x + small, by + small, btn - 2 * small, btn - 2 * small);
-            self.sign_button(cv, r, Sign::Attach, Act::Attach);
+            let (sign, act) = match polls {
+                true => (Sign::Plus, Act::Poll(crate::polls::PollAct::Plus)),
+                false => (Sign::Attach, Act::Attach),
+            };
+            self.sign_button(cv, r, sign, act);
         }
         let mut bx = outer.right() - small;
         for (s, tab) in [(Some(Sign::Emoji), Tab::Emoji), (None, Tab::Gifs), (Some(Sign::Saved), Tab::Favs)] {
@@ -1217,6 +1227,9 @@ impl App {
         let m = &log.msgs[i];
         let f = Self::flags(log, i);
         let frame = self.imgs.frame;
+        if m.poll.is_some() && self.poll_outdated(m.id) {
+            self.lay.forget(m.id);
+        }
         if let Some(l) = self.lay.lays.get_mut(&m.id) {
             if l.0 == f {
                 l.2 = frame;
@@ -1399,6 +1412,7 @@ impl App {
             cv.fill(r, c.hover);
         }
         self.hits.push(Hit { r: clip, act: Act::Row, alt: Some(Act::MsgMenu(m.id)) });
+        self.poll_seen(m);
         let Some((f, lay, used)) = self.lay.lays.remove(&m.id) else { return false };
         let guild = self.guild_of(m.channel_id);
         let area = self.area_msgs;
@@ -1466,6 +1480,16 @@ impl App {
                 }
                 Pk::Mark(b, col) => self.block_view(cv, b, *col, pr, msg, area, &[]),
                 Pk::Star(_) => {}
+                Pk::Hover(rad) => {
+                    if self.hot(&pr.intersect(&area)) && self.popup.is_none() {
+                        cv.rrect(pr, *rad, c.hover);
+                    }
+                }
+                Pk::Button(s, strong) => {
+                    let n = self.hits.len();
+                    self.button(cv, pr, s, Act::Block, *strong);
+                    self.hits.truncate(n);
+                }
             }
             if let Some(a) = &p.act {
                 let alt = match a {
@@ -1544,7 +1568,7 @@ impl App {
     }
 
     /// One unwrapped piece of text at an exact pixel size.
-    fn plain_text(&mut self, s: &str, size: f32, col: Color) -> TextBlock {
+    pub(crate) fn plain_text(&mut self, s: &str, size: f32, col: Color) -> TextBlock {
         let t = self.theme.clone();
         let look = Look {
             family: &t.fonts.ui,
@@ -1988,10 +2012,18 @@ impl App {
             let mut first = (**r).clone();
             first.kind = 0;
             first.reactions.clear();
+            // Votes are cast on the message itself.
+            if first.poll.is_some() {
+                first.content = crate::polls::brief(&first).unwrap_or_default();
+                first.poll = None;
+            }
             let l = self.lay_message(&first, HEAD, width);
             let dy = y + h - self.px(6.0);
             out.extend(l.parts.into_iter().map(|p| Part { r: Rect { y: p.r.y + dy, ..p.r }, ..p }));
             return Lay { h: l.h + dy, parts: out };
+        }
+        if m.kind == crate::polls::RESULT {
+            return self.poll_result(m, x, y, w, guild);
         }
         if !matches!(m.kind, 0 | 19) {
             let who = self.d.user_name(m.author.id, guild);
@@ -2032,7 +2064,9 @@ impl App {
                     } else {
                         self.d.user_name(r.author.id, guild)
                     };
-                    let mut s = text::plain(&self.veil(&r.content), &|s| self.d.mention(s, guild).0);
+                    let said = crate::polls::brief(r)
+                        .unwrap_or_else(|| text::plain(&r.content, &|s| self.d.mention(s, guild).0));
+                    let mut s = self.veil(&said).into_owned();
                     if s.is_empty() {
                         s = "an attachment".into();
                     }
@@ -2093,6 +2127,7 @@ impl App {
             stickers: m.stickers.clone(),
         };
         y = self.body(&mut out, &own, x, y, w, guild, tail, Some((m.channel_id, m.id)));
+        y = self.poll_parts(&mut out, m, x, y, w);
         for code in self.invite_codes(m) {
             let r = Rect::new(x, y + self.px(2.0), w.min(self.px(420.0)), self.invite_height());
             out.push(Part { r, k: Pk::Invite(code), act: None });
@@ -2438,7 +2473,9 @@ impl App {
         }
         let size = t.fonts.size * self.scale * self.cfg.size(Sz::Text);
         for m in &s.hits[self.lay.found.len().min(s.hits.len())..] {
-            let mut body = text::plain(&self.veil(&m.content), &|s| self.d.mention(s, guild).0);
+            let said =
+                crate::polls::brief(m).unwrap_or_else(|| text::plain(&m.content, &|s| self.d.mention(s, guild).0));
+            let mut body = self.veil(&said).into_owned();
             if body.trim().is_empty() {
                 body = match (m.attachments.first(), m.embeds.first()) {
                     (Some(a), _) => a.filename.clone(),
@@ -2537,6 +2574,7 @@ impl App {
             Popup::Inbox(i) => self.inbox_view(cv, i),
             Popup::Places(p) => self.join_view(cv, p),
             Popup::Group(p) => self.group_view(cv, p),
+            Popup::Polls(panel) => self.poll_panel(cv, panel),
         }
         p
     }
@@ -3191,7 +3229,7 @@ impl App {
         (cols[0].max(cols[1]), note)
     }
 
-    fn emoji_grid(&mut self, cv: &mut Canvas, grid: Rect, q: &str, scroll: f32) -> (i32, String) {
+    pub(crate) fn emoji_grid(&mut self, cv: &mut Canvas, grid: Rect, q: &str, scroll: f32) -> (i32, String) {
         let c = self.theme.colors.clone();
         let q = q.trim().trim_matches(':').to_lowercase();
         let here = self.guild_of(self.chan);

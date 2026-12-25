@@ -453,6 +453,7 @@ pub struct Message {
     pub message_snapshots: Vec<Snapshot>,
     #[serde(deserialize_with = "nul")]
     pub nonce: serde_json::Value,
+    pub poll: Option<Box<crate::polls::Poll>>,
 }
 
 /// What a message answers, but not what that one answered in turn: nothing shows it,
@@ -475,6 +476,8 @@ fn reply<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Box<Message>>, D::Err
 pub struct Reference {
     #[serde(deserialize_with = "oid")]
     pub channel_id: Id,
+    #[serde(deserialize_with = "oid")]
+    pub message_id: Id,
 }
 
 /// Message Update may leave fields out, so it is applied over the old message.
@@ -492,6 +495,7 @@ pub struct MessagePatch {
     pub mentions: Option<Vec<User>>,
     pub pinned: Option<bool>,
     pub thread: Option<Box<Channel>>,
+    pub poll: Option<Box<crate::polls::Poll>>,
 }
 
 #[derive(Deserialize, Default)]

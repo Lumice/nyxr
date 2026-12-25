@@ -30,6 +30,12 @@
 - Server settings: who may write, the media filter, default notifications, the
   channel where new members are announced, the server's own invite link, and
   stickers.
+- Polls: answers with emoji, bars and shares, the time left, and votes that
+  show at once. Hidden results and anonymous votes stay hidden. See who voted,
+  in pages, where Fluxer allows it. Make a poll from the + beside the message
+  box; a half-written one is kept until you post or discard it. End your own
+  early. Search, pins, replies and notifications name the poll.
+- The "Create polls" permission of a role can now be changed.
 - Voice channels and calls: join, mute, deafen, ring a friend, see who talks, a
   volume for each person, and a choice of microphone and speakers. As their roles
   allow, moderators can mute people, move them or take them out.

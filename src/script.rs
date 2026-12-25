@@ -10,7 +10,7 @@
 //! motion 1 (things glide, which they don't otherwise), notch N (a wheel that glides),
 //! cues NAME (the sounds that would have been heard since the last time), talk-key NAME 0|1 (a key goes up or down),
 //! voice-settings NAME (as they are saved, and how loud the microphone is that is being tried),
-//! talking ID ID (these people are heard in our call, which works from then on).
+//! talking ID ID (these people are heard in our call, which works from then on), tally (the open channel's polls).
 
 use crate::app::{App, Config, KeyIn, K};
 use crate::canvas::{Canvas, Rect};
@@ -239,6 +239,7 @@ pub fn run(path: &str) {
                 println!("log strangers {arg}: {n}");
             }
             "where" => println!("log where {arg}: {}", a.d.chan_name(a.chan)),
+            "tally" => println!("log tally {arg}: {}", a.poll_tally()),
             "text" => println!("composer: {:?}", a.ed_string()),
             "speed" => {
                 let t = Instant::now();

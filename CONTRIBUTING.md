@@ -46,6 +46,7 @@ needs the `livekit-server` program and the Python packages `livekit` and `numpy`
 | `src/admin.rs` | Server settings and moderation |
 | `src/order.rs`, `src/log.rs` | Moving channels and roles, channel permissions, the audit log |
 | `src/threads.rs` | Threads and forums |
+| `src/polls.rs` | Polls: counting, drawing, who voted and the form |
 | `src/friends.rs` | Friends, requests and blocks |
 | `src/inbox.rs` | Recent mentions and unread channels |
 | `src/join.rs` | Invites, new servers and the public list |

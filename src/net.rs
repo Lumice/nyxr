@@ -211,6 +211,7 @@ pub enum Ev {
     Image(u64, Option<Decoded>),
     Clipboard(Clip),
     OpenChannel(Id),
+    Poll(crate::polls::News),
 }
 
 /// Which part of a channel's history was asked for.
@@ -282,11 +283,13 @@ impl Http {
         *self.token.lock().unwrap() = t.into();
     }
 
-    fn run(&self, method: &str, path: &str, body: Body) -> Res<Vec<u8>> {
+    /// `code` is set to Fluxer's name for what went wrong.
+    fn run(&self, method: &str, path: &str, body: Body, code: &mut String) -> Res<Vec<u8>> {
         let url = format!("{}/v1{path}", self.api);
         for attempt in 0..3 {
-            // Without this, Fluxer says that threads don't exist.
-            let (know, what) = ("X-Fluxer-Features", "channel_threads,stage_channels");
+            // Without these, Fluxer says that threads don't exist, and leaves the
+            // poll permissions of roles as they were.
+            let (know, what) = ("X-Fluxer-Features", "channel_threads,polls,stage_channels");
             let mut b = ureq::http::Request::builder().method(method).uri(&url).header(know, what);
             let token = self.token.lock().unwrap().clone();
             if !token.is_empty() {
@@ -320,6 +323,7 @@ impl Http {
                 return Ok(data);
             }
             let v: Value = serde_json::from_slice(&data).unwrap_or_default();
+            *code = v["code"].as_str().unwrap_or_default().into();
             // A wrong field says more about itself than the whole answer does.
             let v = if v["errors"][0]["message"].is_string() { &v["errors"][0] } else { &v };
             return Err(v["message"].as_str().map_or(format!("Fluxer returned HTTP {status}"), |m| m.to_string()));
@@ -328,13 +332,20 @@ impl Http {
     }
 
     pub fn get<T: DeserializeOwned>(&self, path: &str) -> Res<T> {
-        serde_json::from_slice(&self.run("GET", path, Body::None)?).map_err(|e| e.to_string())
+        let data = self.run("GET", path, Body::None, &mut String::new())?;
+        serde_json::from_slice(&data).map_err(|e| e.to_string())
     }
     pub fn call(&self, method: &str, path: &str, body: Option<Value>) -> Res<Vec<u8>> {
-        self.run(method, path, body.map_or(Body::None, Body::Json))
+        self.run(method, path, body.map_or(Body::None, Body::Json), &mut String::new())
+    }
+    /// Like `call`, but a failure says which one it was.
+    pub fn coded(&self, method: &str, path: &str, body: Value) -> Result<(), (String, String)> {
+        let mut code = String::new();
+        let done = self.run(method, path, Body::Json(body), &mut code);
+        done.map(|_| ()).map_err(|e| (code, e))
     }
     pub fn upload(&self, path: &str, payload: Value, files: Vec<(String, Vec<u8>)>) -> Res<Vec<u8>> {
-        self.run("POST", path, Body::Files(payload, files))
+        self.run("POST", path, Body::Files(payload, files), &mut String::new())
     }
 
     pub fn media_bytes(&self, url: &str) -> Res<Vec<u8>> {
@@ -773,6 +784,7 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
         "RECENT_MENTION_DELETE" => p::<Mix>(d).map(|x| Ev::MentionGone(x.message_id)),
         "CHANNEL_RECIPIENT_ADD" => p(d).map(|x| Ev::Groups(crate::group::Reply::Joined(x))),
         "CHANNEL_RECIPIENT_REMOVE" => p(d).map(|x| Ev::Groups(crate::group::Reply::Left(x))),
+        n if n.starts_with("MESSAGE_POLL_") => crate::polls::News::event(n, d).map(Ev::Poll),
         "VOICE_STATE_UPDATE" => p(d).map(|v| Ev::VoiceState(Box::new(v))),
         "VOICE_SERVER_UPDATE" => p(d).map(|w| Ev::Way(Box::new(w))),
         "CALL_CREATE" | "CALL_UPDATE" => p(d).map(|c| Ev::Call(Box::new(c), false)),

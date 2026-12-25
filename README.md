@@ -28,6 +28,8 @@ Unofficial. Not made or endorsed by Fluxer.
 - Servers and direct messages: send, reply, edit, delete, react
 - Pictures, files, GIFs, stickers and emoji, including animated ones
 - Threads and forums: posts with tags, search, archived ones, and who follows
+- Polls: vote, change or remove your vote, see who voted where Fluxer shows it,
+  write your own and end it early
 - Friends, friend requests and blocking
 - An inbox: recent mentions, which you can filter, mark read or remove, and
   channels with something new
@@ -148,6 +150,7 @@ pasting, Up, Shift+Enter and Esc stay as they are.
 | Ctrl+Plus, Ctrl+Minus, Ctrl+0 | Zoom, also Ctrl+scroll |
 | Alt+Left, Alt+Right | Back and forward, also the side mouse buttons |
 | Up | Edit your last message |
+| Ctrl+Enter | Post the poll you are writing. Tab and Enter move between its fields |
 | Shift+Enter | New line |
 | Esc | Close, or cancel a reply or edit |
 | Ctrl+Q | Quit |

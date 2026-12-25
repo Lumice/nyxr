@@ -254,6 +254,7 @@ pub enum Act {
     TryMic,
     /// The next key becomes the one to hold for talking.
     TalkKey,
+    Poll(crate::polls::PollAct),
 }
 
 /// What a size setting changes.
@@ -292,6 +293,7 @@ pub enum Popup {
     Inbox(crate::inbox::Inbox),
     Places(crate::join::Panel),
     Group(crate::group::Pick),
+    Polls(crate::polls::Panel),
 }
 impl Popup {
     /// Whether it is still there after a menu or question on top of it.
@@ -762,6 +764,7 @@ pub struct KeyIn {
 
 pub struct App {
     pub net: Net,
+    pub polls: crate::polls::Polls,
     pub d: Data,
     pub fonts: Fonts,
     pub theme: Rc<Theme>,
@@ -852,7 +855,7 @@ pub struct App {
     pub grid_busy: bool,
     /// Beginnings of names that suggestions were asked for.
     asked: HashSet<(Id, Id)>,
-    ask: Asker,
+    pub ask: Asker,
     pub revealed: HashSet<Id>,
     pub size: (i32, i32),
     /// Pixels per design unit: the display's scale times the zoom setting.
@@ -897,6 +900,7 @@ impl App {
         let ed = Editor::new(Buffer::new(&mut fonts.fs, Metrics::new(14.0, 20.0)));
         let mut a = App {
             net,
+            polls: Default::default(),
             d: Data::default(),
             fonts,
             theme: Rc::new(theme),
@@ -2217,6 +2221,7 @@ impl App {
                 self.all();
             }
             Ev::Failed(e) => self.say(e),
+            Ev::Poll(n) => self.poll_news(n),
             Ev::Gifs { q, res } => {
                 if self.grid_query(Tab::Gifs) == Some(q) {
                     self.grid_busy = false;
@@ -2363,6 +2368,7 @@ impl App {
     fn ready(&mut self, r: Ready) {
         self.offline = None;
         self.stars = Kept::default();
+        self.polls.session = r.session_id;
         let mut old = std::mem::replace(&mut self.d, Data { me: r.user.clone(), ..Default::default() });
         if old.me.id != self.d.me.id {
             old = Data::default();
@@ -2492,6 +2498,7 @@ impl App {
                 if late && channel == self.chan {
                     self.catch_up();
                 }
+                self.poll_loaded(channel);
             }
             Err(e) => log.error = Some(e),
         }
@@ -2613,7 +2620,8 @@ impl App {
             None if c.kind == 3 => format!("{who} in {}", self.d.chan_name(c.id)),
             None => who,
         };
-        let mut body = text::plain(&m.content, &|s| self.d.mention(s, m.guild_id).0);
+        let mut body =
+            crate::polls::brief(m).unwrap_or_else(|| text::plain(&m.content, &|s| self.d.mention(s, m.guild_id).0));
         if !self.cfg.preview {
             body = "Sent a message".into();
         }
@@ -2837,6 +2845,8 @@ impl App {
                 self.close();
             }
             Act::UnFav(id) => self.unkeep(id),
+            Act::Poll(a) => self.poll_act(a),
+            Act::Emoji(e) if self.poll_emoji(&e) => {}
             Act::Emoji(e) => {
                 let react = match &self.popup {
                     Some(Popup::Picker { react, .. }) => *react,
@@ -3178,8 +3188,10 @@ impl App {
         items.push(("Copy link".into(), Act::CopyText(format!("{web}/channels/{g}/{chan}/{id}"))));
         items.push(("Copy message ID".into(), Act::CopyText(id.to_string())));
         items.extend(self.message_items(&m));
+        items.extend(self.poll_items(&m));
         if m.author.id == me {
-            if matches!(m.kind, 0 | 19) && open {
+            // A poll can't be edited.
+            if matches!(m.kind, 0 | 19) && open && m.poll.is_none() {
                 items.push(("Edit".into(), Act::Edit(id)));
             }
             items.push(("Delete".into(), Act::AskDelete(id)));
@@ -3268,12 +3280,18 @@ impl App {
         let (x, y) = self.mouse;
         match (&self.popup, &self.edits) {
             (None, _) => self.area_ed.contains(x, y),
+            (Some(Popup::Polls(_)), _) => {
+                matches!(self.hit(x, y), Some(Hit { act: Act::Poll(crate::polls::PollAct::Field(_)), .. }))
+            }
             (Some(_), Some(_)) => matches!(self.hit(x, y), Some(Hit { act: Act::Field(_), .. })),
             _ => false,
         }
     }
 
     pub fn drag(&mut self, x: i32, y: i32) {
+        if matches!(self.popup, Some(Popup::Polls(_))) {
+            return self.poll_drag(x, y);
+        }
         if self.popup.is_some() {
             return self.drag_field(x, y);
         }
@@ -3454,6 +3472,7 @@ impl App {
                 return self.all();
             }
             Some(Popup::Zoom(_)) => return self.zoom_by(1.2f32.powf(dy / (60.0 * self.scale)), (x, y)),
+            Some(Popup::Polls(_)) => return self.poll_wheel(dy),
             Some(_) => return,
             None => {}
         }
@@ -3543,7 +3562,12 @@ impl App {
             (K::Enter, _) if !e.shift && !shut => self.send(),
             (K::Up, _) if self.ed_text.is_empty() && self.editing.is_none() => {
                 let me = self.d.me.id;
-                let last = self.log().msgs.iter().rev().find(|m| m.author.id == me && matches!(m.kind, 0 | 19));
+                let last = self
+                    .log()
+                    .msgs
+                    .iter()
+                    .rev()
+                    .find(|m| m.author.id == me && matches!(m.kind, 0 | 19) && m.poll.is_none());
                 if let Some(id) = last.map(|m| m.id).filter(|_| !shut) {
                     self.act(Act::Edit(id));
                 }
@@ -3613,6 +3637,7 @@ impl App {
             }
             Some(Popup::Maker(_)) => return self.maker_paste(&line),
             Some(Popup::Settings { page: me::Page::Look, .. }) => return self.add_theme(&t),
+            Some(Popup::Polls(_)) => self.poll_paste(&t),
             Some(_) => {
                 if let Some(f) = self.form() {
                     f.insert(&t);
@@ -3644,6 +3669,9 @@ impl App {
     }
 
     fn popup_key(&mut self, e: KeyIn) {
+        if matches!(self.popup, Some(Popup::Polls(_))) {
+            return self.poll_key(e);
+        }
         if e.k == K::Esc {
             return self.close();
         }
@@ -3758,6 +3786,7 @@ impl App {
             self.hint.as_ref().and_then(|h| h.at),
             self.motion.at,
             self.voice_wake(),
+            self.poll_wake(),
         ]
         .into_iter()
         .flatten()
@@ -3792,6 +3821,7 @@ impl App {
         if self.motion.at.is_some_and(|t| t <= now) {
             self.motion_step(now);
         }
+        self.poll_tick(now);
         if self.dots_move() && self.dot_at <= now {
             self.dot = (self.dot + 1) % 3;
             self.dot_at = now + Duration::from_millis(350);
@@ -3879,6 +3909,9 @@ impl App {
 
 /// Changes a message to what its update says.
 fn amend(m: &mut Message, p: MessagePatch) {
+    if let (Some(old), Some(new)) = (&mut m.poll, p.poll) {
+        old.merge(*new);
+    }
     if let Some(c) = p.content {
         m.content = c;
     }
