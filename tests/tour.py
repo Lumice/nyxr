@@ -47,6 +47,9 @@ EXPECT = {
     "threads": [r'WS 14 .*"thread_member_lists": \["\d+"\]', r'WS 14 .*"thread_member_lists": \[\]', r'POST /channels/\d+/messages/\d+/threads .*"Weather log"', r'PATCH /channels/\d+ .*"name": "Weather log 2"',
                 r'PATCH /channels/\d+/thread-members/@me/settings .*"flags": 2', r'DELETE /channels/\d+/thread-members/@me ', r'PUT /channels/\d+/thread-members/@me ', r'DELETE /channels/\d+ ',
                 r'PATCH /channels/\d+ .*"archived": true', r'PATCH /channels/\d+ .*"archived": false', r'PATCH /channels/\d+ .*"locked": true', r'POST /channels/\d+/threads .*"type": 12'],
+    "themes": [r'log theme my theme: ".*radius = 0.*, uses my theme', r'log theme moss: ".*accent = ..#8fa35f.*, uses moss', r'log theme gone: "none", uses wired',
+               r'log theme open: "none", uses tries one', r'log theme left: "none", uses wired', r'log theme lichen: ".*accent = ..#cf8a35.*, uses lichen', r'log theme fern: ".*# by hand.*, uses tries one',
+               r'log theme fern: "\[colors\].*, uses fern', r'log theme wired 2: ".*, uses wired 2', r'log theme shared: "none"', r'copied "# nyxr theme: fern\\n\[colors\]'],
     "panels": [r'POST /users/@me/channels .*1004', r'POST /channels/\d+/messages .*hello Okonkwo',
                r'PATCH /users/@me/guilds/\d+/settings '],
 }

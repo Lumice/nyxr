@@ -161,8 +161,6 @@ fn bytes(n: u64) -> String {
     }
 }
 
-const AVATARS: [Color; 6] = [0xff4641d9, 0xfff0b100, 0xff00bba7, 0xff2b7fff, 0xffad46ff, 0xff6a7282];
-
 impl App {
     #[allow(clippy::too_many_arguments)]
     pub fn txt(&mut self, cv: &mut Canvas, s: &str, x: i32, cy: i32, w: i32, f: Face, c: Color) -> i32 {
@@ -249,9 +247,10 @@ impl App {
                 return;
             }
         }
-        cv.rrect(r, rad, AVATARS[(id % 6) as usize]);
+        let (bg, fg) = (self.theme.colors.avatars[(id % 6) as usize], self.theme.colors.avatar_text);
+        cv.rrect(r, rad, bg);
         let s: String = name.chars().next().into_iter().flat_map(|c| c.to_uppercase()).collect();
-        self.centre(cv, &s, r, Face::Name, 0xffff_ffff);
+        self.centre(cv, &s, r, Face::Name, fg);
     }
 
     pub fn avatar(&mut self, cv: &mut Canvas, r: Rect, u: &User, guild: Id) {
@@ -302,6 +301,7 @@ impl App {
     }
 
     pub fn paint(&mut self, cv: &mut Canvas) {
+        self.stop_trying();
         self.hits.clear();
         self.signs.clear();
         self.texts.clear();
@@ -438,7 +438,7 @@ impl App {
         let bw = (self.tw(&s, Face::Small) + self.px(8.0)).max(bh);
         let r = Rect::new(right - bw, cy - bh / 2, bw, bh);
         cv.rrect(r, self.px(self.theme.shape.radius as f32).min(bh / 2), c.danger);
-        self.centre(cv, &s, r, Face::Small, c.on_accent);
+        self.centre(cv, &s, r, Face::Small, c.on_danger);
     }
 
     /// Who is typing in a channel of the sidebar: small pictures and moving
@@ -970,7 +970,8 @@ impl App {
         let who = self.typing.iter().filter(|t| t.0 == self.chan && self.d.users.contains_key(&t.1));
         let who: Vec<(String, Color)> = who
             .map(|t| {
-                let col = self.d.guild(guild).and_then(|g| g.color_of(t.1)).unwrap_or(c.text);
+                let col =
+                    self.d.guild(guild).and_then(|g| g.color_of(t.1)).map(|r| self.theme.readable(r)).unwrap_or(c.text);
                 (self.d.user_name(t.1, guild), col)
             })
             .collect();
@@ -1475,7 +1476,10 @@ impl App {
             emoji: emoji + 2.0 * self.scale,
         };
         let d = &self.d;
-        self.fonts.layout(runs, &look, w, &|s| d.mention(s, guild))
+        self.fonts.layout(runs, &look, w, &|s| {
+            let (name, col) = d.mention(s, guild);
+            (name, col.map(|r| t.readable(r)))
+        })
     }
 
     /// Lays out marked-up text at (x, y) and returns the y below it.
@@ -1946,7 +1950,7 @@ impl App {
             let mut nx = x;
             for (s, face, col, act) in [
                 (t.shape.author_prefix.clone(), Face::MsgName, c.muted, None),
-                (name, Face::MsgName, col.unwrap_or(c.bright), who),
+                (name, Face::MsgName, col.map_or(c.bright, |r| t.readable(r)), who),
                 (t.shape.author_suffix.clone(), Face::MsgName, c.muted, None),
                 (tag.into(), Face::Tag, c.on_accent, None),
                 (when, Face::MsgSmall, c.muted, None),
@@ -2236,7 +2240,7 @@ impl App {
                     if !here {
                         cv.fill(ar, with_alpha(c.sidebar, 150));
                     }
-                    let col = self.d.guild(guild).and_then(|g| g.color_of(id)).unwrap_or(c.text);
+                    let col = self.d.guild(guild).and_then(|g| g.color_of(id)).map(|r| t.readable(r)).unwrap_or(c.text);
                     let col = if here { col } else { c.faint };
                     let tx = ar.right() + self.px(9.0);
                     let mut tw = r.right() - tx - self.px(4.0);
@@ -2355,7 +2359,8 @@ impl App {
             let edge = if hot { c.accent } else { c.border };
             cv.boxed(r, self.px(t.shape.radius as f32), self.px(1.0), edge, c.raised);
             let cy = r.y + gap + self.px(8.0);
-            let col = self.d.guild(guild).and_then(|g| g.color_of(m.author.id)).unwrap_or(c.bright);
+            let col =
+                self.d.guild(guild).and_then(|g| g.color_of(m.author.id)).map(|r| t.readable(r)).unwrap_or(c.bright);
             let name = if m.webhook_id == 0 { self.d.user_name(m.author.id, guild) } else { m.author.display().into() };
             let nw = self.txt(cv, &name, r.x + pad, cy, w / 2, Face::Name, col);
             let when = crate::when(unix_secs(m.id));
@@ -2406,6 +2411,7 @@ impl App {
             Popup::Profile(s) => s.scroll = self.profile_view(cv, s),
             Popup::Settings { page, scroll } => *scroll = self.settings_view(cv, *page, *scroll),
             Popup::Admin(a) => self.admin_view(cv, a),
+            Popup::Maker(m) => self.maker_view(cv, m),
             Popup::Threads(t) => self.threads_view(cv, t),
             Popup::Friends { circle, scroll } => *scroll = self.friends_view(cv, *circle, *scroll),
         }
@@ -2472,7 +2478,7 @@ impl App {
 
         let mut y = ar.bottom() + self.px(10.0);
         let line = self.px(20.0);
-        let col = self.d.guild(guild).and_then(|g| g.color_of(user)).unwrap_or(c.bright);
+        let col = self.d.guild(guild).and_then(|g| g.color_of(user)).map(|r| t.readable(r)).unwrap_or(c.bright);
         let name = name.unwrap_or_else(|| self.d.user_name(user, guild));
         let (face, nh) = if s.full { (Face::Big, self.px(36.0)) } else { (Face::Name, line) };
         let nw = self.tw(&name, face).min(iw - self.px(60.0));
@@ -2644,7 +2650,7 @@ impl App {
             let (h, gap) = (self.px(22.0), self.px(5.0));
             let mut rx = ix;
             for (_, name, color) in roles {
-                let col = if color == 0 { c.text } else { 0xff00_0000 | color };
+                let col = if color == 0 { c.text } else { t.readable(color) };
                 let rw = (self.tw(&name, Face::Small) + self.px(14.0)).min(iw);
                 if rx + rw > ix + iw && rx > ix {
                     rx = ix;

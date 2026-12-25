@@ -23,6 +23,8 @@ struct Win {
     /// Damage of the previous frame, for buffers that are two frames old.
     last: Rect,
     title: String,
+    /// Whether the frame of the window was asked to be dark.
+    dark: Option<bool>,
     cursor: CursorIcon,
     down: bool,
     /// Ctrl+wheel travel that has not become a zoom step yet.
@@ -52,6 +54,7 @@ pub fn run() {
         mods: ModifiersState::empty(),
         last: Rect::default(),
         title: String::new(),
+        dark: None,
         cursor: CursorIcon::Default,
         down: false,
         turn: 0.0,
@@ -100,6 +103,11 @@ impl Win {
         if let Some((win, _)) = &self.win {
             if !self.app.dirty.empty() {
                 win.request_redraw();
+            }
+            let dark = self.app.theme.dark();
+            if self.dark != Some(dark) {
+                win.set_theme(Some(if dark { winit::window::Theme::Dark } else { winit::window::Theme::Light }));
+                self.dark = Some(dark);
             }
             let t = self.app.title();
             if t != self.title {

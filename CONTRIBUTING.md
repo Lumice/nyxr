@@ -19,7 +19,7 @@ test with a script on a real account.
 - **Memory and idle CPU.** Nothing may wake up when nothing changes. Say in the
   pull request if a change adds a dependency or makes the client use more.
 - **Themes.** Take colours, fonts and corners from the theme. Check the change
-  in both `wired` and `dusk`.
+  in `wired`, `dusk` and `page`, which is light.
 - **Privacy.** The session is sent to the API and gateway only, never to the
   media host. The tour checks this.
 
@@ -51,4 +51,5 @@ needs the `livekit-server` program and the Python packages `livekit` and `numpy`
 | `src/images.rs` | Picture cache and animation |
 | `src/model.rs` | What Fluxer sends |
 | `src/theme.rs`, `src/prefs.rs` | Themes, synced favourites |
+| `src/tint.rs`, `src/maker.rs` | Contrast and colour sums, making and sharing themes |
 | `src/window.rs`, `src/script.rs` | The real window, and the one for tests |

@@ -109,6 +109,7 @@ check status
 press Settings(Look
 wait 100
 shot me-look.png
+wheel -900
 press Flip(Animate
 wait 200
 press Settings(Alerts

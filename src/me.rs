@@ -346,22 +346,7 @@ impl App {
                 }
             }
             Page::Look => {
-                v.push(head("Theme"));
-                for n in crate::theme::names() {
-                    let on = n == self.cfg.theme;
-                    let mut l = switch(&n, on, Act::Theme(n.clone()));
-                    // The theme's own colours, so it can be judged before switching.
-                    if let Ok(t) = crate::theme::load(&n) {
-                        l.swatch = vec![t.colors.bg, t.colors.text, t.colors.accent, t.colors.mention];
-                    }
-                    v.push(l);
-                }
-                v.push(Line {
-                    text: "Your own themes go in".into(),
-                    sub: crate::theme::dir().display().to_string(),
-                    col: Some(self.theme.colors.muted),
-                    ..Default::default()
-                });
+                v.extend(self.theme_lines());
                 v.push(head("Buttons"));
                 v.push(switch("Icons instead of words", self.cfg.icons, Act::Flip(Flip::Icons)));
                 v.push(head("Size"));

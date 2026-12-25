@@ -5,6 +5,7 @@
 //! drag-text TEXT (selects the message text containing it), wheel N, travel -1|1, type TEXT, key NAME, theme NAME, focus 0|1, attach TEXT,
 //! check NAME (partial repaints match a full one), shot FILE, text, log, lit, typing, where, strangers, speed, mem, cpu,
 //! until-playing N (waits for that many moving pictures), playing NAME (says how many there are),
+//! paste TEXT, theme-file NAME (what is in it, and which theme is used), theme-write NAME TEXT,
 //! slide ACTION PERCENT (holds a row, drags to that part of its width and stays there until `release`),
 //! motion 1 (things glide, which they don't otherwise), notch N (a wheel that glides),
 //! talking ID ID (these people are heard in our call, which works from then on).
@@ -167,6 +168,25 @@ pub fn run(path: &str) {
                 paint(&mut a, &mut buf);
                 let bad = part.iter().zip(&buf).filter(|(a, b)| a != b).count();
                 println!("check {arg}: {bad} stale pixels");
+            }
+            "paste" => {
+                // `\\n` stands for a new line, and @NAME for the text that copying this theme gives.
+                let s = match arg.strip_prefix('@') {
+                    Some(n) => format!("# nyxr theme: {n}\n{}", crate::theme::source(n).expect("a theme")),
+                    None => arg.replace("\\n", "\n"),
+                };
+                a.on_ev(Ev::Clipboard(crate::net::Clip::Text(s)));
+            }
+            "theme-file" => {
+                let s = crate::theme::read(arg);
+                let shown = if a.trying { "tries one" } else { &a.cfg.theme };
+                println!("log theme {arg}: {:?}, uses {shown}", s.as_deref().unwrap_or("none"));
+            }
+            "theme-write" => {
+                // As a person would with an editor.
+                let (name, src) = arg.split_once(' ').expect("theme-write NAME TEXT");
+                std::fs::create_dir_all(crate::theme::dir()).expect("folder");
+                std::fs::write(crate::theme::file(name).expect("name"), src.replace("\\n", "\n")).expect("file");
             }
             "attach" => {
                 a.on_ev(Ev::Clipboard(crate::net::Clip::File { name: "note.txt".into(), data: arg.as_bytes().into() }))

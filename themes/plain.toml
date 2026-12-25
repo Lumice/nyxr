@@ -1,0 +1,44 @@
+# Plain: neutral greys and one calm blue. Nothing to get used to.
+[colors]
+bg = "#1d1e20"
+sidebar = "#18191b"
+rail = "#141517"
+raised = "#27282b"
+input = "#25262a"
+hover = "#ffffff0d"
+selected = "#ffffff1c"
+selected_text = "#f3f4f5"
+border = "#34363a"
+bright = "#f3f4f5"
+text = "#d9dbde"
+muted = "#a0a4aa"
+faint = "#7f848b"
+accent = "#6fa3d8"
+on_accent = "#101214"
+link = "#82b3e4"
+mention = "#a9c9ea"
+mention_bg = "#6fa3d826"
+code_bg = "#141517"
+code_text = "#d9dbde"
+danger = "#ea8078"
+on_danger = "#101214"
+avatar_text = "#ffffff"
+avatars = ["#4a6d94", "#7a5c8f", "#3d7a6d", "#96604b", "#6b7040", "#5f6670"]
+
+[fonts]
+ui = "Inter, Noto Sans, Adwaita Sans, DejaVu Sans"
+names = "Inter, Noto Sans, Adwaita Sans, DejaVu Sans"
+code = "Noto Sans Mono, DejaVu Sans Mono, Liberation Mono"
+size = 14.5
+name_size = 14.5
+
+[shape]
+radius = 6
+avatar_radius = 50
+border = 1
+rule = "single"
+author_prefix = ""
+author_suffix = ""
+lowercase_categories = false
+bold_names = true
+contrast = 4.5

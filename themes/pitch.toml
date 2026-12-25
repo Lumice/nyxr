@@ -1,0 +1,45 @@
+# Pitch: true black, for screens that switch black pixels off. No lines, round
+# shapes, a little sea green.
+[colors]
+bg = "#000000"
+sidebar = "#000000"
+rail = "#000000"
+raised = "#111413"
+input = "#111413"
+hover = "#d5e5dd12"
+selected = "#1f3a30"
+selected_text = "#e4f3ec"
+border = "#1c2220"
+bright = "#eef2f0"
+text = "#c3cbc7"
+muted = "#8b9691"
+faint = "#6d7773"
+accent = "#7cc4a4"
+on_accent = "#000000"
+link = "#8fcdb2"
+mention = "#d9c08a"
+mention_bg = "#d9c08a1c"
+code_bg = "#141817"
+code_text = "#c3cbc7"
+danger = "#e58877"
+on_danger = "#000000"
+avatar_text = "#dfeae5"
+avatars = ["#23493b", "#4d3d22", "#24434f", "#4f2f2a", "#39324f", "#333a37"]
+
+[fonts]
+ui = "Cantarell, Adwaita Sans, Noto Sans, DejaVu Sans"
+names = "Cantarell, Adwaita Sans, Noto Sans, DejaVu Sans"
+code = "Adwaita Mono, Noto Sans Mono, DejaVu Sans Mono"
+size = 14.5
+name_size = 14.5
+
+[shape]
+radius = 14
+avatar_radius = 50
+border = 1
+rule = "none"
+author_prefix = ""
+author_suffix = ""
+lowercase_categories = true
+bold_names = true
+contrast = 4.5

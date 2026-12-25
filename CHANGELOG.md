@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Six more themes: `plain`, `page` (light), `pitch` (true black), `beacon` (high
+  contrast), `carbon` and `tram`. The list shows a sample of each.
+- Make a theme from three colours in the settings, with a colour picker and the
+  whole window as preview. Edit, rename, delete, copy and paste your own themes.
+- Colours of roles are made readable on the theme you use, and a font that isn't
+  installed is replaced by one of the same kind.
 - Voice channels and calls: join, mute, deafen, ring a friend, see who talks, a
   volume for each person, and a choice of microphone and speakers. As their roles
   allow, moderators can mute people, move them or take them out.

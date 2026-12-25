@@ -615,7 +615,7 @@ impl App {
         }
         let name = self.d.user_name(v.user_id, v.guild_id);
         let x = av.right() + self.px(8.0);
-        let own = self.d.guild(v.guild_id).and_then(|g| g.color_of(v.user_id));
+        let own = self.d.guild(v.guild_id).and_then(|g| g.color_of(v.user_id)).map(|r| t.readable(r));
         let col = own.unwrap_or(if talks { c.bright } else { c.muted });
         self.txt(cv, &name, x, cy, right - x, Face::Ui, col);
         let (act, alt) = (Act::Profile(v.user_id), Some(Act::PersonMenu(v.user_id)));

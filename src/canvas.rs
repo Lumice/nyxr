@@ -143,6 +143,16 @@ impl Canvas<'_> {
         }
     }
 
+    /// Fills with a colour worked out for each pixel.
+    pub fn shade(&mut self, r: Rect, f: impl Fn(i32, i32) -> Color) {
+        let c = self.clip.intersect(&r);
+        for y in c.y..c.bottom() {
+            for x in c.x..c.right() {
+                self.buf[(y * self.w + x) as usize] = f(x - r.x, y - r.y) & 0xff_ffff;
+            }
+        }
+    }
+
     /// A bordered box: the border colour with the fill inset by `t`.
     pub fn boxed(&mut self, r: Rect, rad: i32, t: i32, border: Color, bg: Color) {
         self.rrect(r, rad, border);
@@ -274,6 +284,7 @@ mod tests {
         let img = Img { w: 1, h: 1, px: vec![0xffff_ffff] };
         c.image(Rect::new(-3, -3, 30, 30), &img, 4);
         c.mask(-1, -1, 20, 20, &[255; 400], 0xffff_ffff);
+        c.shade(Rect::new(-5, -5, 50, 50), |_, _| 0xffff_ffff);
         for (x, y) in [(8, 3), (-9, 3), (3, 8), (3, -9), (7, 7)] {
             c.mask(x, y, 2, 2, &[255; 4], 0xffff_ffff);
             c.rgba(x, y, 2, 2, &[255; 16]);

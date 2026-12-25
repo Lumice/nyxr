@@ -158,6 +158,8 @@ pub struct Line {
     pub head: bool,
     pub col: Option<Color>,
     pub swatch: Vec<Color>,
+    /// Shows what a theme looks like.
+    pub sample: Option<Box<crate::theme::Theme>>,
     pub emoji: Option<Emoji>,
     /// Present for a switch.
     pub on: Option<bool>,
@@ -502,6 +504,10 @@ impl App {
             self.request(r);
             return self.all();
         }
+        if a.field == "theme" {
+            let new = q.to_string();
+            return self.rename_theme(&r.path, &new);
+        }
         let v = match a.field {
             "color" => match colour(q) {
                 Some(c) => json!(c),
@@ -556,7 +562,7 @@ impl App {
         let rank = self.d.rank(g, self.d.me.id);
         let mut roles: Vec<&Role> = guild.roles.values().collect();
         roles.sort_by_key(|r| (r.id == g, -r.position, r.id));
-        let tint = |r: &Role| (r.color != 0).then_some(0xff00_0000 | r.color);
+        let tint = |r: &Role| (r.color != 0).then(|| self.theme.readable(r.color));
         match a.page {
             Page::Roles => {
                 let mine: Vec<Id> = roles.iter().filter(|r| r.id != g && r.position < rank).map(|r| r.id).collect();
@@ -838,6 +844,11 @@ impl App {
                 self.pic(cv, Rect::new(x, mid - s / 2, s, s), &q, 0);
                 x += s + self.px(10.0);
             }
+            if let Some(s) = &l.sample {
+                let r = Rect::new(x, row.y + self.px(4.0), self.px(92.0), rh - self.px(8.0));
+                self.sample(cv, r, s);
+                x = r.right() + self.px(12.0);
+            }
             let mut right = row.right() - pad / 2;
             for col in l.swatch.iter().rev() {
                 let s = self.px(14.0);
@@ -864,7 +875,7 @@ impl App {
                 if over {
                     cv.rrect(b, rad, c.hover);
                 }
-                let danger = matches!(act, Act::Sure(..));
+                let danger = matches!(act, Act::Sure(..) | Act::Make(crate::maker::Do::Delete(..)));
                 let col = if danger {
                     c.danger
                 } else if over {

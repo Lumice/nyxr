@@ -504,6 +504,38 @@ impl Fonts {
         FontSystem::new_with_locale_and_db_and_fallback(locale.into(), db.clone(), found)
     }
 
+    /// The first installed font of a list such as "Inter, Noto Sans". Without
+    /// any, a common one of the same kind, so typewriter text stays that.
+    pub fn pick(&self, list: &str) -> String {
+        let find = |n: &str| {
+            let all = self.pristine.faces().flat_map(|f| &f.families);
+            all.map(|f| &f.0).find(|f| f.eq_ignore_ascii_case(n)).cloned()
+        };
+        let wanted: Vec<&str> = list.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+        if let Some(f) = wanted.iter().find_map(|n| find(n)) {
+            return f;
+        }
+        let low = list.to_lowercase();
+        let has = |words: &[&str]| words.iter().any(|w| low.contains(w));
+        let like: &[&str] = if has(&["mono", "code", "courier", "console", "terminal", "vga", "bios"]) {
+            &[
+                "DejaVu Sans Mono",
+                "Liberation Mono",
+                "Noto Sans Mono",
+                "Adwaita Mono",
+                "Hack",
+                "Ubuntu Mono",
+                "FreeMono",
+            ]
+        } else if has(&["serif"]) && !has(&["sans"]) {
+            &["Noto Serif", "DejaVu Serif", "Liberation Serif", "FreeSerif"]
+        } else {
+            &["Noto Sans", "DejaVu Sans", "Adwaita Sans", "Cantarell", "Liberation Sans", "Ubuntu", "FreeSans"]
+        };
+        // With none of these either, text shaping looks for one by itself.
+        like.iter().find_map(|n| find(n)).unwrap_or_else(|| wanted.first().map_or(String::new(), |s| s.to_string()))
+    }
+
     /// Replaces characters that no installed font can draw.
     fn known<'a>(&self, s: &'a str) -> std::borrow::Cow<'a, str> {
         if s.is_ascii() || !s.chars().any(|c| self.gaps.contains(&gap_key(c))) {
@@ -885,6 +917,19 @@ mod font_tests {
 
     fn opened(f: &Fonts) -> usize {
         f.fs.db().faces().filter(|x| matches!(x.source, fontdb::Source::SharedFile(..))).count()
+    }
+
+    #[test]
+    fn missing_fonts_have_a_stand_in() {
+        let f = Fonts::new();
+        let any = f.pristine.faces().next().expect("a font").families[0].0.clone();
+        assert_eq!(f.pick(&format!("No Such Font, {any}")), any);
+        assert_eq!(f.pick(&any.to_uppercase()), any);
+        let has = |n: &str| f.pristine.faces().any(|x| x.families.iter().any(|y| y.0 == n));
+        if has("DejaVu Sans Mono") {
+            assert_eq!(f.pick("No Such Mono"), "DejaVu Sans Mono");
+        }
+        assert_eq!(f.pick(""), f.pick("No Such Font"));
     }
 
     #[test]

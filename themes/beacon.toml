@@ -1,0 +1,45 @@
+# Beacon: high contrast for tired or weak eyes. White on black, larger type,
+# clear edges, and yellow for what is chosen.
+[colors]
+bg = "#000000"
+sidebar = "#000000"
+rail = "#000000"
+raised = "#121212"
+input = "#121212"
+hover = "#ffffff24"
+selected = "#ffd21f"
+selected_text = "#000000"
+border = "#a6a6a6"
+bright = "#ffffff"
+text = "#ffffff"
+muted = "#e8e8e8"
+faint = "#cccccc"
+accent = "#ffd21f"
+on_accent = "#000000"
+link = "#8ad4ff"
+mention = "#ffd21f"
+mention_bg = "#ffd21f1f"
+code_bg = "#1c1c1c"
+code_text = "#ffffff"
+danger = "#ffa99f"
+on_danger = "#000000"
+avatar_text = "#000000"
+avatars = ["#8ad4ff", "#ffd21f", "#8ee3a0", "#ffa99f", "#dcb8ff", "#dcdcdc"]
+
+[fonts]
+ui = "Atkinson Hyperlegible, DejaVu Sans, Noto Sans"
+names = "Atkinson Hyperlegible, DejaVu Sans, Noto Sans"
+code = "DejaVu Sans Mono, Noto Sans Mono, Liberation Mono"
+size = 17.0
+name_size = 17.0
+
+[shape]
+radius = 3
+avatar_radius = 20
+border = 2
+rule = "single"
+author_prefix = ""
+author_suffix = ""
+lowercase_categories = false
+bold_names = true
+contrast = 7.0

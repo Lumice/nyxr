@@ -7,6 +7,7 @@ use crate::canvas::Rect;
 use crate::friends::Circle;
 use crate::images::Store;
 use crate::keep::{Keep, Kept};
+use crate::maker::{self, Maker};
 use crate::me;
 use crate::model::*;
 use crate::net::{enc, At, Clip, Ev, Net, Tx};
@@ -145,6 +146,8 @@ pub enum Act {
     Emoji(Emoji),
     Sticker(Id),
     Theme(String),
+    /// Own themes: making, changing and sharing them.
+    Make(maker::Do),
     /// The settings window, at one of its pages.
     Settings(me::Page),
     /// A field of the profile form.
@@ -259,6 +262,7 @@ pub enum Popup {
     Zoom(Zoom),
     Profile(Sheet),
     Settings { page: me::Page, scroll: f32 },
+    Maker(Box<Maker>),
 }
 impl Popup {
     /// Whether it is still there after a menu or question on top of it.
@@ -269,6 +273,7 @@ impl Popup {
                 | Popup::Threads(_)
                 | Popup::Friends { .. }
                 | Popup::Settings { .. }
+                | Popup::Maker(_)
                 | Popup::Profile(Sheet { full: true, .. })
         )
     }
@@ -705,6 +710,10 @@ pub struct App {
     dragged: bool,
     /// Whose volume is being dragged, and the line it moves along.
     pub slide: Option<(Id, Rect)>,
+    /// The part of the colour picker being dragged.
+    pub grip: Option<maker::Grip>,
+    /// The window shows a theme that isn't saved yet.
+    pub trying: bool,
     /// The last click on a message: when, where, and which in a row.
     clicked: Option<(Instant, (i32, i32), u8)>,
     /// When a selection held at the edge scrolls on.
@@ -856,6 +865,8 @@ impl App {
             press: None,
             dragged: false,
             slide: None,
+            grip: None,
+            trying: false,
             clicked: None,
             pull_at: None,
             area_right: Rect::default(),
@@ -878,6 +889,7 @@ impl App {
         if let Some(e) = err {
             a.say(e);
         }
+        a.theme = Rc::new(a.dress((*a.theme).clone()));
         a.restyle();
         match std::fs::read_to_string(token_path()) {
             Ok(t) if !t.trim().is_empty() => a.net.connect(t.trim().to_string()),
@@ -925,7 +937,7 @@ impl App {
     pub fn set_theme(&mut self, name: &str) {
         match theme::load(name) {
             Ok(t) => {
-                self.theme = Rc::new(t);
+                self.theme = Rc::new(self.dress(t));
                 self.cfg.theme = name.into();
                 self.cfg.save();
                 self.restyle();
@@ -988,7 +1000,7 @@ impl App {
     pub fn focus(&mut self, on: bool) {
         self.focused = on;
         if on {
-            if theme_mtime(&self.cfg.theme) != self.theme_time {
+            if !self.trying && theme_mtime(&self.cfg.theme) != self.theme_time {
                 let n = self.cfg.theme.clone();
                 self.set_theme(&n);
             }
@@ -2583,6 +2595,7 @@ impl App {
                 self.over(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
             }
             Act::Theme(n) => self.set_theme(&n),
+            Act::Make(d) => self.make(d),
             Act::Switcher => self.popup = Some(Popup::Switcher { q: String::new(), sel: 0 }),
             Act::Close => self.close(),
             Act::Do(r) => self.request(*r),
@@ -2816,6 +2829,9 @@ impl App {
     }
 
     fn close(&mut self) {
+        if self.leave_maker() {
+            return;
+        }
         if let Some(Popup::Picker { .. }) = self.popup.take() {
             // The grids hold hundreds of glyphs and previews.
             (self.gifs, self.favs, self.fav_next) = (Vec::new(), Vec::new(), None);
@@ -3020,6 +3036,11 @@ impl App {
             self.slide = Some((*u, self.track(r)));
             return self.slide_to(x);
         }
+        if let Some(Hit { act: Act::Make(maker::Do::Grab(g)), .. }) = self.hit(x, y) {
+            let g = *g;
+            self.grab(Some(g));
+            return;
+        }
         if matches!(self.hit(x, y), Some(Hit { act: Act::Grab, .. })) {
             (self.press, self.dragged) = (Some((x, y)), false);
         } else if self.popup.is_none() && self.screen == Screen::Main && self.area_msgs.contains(x, y) {
@@ -3046,6 +3067,9 @@ impl App {
     pub fn pull(&mut self) {
         if self.slide.is_some() {
             return self.slide_to(self.mouse.0);
+        }
+        if self.grip.is_some() {
+            return self.pull_colour();
         }
         let Some((x, y)) = self.press else { return };
         let (mx, my) = self.mouse;
@@ -3084,6 +3108,9 @@ impl App {
     pub fn up(&mut self) {
         if self.slide.take().is_some() {
             return self.cfg.save();
+        }
+        if self.grab(None) {
+            return;
         }
         let Some(at) = self.press.take() else { return };
         self.pull_at = None;
@@ -3131,6 +3158,10 @@ impl App {
                 *scroll = (*scroll - dy).max(0.0);
                 return self.all();
             }
+            Some(Popup::Maker(m)) => {
+                m.scroll = (m.scroll - dy).max(0.0);
+                return self.all();
+            }
             Some(Popup::Zoom(_)) => return self.zoom_by(1.2f32.powf(dy / (60.0 * self.scale)), (x, y)),
             Some(_) => return,
             None => {}
@@ -3167,7 +3198,10 @@ impl App {
             return;
         }
         let ch = if e.ctrl && e.k == K::Char { e.text.to_lowercase() } else { String::new() };
+        let making = matches!(self.popup, Some(Popup::Maker(_)));
         match ch.as_str() {
+            // Leaving by accident would lose the colours.
+            "k" | "g" | "e" | "s" | "t" | "," | "f" | "u" if making => return,
             "m" if e.shift && self.voice.call.is_some() => return self.act(Act::Mute),
             "d" if e.shift && self.voice.call.is_some() => return self.act(Act::Deafen),
             "k" => return self.act(Act::Switcher),
@@ -3308,6 +3342,8 @@ impl App {
                 *q += &line;
                 self.search_at = soon;
             }
+            Some(Popup::Maker(_)) => return self.maker_paste(&line),
+            Some(Popup::Settings { page: me::Page::Look, .. }) => return self.add_theme(&t),
             Some(_) => {
                 if let Some(f) = self.form() {
                     f.insert(&t);
@@ -3351,6 +3387,9 @@ impl App {
         }
         if self.form().is_some() {
             return self.form_key(e);
+        }
+        if matches!(self.popup, Some(Popup::Maker(_))) {
+            return self.maker_key(&e);
         }
         let mut search = false;
         if self.zooming() {

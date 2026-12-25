@@ -44,7 +44,8 @@ Unofficial. Not made or endorsed by Fluxer.
 - Icons with their name and key when you rest on them, or words if you like
   those better
 - Short, cheap movements when you scroll or open something. They can be turned off
-- Your own themes, and separate sizes for text, emoji and reactions
+- Eight themes, light and dark, your own from three colours, and separate sizes
+  for text, emoji and reactions
 
 Not yet: video, screen sharing and stage channels. Calls need UDP, which some
 work and school networks block.
@@ -99,9 +100,27 @@ text. Right-click messages, people, channels, servers and GIFs for more.
 
 ## Themes
 
-`wired` and `dusk` are built in. Add your own as
-`~/.config/nyxr/themes/NAME.toml`, then pick it with Ctrl+T. A theme only needs
-what it changes. Saved edits show up when you focus the window again.
+![The page, plain, pitch, beacon, carbon and tram themes](docs/themes.png)
+
+| Theme | Looks like |
+| --- | --- |
+| `wired` | A text-mode screen with VGA names. The one you start with |
+| `dusk` | Warm violet, soft corners |
+| `plain` | Neutral dark grey and a calm blue |
+| `page` | Light, in book type, for long reading |
+| `pitch` | True black for OLED screens |
+| `beacon` | High contrast, larger type |
+| `carbon` | A typed form in blue ink on yellow paper |
+| `tram` | Bottle green enamel, cream letters, yellow signs |
+
+Pick one with Ctrl+T. "Make" there builds a theme from a background, a text
+colour and an accent, and starts with the fonts of the theme you use. The other
+colours are worked out so that everything stays readable. "Copy" puts a theme on
+the clipboard as text, and "Paste" or Ctrl+V on that page adds one from a friend.
+
+Themes are files, `~/.config/nyxr/themes/NAME.toml`. You can also write one by
+hand. It only needs what it changes. Saved edits show up when you focus the
+window again.
 
     base = "wired"
 
@@ -110,7 +129,7 @@ what it changes. Saved edits show up when you focus the window again.
     accent = "#7fd1b9"
 
     [fonts]
-    ui = "Inter"
+    ui = "Inter, Noto Sans"
     size = 15.0
 
     [shape]
@@ -118,7 +137,9 @@ what it changes. Saved edits show up when you focus the window again.
     author_prefix = ""
     author_suffix = ""
 
-Every setting is listed in [themes/wired.toml](themes/wired.toml).
+A font can be a list; the first one you have is used. `contrast` under `[shape]`
+is how readable the colours of roles are made, from 1 to 7. Every setting is
+listed in [themes/page.toml](themes/page.toml).
 
 ## Contributing
 

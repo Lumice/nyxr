@@ -1,0 +1,45 @@
+# Carbon: the yellow copy of a typed form. Blue carbon ink, ruled boxes and a
+# red stamp.
+[colors]
+bg = "#f3e8b4"
+sidebar = "#ebdea2"
+rail = "#e3d492"
+raised = "#f8f0c8"
+input = "#f8f0c8"
+hover = "#2d368212"
+selected = "#2d3682"
+selected_text = "#f8f0c8"
+border = "#7d80a0"
+bright = "#1a2160"
+text = "#2d3682"
+muted = "#4d538a"
+faint = "#60658d"
+accent = "#2d3682"
+on_accent = "#f8f0c8"
+link = "#2d3682"
+mention = "#98281c"
+mention_bg = "#98281c14"
+code_bg = "#e9dc9f"
+code_text = "#1a2160"
+danger = "#98281c"
+on_danger = "#f8f0c8"
+avatar_text = "#f8f0c8"
+avatars = ["#2d3682", "#98281c", "#3f5f3a", "#6a3f78", "#7a4f16", "#4d5164"]
+
+[fonts]
+ui = "Courier Prime, Liberation Mono, Cousine, DejaVu Sans Mono"
+names = "Courier Prime, Liberation Mono, Cousine, DejaVu Sans Mono"
+code = "Courier Prime, Liberation Mono, Cousine, DejaVu Sans Mono"
+size = 14.5
+name_size = 14.5
+
+[shape]
+radius = 0
+avatar_radius = 0
+border = 1
+rule = "double"
+author_prefix = ""
+author_suffix = ":"
+lowercase_categories = false
+bold_names = true
+contrast = 4.5

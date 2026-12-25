@@ -16,6 +16,7 @@ check saved
 key esc
 key ctrl+t
 wait 200
+wheel -900
 press Size(Zoom, 1)
 press Size(Text, 1)
 press Size(Emoji, 1)

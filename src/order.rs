@@ -123,7 +123,7 @@ impl App {
                     1 => "1 permission differs".into(),
                     n => format!("{n} permissions differ"),
                 };
-                let col = (color != 0).then_some(0xff00_0000 | color);
+                let col = (color != 0).then(|| self.theme.readable(color));
                 Line { text, sub, col, main: Some(Act::Admin(g, Page::Access(chan, id))), ..Default::default() }
             };
             let mut rows: Vec<Line> = roles.iter().map(|r| line(r.id, r.name.clone(), r.color)).collect();

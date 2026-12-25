@@ -1,0 +1,45 @@
+# Tram: bottle green enamel, cream letters and yellow signs. Narrow names like
+# those on a destination board.
+[colors]
+bg = "#14372e"
+sidebar = "#0f2c24"
+rail = "#0a211b"
+raised = "#1b463b"
+input = "#0f2c24"
+hover = "#f0e4c614"
+selected = "#f0e4c6"
+selected_text = "#0f2c24"
+border = "#39685b"
+bright = "#fdf4dc"
+text = "#ece1c6"
+muted = "#b3c4b2"
+faint = "#92aa9b"
+accent = "#eebc46"
+on_accent = "#0f2c24"
+link = "#f2cb6c"
+mention = "#f2cb6c"
+mention_bg = "#eebc461f"
+code_bg = "#0f2c24"
+code_text = "#ece1c6"
+danger = "#ffae96"
+on_danger = "#0f2c24"
+avatar_text = "#fdf4dc"
+avatars = ["#8a3a2c", "#2c5d86", "#7a5a14", "#5b4a7c", "#2f6d45", "#4a5a55"]
+
+[fonts]
+ui = "Liberation Sans, Nimbus Sans, Noto Sans, DejaVu Sans"
+names = "Roboto Condensed, Archivo Narrow, Liberation Sans Narrow, Nimbus Sans Narrow, Noto Sans"
+code = "Liberation Mono, Noto Sans Mono, DejaVu Sans Mono"
+size = 14.5
+name_size = 16.0
+
+[shape]
+radius = 3
+avatar_radius = 14
+border = 2
+rule = "single"
+author_prefix = ""
+author_suffix = ""
+lowercase_categories = false
+bold_names = true
+contrast = 4.5
