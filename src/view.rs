@@ -22,6 +22,8 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+mod topic;
+
 /// A folder's square in the server list, or the mark beside a server in an
 /// open one (with key -1).
 struct Tile {
@@ -170,8 +172,9 @@ pub fn guild_rows(d: &Data, g: Id, collapsed: &HashSet<Id>, open: Id) -> Vec<Id>
         out.push(cat.id);
         // What is new stays in sight when the rest is folded away.
         let quiet = d.hushed(cat.id);
-        let kept =
-            |c: &Channel| !collapsed.contains(&cat.id) || c.id == open || d.mentions(c.id) > 0 || !quiet && d.lit(c.id);
+        let kept = |c: &Channel| {
+            !collapsed.contains(&cat.id) || c.id == open || d.badge_mentions(c.id) > 0 || !quiet && d.lit(c.id)
+        };
         out.extend(all.iter().filter(|c| c.kind != 4 && c.parent_id == cat.id && kept(c)).map(|c| c.id));
     }
     let threads = d.followed(g, open);
@@ -686,7 +689,7 @@ impl App {
         let shown = !area.intersect(&old).empty();
         for ch in self.d.channels.values().filter(|_| shown) {
             let (n, new) = (self.d.mentions(ch.id), self.d.unread(ch.id));
-            if (n > 0 || new) && !self.d.muted(ch.id) && !waiting.contains(&ch.id) {
+            if (n > 0 || new) && self.d.badge_allows(ch.id, n) && !self.d.muted(ch.id) && !waiting.contains(&ch.id) {
                 let e = pings.entry(ch.guild_id).or_default();
                 e.0 += n;
                 e.1 |= new;
@@ -966,7 +969,7 @@ impl App {
                 let b = self.px(14.0);
                 cv.fill(Rect::new(area.x, cy - b / 2, self.px(3.0), b), c.bright);
             }
-            let n = self.d.mentions(id);
+            let n = self.d.badge_mentions(id);
             let mut x = r.x + inset;
             let mut right = r.right() - inset;
             if n > 0 && !on {
@@ -1065,9 +1068,16 @@ impl App {
         let x = av.right() + self.px(8.0);
         let w = sr.x - x - self.px(4.0);
         let doing = self.my_status();
-        let up = if doing.is_empty() { 0 } else { self.px(8.0) };
+        let emoji = self.d.set.custom_status.symbol().filter(|_| !self.cfg.streamer);
+        let up = if doing.is_empty() && emoji.is_none() { 0 } else { self.px(8.0) };
         self.txt(cv, me.display(), x, cy - up, w, Face::Name, c.text);
-        self.txt(cv, &doing, x, cy + self.px(8.0), w, Face::Small, c.muted);
+        let mut dx = 0;
+        if let Some(e) = emoji {
+            let side = self.px(16.0);
+            self.pic(cv, Rect::new(x, cy, side, side), &self.emoji_req(&e, side), 0);
+            dx = side + self.px(4.0);
+        }
+        self.txt(cv, &doing, x + dx, cy + self.px(8.0), w - dx, Face::Small, c.muted);
         self.sign_button(cv, sr, Sign::Settings, Act::Settings(crate::me::Page::Profile));
     }
 
@@ -1149,7 +1159,9 @@ impl App {
         let nw = self.marked(cv, ch.mark(), &name, Rect::new(x, 0, right - x, hh), c.bright);
         let tx = x + nw + self.px(16.0);
         if !topic.is_empty() && right - tx > self.px(40.0) {
-            self.txt(cv, &topic, tx, hh / 2, right - tx, Face::Small, c.muted);
+            let r = Rect::new(tx, 0, right - tx, hh);
+            self.txt(cv, &topic, tx, hh / 2, r.w, Face::Small, if self.hot(&r) { c.bright } else { c.muted });
+            tool_hits.push(Hit { r, act: Act::Topic, alt: Some(Act::ChanMenu(ch.id)) });
         }
         self.rule(cv, area.x, hh, area.w);
         self.hits.push(Hit { r: Rect::new(area.x, 0, area.w, hh), act: Act::Row, alt: Some(Act::ChanMenu(ch.id)) });
@@ -3025,8 +3037,11 @@ impl App {
             Popup::Switcher { q, sel } => self.switcher_view(cv, q, *sel),
             Popup::Forward(f) => self.forward_view(cv, f),
             Popup::Audience { scroll } => self.audience_view(cv, scroll),
+            Popup::Gate(id, scope, _) => self.gate_view(cv, *id, *scope),
+            Popup::Topic { scroll } => self.topic_view(cv, scroll),
             Popup::Zoom(z) => self.zoom_view(cv, z),
             Popup::Ask(a) => self.ask_view(cv, a),
+            Popup::Note(f) => self.note_view(cv, f),
             Popup::Way(w) => self.way_view(cv, w),
             Popup::Picker { tab, q, react, scroll } => *scroll = self.picker_view(cv, *tab, q, *react, *scroll),
             Popup::Profile(s) => s.scroll = self.profile_view(cv, s),
@@ -3041,6 +3056,7 @@ impl App {
             Popup::News { all, scroll } => *scroll = self.news_view(cv, *all, *scroll),
             Popup::Places(p) => self.join_view(cv, p),
             Popup::Group(p) => self.group_view(cv, p),
+            Popup::Invite(f) => self.invite_view(cv, f),
             Popup::Polls(panel) => self.poll_panel(cv, panel),
             Popup::Pins(s) => self.pins_view(cv, s),
         }
@@ -3307,7 +3323,7 @@ impl App {
         }
         if !preview && !self.cfg.streamer {
             y += self.px(6.0);
-            let act = Some(self.note_ask(user));
+            let act = Some(Act::EditNote(user));
             match self.d.notes.get(&user).cloned() {
                 Some(note) => {
                     head(&mut out, &mut y, "Private note");
@@ -3679,7 +3695,7 @@ impl App {
         self.panel(cv, r);
         let th = self.px(30.0);
         let mut y = r.y + p;
-        if react.is_none() {
+        if react.is_none() && !self.choosing_status() {
             let tabs =
                 [("Favourites", Tab::Favs), ("GIFs", Tab::Gifs), ("Emoji", Tab::Emoji), ("Stickers", Tab::Stickers)];
             let tw = (w - 2 * p) / 4;

@@ -856,3 +856,27 @@ fn preview_menu_keeps_other_flags_and_follows_partial_updates() {
     assert_eq!(label, "Show link previews");
     assert_eq!(r.body, json!({"flags":4096}));
 }
+
+#[test]
+fn restricted_destinations_never_open_through_a_jump_or_voice() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.d.channels.get_mut(&RANDOM).unwrap().nsfw_override = Some(true);
+    d.a.act(Act::Goto(RANDOM, 12));
+    assert_eq!(d.a.chan, GENERAL);
+    assert!(!d.a.logs.contains_key(&RANDOM));
+    assert!(matches!(d.a.popup, Some(Popup::Gate(RANDOM, crate::age::Gate::Closed, _))));
+    d.paint();
+    assert!(!d.a.hits.iter().any(|h| matches!(h.act, Act::AcceptEntry)));
+    d.a.act(Act::Close);
+    d.a.d.channels.get_mut(&RANDOM).unwrap().kind = 2;
+    d.a.act(Act::Voice(RANDOM));
+    assert!(d.a.voice.call.is_none());
+    assert_eq!(d.a.chan, GENERAL);
+    d.a.act(Act::Close);
+    d.a.d.me.nsfw_allowed = Some(true);
+    d.a.act(Act::Open(RANDOM));
+    assert!(matches!(d.a.popup, Some(Popup::Gate(RANDOM, crate::age::Gate::Channel(RANDOM), _))));
+    d.a.act(Act::Close);
+    assert_eq!(d.a.chan, GENERAL);
+}

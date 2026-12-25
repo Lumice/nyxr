@@ -58,6 +58,7 @@ check channels
 press Admin(*Invites
 wait 400
 press Invite(
+press Invitation(Copy)
 wait 600
 shot invites.png
 press Sure("Revoke

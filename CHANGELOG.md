@@ -36,6 +36,14 @@
   with suggestions while you type.
 - Read older pinned messages. Pick a recent search again, or clear them. They stay
   on this computer, and signing out removes them.
+- Click a channel's topic to read all of it, with links and emoji.
+- Set how long you appear as away or busy, and put an emoji in your status.
+- Choose how long an invite lasts, how often it works and whether it makes people
+  members for good. Send it straight to a friend.
+- Choose which channels show unread badges, apart from which ones notify you.
+- Channels for adults ask before they open, and stay shut where your account may
+  not see them.
+- Private notes keep their line breaks.
 - Typing takes about a quarter of the processor time it did.
 - Small windows keep the buttons, menus and settings within reach, and long menus
   scroll.

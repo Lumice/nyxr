@@ -56,6 +56,7 @@ USERS[4]["bot"] = True
 # A picture that moves.
 USERS[3]["avatar"] = "a_3"
 ME = USERS[0]
+ME["nsfw_allowed"] = True
 MINE = {"bio": "Night shift at the relay.", "pronouns": None, "accent_color": 0x9cbfae, "banner": None, "traits": ["premium"]}
 # The own profile in single servers.
 THERE = {}
@@ -143,7 +144,7 @@ for g in range(opt.guilds):
     stk = [{"id": str(7000 + g * 100 + i), "name": f"sticker {i}", "animated": i == 0} for i in range(5)]
     cat, cat2 = channel(gid, "Text Channels", 4, None, 1), channel(gid, "Projects", 4, None, 2)
     chans = [channel(gid, "welcome", 0, None, 0), cat,
-             channel(gid, "general", 0, cat["id"], 0, "Everything that fits **nowhere else**"), channel(gid, "off-topic", 0, cat["id"], 1),
+             channel(gid, "general", 0, cat["id"], 0, "Everything that fits **nowhere else**. See the channel guide for more details.\nhttps://example.org/guide <:nod:5004>"), channel(gid, "off-topic", 0, cat["id"], 1),
              channel(gid, "news", 5, cat["id"], 2), channel(gid, "Lounge", 2, cat["id"], 3), cat2] + \
             [channel(gid, n, 0, cat2["id"], i) for i, n in enumerate(["relay", "antennas", "a-channel-with-a-really-long-name-here", "logs"])]
     roles = [{"id": str(8000 + g * 10), "name": "Operators", "color": 0x9cbfae, "position": 2, "permissions": "268435462", "hoist": True},
@@ -475,11 +476,12 @@ def search_members(g, b):
     return {"guild_id": g["id"], "members": v[at:at + b["limit"]], "total_result_count": len(v), "page_result_count": len(v), "indexing": False}
 
 
+VISITOR = user(500, "Robin")
 BONDS = {"1002": {"id": "1002", "type": 1, "nickname": "Teddy", "user": USERS[2]}, "1001": {"id": "1001", "type": 1, "nickname": None, "user": USERS[1]}}
 
 
 def bond(uid, kind):
-    BONDS[uid] = {"id": uid, "type": kind, "nickname": None, "user": next(u for u in USERS + CROWD if u["id"] == uid)}
+    BONDS[uid] = {"id": uid, "type": kind, "nickname": None, "user": next(u for u in USERS + CROWD + [VISITOR] if u["id"] == uid)}
     emit("RELATIONSHIP_ADD", BONDS[uid])
     return BONDS[uid]
 
@@ -956,7 +958,7 @@ class H(BaseHTTPRequestHandler):
                 "mutual_guilds": [{"id": g["id"], "nick": "Relay keeper" if g is G0 else None} for g in GUILDS],
                 "connected_accounts": [{"id": "1", "type": "domain", "name": "example.org", "verified": True, "url": "https://example.org"}, {"id": "2", "type": "bluesky", "name": "relay.example", "verified": True, "url": None}], "timezone_offset": 540})
         if path == "/users/@me/channels":
-            u = next(u for u in USERS if u["id"] == b["recipient_id"])
+            u = next(u for u in USERS + [VISITOR] if u["id"] == b["recipient_id"])
             c = {"id": snow(), "type": 1, "recipients": [u], "last_message_id": None}
             DMS.append(c)
             MSGS[c["id"]] = []
@@ -1381,6 +1383,11 @@ class H(BaseHTTPRequestHandler):
                 emit("TYPING_START", {"channel_id": c, "user_id": USERS[i]["id"], "timestamp": int(time.time())})
             # What a large server that isn't open sends every half a minute.
             emit("PASSIVE_UPDATES", {"guild_id": GUILDS[2]["id"], "channels": {next(c["id"] for c in GUILDS[2]["channels"] if c["name"] == "off-topic"): snow()}})
+        if m["content"] == "reset soon" and m["author"] is ME:
+            SETTINGS.update(status_resets_at=iso(-1), status_resets_to="idle")
+            emit("USER_SETTINGS_UPDATE", SETTINGS)
+        if m["content"] == "new friend" and m["author"] is ME:
+            bond(VISITOR["id"], 1)
         if m["content"] == "any answer" and m["author"] is ME:
             for i, t in enumerate(["The first answer", "And one more"]):
                 threading.Timer(.6 + .2 * i, lambda t=t: self.post(message(m["channel_id"], USERS[2], t, 0))).start()

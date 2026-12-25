@@ -1,0 +1,24 @@
+size 1160 810
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 900
+type new friend
+key enter
+wait 700
+press-right Topic
+press Invite(
+press Invitation(Age(1))
+press Invitation(Uses(2))
+press Invitation(Temporary)
+wait 600
+check choices
+shot inviting.png
+theme page
+wait 200
+shot inviting-page.png
+press Invitation(Send(1500))
+wait 800

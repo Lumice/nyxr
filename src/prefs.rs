@@ -15,6 +15,7 @@ pub struct FavChannel {
 
 #[derive(Default, Clone)]
 pub struct Prefs {
+    pub agreed: Vec<crate::age::Gate>,
     pub channels: Vec<FavChannel>,
     pub emoji: Vec<String>,
     pub stickers: Vec<Id>,
@@ -23,6 +24,7 @@ pub struct Prefs {
 pub const EMOJI_PICKER: u64 = 20;
 pub const STICKER_PICKER: u64 = 21;
 const FAVORITES: u64 = 40;
+const AGREEMENTS: u64 = 62;
 
 fn varint(b: &mut &[u8]) -> Option<u64> {
     let mut v = 0u64;
@@ -97,6 +99,19 @@ impl Prefs {
                 STICKER_PICKER => p
                     .stickers
                     .extend(fields(f.data)?.iter().filter(|f| f.no == 2).filter_map(|f| last_id(&text(f.data)))),
+                AGREEMENTS => {
+                    use crate::age::Gate;
+                    for item in fields(f.data)? {
+                        if let Ok(id) = text(item.data).parse() {
+                            match item.no {
+                                1 => p.agreed.push(Gate::Channel(id)),
+                                2 => p.agreed.push(Gate::Guild(id)),
+                                3 => p.agreed.push(Gate::Category(id)),
+                                _ => {}
+                            }
+                        }
+                    }
+                }
                 FAVORITES => {
                     for c in fields(f.data)?.iter().filter(|f| f.no == 1) {
                         let mut fc = FavChannel { raw: c.data.to_vec(), ..Default::default() };
@@ -118,6 +133,33 @@ impl Prefs {
         p.channels.sort_by_key(|c| c.position);
         Some(p)
     }
+}
+
+/// Add one scope without dropping another client's choices or unknown fields.
+pub fn agree(b64: &str, scope: crate::age::Gate) -> Option<String> {
+    use crate::age::Gate;
+    let (kind, id) = match scope {
+        Gate::Channel(id) => (1, id),
+        Gate::Guild(id) => (2, id),
+        Gate::Category(id) => (3, id),
+        Gate::Closed => return None,
+    };
+    let bytes = unbase64(b64)?;
+    let (mut out, mut agreed) = (Vec::new(), Vec::new());
+    let id = id.to_string();
+    for field in fields(&bytes)? {
+        if field.no != AGREEMENTS {
+            out.extend_from_slice(field.raw);
+        } else {
+            if fields(field.data)?.iter().any(|f| f.no == kind && f.data == id.as_bytes()) {
+                return Some(b64.into());
+            }
+            agreed.extend_from_slice(field.data);
+        }
+    }
+    put_bytes(&mut agreed, kind, id.as_bytes());
+    put_bytes(&mut out, AGREEMENTS, &agreed);
+    Some(base64(&out))
 }
 
 /// The id at the end of `custom:<server>:<id>` or `<server>:<id>`.
@@ -234,6 +276,20 @@ mod tests {
         put_bytes(&mut fav, 2, b"\x0a\x01c");
         put_bytes(&mut out, FAVORITES, &fav);
         out
+    }
+
+    #[test]
+    fn consent_keeps_other_scopes_and_favourites() {
+        use crate::age::Gate;
+        let mut b = base64(&sample());
+        let scopes = [Gate::Channel(1), Gate::Category(2), Gate::Guild(3)];
+        for scope in scopes {
+            b = agree(&b, scope).unwrap();
+            assert_eq!(agree(&b, scope).unwrap(), b);
+        }
+        let p = Prefs::parse(&b).unwrap();
+        assert_eq!(p.agreed, scopes);
+        assert!(unbase64(&b).unwrap().starts_with(&sample()));
     }
 
     #[test]

@@ -42,5 +42,6 @@ wait 200
 press Admin(*Invites)
 wait 700
 press Invite(
+press Invitation(Copy)
 wait 800
 shot streamer-invites.png

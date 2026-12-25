@@ -12,6 +12,7 @@ pub enum Change {
     Unmute,
     /// 0 all messages, 1 only mentions, 2 nothing, 3 as whatever it is in.
     Level(i32),
+    Badges(Option<i32>),
 }
 
 const TIMES: [(&str, Option<i64>); 9] = [
@@ -58,6 +59,10 @@ fn apply(set: &mut GuildSettings, chan: Id, change: Change) -> Value {
     };
     if chan == 0 {
         return match change {
+            Change::Badges(level) => {
+                set.unread_badges = level;
+                json!({"unread_badges": level})
+            }
             Change::Level(n) => {
                 set.message_notifications = n;
                 json!({"message_notifications": n})
@@ -75,6 +80,7 @@ fn apply(set: &mut GuildSettings, chan: Id, change: Change) -> Value {
     let new = || Override { message_notifications: Some(3), ..Default::default() };
     let o = set.channel_overrides.entry(chan.to_string()).or_insert_with(new);
     match change {
+        Change::Badges(level) => o.unread_badges = level,
         Change::Level(n) => o.message_notifications = Some(n),
         Change::Mute(secs) => (o.muted, o.mute_config) = (true, mute(secs)),
         Change::Unmute => (o.muted, o.mute_config) = (false, Muting::default()),
@@ -183,8 +189,26 @@ impl App {
         // In a direct chat there is nothing but all messages or a mute.
         if c.guild_id != 0 {
             v.push(("Notifications".into(), Act::Levels(chan)));
+            v.push(("Unread badges".into(), Act::BadgeMenu(c.guild_id, chan)));
         }
         v
+    }
+
+    pub fn badge_menu(&mut self, guild: Id, chan: Id) {
+        let set = self.d.gset.get(&guild);
+        let (now, label) = if chan == 0 {
+            (set.and_then(|s| s.unread_badges), "Default")
+        } else {
+            let current = set.and_then(|s| s.channel_overrides.get(&chan.to_string())).and_then(|o| o.unread_badges);
+            let inside = self.d.channels.get(&chan).is_some_and(|c| c.parent_id != 0);
+            (current, if inside { "Same as the category" } else { "Same as the server" })
+        };
+        let mut items = Vec::new();
+        for (n, name) in [(None, label)].into_iter().chain(LEVELS.map(|(i, s)| (Some(i), s))) {
+            let text = if now == n { format!("{name} (current)") } else { name.into() };
+            items.push((text, Act::Notify(guild, chan, Change::Badges(n))));
+        }
+        self.over(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
     }
 
     /// How long to mute for.
@@ -222,6 +246,20 @@ mod tests {
         assert_eq!(d.server_level(9), 1);
         d.gset.get_mut(&9).unwrap().message_notifications = 2;
         assert_eq!(d.server_level(9), 2);
+    }
+
+    #[test]
+    fn badges_are_independent_of_notifications_and_inherit_again() {
+        let mut s = GuildSettings { message_notifications: 1, ..Default::default() };
+        assert_eq!(apply(&mut s, 0, Change::Badges(Some(2))), json!({"unread_badges": 2}));
+        assert_eq!(apply(&mut s, 0, Change::Badges(None)), json!({"unread_badges": null}));
+        assert_eq!(s.message_notifications, 1);
+        apply(&mut s, 7, Change::Level(2));
+        let b = apply(&mut s, 7, Change::Badges(Some(0)));
+        assert_eq!(b["channel_overrides"]["7"]["unread_badges"], 0);
+        let b = apply(&mut s, 7, Change::Badges(None));
+        assert!(b["channel_overrides"]["7"]["unread_badges"].is_null());
+        assert_eq!(b["channel_overrides"]["7"]["message_notifications"], 2);
     }
 
     #[test]

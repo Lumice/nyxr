@@ -1,0 +1,39 @@
+size 1160 810
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 900
+press-right MeMenu
+press Settings(Status
+press StatusTime(Some("dnd"))
+press Do(*status_resets_at*String("20
+wait 500
+press StatusEmoji
+type nod
+wait 300
+press Emoji(*5004
+wait 500
+press Ask(*What are you
+type watching
+key enter
+wait 500
+press StatusTime(None)
+wait 250
+shot durations.png
+press Do(*expires_at*String("20
+wait 500
+check both
+shot status.png
+theme page
+wait 300
+shot status-page.png
+key esc
+press-right MeMenu
+press Do(*custom_status*Null
+wait 500
+type reset soon
+key enter
+wait 3000

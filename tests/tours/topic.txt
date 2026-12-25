@@ -1,0 +1,22 @@
+size 1100 740
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 900
+press Topic
+wait 500
+hover Url("https://example.org/guide")
+check topic
+shot topic.png
+theme dusk
+wait 300
+shot topic-dusk.png
+theme page
+wait 300
+shot topic-page.png
+key esc
+wait 200
+hover Topic

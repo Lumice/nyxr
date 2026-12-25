@@ -144,7 +144,7 @@ impl App {
                 stops().find(|(_, h)| matches!(h.act, Act::Friends(c) if c == *circle))
             }
             Some(Popup::Admin(a)) => stops().find(|(_, h)| matches!(h.act, Act::Admin(_, p) if p == a.page)),
-            Some(Popup::Case(_)) => stops().find(|(_, h)| matches!(h.act, Act::Close)),
+            Some(Popup::Case(_) | Popup::Gate(..)) => stops().find(|(_, h)| matches!(h.act, Act::Close)),
             Some(Popup::Threads(t)) => stops().find(|(_, h)| matches!(h.act, Act::Threads(_, tab) if tab == t.tab)),
             Some(Popup::Inbox(p)) if p.bookmarks.is_some() => {
                 stops().find(|(_, h)| matches!(h.act, Act::Bookmark(crate::bookmarks::Action::Open)))

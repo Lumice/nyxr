@@ -11,6 +11,8 @@ use crate::view::{Face, EDGE};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+pub mod invite;
+
 pub const INVITE: u8 = 0;
 pub const KICK: u8 = 1;
 pub const BAN: u8 = 2;
@@ -311,7 +313,7 @@ impl Data {
 
     /// What this account may do in one channel, which can differ from the rest
     /// of its server. None where that isn't known, or in a direct message.
-    fn powers_in(&self, chan: Id) -> Option<u64> {
+    pub(crate) fn powers_in(&self, chan: Id) -> Option<u64> {
         let c = self.channels.get(&chan).filter(|c| c.guild_id != 0)?;
         if c.is_thread() {
             // Threads go by their channel, with a permission of their own for writing.
@@ -435,14 +437,6 @@ pub fn data_url(file: &str, data: &[u8]) -> Result<String, String> {
 }
 
 impl App {
-    pub fn invite_items(&self, chan: Id) -> Vec<(String, Act)> {
-        let g = self.guild_of(chan);
-        // Neither a thread nor a category can be invited to.
-        let not = self.d.channels.get(&chan).is_some_and(|c| c.is_thread() || c.kind == 4);
-        let ok = g != 0 && !not && self.d.can_in(chan, INVITE);
-        ok.then(|| ("Create invite".into(), Act::Invite(chan))).into_iter().collect()
-    }
-
     pub fn guild_items(&self, g: Id) -> Vec<(String, Act)> {
         let mut v = Vec::new();
         if let Some(p) = self.d.pages(g).first() {
@@ -470,8 +464,10 @@ impl App {
     }
 
     pub fn channel_items(&self, id: Id) -> Vec<(String, Act)> {
-        let mine = |c: &&Channel| !c.is_thread() && self.d.can(c.guild_id, CHANNELS);
-        let Some(c) = self.d.channels.get(&id).filter(mine) else { return vec![] };
+        let Some(c) = self.d.channels.get(&id) else { return vec![] };
+        if c.is_thread() || !self.d.can(c.guild_id, CHANNELS) {
+            return self.d.age_items(c);
+        }
         let edit = || req("PATCH", format!("/channels/{id}"), json!({}), "");
         let mut v: Vec<(String, Act)> = Vec::new();
         if c.kind == 4 {
@@ -496,6 +492,7 @@ impl App {
                 ask(format!("Topic of {}", c.name), &c.topic, "Empty for none", "topic", edit()),
             ));
         }
+        v.extend(self.d.age_items(c));
         v.extend(self.calm_items(c));
         let r = req("DELETE", format!("/channels/{id}"), json!({}), "");
         v.push((
@@ -683,26 +680,15 @@ impl App {
                 Some(c) => json!(c),
                 None => return self.say("Write a colour like #9cbfae."),
             },
-            "nick" | "nickname" | "topic" | "custom_status" | "note" | "description" if q.is_empty() => Value::Null,
+            "nick" | "nickname" | "topic" | "note" | "description" if q.is_empty() => Value::Null,
             "tags" => json!(crate::server::tags(q)),
-            "custom_status" => CustomStatus { text: q.into(), ..self.d.set.custom_status.clone() }.wire(),
+            "custom_status" => CustomStatus { text: q.into(), ..self.d.set.custom_status.clone() }.patch(),
             _ if q.is_empty() => return,
             _ => json!(q),
         };
         r.body[a.field] = v;
         self.request(r);
         self.all();
-    }
-
-    pub fn create_invite(&mut self, chan: Id) {
-        self.net.side(move |h| {
-            let r =
-                h.call("POST", &format!("/channels/{chan}/invites"), Some(json!({"max_age": 604800, "max_uses": 0})));
-            Some(match r.and_then(|b| serde_json::from_slice::<Invite>(&b).map_err(|e| e.to_string())) {
-                Ok(i) => Ev::Invited(format!("{}/{}", h.invite, i.code)),
-                Err(e) => Ev::Failed(e),
-            })
-        });
     }
 
     pub fn add_emoji(&mut self, file: String, data: Vec<u8>) {
@@ -880,7 +866,7 @@ impl App {
             Page::Bans => self.ban_lines(a),
             Page::Invites => {
                 let mut top = Vec::new();
-                if let Some(c) = self.first_channel(g) {
+                if let Some(c) = self.invite_channel(g) {
                     top.push(("New invite", Act::Invite(c)));
                 }
                 let rows: Vec<Line> = match &a.rows {
