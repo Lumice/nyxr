@@ -20,7 +20,7 @@ EXPECT = {
                  r'log target status: Some\(\(Settings\(Status', r'log target typing: None', r'log composer typing: .*draft"',
                  r'log target mouse: None'],
     "first": [r'log sign-in: Sign-in declined.*new code', r'log sign-in: Code expired.*new code',
-              r'log where empty: Mira', r'POST /search/messages .*"content": "absent"'],
+              r'log where empty: Mira', r'POST /search/messages .*"content": "absent"', r'RESULT /search/messages 0'],
     "handy": [r'log over lower: the second of two', r'log over upper half: the second of two', r'log over left it: (?!the second)', r'DELETE /channels/\d+/messages/\d+ ',
               r'log faces at first: \d+ emoji \["unicode:thumbsup", "unicode:heart", "custom:\d+:\d+"\] stickers \[\]', r'log faces one more: .*"unicode:grinning"\]',
               r'log faces as before: .*"custom:\d+:\d+"\] ', r'log faces sticker: .*stickers \[\d+\]', r'log faces round: 50 ', r'log faces square: 0 '],

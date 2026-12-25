@@ -956,6 +956,8 @@ class H(BaseHTTPRequestHandler):
             v = [x for c in ids for x in MSGS.get(c, []) if b.get("content", "").lower() in x["content"].lower()
                  and ("author_id" not in b or x["author"]["id"] in b["author_id"]) and ("image" not in b.get("has", []) or x["attachments"])]
             v.sort(key=lambda x: -int(x["id"]))
+            if opt.first:
+                LOG.append(["RESULT", path, len(v)])
             n = b["page"] * 25
             return self.out({"messages": v[n - 25:n], "channels": [], "total": len(v), "hits_per_page": 25, "page": b["page"]})
         if path == "/read-states/ack":
@@ -1127,7 +1129,7 @@ class H(BaseHTTPRequestHandler):
                  "type": 1, "token": f"s3cr3t-{len(WEBHOOKS)}", "user": ME}
             WEBHOOKS.append(w)
             return w
-        if not WEBHOOKS:
+        if not WEBHOOKS and GUILDS:
             made(next(c["id"] for c in GUILDS[0]["channels"] if c["name"] == "general"), "Trail reports")
         if m := re.fullmatch(r"/(guilds|channels)/(\d+)/webhooks", path):
             if method == "POST":
