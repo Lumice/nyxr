@@ -165,7 +165,11 @@ impl App {
         }
         if !self.headless && voice::formats().is_empty() && self.voice.call.as_ref().is_none_or(|c| c.preview.is_none())
         {
-            return self.say("Watching cameras needs libavcodec 61, 62 or 63 with VP8 or H.264.");
+            return self.say(if cfg!(target_os = "linux") {
+                "Watching cameras needs libavcodec 61, 62 or 63 with VP8 or H.264."
+            } else {
+                "nyxr can't show cameras on this system yet."
+            });
         }
         let tiles = self.camera_tiles();
         if tiles.is_empty() {

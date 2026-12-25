@@ -219,6 +219,10 @@ fn check(source: Source) -> ResultOf<Option<News>> {
         unpack(response.body_mut().as_reader(), out, &sum, DOWNLOAD, PROGRAM)?;
         Ok(())
     };
+    if cfg!(target_os = "macos") && target.is_some() {
+        // The program is one part of a signed app, which would no longer match it.
+        return Ok(Some(news));
+    }
     if let Some(path) = target {
         if install(&path, v, download)? {
             news.installed = Some(path);

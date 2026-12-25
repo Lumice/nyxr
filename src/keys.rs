@@ -30,14 +30,17 @@ pub enum Cmd {
 
 const N: usize = 18;
 
+/// On a Mac, "ctrl" stands for Command, and Option with an arrow moves by a word.
+const MAC: bool = cfg!(target_os = "macos");
+
 /// Each command: its name in config.toml, what it is called, and its keys as shipped.
 const CMDS: [(Cmd, &str, &str, &str); N] = [
     (Cmd::Find, "find", "Find a channel", "ctrl+k"),
     (Cmd::Inbox, "inbox", "Inbox", "ctrl+i"),
     (Cmd::Search, "search", "Search messages", "ctrl+f"),
     (Cmd::People, "members", "Member list", "ctrl+u"),
-    (Cmd::Back, "back", "Back to where you were", "alt+left"),
-    (Cmd::Forward, "forward", "Forward again", "alt+right"),
+    (Cmd::Back, "back", "Back to where you were", if MAC { "ctrl+[" } else { "alt+left" }),
+    (Cmd::Forward, "forward", "Forward again", if MAC { "ctrl+]" } else { "alt+right" }),
     (Cmd::Settings, "settings", "Settings", "ctrl+,"),
     (Cmd::Themes, "themes", "Themes", "ctrl+t"),
     (Cmd::Emoji, "emoji", "Emoji", "ctrl+e"),
@@ -92,11 +95,13 @@ impl Combo {
         Combo { ctrl, shift, alt, k, ch: if k == K::Char { ch } else { '\0' } }
     }
 
-    /// What was pressed, if it can be a shortcut: without Ctrl or Alt it is typing.
+    /// What was pressed, if it can be a shortcut: without Ctrl or Alt it is typing,
+    /// and so is a character with only Option on a Mac.
     pub fn of(e: &KeyIn) -> Option<Combo> {
         let ch = e.text.chars().next();
         let ch = if e.k == K::Char { ch? } else { '\0' };
-        (e.ctrl || e.alt).then(|| Combo::new(e.ctrl, e.shift, e.alt, e.k, ch))
+        let alt = e.alt && !(MAC && e.k == K::Char);
+        (e.ctrl || alt).then(|| Combo::new(e.ctrl, e.shift, e.alt, e.k, ch))
     }
 
     /// Reads the form written to config.toml, such as `ctrl+shift+m`.
@@ -135,7 +140,8 @@ impl Combo {
 
 impl fmt::Display for Combo {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        for (on, name) in [(self.ctrl, "Ctrl+"), (self.shift, "Shift+"), (self.alt, "Alt+")] {
+        let (ctrl, alt) = if MAC { ("Cmd+", "Option+") } else { ("Ctrl+", "Alt+") };
+        for (on, name) in [(self.ctrl, ctrl), (self.shift, "Shift+"), (self.alt, alt)] {
             if on {
                 f.write_str(name)?;
             }
@@ -156,6 +162,13 @@ impl fmt::Display for Combo {
 
 /// Keys that already work on the text being written.
 fn reserved(c: Combo) -> Option<&'static str> {
+    if MAC && c.ctrl != c.alt {
+        match c.k {
+            K::Left | K::Right => return Some("moving in the text"),
+            K::Back | K::Del => return Some("deleting text"),
+            _ => {}
+        }
+    }
     if !c.ctrl || c.alt {
         return None;
     }
@@ -300,7 +313,8 @@ impl App {
                 (None, None) => self.bind(cmd, Some(c)),
             }
         } else {
-            self.say("Hold Ctrl or Alt with the key, or press Esc.");
+            let held = if MAC { "Command" } else { "Ctrl or Alt" };
+            self.say(format!("Hold {held} with the key, or press Esc."));
         }
         self.all();
         true
@@ -375,7 +389,21 @@ mod tests {
         assert_eq!(ctrl("M", true), Some(Cmd::Mute));
         assert_eq!(ctrl("m", false), None);
         assert_eq!(press(K::Char, "k", false, false, false), None);
-        assert_eq!(keys.cmd(press(K::Left, "", false, false, true).unwrap()), Some(Cmd::Back));
+        let back = if MAC { press(K::Char, "[", true, false, false) } else { press(K::Left, "", false, false, true) };
+        assert_eq!(keys.cmd(back.unwrap()), Some(Cmd::Back));
+    }
+
+    #[test]
+    fn option_is_part_of_a_shortcut_but_types_letters_on_a_mac() {
+        let mut keys = Keys::default();
+        let both = press(K::PgUp, "", true, false, true).unwrap();
+        assert_eq!(both.saved(), "ctrl+alt+pageup");
+        keys.set(Cmd::Find, Some(both));
+        assert_eq!(keys.cmd(both), Some(Cmd::Find));
+        assert_eq!(keys.cmd(press(K::PgUp, "", true, false, false).unwrap()), None);
+        assert_eq!(press(K::Char, "@", false, false, true).is_none(), MAC);
+        assert_eq!(reserved(press(K::Left, "", false, false, true).unwrap()).is_some(), MAC);
+        assert!(reserved(press(K::Left, "", true, false, false).unwrap()).is_some());
     }
 
     #[test]
@@ -395,6 +423,7 @@ mod tests {
         bad.insert("find".into(), "ctrl+v".into());
         bad.insert("quit".into(), "q".into());
         assert_eq!(Keys::load(Some(&bad)), Keys::default());
-        assert_eq!(Combo::parse("ctrl+shift+alt+pageup").unwrap().to_string(), "Ctrl+Shift+Alt+PageUp");
+        let all = if MAC { "Cmd+Shift+Option+PageUp" } else { "Ctrl+Shift+Alt+PageUp" };
+        assert_eq!(Combo::parse("ctrl+shift+alt+pageup").unwrap().to_string(), all);
     }
 }

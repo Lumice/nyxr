@@ -1,0 +1,121 @@
+# Builds nyxr.app for both processors and tries it out: for a release, and for
+# changes that touch what is special about a Mac. It takes up to half an hour. Run it
+# by hand before a release: gh workflow run mac.yml
+name: Mac app
+on:
+  workflow_call:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: &paths
+      - .github/workflows/mac.yml
+      - Cargo.toml
+      - Cargo.lock
+      - build.rs
+      - install.sh
+      - src/keys.rs
+      - src/os/**
+      - src/voice/**
+      - src/window.rs
+      - tests/mac_app.sh
+      - tests/tour.py
+      - tools/**
+  pull_request:
+    paths: *paths
+permissions: { contents: read }
+jobs:
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-26-intel, arch: x86_64 }
+          - { os: macos-15, arch: arm64 }
+    runs-on: ${{ matrix.os }}
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+      # The tests need no debug information.
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { persist-credentials: false }
+      - run: rustup toolchain install stable --profile minimal -c clippy && rustup default stable
+      # A release is built from nothing but the source.
+      - uses: Swatinem/rust-cache@v2
+        if: ${{ github.ref_type != 'tag' }}
+        with: { cache-on-failure: true }
+      # Homebrew's opus only promises to run on the macOS it was built on.
+      - name: Build opus
+        run: |
+          curl -sSfLO https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz
+          echo "6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1  opus-1.6.1.tar.gz" | shasum -a 256 -c
+          tar xzf opus-1.6.1.tar.gz
+          cd opus-1.6.1
+          ./configure --prefix="$RUNNER_TEMP/opus" --disable-static --disable-doc --disable-extra-programs > /dev/null
+          make -j4 install > /dev/null
+          cp COPYING "$RUNNER_TEMP/opus"
+      # Only what is published looks for updates.
+      - run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then export NYXR_RELEASE=1; fi
+          cargo build --release --locked
+      - name: Pack
+        run: |
+          mkdir dist
+          python3 tools/licences.py "$(rustc -vV | sed -n 's/^host: //p')" > THIRD-PARTY.txt
+          cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" THIRD-PARTY-rust.html
+          OPUS="$RUNNER_TEMP/opus" APP_DIR="$PWD/bundle" ./install.sh
+          test -f bundle/nyxr.app/Contents/Resources/nyxr.icns
+          test -f bundle/nyxr.app/Contents/Frameworks/libopus.0.dylib
+          for f in MacOS/nyxr Frameworks/libopus.0.dylib; do
+            vtool -show-build "bundle/nyxr.app/Contents/$f" | tee /dev/stderr | grep -q 'minos 11.0'
+          done
+          v=$(awk -F'"' '/^version = / { print $2; exit }' Cargo.toml)
+          z=nyxr-v$v-${{ matrix.arch }}-macos.zip
+          ditto -c -k --sequesterRsrc --keepParent bundle/nyxr.app "dist/$z"
+          (cd dist && shasum -a 256 "$z" > "$z.sha256")
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with: { name: "mac-${{ matrix.arch }}", path: dist/ }
+      # Only a debug build can pretend that there is an update, so that tour comes later.
+      - name: Tour the packed app
+        run: |
+          python3 -m venv "$RUNNER_TEMP/py" && "$RUNNER_TEMP/py/bin/pip" -q install Pillow
+          mkdir unpacked shots
+          ditto -x -k dist/*.zip unpacked
+          "$RUNNER_TEMP/py/bin/python" tests/tour.py --bin unpacked/nyxr.app/Contents/MacOS/nyxr --out shots --jobs 4 --skip updates
+      - name: Open its window
+        if: ${{ !cancelled() }}
+        run: PATH="$RUNNER_TEMP/py/bin:$PATH" tests/mac_app.sh unpacked/nyxr.app shots
+      - name: Test
+        if: ${{ !cancelled() }}
+        run: |
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          cargo build --locked
+          # Calls need the opus inside the app.
+          ditto unpacked/nyxr.app debug.app
+          cp target/debug/nyxr debug.app/Contents/MacOS/nyxr
+          codesign --force --sign - debug.app
+          "$RUNNER_TEMP/py/bin/python" tests/tour.py --only updates --bin debug.app/Contents/MacOS/nyxr
+      - name: Sound and notifications
+        if: ${{ !cancelled() }}
+        run: |
+          brew install --cask blackhole-2ch
+          brew install switchaudio-osx
+          sudo killall coreaudiod
+          sleep 5
+          SwitchAudioSource -t input -s "BlackHole 2ch"
+          SwitchAudioSource -t output -s "BlackHole 2ch"
+          test=$(cargo test --no-run --locked --bin nyxr --message-format=json | "$RUNNER_TEMP/py/bin/python" -c '
+          import json, sys
+          all = [json.loads(l) for l in sys.stdin if l[0] == "{"]
+          print(*[x["executable"] for x in all if x.get("executable") and x["profile"]["test"]])')
+          NYXR_LOOP="BlackHole 2ch" "$test" --ignored --nocapture a_tone_comes_back
+          # The tests, as the program of an app.
+          ditto unpacked/nyxr.app tests.app
+          cp "$test" tests.app/Contents/MacOS/nyxr
+          codesign --force --sign - tests.app
+          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f tests.app
+          tests.app/Contents/MacOS/nyxr --ignored --nocapture the_system_takes
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: ${{ !cancelled() }}
+        with: { name: "shots-${{ matrix.arch }}", path: shots/ }

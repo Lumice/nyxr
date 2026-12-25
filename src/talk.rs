@@ -45,7 +45,13 @@ fn can_hold(key: &str) -> bool {
 fn key_name(key: &str) -> String {
     for (end, side) in [("Left", "Left"), ("Right", "Right")] {
         if let Some(k) = key.strip_suffix(end) {
-            return format!("{side} {}", if k == "Control" { "Ctrl" } else { k });
+            let k = match k {
+                "Control" => "Ctrl",
+                "Super" if cfg!(target_os = "macos") => "Command",
+                "Alt" if cfg!(target_os = "macos") => "Option",
+                k => k,
+            };
+            return format!("{side} {k}");
         }
     }
     match key {
@@ -241,7 +247,7 @@ mod tests {
         }
         assert_eq!(
             ["ControlRight", "AltLeft", "F9", "ContextMenu"].map(key_name),
-            ["Right Ctrl", "Left Alt", "F9", "Menu"]
+            ["Right Ctrl", if cfg!(target_os = "macos") { "Left Option" } else { "Left Alt" }, "F9", "Menu"]
         );
     }
 }

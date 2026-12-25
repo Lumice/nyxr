@@ -391,6 +391,23 @@ fn pins_leave_with_their_channel() {
 }
 
 #[test]
+fn the_clock_of_a_profile_goes_on() {
+    let mut d = desk();
+    d.a.act(Act::FullProfile(MIRA));
+    let profile = json!({"user": {"id": "2", "username": "mira"}, "timezone_offset": 60});
+    d.on(Ev::Profile { user: MIRA, guild: TEA, res: Ok(Box::new(from(profile))) });
+    d.paint();
+    assert!(d.a.minute.unwrap() <= Instant::now() + Duration::from_secs(60));
+    d.a.minute = Some(Instant::now());
+    d.a.dirty = Rect::default();
+    d.a.tick();
+    assert!(!d.a.dirty.empty());
+    d.a.act(Act::Close);
+    d.paint();
+    assert!(d.a.minute.is_none(), "nobody sees it");
+}
+
+#[test]
 fn a_new_day_lays_messages_out_again() {
     let mut d = desk();
     d.open(GENERAL, 990..1001);

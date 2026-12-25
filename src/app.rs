@@ -955,7 +955,7 @@ pub struct App {
     /// The window shows a theme that isn't saved yet.
     pub trying: bool,
     /// The last click on a message: when, where, and which in a row.
-    clicked: Option<(Instant, (i32, i32), u8)>,
+    pub clicked: Option<(Instant, (i32, i32), u8)>,
     /// When a selection held at the edge scrolls on.
     pub pull_at: Option<Instant>,
     pub ed: Editor<'static>,
@@ -1012,6 +1012,8 @@ pub struct App {
     tidy_at: Option<Instant>,
     /// When "today" turns into "yesterday".
     pub midnight: Option<Instant>,
+    /// When a clock on the screen shows the next minute.
+    pub minute: Option<Instant>,
     pub search_at: Option<Instant>,
     pub tip: Option<crate::tips::Tip>,
     /// Where icons are, their drawings by size, and the one whose name shows.
@@ -1143,6 +1145,7 @@ impl App {
             ack_at: None,
             tidy_at: None,
             midnight: None,
+            minute: None,
             search_at: None,
             tip: None,
             signs: vec![],
@@ -2947,7 +2950,7 @@ impl App {
         // rest is only shown.
         let waits = Waits::new();
         crate::net::spawn("notify", move || {
-            let clicked = crate::os::notify(&title, &body, waits.is_some());
+            let clicked = crate::os::notify(&title, &body, chan, waits.is_some());
             drop(waits);
             if clicked && chan != 0 {
                 tx(Ev::OpenChannel(chan));
@@ -4003,22 +4006,36 @@ impl App {
     }
 
     pub fn key(&mut self, e: KeyIn) {
-        if self.steer_end() && e.k == K::Esc {
-            return;
+        if !self.hot_key(&e) {
+            self.plain_key(e);
         }
+    }
+
+    /// Takes a key that works wherever the focus is: a shortcut, one that is about to
+    /// become a shortcut, or Esc for what the pointer holds.
+    pub fn hot_key(&mut self, e: &KeyIn) -> bool {
+        if self.steer_end() && e.k == K::Esc {
+            return true;
+        }
+        if self.screen != Screen::Main {
+            return false;
+        }
+        if e.k == K::Esc && self.haul_cancel() {
+            return true;
+        }
+        if e.k == K::Esc && self.voice.carry.take().is_some() {
+            self.all();
+            return true;
+        }
+        self.capture_key(e) || self.shortcut(e)
+    }
+
+    /// Any other key.
+    pub fn plain_key(&mut self, e: KeyIn) {
         if self.screen != Screen::Main {
             if e.k == K::Enter && matches!(self.screen, Screen::Login { busy: false, .. }) {
                 self.act(Act::Login);
             }
-            return;
-        }
-        if e.k == K::Esc && self.haul_cancel() {
-            return;
-        }
-        if e.k == K::Esc && self.voice.carry.take().is_some() {
-            return self.all();
-        }
-        if self.capture_key(&e) || self.shortcut(&e) {
             return;
         }
         let ch = if e.ctrl && e.k == K::Char { e.text.to_lowercase() } else { String::new() };
@@ -4327,6 +4344,7 @@ impl App {
             self.search_at,
             self.tidy_at,
             self.midnight,
+            self.minute,
             self.pull_at,
             self.hush,
             self.slow_wake(),
@@ -4434,6 +4452,10 @@ impl App {
         }
         if self.midnight.is_some_and(|t| t <= now) {
             self.midnight = None;
+            self.all();
+        }
+        if self.minute.is_some_and(|t| t <= now) {
+            self.minute = None;
             self.all();
         }
         let n = self.typing.len();
@@ -4586,6 +4608,11 @@ pub fn edit_key(ed: &mut Editor<'static>, fonts: &mut Fonts, e: &KeyIn, many: bo
 
 pub fn edit_line(q: &mut String, e: &KeyIn) -> bool {
     match e.k {
+        K::Back if e.ctrl && e.alt => {
+            let left = q.trim_end();
+            let space = left.char_indices().rfind(|c| c.1.is_whitespace());
+            q.truncate(space.map_or(0, |(i, c)| i + c.len_utf8()));
+        }
         K::Back if e.ctrl => q.clear(),
         K::Back => {
             q.pop();

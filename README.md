@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/nyxr.svg" width="112" alt=""></p>
 <h1 align="center">nyxr</h1>
-<p align="center">A small native client for <a href="https://fluxer.com">Fluxer</a> on Linux and Windows.</p>
+<p align="center">A small native client for <a href="https://fluxer.com">Fluxer</a> on Linux, Windows and macOS.</p>
 
 ![The Wired theme](docs/wired.png)
 
@@ -92,11 +92,12 @@ Unofficial. Not made or endorsed by Fluxer.
 - Eight themes, light and dark, your own from three colours, and separate sizes
   for text, emoji and reactions
 
-Not yet: sending a camera on Windows and the list of who listens to a stage. Filtering public servers
-by category. Adding a comment to a forwarded message. Files over 100 MB can't be
-attached. Signing another device out (Fluxer asks for your password, which nyxr
-never does). The key for push to talk works while the nyxr window has focus: niri,
-for one, offers programs no keys beyond that.
+Not yet: sending a camera on Windows, and screens or cameras on macOS. The list of
+who listens to a stage. Filtering public servers by category. Adding a comment to
+a forwarded message. Files over 100 MB can't be attached. Signing another device
+out (Fluxer asks for your password, which nyxr never does). The key for push to
+talk works while the nyxr window has focus: niri, for one, offers programs no keys
+beyond that.
 
 | | |
 | --- | --- |
@@ -181,6 +182,37 @@ What is different from Linux:
   communication. Windows may turn other programs down during a call. You can change
   that in its sound settings, under "Communications".
 
+### macOS
+
+nyxr runs on macOS 11 and newer, and has been tried on it even less than on Windows.
+Download the zip file for your processor (`arm64` for Apple silicon, `x86_64` for
+Intel), unpack it and move `nyxr.app` to Applications. Apple has not checked the app,
+so the first start is refused: allow it in System Settings, Privacy & Security, with
+"Open Anyway".
+
+Or build it with Rust, for `~/Applications`. `APP_DIR` is another place:
+
+    brew install opus   # for calls
+    cargo build --release
+    ./install.sh
+
+What is different from Linux:
+
+- Settings, themes and the session are in `~/Library/Application Support/nyxr`,
+  pictures in `~/Library/Caches/nyxr`. Where this page says `~/.config/nyxr`, read
+  the first.
+- It needs none of the programs above. Only `mpv` is still used for videos when it
+  is installed. Opus is inside the app.
+- Screens and cameras can't be shared or watched yet.
+- nyxr tells you about a new version but doesn't install it: download it and replace
+  the app.
+- Use Command instead of Ctrl. Back and forward are Cmd+[ and Cmd+]. Option moves by
+  words, and Cmd+Left and Cmd+Right go to the ends of the line. Ctrl+click is a
+  right-click. In `config.toml`, `ctrl` means Command.
+- The themes use fonts that come with macOS, unless you install the ones they name.
+- macOS asks about notifications at the first one, and about the microphone in your
+  first call. After an update it may ask again.
+
 ### First start
 
 Sign in with the button and approve the code in your browser. The session is
@@ -196,7 +228,7 @@ hand there. Builds you compile or get from a package manager leave updates to yo
 
 When an update is ready, open **What's new** to read the changes and restart,
 or keep chatting and get the new version next time. If nyxr can't write to its
-folder, it only tells you about the release.
+folder, and always on macOS, it only tells you about the release.
 
 nyxr checks the download against a SHA-256 checksum from the same GitHub release.
 That catches damage in transit. Someone who controls the GitHub account could
@@ -298,8 +330,9 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Changes are listed in
 
 [AGPL-3.0-or-later](LICENSE). Noise removal uses
 [DPDFNet](https://github.com/ceva-ip/DPDFNet) by Ceva under
-[Apache-2.0](assets/voice.LICENSE). The program for Windows contains
-[Opus](https://opus-codec.org) under a [BSD licence](assets/opus.LICENSE)
-and the [VP8 encoder and decoder](https://github.com/AlakazamLabs/vp8).
+[Apache-2.0](assets/voice.LICENSE). The programs for Windows and macOS
+contain [Opus](https://opus-codec.org) under a [BSD licence](assets/opus.LICENSE).
+The one for Windows also contains the
+[VP8 encoder and decoder](https://github.com/AlakazamLabs/vp8).
 A release lists the libraries inside it, with their licences, in
 `THIRD-PARTY.txt` and `THIRD-PARTY-rust.html`.

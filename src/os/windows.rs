@@ -1,5 +1,6 @@
 //! Windows 10 and 11, straight on the system's own functions.
 
+use crate::model::Id;
 use std::ffi::{c_void, OsStr};
 use std::os::windows::{ffi::OsStrExt, io::AsRawSocket, process::CommandExt};
 use std::path::{Path, PathBuf};
@@ -353,7 +354,7 @@ unsafe extern "system" fn hear(w: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
 
 /// Shows a notification until it is gone. True if it was clicked. Windows only shows
 /// them for programs with an icon next to the clock, so there is one meanwhile.
-pub fn notify(title: &str, body: &str, _click: bool) -> bool {
+pub fn notify(title: &str, body: &str, _: Id, _click: bool) -> bool {
     let Some(win) = Hidden::new() else { return false };
     // SAFETY: plain data, a window of this thread, and a message loop for it.
     unsafe {
@@ -388,6 +389,9 @@ pub fn notify(title: &str, body: &str, _click: bool) -> bool {
         GetWindowLongPtrW(win.0, GWLP_USERDATA) == 1
     }
 }
+
+/// Where late clicks go. Here `notify` waits for them.
+pub fn hear_clicks(_: crate::net::Tx) {}
 
 /// For what goes wrong before there is a window.
 pub fn complain(msg: &str) {
@@ -424,18 +428,7 @@ pub fn stand_ins(db: &mut cosmic_text::fontdb::Database) {
         ("Space Mono", &["Consolas", "Courier New"]),
         ("PxPlus IBM VGA 8x16", &["Consolas", "Courier New"]),
     ];
-    for (name, others) in FOR {
-        let has = |f: &cosmic_text::fontdb::FaceInfo, n: &str| f.families.iter().any(|x| x.0 == n);
-        if db.faces().any(|f| has(f, name)) {
-            continue;
-        }
-        let Some(other) = others.iter().find(|o| db.faces().any(|f| has(f, o))) else { continue };
-        let mut same: Vec<_> = db.faces().filter(|f| has(f, other)).cloned().collect();
-        for mut f in same.drain(..) {
-            f.families = vec![(name.into(), cosmic_text::fontdb::Language::English_UnitedStates)];
-            db.push_face_info(f);
-        }
-    }
+    super::replace(db, &FOR);
 }
 
 /// What fonts for a region of Chinese, Japanese or Korean are called.

@@ -83,6 +83,9 @@ pub fn look() -> Vec<Codec> {
 pub fn formats() -> &'static [Codec] {
     static FOUND: OnceLock<Vec<Codec>> = OnceLock::new();
     FOUND.get_or_init(|| {
+        if cfg!(not(target_os = "linux")) {
+            return vec![];
+        }
         if cfg!(test) {
             return look();
         }

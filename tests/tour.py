@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Walks the real client through a fake Fluxer without opening a window.
 
-Usage: tour.py [--bin target/debug/nyxr] [--only NAME] [--out DIR] [--jobs N] [--shard K/N] [--list]
+Usage: tour.py [--bin target/debug/nyxr] [--only NAME] [--skip NAME] [--out DIR] [--jobs N] [--shard K/N] [--list]
 Every file in tests/tours runs at the same time, each with its own server and
 settings. A tour fails if the client crashes, a partial repaint differs from a
 full one, a request is wrong or missing, or the session reaches the media host.
@@ -22,8 +22,8 @@ EXPECT = {
                   r'POST /reports/flows/user/submissions .*"guild_id": "\d+".*"option_id": "spam".*"user_id": "1003"',
                   r'POST /reports/flows/guild/submissions .*"guild_id": "\d+".*"option_id": "spam"',
                   r'PUT /users/@me/relationships/1003 .*"type": 2'],
-    "updates": [r'GET /releases/latest ', r'GET /releases/download/v1.10.0/nyxr-v1.10.0-x86_64-(linux|windows).bin.gz.sha256 ',
-                r'GET /releases/download/v1.10.0/nyxr-v1.10.0-x86_64-(linux|windows).bin.gz ', r'log session restart: there, pictures there, ends',
+    "updates": [r'GET /releases/latest ', r'GET /releases/download/v1.10.0/nyxr-v1.10.0-x86_64-(linux|windows|macos).bin.gz.sha256 ',
+                r'GET /releases/download/v1.10.0/nyxr-v1.10.0-x86_64-(linux|windows|macos).bin.gz ', r'log session restart: there, pictures there, ends',
                 r'log composer restored: "A draft before restarting"'],
     "admin": [r'DELETE /guilds/\d+/members/1004/roles/8000 ', r'PUT /guilds/\d+/members/1004/roles/8001 ', r'POST /guilds/\d+/roles .*"Night watch"', r'PATCH /guilds/\d+/roles/80\d+ .*"mentionable": true',
               r'PATCH /guilds/\d+/roles/80\d+ .*"color": 16746496', r'POST /guilds/\d+/channels .*"field-notes", "type": 0', r'DELETE /channels/\d+ ',
@@ -255,6 +255,7 @@ def run(tour, binary, out, verbose=False):
     if p.returncode:
         bad.append(f"exit {p.returncode}: {p.stderr.strip()[-600:]}")
     bad += [x for x in p.stderr.splitlines() if "skipped an event" in x]
+    bad += re.findall("^log (stale at .*)", p.stdout, re.M)
     if "s3cr3t" in p.stdout + p.stderr:
         bad.append("a webhook token was printed")
     checks = re.findall(r"check (.*): (\d+) stale pixels", p.stdout)
@@ -279,6 +280,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--bin", default=HERE.parent / "target/debug/nyxr")
     ap.add_argument("--only")
+    ap.add_argument("--skip", help="a tour to leave out")
     ap.add_argument("--verbose", action="store_true", help="show what the client said and asked for")
     ap.add_argument("--out", type=pathlib.Path)
     ap.add_argument("--jobs", type=int, default=12, help="how many tours run at the same time")
@@ -289,7 +291,7 @@ def main(argv=None):
         ap.error("--jobs must be at least 1")
     if opt.only and opt.shard:
         ap.error("--only and --shard cannot be used together")
-    all_tours = sorted((HERE / "tours").glob("*.txt"))
+    all_tours = sorted(t for t in (HERE / "tours").glob("*.txt") if t.stem != opt.skip)
     if opt.only is not None:
         tours = [t for t in all_tours if t.stem == opt.only]
         if not tours:

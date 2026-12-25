@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Runs on macOS, on Apple silicon and Intel: an app with its own notifications, file
+  dialogs, shortcuts with Command, and calls through CoreAudio. Screens and cameras
+  don't work there yet, and hardly anyone has tried it: please open an issue if
+  something is wrong.
+- Fixed: the local time on an open profile stood still.
 - Watch up to four cameras at once in calls and voice channels. Click a
   picture for a larger view, or float the grid over the chat.
 - On Linux, choose a camera and send video while sharing a screen. Only

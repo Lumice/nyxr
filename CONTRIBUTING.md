@@ -32,6 +32,12 @@ target of Rust, a MinGW compiler and CMake:
 On Windows, `cargo test -- --ignored time` checks your real speakers and microphone:
 it plays a second of silence and listens for a second.
 
+On a Mac, `tests/mac_app.sh nyxr.app DIR` opens an installed app against the fake
+server and puts pictures of it in `DIR`. It types into the window, so leave the
+keyboard alone. `.github/workflows/mac.yml` does that for a release and for
+changes that touch the Mac, and tests the sound with a loopback device. Before a
+release, run it by hand: `gh workflow run mac.yml`.
+
 Changed something in `src/voice/`? `tests/voice.py LIVEKIT_SERVER` holds real
 calls against LiveKit on your computer, without your microphone or speakers. It
 needs the `livekit-server` program and the Python packages `livekit` and `numpy`.
@@ -128,5 +134,5 @@ licence texts for a release, and says if one is missing.
 | `src/model.rs` | What Fluxer sends |
 | `src/theme.rs`, `src/prefs.rs` | Themes, synced favourites |
 | `src/tint.rs`, `src/maker.rs` | Contrast and colour sums, making and sharing themes |
-| `src/os/` | Everything that depends on the system: `unix.rs`, `pulse.rs`, and the rest for Windows |
+| `src/os/` | Everything that depends on the system: `linux.rs` and `pulse.rs`, `mac.rs` and `coreaudio.rs`, `unix.rs` for both, and the rest for Windows |
 | `src/window.rs`, `src/script.rs` | The real window, and the one for tests |

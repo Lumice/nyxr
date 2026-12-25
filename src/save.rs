@@ -5,6 +5,7 @@ use crate::app::App;
 use crate::net::{spawn, Ev, Http};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "macos"))]
 use std::process::{Command, Stdio};
 
 /// The file name at the end of an address.
@@ -42,6 +43,7 @@ fn free_path(dir: &Path, name: &str) -> PathBuf {
     std::iter::once(dir.join(name)).chain(numbered).find(|p| !p.exists()).unwrap_or_default()
 }
 
+#[cfg(not(target_os = "macos"))]
 fn downloads() -> PathBuf {
     let asked = Command::new("xdg-user-dir").arg("DOWNLOAD").stderr(Stdio::null()).output().ok();
     let asked = asked.map(|o| PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()));
@@ -50,6 +52,11 @@ fn downloads() -> PathBuf {
 }
 
 /// Where the person wants it. `None` when they cancel.
+#[cfg(target_os = "macos")]
+fn ask(name: &str) -> Option<PathBuf> {
+    crate::os::save_as(name)
+}
+#[cfg(not(target_os = "macos"))]
 fn ask(name: &str) -> Option<PathBuf> {
     let dir = downloads();
     let suggested = free_path(&dir, name).to_string_lossy().into_owned();

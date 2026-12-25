@@ -2,9 +2,9 @@
 """Collects the notices of the libraries inside nyxr, for a release.
 
 Usage: licences.py TARGET > THIRD-PARTY.txt
-The texts are the files that each library brings along. A library without any uses
-that of another from the same repository, or tools/NAME.LICENSE, copied from its
-repository by hand. If neither is there, this fails.
+The texts are the files that each library brings along, or tools/NAME.LICENSE,
+copied from its repository by hand. A library without any uses that of another from
+the same repository. If there is none either, this fails.
 """
 import json, pathlib, re, subprocess, sys
 
@@ -39,10 +39,11 @@ def main():
     packages, users, missing = inside(meta), {}, []
     by_repo = {}
     for p in packages:
-        by_repo.setdefault(p["repository"], []).extend(texts(p))
-    for p in packages:
         own = ROOT / "tools" / f"{p['name']}.LICENSE"
-        found = texts(p) or (p["repository"] and by_repo[p["repository"]]) or ([own.read_text().strip()] if own.is_file() else [])
+        found = texts(p) or ([own.read_text("utf-8").strip()] if own.is_file() else [])
+        by_repo.setdefault(p["repository"] or p["id"], []).extend(found)
+    for p in packages:
+        found = texts(p) or by_repo[p["repository"] or p["id"]]
         if not found:
             missing.append(f"{p['name']} {p['version']}")
         for t in dict.fromkeys(found):

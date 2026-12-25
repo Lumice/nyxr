@@ -1,12 +1,29 @@
-//! Everything that depends on the system. Both files offer the same names, so the
+//! Everything that depends on the system. Each one offers the same names, so the
 //! rest of nyxr doesn't ask where it runs.
 
 #[cfg(unix)]
-mod pulse;
-#[cfg(unix)]
 mod unix;
 #[cfg(unix)]
-pub use {pulse::Sound, unix::*};
+pub use unix::*;
+
+#[cfg(all(unix, not(target_os = "macos")))]
+mod linux;
+#[cfg(all(unix, not(target_os = "macos")))]
+mod pulse;
+#[cfg(all(unix, not(target_os = "macos")))]
+pub use {linux::*, pulse::Sound};
+
+#[cfg(target_os = "macos")]
+mod coreaudio;
+#[cfg(target_os = "macos")]
+mod mac;
+#[cfg(any(target_os = "macos", test))]
+mod rate;
+#[cfg(target_os = "macos")]
+pub use {
+    coreaudio::{devices, Sound},
+    mac::*,
+};
 
 #[cfg(windows)]
 mod clip;
@@ -30,12 +47,33 @@ pub use {
     windows::*,
 };
 
+/// Lets fonts that the system brings along stand in for those the themes name.
+#[cfg(any(windows, target_os = "macos"))]
+fn replace(db: &mut cosmic_text::fontdb::Database, list: &[(&str, &[&str])]) {
+    for (name, others) in list {
+        let has = |f: &cosmic_text::fontdb::FaceInfo, n: &str| f.families.iter().any(|x| x.0 == n);
+        if db.faces().any(|f| has(f, name)) {
+            continue;
+        }
+        let Some(other) = others.iter().find(|o| db.faces().any(|f| has(f, o))) else { continue };
+        let mut same: Vec<_> = db.faces().filter(|f| has(f, other)).cloned().collect();
+        for mut f in same.drain(..) {
+            f.families = vec![(name.to_string(), cosmic_text::fontdb::Language::English_UnitedStates)];
+            db.push_face_info(f);
+        }
+    }
+}
+
 #[cfg(target_os = "linux")]
 mod camera;
 #[cfg(target_os = "linux")]
 pub use camera::{camera, cameras, CameraFrame, Pixels};
 #[cfg(not(target_os = "linux"))]
-pub const NO_CAMERA: &str = "You can watch cameras here. Sending a camera is only available on Linux.";
+pub const NO_CAMERA: &str = if cfg!(windows) {
+    "You can watch cameras here. Sending a camera is only available on Linux."
+} else {
+    "nyxr can't use a camera on this system yet."
+};
 #[cfg(not(target_os = "linux"))]
 pub fn cameras() -> Result<Vec<(String, String)>, String> {
     Err(NO_CAMERA.into())
@@ -67,7 +105,7 @@ pub fn capture(
     _: &std::sync::atomic::AtomicBool,
     _: impl FnMut(Option<Desktop>) -> Result<(), String>,
 ) -> Result<(), String> {
-    Err("Screen sharing is only available on Linux for now.".into())
+    Err("nyxr can't share a screen on this system yet.".into())
 }
 
 #[cfg(test)]

@@ -1,5 +1,5 @@
 //! install.sh puts everything where PREFIX says.
-#![cfg(unix)]
+#![cfg(all(unix, not(target_os = "macos")))]
 
 use std::process::Command;
 
