@@ -238,7 +238,7 @@ mod tests {
         for q in [" @Tea#0042 ", "MIRA", "mim", "1"] {
             assert_eq!(d.in_circle(Circle::Friends, q)[0].id, 1);
         }
-        assert!(d.in_circle(Circle::Online, "2").is_empty());
+        assert_eq!(d.in_circle(Circle::Online, "")[0].id, 1);
         assert_eq!(d.in_circle(Circle::Requests, "3")[0].id, 3);
         assert_eq!(d.in_circle(Circle::Blocked, "4")[0].id, 4);
     }
