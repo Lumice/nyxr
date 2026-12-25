@@ -151,6 +151,7 @@ EXPECT = {
                r'POST /guilds .*"name": "Night owls".*"icon": "data:image/png|POST /guilds .*"icon": "data:image/png.*"name": "Night owls"',
                r'GET /discovery/guilds .*"query": "ridge"', r'POST /discovery/guilds/\d+/join ', r'log where listed: general'],
     "folders": [r'PATCH /users/@me/settings .*"color": 5614216, "flags": 0, "guild_ids": .*"icon": "star", "id": 7, "name": "Work"'],
+    "group-owner": [r'PATCH /channels/\d+ \{"owner_id": "1005", "type": 3\}'],
     "groups": [r'POST /users/@me/channels .*"recipients": \["1001", "1002"\]', r'log where made: Mira, Teddy|log where made: Teddy, Mira', r'PATCH /channels/\d+ .*"name": "Signal crew"',
                r'log where renamed: Signal crew', r'PATCH /channels/\d+ .*"icon": "data:image/png', r'PUT /channels/\d+/recipients/1001 ', r'DELETE /channels/\d+/recipients/1001 ',
                r'DELETE /channels/\d+ '],

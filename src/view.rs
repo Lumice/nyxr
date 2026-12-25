@@ -2671,7 +2671,8 @@ impl App {
             self.follow_people(None);
             let all = chan.recipients.iter().map(|u| u.id).chain([self.d.me.id]);
             let mark = |u| Some(self.d.mark(u)).filter(|m| *m != Mark::Away);
-            rows.extend(all.map(|u| MemberRow::Person(u, mark(u), String::new())).enumerate());
+            let label = |u| if chan.kind == 3 && chan.owner_id == u { "Group owner" } else { "" };
+            rows.extend(all.map(|u| MemberRow::Person(u, mark(u), label(u).into())).enumerate());
             total = rows.len();
         } else {
             let same = self.people.as_ref().is_some_and(|p| p.chan == self.chan);

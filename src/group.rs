@@ -1,7 +1,7 @@
 //! Group direct messages: starting one, who is in it, its name and picture.
 
 use crate::admin::{ask, req, sure, Line, Listing};
-use crate::app::{Act, App, Popup};
+use crate::app::{Act, App, Data, Popup};
 use crate::canvas::Canvas;
 use crate::model::*;
 use crate::net::Ev;
@@ -142,18 +142,6 @@ impl App {
         v
     }
 
-    /// Only whoever owns a group can put others out of it.
-    pub fn group_person_items(&self, u: Id) -> Vec<(String, Act)> {
-        let me = self.d.me.id;
-        let c = self.d.channels.get(&self.chan);
-        let Some(c) = c.filter(|c| c.kind == 3 && c.owner_id == me && c.recipients.iter().any(|r| r.id == u)) else {
-            return vec![];
-        };
-        let what = format!("Remove {} from the group", self.d.user_name(u, 0));
-        let r = req("DELETE", format!("/channels/{}/recipients/{u}", c.id), Value::Null, "");
-        vec![("Remove from group".into(), sure(what, r))]
-    }
-
     fn group_listing(&self, p: &Pick) -> Listing {
         let there = self.d.channels.get(&p.chan).map(|c| c.recipients.as_slice()).unwrap_or_default();
         let mut friends: Vec<&User> = (self.d.friends.values())
@@ -182,5 +170,50 @@ impl App {
         let area = self.shell(cv, title, vec![]);
         let listing = self.group_listing(p);
         p.scroll = self.rows_view(cv, area, listing, p.scroll);
+    }
+}
+
+impl Data {
+    /// Owners may remove another member or hand the group to a person.
+    pub fn group_person_items(&self, chan: Id, u: Id) -> Vec<(String, Act)> {
+        let me = self.me.id;
+        let Some(c) = self.channels.get(&chan).filter(|c| c.kind == 3 && c.owner_id == me && me != u) else {
+            return vec![];
+        };
+        let Some(member) = c.recipients.iter().find(|r| r.id == u) else { return vec![] };
+        let name = self.user_name(u, 0);
+        let mut items = Vec::new();
+        if !member.bot && !self.users.get(&u).is_some_and(|x| x.bot) {
+            let body = json!({"type": 3, "owner_id": u.to_string()});
+            let r = req("PATCH", format!("/channels/{chan}"), body, "Group owner changed.");
+            items.push(("Make group owner".into(), sure(format!("Give ownership to {name}"), r)));
+        }
+        let r = req("DELETE", format!("/channels/{chan}/recipients/{u}"), Value::Null, "");
+        items.push(("Remove from group".into(), sure(format!("Remove {name} from the group"), r)));
+        items
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_owner_can_hand_a_group_to_a_human_member() {
+        let mut d = Data::default();
+        d.me.id = 1;
+        let c = serde_json::from_value(json!({"id": 9, "type": 3, "owner_id": "1",
+            "recipients": [{"id": "2"}, {"id": "3", "bot": true}]}))
+        .unwrap();
+        d.channels.insert(9, c);
+        let owns = |d: &Data, u| {
+            d.group_person_items(9, u).iter().any(
+                |(_, a)| matches!(a, Act::Sure(_, r) if r.method == "PATCH" && r.body["owner_id"] == u.to_string()),
+            )
+        };
+        assert!(owns(&d, 2));
+        assert!(!owns(&d, 1) && !owns(&d, 3) && !owns(&d, 4));
+        d.channels.get_mut(&9).unwrap().owner_id = 2;
+        assert!(d.group_person_items(9, 2).is_empty());
     }
 }

@@ -1,0 +1,23 @@
+size 1100 740
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type Trip
+key enter
+wait 800
+press-right Profile(1005)
+shot group-owner.png
+press Sure("Give ownership
+key esc
+press-right Profile(1005)
+press Sure("Give ownership
+press Do(*owner_id*1005
+wait 600
+check owner-changed
+theme dusk
+press-right Profile(1006)
+shot group-no-longer-owner.png
+key esc
+theme page
+shot group-owner-page.png
