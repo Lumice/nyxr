@@ -10,6 +10,10 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
+/// So many spoilt pictures in a row, about two seconds, and the camera is of no use.
+#[cfg(target_os = "linux")]
+const SPOILT: u32 = 60;
+
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Feed {
     Screen,
@@ -81,6 +85,7 @@ impl Slot {
         let began = Instant::now();
         let mut refresh = began;
         let mut encoder = None;
+        let mut bad = 0;
         let take = |pic: crate::os::CameraFrame| {
             if self.stop.load(Relaxed) || self.frame.lock().unwrap().is_some() {
                 return Ok(());
@@ -89,7 +94,12 @@ impl Slot {
                 encoder = Some(Encoder::camera(pic.size)?);
             }
             let e = encoder.as_mut().unwrap();
-            e.convert(pic)?;
+            // Many cameras begin with half a picture, or lose part of one now and then.
+            if let Err(why) = e.convert(pic) {
+                bad += 1;
+                return if bad < SPOILT { Ok(()) } else { Err(why) };
+            }
+            bad = 0;
             if !preview.asleep.load(Relaxed) && !preview.fresh() {
                 e.mirror(&mut preview.pic.lock().unwrap());
                 if preview.preview() {
@@ -324,6 +334,10 @@ fn generated_camera(
             }
         }
         x = (x + 16) % 2304;
+        if x % 256 == 16 {
+            // As cameras do, also with the very first.
+            take(CameraFrame { size: (1280, 720), stride: 2560, pixels: Pixels::Yuyv, data: &data[..999] })?;
+        }
         take(CameraFrame { size: (1280, 720), stride: 2560, pixels: Pixels::Yuyv, data: &data })?;
         std::thread::sleep(Duration::from_secs_f64(1.0 / 30.0).saturating_sub(now.elapsed()));
     }

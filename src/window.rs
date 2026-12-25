@@ -224,8 +224,8 @@ impl ApplicationHandler<Ev> for Win {
                 }
                 self.draw();
             }
-            // Windows says this of a window that is put away.
             WindowEvent::Occluded(hidden) => a.video_hidden(hidden),
+            // Windows says this of a window that is put away.
             WindowEvent::Resized(s) if s.width == 0 || s.height == 0 => a.video_hidden(true),
             WindowEvent::Resized(s) => {
                 a.video_hidden(false);
