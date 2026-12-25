@@ -117,7 +117,12 @@ pub struct Desktop<'a> {
     pub data: &'a [u8],
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "macos")]
+mod mac_screen;
+#[cfg(target_os = "macos")]
+pub use mac_screen::capture;
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn capture(
     _: &std::sync::atomic::AtomicBool,
     _: impl FnMut(Option<Desktop>) -> Result<(), String>,
