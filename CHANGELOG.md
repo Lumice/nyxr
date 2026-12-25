@@ -16,7 +16,9 @@
 - Share the sound of your other apps along with a screen, on Linux and Windows 11.
   The call itself is left out, and you can turn the sound off without stopping the
   picture. On Windows this has not been tried on a real computer yet.
-- Watch screens and cameras on macOS, when they are sent in VP8.
+- On macOS, watch cameras and shared screens, send your camera, and share a screen or
+  window from macOS 12.3 on. This was built without a Mac at hand: please open an
+  issue if something is wrong.
 - Choose whether a reply mentions its author. Shift-click Reply to leave the
   mention out. People's own wishes about this are followed.
 - Search with `from:@me`, `mentions:@me`, ranges of dates such as

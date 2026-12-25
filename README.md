@@ -59,8 +59,7 @@ Unofficial. Not made or endorsed by Fluxer.
 - Favourite channels, emoji, stickers and saved media, in sync with your account
 - Voice channels and calls, with noise and echo removal that run on your
   computer, and a volume for each person. Drag people to another channel
-- Watch cameras in voice channels and direct calls. Send your own on Linux
-  and Windows
+- Watch cameras in voice channels and direct calls. Send your own too
 - Share one screen or window, up to 1080p and 30 frames a second. The
   sound of your other apps can go with it on Linux and on Windows 11
 - Watch the screen that someone shares in a call, in the chat or in the whole
@@ -97,9 +96,9 @@ Unofficial. Not made or endorsed by Fluxer.
 - Eight themes, light and dark, your own from three colours, and separate sizes
   for text, emoji and reactions
 
-Not yet: sharing a screen or camera on macOS, or watching one in H.264 there. Files
-over 100 MB in the first message of a forum post. Signing another device out (Fluxer asks for your password, which nyxr
-never does). The key for push to talk works while the nyxr window has focus: niri,
+Not yet: the sound of a shared screen on macOS. Files over 100 MB in the first
+message of a forum post. Signing another device out (Fluxer asks for your password,
+which nyxr never does). The key for push to talk works while the nyxr window has focus: niri,
 for one, offers programs no keys beyond that.
 
 | | |
@@ -214,15 +213,16 @@ What is different from Linux:
   the first.
 - It needs none of the programs above. Only `mpv` is still used for videos when it
   is installed. Opus is inside the app.
-- You can watch screens and cameras that are sent in VP8, but not share your own yet.
+- Sharing a screen or window needs macOS 12.3 or later, and goes without its sound.
+  From macOS 14 the system's own picker asks what to share.
 - nyxr tells you about a new version but doesn't install it: download it and replace
   the app.
 - Use Command instead of Ctrl. Back and forward are Cmd+[ and Cmd+]. Option moves by
   words, and Cmd+Left and Cmd+Right go to the ends of the line. Ctrl+click is a
   right-click. In `config.toml`, `ctrl` means Command.
 - The themes use fonts that come with macOS, unless you install the ones they name.
-- macOS asks about notifications at the first one, and about the microphone in your
-  first call. After an update it may ask again.
+- macOS asks about notifications at the first one, about the microphone in your
+  first call, and about the camera and screen when you first share them. After an update it may ask again.
 
 ### First start
 
@@ -348,7 +348,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Changes are listed in
 [DPDFNet](https://github.com/ceva-ip/DPDFNet) by Ceva under
 [Apache-2.0](assets/voice.LICENSE). The programs for Windows and macOS
 contain [Opus](https://opus-codec.org) under a [BSD licence](assets/opus.LICENSE).
-The one for Windows also contains the
+They also contain the
 [VP8 encoder and decoder](https://github.com/AlakazamLabs/vp8).
 A release lists the libraries inside it, with their licences, in
 `THIRD-PARTY.txt` and `THIRD-PARTY-rust.html`.

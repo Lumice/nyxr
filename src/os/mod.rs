@@ -17,6 +17,10 @@ pub use {linux::*, pulse::Sound};
 mod coreaudio;
 #[cfg(target_os = "macos")]
 mod mac;
+#[cfg(target_os = "macos")]
+mod mac_h264;
+#[cfg(target_os = "macos")]
+pub use mac_h264::H264;
 #[cfg(any(target_os = "macos", test))]
 mod rate;
 #[cfg(target_os = "macos")]
@@ -69,13 +73,15 @@ fn replace(db: &mut cosmic_text::fontdb::Database, list: &[(&str, &[&str])]) {
 mod camera;
 #[cfg(any(windows, target_os = "linux"))]
 pub use camera::{camera, cameras, CameraFrame, Pixels};
-#[cfg(not(any(windows, target_os = "linux")))]
-pub const NO_CAMERA: &str = if cfg!(target_os = "macos") {
-    "You can watch cameras here. Sending one doesn't work on macOS yet."
-} else {
-    "nyxr can't use a camera on this system yet."
-};
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "macos")]
+mod mac_camera;
+#[cfg(target_os = "macos")]
+mod mac_pixels;
+#[cfg(target_os = "macos")]
+pub use mac_camera::{camera, cameras, CameraFrame};
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+pub const NO_CAMERA: &str = "nyxr can't use a camera on this system yet.";
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn cameras() -> Result<Vec<(String, String)>, String> {
     Err(NO_CAMERA.into())
 }
@@ -117,7 +123,12 @@ pub struct Desktop<'a> {
     pub data: &'a [u8],
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "macos")]
+mod mac_screen;
+#[cfg(target_os = "macos")]
+pub use mac_screen::capture;
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn capture(
     _: &std::sync::atomic::AtomicBool,
     _: impl FnMut(Option<Desktop>) -> Result<(), String>,
