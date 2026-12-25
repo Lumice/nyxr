@@ -36,6 +36,8 @@ pub enum Sign {
     Float,
     Dock,
     Stop,
+    ShareScreen,
+    StopSharing,
     Mute,
     Unmute,
     Deafen,
@@ -172,6 +174,12 @@ const INWARD: &[S] = &[
     Line(&[(9.5, 20.0), (9.5, 14.5), (4.0, 14.5)]),
     Line(&[(14.5, 20.0), (14.5, 14.5), (20.0, 14.5)]),
 ];
+const MONITOR: &[(f32, f32)] = &[(3., 4.), (21., 4.), (21., 17.), (3., 17.), (3., 4.)];
+const FOOT: &[(f32, f32)] = &[(8., 20.), (16., 20.)];
+const SHARE: &[S] =
+    &[Line(MONITOR), Line(FOOT), Line(&[(8., 11.), (12., 7.), (16., 11.)]), Line(&[(12., 7.), (12., 14.)])];
+const END_SHARE: &[S] =
+    &[Line(MONITOR), Line(FOOT), Full(&[(9., 7.5), (15., 7.5), (15., 13.5), (9., 13.5), (9., 7.5)])];
 const CROSS: &[S] = &[Line(&[(5.5, 5.5), (18.5, 18.5)]), Line(&[(18.5, 5.5), (5.5, 18.5)])];
 const FLOAT: &[S] = &[
     Line(&[(20.5, 10.5), (20.5, 5.0), (3.5, 5.0), (3.5, 19.0), (9.5, 19.0)]),
@@ -286,6 +294,8 @@ impl Sign {
             Sign::Smaller => ("small", "Smaller", None, INWARD),
             Sign::Float => ("float", "Let it float", None, FLOAT),
             Sign::Dock => ("dock", "Put it above the chat", None, DOCK),
+            Sign::ShareScreen => ("share", "Share screen", None, SHARE),
+            Sign::StopSharing => ("stop", "Stop sharing", None, END_SHARE),
             Sign::Stop => ("stop", "Stop watching", None, CROSS),
             Sign::Mute => ("mute", "Mute", Some(Cmd::Mute), MIC),
             Sign::Unmute => ("unmute", "Unmute", Some(Cmd::Mute), NO_MIC),
@@ -468,7 +478,7 @@ impl App {
 mod tests {
     use super::*;
 
-    const ALL: [Sign; 43] = [
+    const ALL: [Sign; 45] = [
         Sign::Favourites,
         Sign::Messages,
         Sign::Add,
@@ -493,6 +503,8 @@ mod tests {
         Sign::Float,
         Sign::Dock,
         Sign::Stop,
+        Sign::ShareScreen,
+        Sign::StopSharing,
         Sign::Mute,
         Sign::Unmute,
         Sign::Deafen,

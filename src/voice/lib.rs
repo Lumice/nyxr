@@ -2,20 +2,11 @@
 //! so nyxr runs without it, builds without it, and has nothing of it in memory
 //! outside a call. On Windows it is part of the program.
 
-use crate::os::library;
+use crate::os::{find, library};
 use std::ffi::{c_int, c_void};
 use std::ptr::null;
 
 type Res<T> = Result<T, String>;
-
-/// SAFETY: `T` must be the function pointer type of `name` in the library.
-pub unsafe fn find<T: Copy>(lib: *mut c_void, name: &str) -> Res<T> {
-    let p = crate::os::symbol(lib, name);
-    if p.is_null() {
-        return Err(format!("{name} is missing"));
-    }
-    Ok(std::mem::transmute_copy(&p))
-}
 
 // ---- Opus ----
 

@@ -318,12 +318,21 @@ impl Secret {
     }
 
     pub fn seal(&self, frame: &[u8]) -> Option<Vec<u8>> {
-        let (head, rest) = frame.split_at_checked(1)?;
+        self.seal_after(frame, 1)
+    }
+
+    pub fn seal_vp8(&self, frame: &[u8]) -> Option<Vec<u8>> {
+        self.seal_after(frame, if frame.first()? & 1 == 0 { 10 } else { 3 })
+    }
+
+    fn seal_after(&self, frame: &[u8], clear: usize) -> Option<Vec<u8>> {
+        let (head, rest) = frame.split_at_checked(clear)?;
         let mut iv = [0; 12];
         self.rng.fill(&mut iv).ok()?;
-        let mut out = vec![head[0]];
-        out.resize(1 + rest.len() + 16, 0);
-        self.gcm.seal(&iv, head, rest, &mut out[1..]).ok()?;
+        let mut out = Vec::with_capacity(frame.len() + 16 + 12 + 2);
+        out.resize(frame.len() + 16, 0);
+        out[..clear].copy_from_slice(head);
+        self.gcm.seal(&iv, head, rest, &mut out[clear..]).ok()?;
         out.extend(iv);
         out.extend([12, 0]);
         Some(out)

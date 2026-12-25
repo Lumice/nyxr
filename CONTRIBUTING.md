@@ -35,6 +35,9 @@ it plays a second of silence and listens for a second.
 Changed something in `src/voice/`? `tests/voice.py LIVEKIT_SERVER` holds real
 calls against LiveKit on your computer, without your microphone or speakers. It
 needs the `livekit-server` program and the Python packages `livekit` and `numpy`.
+Add `-o sending` to check just screen sharing. The test binary generates a
+moving picture and a second client decodes it. The sharing tour checks the
+buttons and gateway messages. Neither opens the desktop picker.
 
 Added a library? `python3 tools/licences.py x86_64-unknown-linux-gnu` collects the
 licence texts for a release, and says if one is missing.

@@ -1,9 +1,10 @@
-//! Pictures of a call. The system's libavcodec unpacks them: it is loaded when
-//! someone starts to watch, and a thread of its own runs as long as they do. Without
-//! the library, nyxr can't show screens, and everything else works.
+//! Pictures of a call. The system's libavcodec packs and unpacks them.
+//! Each job has a thread of its own while sharing or watching.
+
+pub mod encode;
 
 use super::crypto::Secret;
-use super::lib::find;
+use crate::os::find;
 use std::ffi::{c_char, c_int, c_void};
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering::Relaxed};
@@ -102,6 +103,7 @@ struct Frame {
 
 #[derive(Clone, Copy)]
 struct Av {
+    version: u32,
     find: unsafe extern "C" fn(*const c_char) -> *mut c_void,
     new: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
     open: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> c_int,
@@ -134,7 +136,7 @@ impl Av {
     }
 
     unsafe fn version(v: u32) -> Res<Av> {
-        let what = "libavcodec, which unpacks shared screens,";
+        let what = "libavcodec";
         let l = crate::os::library(&[&format!("libavcodec.so.{v}")], what)?;
         let u = crate::os::library(&[&format!("libavutil.so.{}", v - 2)], what)?;
         let version: unsafe extern "C" fn() -> u32 = find(l, "avcodec_version")?;
@@ -144,6 +146,7 @@ impl Av {
         let quiet: unsafe extern "C" fn(c_int) = find(u, "av_log_set_level")?;
         quiet(-8);
         Ok(Av {
+            version: v,
             find: find(l, "avcodec_find_decoder_by_name")?,
             new: find(l, "avcodec_alloc_context3")?,
             open: find(l, "avcodec_open2")?,

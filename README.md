@@ -54,6 +54,7 @@ Unofficial. Not made or endorsed by Fluxer.
 - Favourite channels and saved media, in sync with your account
 - Voice channels and calls, with noise and echo removal that run on your
   computer, and a volume for each person. Drag people to another channel
+- Share one screen or window on Linux, up to 1080p and 30 frames a second
 - Watch the screen that someone shares in a call, in the chat or in the whole
   window, with its sound at a volume of its own (Linux only)
 - Push to talk, your own loudness, and a way to try the microphone
@@ -86,7 +87,7 @@ Unofficial. Not made or endorsed by Fluxer.
 - Eight themes, light and dark, your own from three colours, and separate sizes
   for text, emoji and reactions
 
-Not yet: cameras, sharing your own screen, watching screens on Windows, and the
+Not yet: cameras, sharing or watching screens on Windows, and the
 list of who listens to a stage. Making folders, or moving a server into or out
 of one. Filtering public servers by category. Adding a comment to a forwarded
 message. Files over 100 MB can't be attached. Signing another device out (Fluxer
@@ -122,6 +123,18 @@ already have, and PipeWire or PulseAudio. The list of microphones and speakers
 needs `pactl`. Watching a shared screen needs FFmpeg's `libavcodec`, version 61, 62
 or 63, with H.264 or VP8.
 
+In a call, choose **Share screen** on the call bar or in its menu. Pick one
+screen or window in the desktop dialog. Use **Stop sharing** to end it.
+The microphone stays separate. Sound from the screen isn't sent. If the call
+reconnects, choose again to resume sharing.
+
+Sharing uses the ScreenCast portal (xdg-desktop-portal and a backend for your
+desktop), libsystemd for the session bus and PipeWire for the picture. It needs
+a PipeWire library with `pw_loop_iterate`, and a source that offers shared
+memory. FFmpeg's `libswscale` resizes the picture and `libavcodec` (61, 62 or
+63 with libvpx) encodes it in VP8 on the CPU. nyxr loads these libraries at
+run time.
+
 ### Windows
 
 nyxr runs on 64-bit Windows 10 and 11. This is new and has been tried much less than
@@ -136,7 +149,7 @@ What is different from Linux:
 
 - Settings, themes and the session are in `%APPDATA%\nyxr`, pictures in
   `%LOCALAPPDATA%\nyxr`. Where this page says `~/.config/nyxr`, read the first.
-- Shared screens can't be watched yet.
+- Sharing and watching screens are not available yet.
 - It needs none of the programs above. Only `mpv` is still used for videos when it
   is in your `PATH`.
 - The themes use fonts that come with Windows, Segoe UI and Consolas, unless you

@@ -24,6 +24,35 @@ pub use {
     windows::*,
 };
 
+#[cfg(target_os = "linux")]
+mod capture;
+#[cfg(target_os = "linux")]
+pub use capture::capture;
+
+/// SAFETY: `T` must be the function pointer type of `name` in the library.
+pub unsafe fn find<T: Copy>(lib: *mut std::ffi::c_void, name: &str) -> Result<T, String> {
+    let p = symbol(lib, name);
+    if p.is_null() {
+        return Err(format!("{name} is missing"));
+    }
+    Ok(std::mem::transmute_copy(&p))
+}
+
+/// A packed BGRA or RGBA picture borrowed from the desktop.
+pub struct Desktop<'a> {
+    pub source: (i32, i32, bool),
+    pub stride: i32,
+    pub data: &'a [u8],
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn capture(
+    _: &std::sync::atomic::AtomicBool,
+    _: impl FnMut(Option<Desktop>) -> Result<(), String>,
+) -> Result<(), String> {
+    Err("Screen sharing is only available on Linux for now.".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
