@@ -1,5 +1,5 @@
 //! Stage channels: a few people speak and everyone else listens. Everyone comes in as
-//! a listener. Who listens is not told, only how many.
+//! a listener. The list comes separately, on request.
 
 use crate::admin::{ask, req, sure};
 use crate::app::{Act, App, Data};
@@ -20,6 +20,7 @@ pub enum StageEv {
     Counts(Vec<Count>),
     /// Everyone to be shown in a channel.
     People(People),
+    Audience(crate::audience::Update),
     Queued(Queued),
 }
 
@@ -165,6 +166,7 @@ impl App {
         match e {
             StageEv::Live(l, on) => self.d.stage_up(l.channel_id, |s| s.topic = on.then_some(l.topic)),
             StageEv::Counts(v) => self.d.put_stages(vec![], v),
+            StageEv::Audience(u) => self.audience_update(u),
             StageEv::People(p) => {
                 let me = self.d.me.id;
                 self.d.voices.retain(|_, v| v.channel_id != p.channel_id || v.user_id == me);

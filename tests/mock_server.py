@@ -213,6 +213,19 @@ def counts(chan):
             "listener_count": sum(x["suppress"] or bool(x["request_to_speak_timestamp"]) for x in v) + 2, "request_count": 0, "video_enabled": True}
 
 
+def audience(gid, cid, ranges):
+    assert is_stage(cid) and any(v["user_id"] == ME["id"] and v["channel_id"] == cid for v in VOICE.values())
+    assert len(ranges) <= 3 and all(0 <= start <= end < start + 100 for start, end in ranges)
+    rows = [{"user_id": u["id"], "connection_id": "c" + u["id"], "user": {k: v for k, v in u.items() if k != "id"},
+             "suppress": True, "nick": None} for u in (USERS[6], USERS[7])]
+    rows[0].update(nick="Bea", moderator=True)
+    for v in VOICE.values():
+        if v["channel_id"] == cid and (v["suppress"] or v["request_to_speak_timestamp"]):
+            rows.append({**v, "user": next(u for u in USERS if u["id"] == v["user_id"])})
+    return {"guild_id": gid, "channel_id": cid, "count": len(rows),
+            "ops": [{"op": "SYNC", "range": [a, b], "items": rows[a:b + 1]} for a, b in ranges]}
+
+
 def part(u, chan, suppress, asked=None):
     """Someone's part in a stage changes. Becoming a speaker needs a new way in."""
     old = next(v for v in VOICE.values() if v["user_id"] == u["id"] and v["channel_id"] == chan)
@@ -1414,6 +1427,9 @@ class H(BaseHTTPRequestHandler):
             self.event("GUILD_MEMBERS_CHUNK", {"guild_id": g["id"], "members": found, "chunk_index": 0, "chunk_count": 1, "nonce": f["d"].get("nonce")})
         elif f["op"] == 14:
             for gid, sub in f["d"]["subscriptions"].items():
+                for cid, ranges in sub.get("stage_audience", {}).items():
+                    if ranges:
+                        self.event("STAGE_AUDIENCE_LIST_UPDATE", audience(gid, cid, ranges))
                 if sub.get("threads"):
                     v = [t for t in THREADS if t["guild_id"] == gid and not t["thread_metadata"]["archived"]]
                     self.event("THREAD_LIST_SYNC", {"guild_id": gid, **threads_page(v)})

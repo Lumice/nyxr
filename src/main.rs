@@ -7,6 +7,7 @@ mod admin;
 mod app;
 mod ask;
 mod attach;
+mod audience;
 mod calls;
 mod canvas;
 mod compose;

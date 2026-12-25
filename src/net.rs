@@ -963,6 +963,7 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
         "STAGE_INSTANCE_CREATE" | "STAGE_INSTANCE_UPDATE" => p(d).map(|l| Ev::Stage(StageEv::Live(l, true))),
         "STAGE_INSTANCE_DELETE" => p(d).map(|l| Ev::Stage(StageEv::Live(l, false))),
         "STAGE_COUNTS_UPDATE" => p(d).map(|c| Ev::Stage(StageEv::Counts(vec![c]))),
+        "STAGE_AUDIENCE_LIST_UPDATE" => p(d).map(|u| Ev::Stage(StageEv::Audience(u))),
         "STAGE_VOICE_STATES_SYNC" => p(d).map(|v| Ev::Stage(StageEv::People(v))),
         "VOICE_JOIN_QUEUED" => p(d).map(|q| Ev::Stage(StageEv::Queued(q))),
         "CHANNEL_CREATE" | "CHANNEL_UPDATE" | "THREAD_CREATE" | "THREAD_UPDATE" => {

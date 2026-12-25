@@ -279,6 +279,7 @@ pub enum Act {
     Voice(Id),
     /// Joins a voice channel or a call that is going on.
     Join(Id),
+    Audience(Id),
     /// Calls the people of a direct message.
     Call(Id),
     Leave,
@@ -347,6 +348,7 @@ pub enum Popup {
     Picker { tab: Tab, q: String, react: Option<Id>, scroll: f32 },
     Switcher { q: String, sel: usize },
     Forward(Box<crate::forward::Forward>),
+    Audience { scroll: f32 },
     Ask(Ask),
     Way(crate::links::Way),
     Admin(Admin),
@@ -502,6 +504,7 @@ pub struct Data {
     pub voices: HashMap<String, VoiceState>,
     /// The stages where something is going on, by channel.
     pub stages: HashMap<Id, crate::stage::Stage>,
+    pub audience: Option<Box<crate::audience::List>>,
     pub prefs: Prefs,
     pub prefs_raw: String,
     pub set: Settings,
@@ -2982,6 +2985,7 @@ impl App {
                 }
             }
             Act::Join(id) => self.join(id),
+            Act::Audience(id) => self.audience_open(id),
             Act::Call(id) => self.call(id),
             Act::Leave => self.leave(),
             Act::Mute => self.hush_self(false),
@@ -3961,6 +3965,7 @@ impl App {
                 | Popup::Inbox(crate::inbox::Inbox { scroll, .. })
                 | Popup::Pins(Search { scroll, .. })
                 | Popup::News { scroll, .. }
+                | Popup::Audience { scroll }
                 | Popup::Places(crate::join::Panel { scroll, .. })
                 | Popup::Group(crate::group::Pick { scroll, .. })
                 | Popup::Admin(Admin { scroll, .. }),

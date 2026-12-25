@@ -431,6 +431,7 @@ impl App {
         self.dots.clear();
         self.minute = None;
         self.polls_unseen();
+        self.check_audience();
         let whole = cv.clip == Rect::new(0, 0, self.size.0, self.size.1);
         let (day, hour, min, ..) = crate::local(crate::now());
         if self.lay.turn(day) {
@@ -903,7 +904,16 @@ impl App {
                 if conn.is_empty() {
                     let s = format!("{} listening", self.d.stages.get(&id).map_or(0, |s| s.listeners));
                     let x = r.x + inset + step;
-                    self.txt(cv, &s, x, r.y + r.h / 2, r.right() - x, Face::Small, c.faint);
+                    let mut col = c.faint;
+                    if self.in_stage(id) {
+                        let hit = r.intersect(&list);
+                        if self.hot(&hit) {
+                            cv.rrect(r, self.px(t.shape.radius as f32), c.hover);
+                        }
+                        col = c.accent;
+                        self.on(hit, Act::Audience(id));
+                    }
+                    self.txt(cv, &s, x, r.y + r.h / 2, r.right() - x, Face::Small, col);
                 }
                 self.voice_row(cv, r, list, &conn);
                 continue;
@@ -2926,6 +2936,7 @@ impl App {
             Popup::Menu { x, y, items } => self.menu_view(cv, *x, *y, items),
             Popup::Switcher { q, sel } => self.switcher_view(cv, q, *sel),
             Popup::Forward(f) => self.forward_view(cv, f),
+            Popup::Audience { scroll } => self.audience_view(cv, scroll),
             Popup::Zoom(z) => self.zoom_view(cv, z),
             Popup::Ask(a) => self.ask_view(cv, a),
             Popup::Way(w) => self.way_view(cv, w),

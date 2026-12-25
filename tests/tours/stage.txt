@@ -16,6 +16,13 @@ wait 200
 cues listening
 shot stage-listening.png
 check listening
+press Audience($chan
+wait 600
+hover Profile(1006
+check listeners
+shot stage-audience.png
+key esc
+wait 200
 press Do(*voice-states/@me*timestamp": String("20
 wait 400
 shot stage-hand.png
@@ -96,6 +103,13 @@ theme dusk
 wait 300
 shot stage-running.png
 check running
+press Audience($chan
+wait 600
+hover Profile(1007
+check listeners dusk
+shot stage-audience-dusk.png
+key esc
+wait 200
 press-right Profile(1002
 wait 100
 shot stage-person-menu.png
