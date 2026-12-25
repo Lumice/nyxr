@@ -4594,7 +4594,7 @@ impl App {
 
     pub fn title(&self) -> String {
         let d = &self.d;
-        let pings = d.reads.iter().filter(|(c, r)| r.1 > 0 && d.channels.contains_key(c) && !d.muted(**c));
+        let pings = d.reads.iter().filter(|(c, r)| r.1 > 0 && d.badge_allows(**c, r.1) && !d.muted(**c));
         let n: u32 = pings.map(|(_, r)| r.1).sum();
         let base = if self.chan == 0 { "nyxr".into() } else { format!("{} - nyxr", self.d.chan_name(self.chan)) };
         if n > 0 {

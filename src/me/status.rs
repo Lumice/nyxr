@@ -129,7 +129,7 @@ impl App {
     }
 
     pub fn status_tick(&mut self, now: Instant) {
-        if !self.status_at.is_some_and(|at| at <= now) {
+        if self.status_at.is_none_or(|at| at > now) {
             return;
         }
         self.status_at = None;
