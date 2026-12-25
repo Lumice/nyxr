@@ -1,0 +1,54 @@
+size 1180 760
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 1200
+right 110 124
+wait 100
+shot hook-menu.png
+press Admin(*Webhooks(
+wait 700
+shot hooks-channel.png
+press HookCopy(
+wait 100
+press Ask(*New webhook
+type Weather
+key enter
+wait 800
+press Admin(*Webhooks(0)
+wait 700
+shot hooks.png
+check hooks
+press Ask(*Rename
+key ctrl+back
+key ctrl+back
+type Trail notes
+key enter
+wait 600
+press HookPicture(
+wait 700
+press HookPicture(
+wait 100
+shot hook-picture.png
+press Do(*avatar
+wait 600
+press Admin(*HookTo(
+wait 100
+shot hook-move.png
+press Do(*channel_id
+wait 800
+press Sure("Delete the webhook
+wait 100
+press Do(
+wait 700
+press Admin(*HookTo(0
+wait 100
+press Ask(
+type Weather two
+key enter
+wait 700
+shot hooks-after.png
+check hooks-after

@@ -149,6 +149,7 @@ impl App {
             link: c.text,
             mention: c.text,
             code_color: c.text,
+            tint: [c.text; 4],
             emoji: size,
             uni: 1.0,
         };

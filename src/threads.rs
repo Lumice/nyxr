@@ -214,14 +214,19 @@ impl App {
 
     /// Finds a thread this client hasn't heard of, and opens it.
     pub fn fetch_thread(&mut self, id: Id, msg: Id, quiet: bool) {
+        let from = self.chan;
         self.net.side(move |h| match h.get::<Channel>(&format!("/channels/{id}")) {
-            Ok(c) if c.is_thread() => Some(Ev::Fetched(Box::new(c), msg)),
+            Ok(c) if c.is_thread() => Some(Ev::Fetched(Box::new(c), msg, from)),
             _ if quiet => None,
             _ => Some(Ev::Failed("That conversation isn't there, or you can't see it.".into())),
         });
     }
 
-    pub fn fetched(&mut self, c: Channel, msg: Id) {
+    pub fn fetched(&mut self, c: Channel, msg: Id, from: Id) {
+        // Whoever went elsewhere meanwhile stays there.
+        if self.chan != from {
+            return;
+        }
         let id = c.id;
         self.put_channel(c);
         if !self.d.channels.contains_key(&id) {
@@ -535,6 +540,25 @@ impl App {
         }
     }
 
+    /// In a new session, what the forum listed isn't known any more.
+    pub fn forum_anew(&mut self) {
+        let Some(f) = &mut self.forum else { return };
+        f.ids.clear();
+        (f.asked_old, f.more, f.busy, f.error, f.done) = (false, false, false, None, None);
+        f.round += 1;
+        f.at = (!f.q.trim().is_empty()).then(Instant::now);
+    }
+
+    /// Asks again for what failed to load.
+    pub fn forum_heal(&mut self) {
+        if let Some(f) = &mut self.forum {
+            f.posts.retain(|_, p| p.is_some());
+            if f.error.is_some() {
+                self.forum_anew();
+            }
+        }
+    }
+
     fn forum_came(&mut self, id: Id, round: u32, append: bool, res: Result<Box<ThreadPage>, String>) {
         let guild = self.guild_of(id);
         if !self.forum.as_ref().is_some_and(|f| f.id == id && f.round == round) {
@@ -715,15 +739,15 @@ impl App {
             b["applied_tags"] = f.picked.iter().map(|t| t.to_string()).collect::<Vec<_>>().into();
         }
         // Kept until it worked, so a refused post can be sent again.
-        let files = self.files.clone();
-        let list: Vec<Value> = files.iter().enumerate().map(|(i, f)| json!({"id": i, "filename": f.0})).collect();
+        let files: Vec<(String, Vec<u8>)> = self.files.iter().map(|f| (f.name.clone(), f.data.to_vec())).collect();
+        let list: Vec<Value> = crate::attach::listed(&self.files);
         self.net.side(move |h| {
             let path = format!("/channels/{id}/threads");
             let r = if files.is_empty() {
                 h.call("POST", &path, Some(b))
             } else {
                 b["message"]["attachments"] = list.into();
-                h.upload(&path, b, files)
+                h.upload(&path, b, &files, &|_| {})
             };
             Some(Ev::Posted(id, r.and_then(|b| serde_json::from_slice(&b).map(Box::new).map_err(|e| e.to_string()))))
         });
@@ -742,7 +766,7 @@ impl App {
                 if self.chan == forum {
                     self.files.clear();
                     self.clear_editor();
-                    self.fetched(*c, 0);
+                    self.fetched(*c, 0, self.chan);
                 } else {
                     self.drop_draft(forum);
                     self.put_channel(*c);
@@ -762,7 +786,7 @@ impl App {
         for m in v {
             self.learn(&m);
             let guild = self.guild_of(self.chan);
-            let text = crate::text::plain(&m.content, &|s| self.d.mention(s, guild).0);
+            let text = crate::text::plain(&self.veil(&m.content), &|s| self.d.mention(s, guild).0);
             let mut text: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(220).collect();
             let seen = |k: &Media| k.content_type.starts_with("image/") && !k.proxy_url.is_empty() && k.width > 0;
             let pic = m.attachments.iter().map(|a| &a.media).find(|k| seen(k)).cloned();
@@ -1089,7 +1113,7 @@ mod tests {
             stickers: vec![],
             members: [(1, mem)].into(),
             threads: true,
-            joined: 0,
+            ..Default::default()
         });
         for (id, kind) in [(5, 0), (6, 15)] {
             d.channels.insert(id, Channel { id, kind, guild_id: 9, ..Default::default() });
@@ -1152,7 +1176,7 @@ mod tests {
         d.guilds[0].joined = Id::MAX;
         assert!(!d.unread(5));
         // Neither does a mute that ran out hide anything.
-        let end = |s: &str| crate::model::Muting { end_time: s.into() };
+        let end = |s: &str| crate::model::Muting { end_time: s.into(), ..Default::default() };
         assert!(end("2020-01-01T00:00:00Z").over() && !end("2199-01-01T00:00:00Z").over() && !end("").over());
     }
 

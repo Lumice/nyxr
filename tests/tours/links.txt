@@ -1,0 +1,41 @@
+size 1100 740
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type welcome
+key enter
+wait 900
+type [https://bank.com/login](https://evil.example/x)
+key enter
+wait 500
+press Out(*https://evil.example/x
+wait 200
+check asked
+shot link.png
+press Go(*}, false
+wait 200
+type https://plain.example/
+key enter
+wait 500
+press Url("https://plain.example/"
+press Out(*https://evil.example/x
+press Go(*}, true
+wait 500
+type [bank](https://evil.example/again)
+key enter
+wait 500
+press Url("https://evil.example/again"
+type !film
+key enter
+wait 900
+press Play("http://127.0.0.1
+press Out(*https://tube.example/watch*play: true
+wait 200
+shot film.png
+theme dusk
+wait 200
+shot film-dusk.png
+press Go(*}, false
+wait 200
+check done

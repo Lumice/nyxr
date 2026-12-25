@@ -29,12 +29,7 @@ impl Drop for Reader {
     /// The numbers are unpacked now. This lets go of the file's own copy in
     /// memory, 5 MB, which is read from the program file again for the next call.
     fn drop(&mut self) {
-        const PAGE: usize = 4096;
-        let from = WEIGHTS.as_ptr() as usize;
-        let (start, end) = (from.next_multiple_of(PAGE), (from + WEIGHTS.len()) / PAGE * PAGE);
-        // SAFETY: only whole pages of WEIGHTS, which nobody ever writes to, so
-        // the system can bring them back unchanged.
-        unsafe { libc::madvise(start as *mut _, end - start, libc::MADV_DONTNEED) };
+        crate::os::let_go(WEIGHTS);
     }
 }
 

@@ -1,0 +1,60 @@
+size 1000 760
+wait 300
+press Login
+wait 3000
+press Settings(
+wait 200
+press Settings(Voice
+wait 200
+press Flip(Clean
+press Flip(Push
+wait 100
+press TalkKey
+wait 100
+shot talk-choosing.png
+talk-key KeyF 1
+wait 100
+shot talk-refused.png
+voice-settings refused
+press TalkKey
+talk-key F9 1
+talk-key F9 0
+press TryMic
+wait 700
+check meter
+shot talk.png
+voice-settings trying
+slide Volume(1 25
+release
+wait 500
+voice-settings quieter
+theme dusk
+wait 300
+shot talk-dusk.png
+key esc
+wait 400
+voice-settings closed
+key ctrl+k
+type off
+key enter
+wait 900
+talk-key F9 1
+talk-key F9 0
+press Voice(
+wait 900
+talking 1001
+wait 100
+check hint
+shot talk-bar.png
+talk-key ControlRight 1
+talk-key F9 1
+focus 0
+talk-key Unfocused 0
+focus 1
+talk-key F9 1
+talk-key F9 0
+press Mute
+wait 100
+shot talk-muted.png
+press Leave
+wait 300

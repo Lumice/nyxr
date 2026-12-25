@@ -1,0 +1,16 @@
+size 1100 740
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 900
+type !code
+key enter
+wait 900
+check code
+shot code.png
+theme dusk
+wait 200
+shot code-dusk.png

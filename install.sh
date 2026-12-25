@@ -1,7 +1,12 @@
 #!/bin/sh
-# Installs nyxr for the current user. PREFIX is the Linux prefix; APP_DIR is
-# where nyxr.app goes on a Mac.
+# Installs nyxr for the current user. PREFIX is another place for it on Linux, and
+# APP_DIR another folder for nyxr.app on a Mac.
 set -eu
+prefix=${PREFIX:-$HOME/.local}
+# A relative one counts from where you are, not from here.
+case $prefix in /*) ;; *) prefix=$PWD/$prefix ;; esac
+out=${APP_DIR:-$HOME/Applications}
+case $out in /*) ;; *) out=$PWD/$out ;; esac
 cd "$(dirname "$0")"
 bin=target/release/nyxr icon=assets/nyxr.svg
 # In a release download everything sits next to this script.
@@ -9,7 +14,6 @@ bin=target/release/nyxr icon=assets/nyxr.svg
 [ -f "$bin" ] || { echo "Build it first: cargo build --release" >&2; exit 1; }
 
 if [ "$(uname -s)" = Darwin ]; then
-    out=${APP_DIR:-$HOME/Applications}
     app=$out/nyxr.app
     version=${VERSION:-$(awk -F'"' '/^version = / { print $2; exit }' Cargo.toml 2>/dev/null || true)}
     version=${version:-0.0.0}
@@ -29,6 +33,9 @@ if [ "$(uname -s)" = Darwin ]; then
             [ ! -f "$dir/COPYING" ] || cp "$dir/COPYING" "$app/Contents/Resources/opus.LICENSE"
             break
         fi
+    done
+    for f in THIRD-PARTY.txt THIRD-PARTY-rust.html; do
+        [ ! -f "$f" ] || cp "$f" "$app/Contents/Resources/"
     done
     cp LICENSE "$app/Contents/Resources/LICENSE"
     [ ! -f assets/voice.LICENSE ] || cp assets/voice.LICENSE "$app/Contents/Resources/voice.LICENSE"
@@ -80,7 +87,6 @@ EOF
     exit
 fi
 
-prefix=${PREFIX:-$HOME/.local}
 install -Dm755 "$bin" "$prefix/bin/nyxr"
 install -Dm644 nyxr.desktop "$prefix/share/applications/nyxr.desktop"
 install -Dm644 "$icon" "$prefix/share/icons/hicolor/scalable/apps/nyxr.svg"

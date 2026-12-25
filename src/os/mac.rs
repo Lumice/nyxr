@@ -1,25 +1,55 @@
-//! Small pieces of macOS that the rest of the program uses through the same
-//! shape as their Linux counterparts.
+//! The Mac: AppKit, and a few programs that every Mac has.
 
+use super::unix::{detach, dlopen, mpv_from, xdg};
 use crate::model::Id;
 use crate::net::{Clip, Ev, Tx};
 use block2::{DynBlock, RcBlock};
+use dispatch2::DispatchQueue;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{define_class, msg_send, AnyThread, DefinedClass, MainThreadMarker};
 use objc2_app_kit::{
     NSBitmapImageFileType, NSBitmapImageRep, NSBitmapImageRepPropertyKey, NSModalResponse, NSModalResponseOK,
-    NSOpenPanel, NSPasteboard, NSPasteboardTypeString, NSPasteboardTypeTIFF,
+    NSOpenPanel, NSPasteboard, NSPasteboardTypeString, NSPasteboardTypeTIFF, NSSavePanel,
 };
 use objc2_foundation::{NSBundle, NSDictionary, NSError, NSString, NSURL, NSUUID};
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNMutableNotificationContent, UNNotification, UNNotificationPresentationOptions,
     UNNotificationRequest, UNNotificationResponse, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
 };
+use std::ffi::c_void;
 use std::path::PathBuf;
 use std::process::Command;
 
-pub fn copy_text(s: &str) {
+pub const NAME: &str = "macOS";
+
+/// Called first, before any other thread exists.
+pub fn start() {}
+/// The system takes freed memory back by itself.
+pub fn give_back_memory() {}
+
+pub fn config_dir() -> PathBuf {
+    xdg("XDG_CONFIG_HOME", "Library/Application Support")
+}
+pub fn cache_dir() -> PathBuf {
+    xdg("XDG_CACHE_HOME", "Library/Caches")
+}
+
+// ---- the desktop ----
+
+pub fn open_url(u: &str) {
+    let mut c = Command::new("open");
+    c.arg(u);
+    detach(c);
+}
+
+/// Plays a video in mpv. False when there is no mpv.
+pub fn mpv(u: &str) -> bool {
+    // An app started from the Dock doesn't get Homebrew's folders.
+    mpv_from(&["/opt/homebrew/bin", "/usr/local/bin"], u)
+}
+
+pub fn copy(s: &str) {
     unsafe {
         let board = NSPasteboard::generalPasteboard();
         board.clearContents();
@@ -27,8 +57,19 @@ pub fn copy_text(s: &str) {
     }
 }
 
+pub fn paste(tx: &Tx) {
+    // Files copied in Finder come before their names as text.
+    let files = copied_files();
+    if !files.is_empty() {
+        return crate::attach::read_files(&files, tx, crate::attach::attached);
+    }
+    if let Some(clip) = clipboard() {
+        tx(Ev::Clipboard(clip));
+    }
+}
+
 /// Text first, then a picture. Screenshots arrive as TIFF and become PNG.
-pub fn clipboard() -> Option<Clip> {
+fn clipboard() -> Option<Clip> {
     unsafe {
         let board = NSPasteboard::generalPasteboard();
         if let Some(s) = board.stringForType(NSPasteboardTypeString) {
@@ -53,7 +94,7 @@ pub fn clipboard() -> Option<Clip> {
 }
 
 /// The files that were copied, if it was files.
-pub fn copied_files() -> Vec<PathBuf> {
+fn copied_files() -> Vec<PathBuf> {
     let board = NSPasteboard::generalPasteboard();
     let items = board.pasteboardItems().map(|i| i.to_vec()).unwrap_or_default();
     let kind = NSString::from_str("public.file-url");
@@ -101,7 +142,7 @@ define_class!(
 
 /// From now on a click on a notification opens its channel. Has to be called before
 /// the event loop runs, or the click that started us is lost.
-pub fn watch_clicks(tx: Tx) {
+pub fn hear_clicks(tx: Tx) {
     if !in_app() {
         return;
     }
@@ -113,10 +154,12 @@ pub fn watch_clicks(tx: Tx) {
     std::mem::forget(me);
 }
 
-/// Shows a notification. The first one asks whether we may.
-pub fn notify(title: &str, body: &str, chan: Id) {
+/// Shows a notification and returns at once. The first one asks whether we may.
+/// Clicks go to where `hear_clicks` says, also after hours.
+pub fn notify(title: &str, body: &str, chan: Id, _: bool) -> bool {
     if !in_app() {
-        return notice(title, body);
+        notice(title, body);
+        return false;
     }
     let (title, body) = (title.to_string(), body.to_string());
     let answer = RcBlock::new(move |yes: Bool, _: *mut NSError| {
@@ -126,6 +169,7 @@ pub fn notify(title: &str, body: &str, chan: Id) {
     });
     UNUserNotificationCenter::currentNotificationCenter()
         .requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert, &answer);
+    false
 }
 
 fn show(title: &str, body: &str, chan: Id) {
@@ -143,16 +187,61 @@ fn show(title: &str, body: &str, chan: Id) {
 
 /// A notification from outside an app, or from one that is about to end. Clicks on
 /// it do nothing.
-pub fn notice(title: &str, body: &str) {
+fn notice(title: &str, body: &str) {
     let show = "display notification (item 2 of argv) with title (item 1 of argv)";
     let _ =
         Command::new("osascript").args(["-e", "on run argv", "-e", show, "-e", "end run", "--", title, body]).output();
 }
 
-/// Opens the system's file dialog and returns at once. `then` gets the choice.
-/// False when this is not the thread that has the windows.
-pub fn choose_files(many: bool, then: impl Fn(Vec<PathBuf>) + 'static) -> bool {
-    let Some(main) = MainThreadMarker::new() else { return false };
+/// For what goes wrong before there is a window. Opened from the Dock there is no
+/// terminal to read this in.
+pub fn complain(msg: &str) {
+    eprintln!("nyxr: {msg}");
+    notice("nyxr", msg);
+}
+
+/// What only this system knows about a window.
+pub fn dress(a: winit::window::WindowAttributes) -> winit::window::WindowAttributes {
+    a
+}
+/// Brings the window to the front.
+pub fn raise(w: &winit::window::Window) {
+    w.set_minimized(false);
+    w.focus_window();
+}
+
+/// Asks for files. The dialog belongs to the thread that has the windows, and this
+/// one waits for it.
+pub fn pick(many: bool) -> Result<Vec<PathBuf>, String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    DispatchQueue::main().exec_async(move || choose_files(many, move |v| _ = tx.send(v)));
+    // Nothing comes when it was cancelled.
+    Ok(rx.recv().unwrap_or_default())
+}
+
+/// Asks where to save a file. `None` when cancelled. The dialog starts in the folder
+/// used last, and asks before it replaces something.
+pub fn save_as(name: &str) -> Option<PathBuf> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let name = name.to_string();
+    DispatchQueue::main().exec_async(move || {
+        let Some(main) = MainThreadMarker::new() else { return };
+        let panel = NSSavePanel::savePanel(main);
+        panel.setNameFieldStringValue(&NSString::from_str(&name));
+        let me = panel.clone();
+        let done = RcBlock::new(move |answer: NSModalResponse| {
+            let path = me.URL().filter(|_| answer == NSModalResponseOK).and_then(|u| u.path());
+            _ = tx.send(path.map(|p| PathBuf::from(p.to_string())));
+        });
+        panel.beginWithCompletionHandler(&done);
+    });
+    rx.recv().ok().flatten()
+}
+
+/// Opens the system's file dialog and returns at once. `then` gets the choice,
+/// unless it was cancelled.
+fn choose_files(many: bool, then: impl Fn(Vec<PathBuf>) + 'static) {
+    let Some(main) = MainThreadMarker::new() else { return };
     let panel = NSOpenPanel::openPanel(main);
     panel.setAllowsMultipleSelection(many);
     panel.setCanChooseFiles(true);
@@ -166,7 +255,52 @@ pub fn choose_files(many: bool, then: impl Fn(Vec<PathBuf>) + 'static) -> bool {
         }
     });
     panel.beginWithCompletionHandler(&done);
-    true
+}
+
+// ---- fonts ----
+
+/// Fonts to use in place of those the themes name, unless those are installed.
+pub fn stand_ins(db: &mut cosmic_text::fontdb::Database) {
+    super::replace(
+        db,
+        &[
+            ("Noto Color Emoji", &["Apple Color Emoji"]),
+            ("Noto Sans", &[".SF NS", "Helvetica Neue"]),
+            ("IBM Plex Mono", &["Menlo", "Monaco"]),
+            ("Space Mono", &["Menlo", "Monaco"]),
+            ("PxPlus IBM VGA 8x16", &["Menlo", "Monaco"]),
+            ("DejaVu Sans Mono", &["Menlo", "Monaco"]),
+            ("Courier Prime", &["Courier New", "Courier"]),
+            ("Noto Serif", &["Charter", "Georgia"]),
+            ("Roboto Condensed", &["Avenir Next Condensed"]),
+        ],
+    );
+}
+
+/// What fonts for a region of Chinese, Japanese or Korean are called.
+pub fn cjk(region: &str) -> Vec<String> {
+    let own: &[&str] = match region {
+        "JP" => &["Hiragino Sans", "Hiragino Kaku Gothic ProN"],
+        "KR" => &["Apple SD Gothic Neo"],
+        "TC" => &["PingFang TC", "Heiti TC"],
+        "HK" => &["PingFang HK", "Heiti TC"],
+        _ => &["PingFang SC", "Hiragino Sans GB", "Heiti SC"],
+    };
+    let more = [format!("Noto Sans CJK {region}"), format!("Noto Sans {region}")];
+    own.iter().map(|s| s.to_string()).chain(more).collect()
+}
+
+// ---- calls ----
+
+/// Looks opus up: first the app's own copy, then Homebrew's.
+pub fn library(_: &[&str], what: &str) -> Result<*mut c_void, String> {
+    let names = [
+        "libopus.0.dylib",
+        "@loader_path/../Frameworks/libopus.0.dylib",
+        "/opt/homebrew/lib/libopus.0.dylib",
+        "/usr/local/lib/libopus.0.dylib",
+    ];
+    dlopen(&names, what)
 }
 
 /// Waits for the person to allow the microphone, the first time. Without this a call

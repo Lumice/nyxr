@@ -49,6 +49,8 @@ pub struct User {
     #[serde(deserialize_with = "nul")]
     pub avatar: String,
     pub bot: bool,
+    /// Only for yourself: whether you can sign in again.
+    pub claimed: Option<bool>,
     /// The digits after the name, or 0 where there are none.
     #[serde(rename = "discriminator", deserialize_with = "oid")]
     pub tag: Id,
@@ -216,10 +218,14 @@ impl Channel {
     }
     /// Channels that hold messages and that this client can open.
     pub fn has_text(&self) -> bool {
-        matches!(self.kind, 0 | 1 | 2 | 3 | 5 | 999) || self.is_thread()
+        matches!(self.kind, 0 | 1 | 2 | 3 | 5 | 13 | 999) || self.is_thread()
     }
     pub fn is_thread(&self) -> bool {
         matches!(self.kind, 10..=12)
+    }
+    /// Channels of a server where people talk: voice channels and stages.
+    pub fn is_voice(&self) -> bool {
+        matches!(self.kind, 2 | 13)
     }
     /// Channels that hold posts, each of them a thread.
     pub fn is_forum(&self) -> bool {
@@ -246,6 +252,7 @@ impl Channel {
             4 => "",
             5 => "!",
             10..=12 => "/",
+            13 => "^",
             15 | 16 => "=",
             998 => ">",
             _ => "#",
@@ -278,6 +285,16 @@ pub struct GuildProps {
     pub icon: String,
     #[serde(deserialize_with = "oid")]
     pub owner_id: Id,
+    /// 0 for all messages, 1 for only mentions.
+    pub default_message_notifications: Option<i32>,
+    #[serde(deserialize_with = "nul")]
+    pub features: Vec<String>,
+}
+impl GuildProps {
+    /// Servers that notify only for mentions, whatever they chose.
+    pub fn large(&self) -> bool {
+        self.features.iter().any(|f| f == "LARGE_GUILD_OVERRIDE" || f == "VERY_LARGE_GUILD")
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -297,9 +314,15 @@ pub struct GuildIn {
     /// Who is in its voice channels. Missing where that isn't part of the news.
     #[serde(deserialize_with = "nul")]
     pub voice_states: Option<Vec<VoiceState>>,
+    #[serde(deserialize_with = "nul")]
+    pub stage_instances: Vec<crate::stage::Live>,
+    #[serde(deserialize_with = "nul")]
+    pub stage_counts: Vec<crate::stage::Count>,
     /// Missing for a server that is only being looked at.
     #[serde(deserialize_with = "nul")]
     pub joined_at: String,
+    #[serde(deserialize_with = "nul")]
+    pub member_count: u32,
     pub unavailable: bool,
 }
 
@@ -327,6 +350,8 @@ pub struct Attachment {
     pub id: Id,
     pub filename: String,
     pub size: u64,
+    #[serde(deserialize_with = "nul")]
+    pub description: String,
     #[serde(flatten)]
     pub media: Media,
 }
@@ -422,6 +447,7 @@ pub struct Message {
     pub attachments: Vec<Attachment>,
     pub stickers: Vec<Emoji>,
     pub reactions: Vec<Reaction>,
+    #[serde(deserialize_with = "reply")]
     pub referenced_message: Option<Box<Message>>,
     #[serde(deserialize_with = "nul")]
     pub message_reference: Option<Reference>,
@@ -429,8 +455,25 @@ pub struct Message {
     #[serde(deserialize_with = "nul")]
     pub thread: Option<Box<Channel>>,
     pub message_snapshots: Vec<Snapshot>,
+    pub call: Option<Call>,
     #[serde(deserialize_with = "nul")]
     pub nonce: serde_json::Value,
+    pub poll: Option<Box<crate::polls::Poll>>,
+}
+
+/// What a message answers, but not what that one answered in turn: nothing shows it,
+/// and a long chain would not fit on the stack.
+fn reply<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Box<Message>>, D::Error> {
+    thread_local! {
+        static INSIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    if INSIDE.get() {
+        return serde::de::IgnoredAny::deserialize(d).map(|_| None);
+    }
+    INSIDE.set(true);
+    let m = Option::deserialize(d);
+    INSIDE.set(false);
+    m
 }
 
 #[derive(Deserialize, Clone, Copy, Default)]
@@ -438,10 +481,24 @@ pub struct Message {
 pub struct Reference {
     #[serde(deserialize_with = "oid")]
     pub channel_id: Id,
+    #[serde(deserialize_with = "oid")]
+    pub message_id: Id,
+    /// 1 for a forwarded message, 0 for a reply.
+    #[serde(rename = "type", deserialize_with = "nul")]
+    pub kind: u8,
+}
+
+/// What a call message says about its call.
+#[derive(Deserialize, Clone, Default)]
+#[serde(default)]
+pub struct Call {
+    #[serde(deserialize_with = "ids")]
+    pub participants: Vec<Id>,
+    pub ended_timestamp: Option<String>,
 }
 
 /// Message Update may leave fields out, so it is applied over the old message.
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Clone, Default)]
 #[serde(default)]
 pub struct MessagePatch {
     #[serde(deserialize_with = "id")]
@@ -454,7 +511,9 @@ pub struct MessagePatch {
     pub attachments: Option<Vec<Attachment>>,
     pub mentions: Option<Vec<User>>,
     pub pinned: Option<bool>,
+    pub call: Option<Call>,
     pub thread: Option<Box<Channel>>,
+    pub poll: Option<Box<crate::polls::Poll>>,
 }
 
 #[derive(Deserialize, Default)]
@@ -466,13 +525,20 @@ pub struct ReadState {
     pub mention_count: u32,
     #[serde(alias = "message_id", deserialize_with = "oid")]
     pub last_message_id: Id,
+    /// Marked by hand, which may also go back.
+    #[serde(deserialize_with = "nul")]
+    pub manual: bool,
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, Clone)]
 #[serde(default)]
 pub struct Folder {
     #[serde(deserialize_with = "ids")]
     pub guild_ids: Vec<Id>,
+    /// Its ID, name, colour and whatever else, kept as it came so that writing
+    /// the order back loses nothing.
+    #[serde(flatten)]
+    pub rest: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Deserialize, Default)]
@@ -494,16 +560,25 @@ pub struct Settings {
     /// Servers whose members can't start a direct message.
     #[serde(deserialize_with = "ids")]
     pub restricted_guilds: Vec<Id>,
+    /// Sites that open without a question.
+    #[serde(deserialize_with = "nul")]
+    pub trusted_domains: Vec<String>,
 }
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct Override {
     pub muted: bool,
+    /// Which messages light it up: 0 all, 1 mentions, 2 none, 3 inherit.
+    #[serde(deserialize_with = "nul")]
+    pub unread_badges: Option<i32>,
     #[serde(deserialize_with = "nul")]
     pub mute_config: Muting,
     #[serde(deserialize_with = "nul")]
     pub message_notifications: Option<i32>,
+    /// What else Fluxer keeps here, to be sent back as it is.
+    #[serde(flatten)]
+    pub rest: serde_json::Map<String, serde_json::Value>,
 }
 
 /// When a mute ends. Empty for one without an end.
@@ -512,6 +587,9 @@ pub struct Override {
 pub struct Muting {
     #[serde(deserialize_with = "nul")]
     pub end_time: String,
+    /// The length that was chosen, in milliseconds.
+    #[serde(deserialize_with = "nul")]
+    pub selected_time_window: i64,
 }
 impl Muting {
     pub fn over(&self) -> bool {
@@ -531,6 +609,8 @@ pub struct GuildSettings {
     pub mute_config: Muting,
     pub suppress_everyone: bool,
     pub suppress_roles: bool,
+    #[serde(deserialize_with = "nul")]
+    pub unread_badges: Option<i32>,
     #[serde(deserialize_with = "nul")]
     pub channel_overrides: HashMap<String, Override>,
 }
@@ -560,6 +640,9 @@ pub struct Here {
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct Ready {
+    /// Taken from `user`, which other people's records don't have.
+    #[serde(skip)]
+    pub traits: Vec<String>,
     pub session_id: String,
     pub user: User,
     pub guilds: Vec<GuildIn>,
@@ -572,6 +655,8 @@ pub struct Ready {
     #[serde(deserialize_with = "nul")]
     pub user_settings: Settings,
     pub user_guild_settings: Vec<GuildSettings>,
+    #[serde(deserialize_with = "nul")]
+    pub notes: HashMap<Id, String>,
 }
 
 /// Someone's place in a voice channel or call.
@@ -593,13 +678,17 @@ pub struct VoiceState {
     pub self_mute: bool,
     pub self_deaf: bool,
     pub self_stream: bool,
+    /// These two together say what someone does in a stage, see `part`.
+    pub suppress: bool,
+    #[serde(deserialize_with = "nul")]
+    pub request_to_speak_timestamp: String,
     #[serde(deserialize_with = "nul")]
     pub version: u64,
     #[serde(deserialize_with = "nul")]
     pub member: Option<Box<Member>>,
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Clone, Default)]
 #[serde(default)]
 pub struct ReactionEv {
     #[serde(deserialize_with = "id")]
@@ -704,6 +793,17 @@ pub struct FavSource {
     pub kind: String,
     #[serde(deserialize_with = "nul")]
     pub url: String,
+    #[serde(deserialize_with = "oid")]
+    pub channel_id: Id,
+    #[serde(deserialize_with = "oid")]
+    pub message_id: Id,
+    #[serde(deserialize_with = "oid")]
+    pub attachment_id: Id,
+    pub embed_index: Option<u32>,
+    #[serde(deserialize_with = "nul")]
+    pub provider: String,
+    #[serde(deserialize_with = "nul")]
+    pub slug: String,
 }
 
 #[derive(Deserialize, Clone, Default, Debug)]
@@ -792,6 +892,9 @@ pub struct Account {
     pub user: User,
     #[serde(flatten)]
     pub profile: ProfileData,
+    /// Such as "premium"; instances grant some things by them.
+    #[serde(deserialize_with = "nul")]
+    pub traits: Vec<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -915,6 +1018,7 @@ pub struct ThreadPerson {
     pub presence: Option<Presence>,
 }
 
+#[derive(Default)]
 pub struct Guild {
     pub id: Id,
     pub owner: Id,
@@ -928,6 +1032,9 @@ pub struct Guild {
     pub threads: bool,
     /// Everything older than this ID was there before this account came.
     pub joined: Id,
+    /// What the server wants people to be notified about.
+    pub level: i32,
+    pub large: bool,
 }
 impl Guild {
     /// Remembers someone. Says whether they look different from before.
@@ -962,7 +1069,6 @@ pub fn first_id(secs: i64) -> Id {
     ((secs.max(0) as u64 * 1000).saturating_sub(EPOCH)) << 22
 }
 
-/// Unix seconds of an ISO 8601 UTC time such as 2026-12-24T13:47:00.000Z.
 /// The reverse of `iso_secs`.
 pub fn iso(secs: i64) -> String {
     let (day, s) = (secs.div_euclid(86400) + 719_468, secs.rem_euclid(86400));
@@ -975,6 +1081,7 @@ pub fn iso(secs: i64) -> String {
     let y = yoe + era * 400 + i64::from(m <= 2);
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.000Z", s / 3600, s / 60 % 60, s % 60)
 }
+/// Unix seconds of an ISO 8601 UTC time such as 2026-12-24T13:47:00.000Z.
 pub fn iso_secs(s: &str) -> Option<i64> {
     let n = |a: usize, b: usize| s.get(a..b)?.parse::<i64>().ok();
     let (y, m, d) = (n(0, 4)?, n(5, 7)?, n(8, 10)?);
@@ -1012,6 +1119,21 @@ mod tests {
             assert_eq!(iso_secs(&iso(t)), Some(t));
         }
         assert_eq!(iso(1_709_208_001), "2024-02-29T12:00:01.000Z");
+    }
+
+    #[test]
+    fn a_long_chain_of_replies_fits_on_the_stack() {
+        let one = |id: u32| format!(r#"{{"id":"{id}","channel_id":"2","author":{{"id":"3"}},"referenced_message":"#);
+        let deep: String = (1..5000).map(one).collect::<String>() + "null" + &"}".repeat(4999);
+        let read = move || serde_json::from_str::<Message>(&deep);
+        // As large as the threads that read them.
+        let m = std::thread::Builder::new().stack_size(512 << 10).spawn(read).unwrap().join().unwrap().unwrap();
+        let r = m.referenced_message.unwrap();
+        assert_eq!((m.id, r.id), (1, 2));
+        assert!(r.referenced_message.is_none());
+        // The next message is read the same way.
+        let m: Message = serde_json::from_str(&(one(1) + &one(2) + "null}}")).unwrap();
+        assert!(m.referenced_message.is_some());
     }
 
     #[test]

@@ -1,0 +1,107 @@
+size 1100 900
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 900
+type !links
+key enter
+wait 1500
+move -1 -1
+shot links.png
+check links
+hold #relay
+release
+wait 700
+where channel
+press-right Open($chan)
+wait 200
+press CopyText(*/channels/
+wait 200
+key ctrl+k
+type gen
+key enter
+wait 500
+hold message Night Relay
+release
+wait 1200
+where message
+hold First post
+press MsgMenu(
+wait 200
+press CopyText(*/channels/
+wait 200
+key esc
+wait 700
+hold /Spare parts
+release
+wait 900
+where thread
+key ctrl+k
+type gen
+key enter
+wait 500
+hold /Cable or weather?
+release
+wait 900
+where panel
+key ctrl+k
+type gen
+key enter
+wait 500
+hold @Teddy
+release
+wait 900
+where direct
+press-right Open($chan)
+wait 200
+press CopyText(*/channels/@me/
+wait 200
+key ctrl+k
+type gen
+key enter
+wait 500
+hold /users/1001
+release
+wait 900
+shot person.png
+key esc
+wait 300
+hold hidden No access
+release
+wait 700
+toast hidden
+where hidden
+hold where No access
+release
+wait 300
+toast elsewhere
+hold my own words
+release
+wait 900
+where words
+key ctrl+k
+type gen
+key enter
+wait 500
+hold official Night Relay
+release
+wait 900
+where official
+key ctrl+k
+type gen
+key enter
+wait 500
+hold app Night Relay › #general
+release
+wait 900
+where app
+hold fluxer.com.example.org
+release
+wait 300
+hold /channels/
+release
+wait 900
+where server

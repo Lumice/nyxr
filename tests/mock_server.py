@@ -6,12 +6,14 @@ Serves discovery, the REST routes the client uses, pictures and the gateway on
 one port. Everything lives in memory. Needs Pillow for the pictures.
 Messages with special text trigger things: "!drop" closes the gateway,
 "!ping" makes someone mention you, "!fail" is rejected, "!befriend" brings a
-friend request, "!callme" makes the other person of a direct message call you.
+friend request, "!callme" makes the other person of a direct message call you,
+"!film" brings a film from another site, and a page with one.
 """
 import argparse, base64, colorsys, functools, hashlib, hmac, io, json, math, random, re, socketserver, struct, sys, threading, time
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qs, unquote, urlparse
 from PIL import Image, ImageDraw
+import mock_places
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--port", type=int, default=8471)
@@ -48,7 +50,9 @@ NAMES = ["You", "Mira", "Theo", "Juniper", "Okonkwo", "Sasha", "Beatriz", "Kaito
 USERS = [user(i, n, i % 3 != 2) for i, n in enumerate(NAMES)]
 USERS[4]["bot"] = True
 ME = USERS[0]
-MINE = {"bio": "Night shift at the relay.", "pronouns": None, "accent_color": 0x9cbfae, "banner": None}
+MINE = {"bio": "Night shift at the relay.", "pronouns": None, "accent_color": 0x9cbfae, "banner": None, "traits": ["premium"]}
+# The own profile in single servers.
+THERE = {}
 GUILDS, DMS, MSGS, READ = [], [], {}, {}
 THREADS, JOINED = [], {}
 
@@ -65,6 +69,28 @@ def message(cid, author, content, ago=0.0, **kw):
          "stickers": [], "reactions": [], "nonce": None}
     m.update(kw)
     return m
+
+
+def system_lines(server, cid):
+    """One of every line Fluxer writes itself, and one from a newer Fluxer."""
+    who, other = USERS[1], USERS[2]
+    at = {"channel_id": cid, "message_id": MSGS[cid][0]["id"]}
+    now = time.time()
+    iso = lambda t: time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(t))
+    poll = [{"name": k, "value": v} for k, v in [("poll_question_text", "Where to next?"), ("total_votes", "8"),
+            ("victor_answer_id", "1"), ("victor_answer_text", "The north ridge"), ("victor_answer_votes", "5")]]
+    lines = [(7, {}), (6, {"message_reference": at}), (18, {"content": "Spare parts", "message_reference": {"channel_id": THREADS[0]["id"]}}),
+             (1, {"mentions": [other]}), (2, {"mentions": [other]}), (2, {"mentions": [who]}), (4, {"content": "base camp"}), (5, {}),
+             (12, {"content": "Relay Works #news"}),
+             (3, {"call": {"participants": [who["id"]], "ended_timestamp": iso(now + 3900)}}),
+             (3, {"call": {"participants": [who["id"], ME["id"]], "ended_timestamp": iso(now + 125)}}),
+             (3, {"call": {"participants": [who["id"]], "ended_timestamp": None}}),
+             (46, {"message_reference": at, "embeds": [{"type": "poll_result", "fields": poll}]}),
+             (27, {"content": "Open questions", "mention_everyone": True}), (31, {"content": "Night routes"}), (29, {}), (30, {}),
+             (28, {"content": "Night routes"}), (28, {"flags": 1 << 24}), (21, {}), (77, {})]
+    for kind, more in lines:
+        server.post(message(cid, who, more.pop("content", ""), 0, type=kind, **more))
+    server.post(message(cid, who, "A note from **Fluxer** itself.", 0, type=99))
 
 
 def pic(name, w, h, kind="image/png", flags=0):
@@ -122,7 +148,7 @@ for g in range(opt.guilds):
                    "members": [{"user": u, "nick": None, "avatar": "own" if i == 6 else None, "joined_at": "2025-03-04T10:00:00Z", "roles": [roles[i % 2]["id"]]} for i, u in enumerate(USERS)]})
 for i in (1, 2, 3):
     DMS.append({"id": snow(8e6), "type": 1, "recipients": [USERS[i]], "last_message_id": None})
-DMS.append({"id": snow(8e6), "type": 3, "name": "Trip planning", "recipients": USERS[4:7], "last_message_id": None})
+DMS.append({"id": snow(8e6), "type": 3, "name": "Trip planning", "owner_id": "1000", "recipients": USERS[4:7], "last_message_id": None})
 
 for c in [c for g in GUILDS for c in g["channels"] if c["type"] in (0, 5, 2)] + DMS:
     n = 260 if c.get("name") == "general" else 14
@@ -157,13 +183,51 @@ LOUNGE = next(c for c in G0["channels"] if c["name"] == "Lounge")
 LOUNGE.update(bitrate=96000, user_limit=8)
 next(c for c in GUILDS[1]["channels"] if c["name"] == "Lounge")["permission_overwrites"] = [{"id": GUILDS[1]["id"], "type": 0, "allow": "0", "deny": str(1 << 20)}]
 VOICE = {}
+# A stage in the last server, where this account has no say. One person speaks, two listen.
+EVENING = channel(GUILDS[-1]["id"], "Open evening", 13, None, 9)
+EVENING["permission_overwrites"] = [{"id": GUILDS[-1]["id"], "type": 0, "allow": str(1 << 32), "deny": "0"}]
+GUILDS[-1]["channels"].append(EVENING)
+MSGS[EVENING["id"]] = [message(EVENING["id"], USERS[4], t, 600 - i * 60, type=k) for i, (k, t) in enumerate([(27, "Birds of the marsh"), (29, ""), (31, "Birds of the marsh, part 2")])]
+EVENING["last_message_id"] = MSGS[EVENING["id"]][-1]["id"]
+READ[EVENING["id"]] = {"id": EVENING["id"], "last_message_id": EVENING["last_message_id"], "mention_count": 0}
+STAGES = {EVENING["id"]: "Birds of the marsh, part 2"}
+# So many join that the first try has to wait.
+FULL = {EVENING["id"]: 1}
+
+
+def is_stage(chan):
+    return any(c["id"] == chan and c["type"] == 13 for g in GUILDS for c in g["channels"])
+
+
+def live(chan):
+    gid = next(g["id"] for g in GUILDS for c in g["channels"] if c["id"] == chan)
+    return {"id": "77", "guild_id": gid, "channel_id": chan, "topic": STAGES.get(chan, ""), "privacy_level": 2, "discoverable_disabled": True, "guild_scheduled_event_id": None}
+
+
+def counts(chan):
+    v = [v for v in VOICE.values() if v["channel_id"] == chan]
+    return {"guild_id": live(chan)["guild_id"], "channel_id": chan, "speaker_count": sum(not x["suppress"] and not x["request_to_speak_timestamp"] for x in v),
+            "listener_count": sum(x["suppress"] or bool(x["request_to_speak_timestamp"]) for x in v) + 2, "request_count": 0, "video_enabled": True}
+
+
+def part(u, chan, suppress, asked=None):
+    """Someone's part in a stage changes. Becoming a speaker needs a new way in."""
+    old = next(v for v in VOICE.values() if v["user_id"] == u["id"] and v["channel_id"] == chan)
+    spoke = not old["suppress"] and not old["request_to_speak_timestamp"]
+    v = in_voice(u, chan, old["guild_id"], old["connection_id"], suppress=suppress, request_to_speak_timestamp=asked)
+    emit("VOICE_STATE_UPDATE", v)
+    emit("STAGE_COUNTS_UPDATE", counts(chan))
+    if u is ME and spoke != (not suppress and not asked) and not opt.voice:
+        emit("VOICE_SERVER_UPDATE", {"token": f"t{v['version']}", "endpoint": BASE.replace("http", "ws"), "connection_id": v["connection_id"], "channel_id": chan, "guild_id": v["guild_id"]})
 
 
 def in_voice(u, chan, gid=None, conn=None, **kw):
     conn = conn or f"c{u['id']}"
     old = VOICE.get(conn, {"version": 0, "mute": False, "deaf": False, "self_mute": False, "self_deaf": False})
+    away = old.get("channel_id") != chan
+    kw = {"suppress": is_stage(chan) if away else old["suppress"], "request_to_speak_timestamp": None if away else old["request_to_speak_timestamp"], **kw}
     v = {**old, "guild_id": gid, "channel_id": chan, "user_id": u["id"], "connection_id": conn, "session_id": "s", "self_video": False, "self_stream": False,
-         "is_mobile": False, "suppress": False, "request_to_speak_timestamp": None, "viewer_stream_keys": [], "member": None, **kw}
+         "is_mobile": False, "viewer_stream_keys": [], "member": None, **kw}
     v["version"] += 1
     if gid:
         v["member"] = next(({**m} for g in GUILDS if g["id"] == gid for m in g["members"] if m["user"]["id"] == u["id"]), None)
@@ -175,6 +239,7 @@ def in_voice(u, chan, gid=None, conn=None, **kw):
 
 in_voice(USERS[1], LOUNGE["id"], G0["id"], self_mute=True)
 in_voice(USERS[3], LOUNGE["id"], G0["id"], self_stream=True)
+in_voice(USERS[4], EVENING["id"], GUILDS[-1]["id"], suppress=False)
 GEN = next(c for c in G0["channels"] if c["name"] == "general")
 RELAY = next(c for c in G0["channels"] if c["name"] == "relay")
 E = G0["emojis"]
@@ -293,6 +358,28 @@ FORUM["last_message_id"] = max((t["id"] for t in THREADS if t["parent_id"] == FO
 READ[FORUM["id"]] = {"id": FORUM["id"], "last_message_id": next(t["id"] for t in THREADS if t["name"].startswith("Move the")), "mention_count": 0}
 
 
+def links():
+    """A message with every sort of link into Fluxer."""
+    at = f"{BASE}/channels/{G0['id']}"
+    dm = f"{BASE}/channels/@me/{DMS[1]['id']}"
+    relay, general = MSGS[RELAY["id"]], MSGS[GEN["id"]]
+    return "\n".join([
+        f"channel {at}/{RELAY['id']}",
+        f"message {at}/{GEN['id']}/{general[0]['id']}",
+        f"thread {at}/{SIDE['id']}",
+        f"panel {at}/{RELAY['id']}/threads/{FROM['id']}",
+        f"direct {dm}",
+        f"person {BASE}/users/1001",
+        f"server {BASE}/channels/{GUILDS[1]['id']}",
+        f"hidden {at}/999999",
+        f"elsewhere {BASE}/channels/111/222",
+        f"official https://web.fluxer.app/channels/{G0['id']}/{relay[0]['channel_id']}/{relay[0]['id']}",
+        f"app fluxer://channels/{G0['id']}/{GEN['id']}",
+        f"[my own words]({at}/{RELAY['id']})",
+        f"other https://fluxer.com.example.org/channels/{G0['id']}/{RELAY['id']}",
+    ])
+
+
 def pb(no, data):
     data = data if isinstance(data, bytes) else data.encode()
     def var(n):
@@ -372,13 +459,23 @@ def audit():
 
 
 SOCKS = {}
+STALE, FLAKY = set(), set()
 LOG = []
+# What the server settings page shows, per server.
+SETUP = {}
+VANITY = {}
+NOTES = {"1001": "Met at the relay meet-up.\nLikes soldering."}
+WEBHOOKS = []
 
 
 def emit(t, d):
     with lock:
         for s in list(SOCKS.values()):
             s.event(t, d)
+
+
+import mock_polls
+mock_polls.setup(sys.modules[__name__])
 
 
 SKIES = [((38, 28, 72), (236, 146, 120), (255, 226, 178)), ((22, 40, 74), (128, 178, 196), (244, 240, 214)),
@@ -519,7 +616,8 @@ class H(BaseHTTPRequestHandler):
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         path = unquote(u.path)
         if path == "/.well-known/fluxer":
-            return self.out({"endpoints": {"api_public": f"{BASE}/api", "gateway": BASE.replace("http", "ws") + "/gw", "media": BASE, "webapp": BASE, "invite": "https://fluxer.example"}})
+            return self.out({"endpoints": {"api_public": f"{BASE}/api", "gateway": BASE.replace("http", "ws") + "/gw", "media": BASE, "webapp": BASE, "invite": "https://fluxer.example"}, "features": {"self_hosted": False}, "limits": {"version": 2, "rules": [{"id": "default", "overrides": {"max_attachment_file_size": 2 << 20, "feature_global_expressions": 1}},
+                {"id": "premium", "filters": {"traits": ["premium"]}, "overrides": {"feature_per_guild_profiles": 1}}]}})
         if not path.startswith("/api/v1"):
             if self.headers.get("Authorization"):
                 LOG.append("TOKEN LEAKED TO MEDIA " + path)
@@ -533,7 +631,7 @@ class H(BaseHTTPRequestHandler):
                 h = max(1, h * int(q["width"]) // w); w = int(q["width"])
             return self.out(picture(path, w, h, q.get("animated") == "true"), kind="image/webp")
         path = path[7:]
-        if self.headers.get("X-Fluxer-Features") != "channel_threads":
+        if self.headers.get("X-Fluxer-Features") != "channel_threads,polls,stage_channels":
             LOG.append("NO THREADS HEADER " + path)
         if method != "GET":
             LOG.append([method, path, b])
@@ -541,12 +639,16 @@ class H(BaseHTTPRequestHandler):
             return self.rest(method, path, q, b)
 
     def rest(self, method, path, q, b):
+        if a := mock_places.rest(method, path, q, b):
+            return self.out(*a)
         if path == "/auth/handoff/initiate":
             return self.out({"code": "WXYZ-1234", "poll_secret": "s", "expires_at": ""})
         if path.startswith("/auth/handoff/"):
             return self.out({"status": "completed", "token": "mock-token"})
         if self.headers.get("Authorization") != "mock-token":
             return self.out({"message": "Unauthorized"}, 401)
+        if a := mock_polls.rest(self, method, path, q, b):
+            return self.out(*a)
         if m := re.fullmatch(r"/channels/(\d+)/call/(ring|stop-ringing)", path):
             c = next(c for c in DMS if c["id"] == m[1])
             states = [v for v in VOICE.values() if v["channel_id"] == m[1]]
@@ -566,6 +668,17 @@ class H(BaseHTTPRequestHandler):
             text = b.get("content", "")
             if text == "!fail":
                 return self.out({"message": "You can't post here"}, 403)
+            # Refused once, taken the second time.
+            if text.startswith("!flaky") and text not in FLAKY:
+                FLAKY.add(text)
+                return self.out({"message": "Try that again"}, 503)
+            # The session ends a moment later, and resuming is refused.
+            if text == "!lose":
+                def lose():
+                    STALE.add(1)
+                    for s in list(SOCKS.values()):
+                        s.close()
+                threading.Timer(1.2, lose).start()
             if text == "!drop":
                 for s in list(SOCKS.values()):
                     s.close()
@@ -573,16 +686,63 @@ class H(BaseHTTPRequestHandler):
                 who = next(c for c in DMS if c["id"] == m[1])["recipients"][0]
                 call = {"channel_id": m[1], "message_id": snow(), "region": None, "ringing": [ME["id"]]}
                 threading.Timer(.2, lambda: emit("CALL_CREATE", {**call, "voice_states": [in_voice(who, m[1])]})).start()
+            # The channel is put into slow mode.
+            if text == "!slow":
+                c = next(c for g in GUILDS for c in g["channels"] if c["id"] == m[1])
+                c["rate_limit_per_user"] = 6
+                threading.Timer(.2, lambda: emit("CHANNEL_UPDATE", c)).start()
+            if text == "!code":
+                blocks = ['rust\n// count them\nfn main() { let n: u32 = 42; println!("{n} ships"); }',
+                          "py\ndef add(a, b=1.5):\n    return a + b  # sum", 'json\n{"on": true, "left": 3}']
+                threading.Timer(.2, lambda: self.post(message(m[1], USERS[1], "".join(f"```{b}\n```" for b in blocks), 0))).start()
+            if text == "!system":
+                threading.Timer(.2, lambda: system_lines(self, m[1])).start()
+            # A friend there is no conversation with yet.
+            if text == "!pals":
+                threading.Timer(.2, lambda: bond("1005", 1)).start()
             if text == "!befriend":
                 threading.Timer(.2, lambda: bond("1003", 3)).start()
+            if text == "!film":
+                site = lambda host, kind: {"type": "video", "title": f"A film from {host}", "url": f"https://{host}/watch", "thumbnail": pic("dunes", 320, 180),
+                                           "video": {**pic("film.mp4", 320, 180, kind), "url": f"https://{host}/film.mp4"}}
+                embeds = [site("films.example", "video/mp4"), site("tube.example", "text/html")]
+                threading.Timer(.2, lambda: self.post(message(m[1], USERS[1], "", embeds=embeds))).start()
+            if text == "!invite":
+                part(ME, m[1], False, "2026-01-01T00:00:00Z")
+            if text == "!hands":
+                # Someone in the audience wants to speak, and someone else does already.
+                for u in USERS[2:4]:
+                    emit("VOICE_STATE_UPDATE", in_voice(u, m[1], live(m[1])["guild_id"]))
+                part(USERS[2], m[1], True, "2026-01-01T00:00:00Z")
+                part(USERS[3], m[1], False)
+            if text == "!bustle":
+                # Two people come to the Lounge at once, and leave again.
+                for i, (u, chan) in enumerate([(4, LOUNGE["id"]), (5, LOUNGE["id"]), (4, None), (5, None)]):
+                    threading.Timer([.2, .25, 1.4, 1.45][i], lambda u=u, chan=chan: emit("VOICE_STATE_UPDATE", in_voice(USERS[u], chan, G0["id"], mute=False))).start()
+            if text in ("!hush", "!unhush", "!out"):
+                v = next(v for v in VOICE.values() if v["user_id"] == ME["id"])
+                to = {"!hush": {"mute": True}, "!unhush": {"mute": False}, "!out": {}}[text]
+                emit("VOICE_STATE_UPDATE", in_voice(ME, None if text == "!out" else v["channel_id"], v["guild_id"], v["connection_id"], **to))
+            if text == "!pings":
+                for i in range(3):
+                    threading.Timer(.8 + .1 * i, lambda: self.post(message(m[1], USERS[1], "hey <@1000>", mentions=[ME]))).start()
+            if text == "!links":
+                threading.Timer(.2, lambda: self.post(message(m[1], USERS[1], links(), 0))).start()
             if text == "!ping":
                 threading.Timer(.2, lambda: self.post(message(m[1], USERS[1], "hey <@1000>", mentions=[ME]))).start()
             x = message(m[1], ME, text, nonce=b.get("nonce"))
-            for name, n in b.get("_files", []):
-                x["attachments"].append({"id": snow(), "filename": name, "size": n, **pic(name, 640, 360)})
+            for i, (name, n) in enumerate(b.get("_files", [])):
+                said = next((a for a in b.get("attachments", []) if a["id"] == i), {})
+                kept = {k: said[k] for k in ("description", "flags") if k in said}
+                x["attachments"].append({"id": snow(), "filename": name, "size": n, **pic(name, 640, 360), **kept})
             for sid in b.get("sticker_ids", []):
                 x["stickers"] += [s for g in GUILDS for s in g["stickers"] if s["id"] == str(sid)]
-            if r := b.get("message_reference"):
+            if (r := b.get("message_reference")) and r.get("type") == 1:
+                assert not text and not b.get("_files")
+                source = next(y for y in MSGS[r["channel_id"]] if y["id"] == r["message_id"])
+                x["message_reference"] = r
+                x["message_snapshots"] = [{k: source[k] for k in ("content", "attachments", "embeds", "stickers", "type", "timestamp") if k in source}]
+            elif r:
                 x["type"] = 19
                 x["referenced_message"] = next((y for y in msgs if y["id"] == str(r["message_id"])), None)
             if text.startswith("https://klipy.com/gifs/"):
@@ -600,6 +760,8 @@ class H(BaseHTTPRequestHandler):
                 msgs.remove(x)
                 emit("MESSAGE_DELETE", {"channel_id": m[1], "id": m[2]})
                 return self.out(b"", 204)
+            if method == "PATCH" and "!fail" in b["content"]:
+                return self.out({"message": "You can't say that"}, 403)
             if method == "PATCH":
                 x["content"] = b["content"]
                 x["edited_timestamp"] = "2026-01-01T00:00:00Z"
@@ -628,13 +790,28 @@ class H(BaseHTTPRequestHandler):
         if path == "/users/@me/favorites":
             if method == "GET":
                 return self.out({"items": FAVS, "next_cursor": None})
-            g = next((g for g in GIFS if g["url"] in json.dumps(b)), GIFS[0])
-            FAVS.insert(0, fav_gif(g))
-            emit("FAVORITE_ITEM_CREATE", FAVS[0])
+            s = b["source"]
+            g = next((g for g in GIFS if g["url"] == s.get("url")), GIFS[0])
+            f = fav_gif(g)
+            if s["type"] in ("embed", "attachment"):
+                m = next(m for m in MSGS[s["channel_id"]] if m["id"] == s["message_id"])
+                if s["type"] == "embed":
+                    e = m["embeds"][s["embed_index"]]
+                    t = e.get("thumbnail") or e["image"]
+                    # The server finds out by itself where a GIF is from.
+                    s = {**s, "provider": "klipy", "slug": e["url"].rsplit("/", 1)[1]} if "klipy.com" in e["url"] else s
+                    f.update(name="posted", url=e["url"], media={})
+                else:
+                    t = next(a for a in m["attachments"] if a["id"] == s["attachment_id"])
+                    f.update(name=t["filename"], kind="image", url=t["url"], media={}, is_gifv=False)
+                f.update(proxy_url=t["proxy_url"], width=t["width"], height=t["height"], content_type=t["content_type"])
+            f["source"] = {"url": None, "provider": None, "slug": None, **s}
+            FAVS.insert(0, f)
+            emit("FAVORITE_ITEM_CREATE", {"item": f, "version": snow()})
             return self.out(FAVS[0])
         if m := re.fullmatch(r"/users/@me/favorites/(\d+)", path):
             FAVS[:] = [f for f in FAVS if f["id"] != m[1]]
-            emit("FAVORITE_ITEM_DELETE", {"id": m[1]})
+            emit("FAVORITE_ITEM_DELETE", {"item_ids": [m[1]], "version": snow()})
             return self.out(b"", 204)
         if path == "/users/@me/settings":
             if method == "PATCH":
@@ -657,7 +834,9 @@ class H(BaseHTTPRequestHandler):
             if not u:
                 return self.out({"message": "Unknown user"}, 404)
             if u is ME:
-                return self.out({"user": u, "user_profile": MINE, "timezone_offset": None})
+                gid = q.get("guild_id")
+                there = next((x for g in GUILDS if g["id"] == gid for x in g["members"] if x["user"] is u), None)
+                return self.out({"user": u, "user_profile": MINE, "timezone_offset": None, "guild_member": there, "guild_member_profile": THERE.get(gid)})
             return self.out({"user": u, "user_profile": {"bio": "Keeps the **relay** running. Ask me about <#%s> or https://example.org" % RELAY["id"], "pronouns": "they/them",
                 "banner": "b1" if int(m[1]) % 2 else None, "accent_color": 0x3355aa}, "guild_member": next((x for g in GUILDS if g["id"] == q.get("guild_id") for x in g["members"] if x["user"] is u), None),
                 "guild_member_profile": None, "profile_badges": [{"key": "x", "label": "Staff"}], "mutual_friends": [USERS[2], USERS[3]],
@@ -676,6 +855,23 @@ class H(BaseHTTPRequestHandler):
             return self.out({"audit_log_entries": v, "users": USERS, "webhooks": []})
         if a := self.threads(method, path, q, b):
             return self.out(*a)
+        if m := re.fullmatch(r"/users/@me/notes/(\d+)", path):
+            if b["note"]:
+                NOTES[m[1]] = b["note"]
+            else:
+                NOTES.pop(m[1], None)
+            emit("USER_NOTE_UPDATE", {"id": m[1], "note": b["note"] or ""})
+            return self.out(b"", 204)
+        if path == "/auth/sessions":
+            def seen_on(browser, os, city, ip, days, current=False):
+                return {"id_hash": f"h{days}", "client_info": {"platform": None, "os": os, "browser": browser, "device": "desktop", "location": {"city": city, "region": None, "country": "Norway"}},
+                        "masked_ip": ip, "approx_last_used_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - days * 86400)), "current": current}
+            old = seen_on("Firefox", "Windows", "Bergen", "93.184.x.x", 9)
+            return self.out([old, seen_on("nyxr", "Linux", "Oslo", "10.20.x.x", 0, True), {"id_hash": "h1", "client_info": None, "masked_ip": None, "approx_last_used_at": None, "current": False}])
+        if a := self.guild_setup(method, path, b):
+            return self.out(*a)
+        if a := self.webhooks(method, path, b):
+            return self.out(*a)
         if a := self.admin(method, path, b):
             return self.out(*a)
         if path == "/search/messages":
@@ -688,9 +884,23 @@ class H(BaseHTTPRequestHandler):
             return self.out({"messages": v[n - 25:n], "channels": [], "total": len(v), "hits_per_page": 25, "page": b["page"]})
         if path == "/read-states/ack":
             return self.out({"read_states": []})
-        if m := re.fullmatch(r"/users/@me/guilds/(\d+)/settings", path):
-            return self.out({"guild_id": m[1], "message_notifications": 3, "muted": False, "suppress_everyone": False, "suppress_roles": False, "channel_overrides": None, **b})
-        if path.endswith("/typing") or path == "/gifs/register-share" or path == "/auth/logout":
+        if m := re.fullmatch(r"/users/@me/guilds/(\d+|@me)/settings", path):
+            # Like Fluxer, what a change does not name stays, and everything comes back.
+            gid = None if m[1] == "@me" else m[1]
+            was = next((x for x in QUIET if x["guild_id"] == gid), None)
+            if not was:
+                was = {"guild_id": gid, "message_notifications": 3, "muted": False, "mute_config": None, "suppress_everyone": False, "suppress_roles": False, "channel_overrides": None}
+                QUIET.append(was)
+            was.update(b)
+            emit("USER_GUILD_SETTINGS_UPDATE", was)
+            return self.out(was)
+        if path.endswith("/typing") or path == "/gifs/register-share":
+            return self.out(b"", 204)
+        if path == "/auth/logout":
+            # The first time it takes too long. The account can't be signed in to again then.
+            if ME.get("claimed", True):
+                ME["claimed"] = False
+                time.sleep(7)
             return self.out(b"", 204)
         LOG.append(f"UNKNOWN ROUTE {method} {path}")
         self.out({"message": "Unknown route"}, 404)
@@ -805,6 +1015,59 @@ class H(BaseHTTPRequestHandler):
             return (seen(t),)
         return b"", 204
 
+    def guild_setup(self, method, path, b):
+        """A server's own settings and stickers."""
+        m = re.fullmatch(r"/guilds/(\d+)(/vanity-url|/stickers(?:/(\d+))?)?", path)
+        if not m or (method != "GET" and not m[2]):
+            if m and method == "PATCH":
+                SETUP.setdefault(m[1], {}).update({k: v for k, v in b.items() if k != "name"})
+            return None
+        g = next(g for g in GUILDS if g["id"] == m[1])
+        if not m[2]:
+            general = next(c["id"] for c in g["channels"] if c["name"] == "general")
+            return ({"id": g["id"], **g["properties"], "system_channel_id": general, "system_channel_flags": 0, "default_message_notifications": 0,
+                     "verification_level": 1, "explicit_content_filter": 0, "features": ["VANITY_URL", "CHANNEL_THREADS"], **SETUP.get(g["id"], {})},)
+        if m[2] == "/vanity-url":
+            if method == "PATCH":
+                VANITY[g["id"]] = b["code"]
+            return ({"code": VANITY.get(g["id"]), "uses": 0},)
+        if not m[3] and method == "POST":
+            g["stickers"].append({"id": snow(7), "name": b["name"], "tags": b["tags"], "animated": False})
+            return (g["stickers"][-1],)
+        if not m[3]:
+            return ([{"description": "", "tags": ["wave", "hello"] if i == 0 else [], "user": USERS[1] if i == 1 else ME, **s} for i, s in enumerate(g["stickers"])],)
+        s = next(s for s in g["stickers"] if s["id"] == m[3])
+        if method == "DELETE":
+            g["stickers"].remove(s)
+            return b"", 204
+        s.update(b)
+        return (s,)
+
+    def webhooks(self, method, path, b):
+        """Addresses that post into a channel. The token must never be printed."""
+        def made(cid, name):
+            gid = next(g["id"] for g in GUILDS for c in g["channels"] if c["id"] == cid)
+            w = {"id": snow(len(WEBHOOKS)), "guild_id": gid, "channel_id": cid, "name": name, "avatar": None,
+                 "type": 1, "token": f"s3cr3t-{len(WEBHOOKS)}", "user": ME}
+            WEBHOOKS.append(w)
+            return w
+        if not WEBHOOKS:
+            made(next(c["id"] for c in GUILDS[0]["channels"] if c["name"] == "general"), "Trail reports")
+        if m := re.fullmatch(r"/(guilds|channels)/(\d+)/webhooks", path):
+            if method == "POST":
+                return (made(m[2], b["name"]),)
+            key = "guild_id" if m[1] == "guilds" else "channel_id"
+            return ([w for w in WEBHOOKS if w[key] == m[2]],)
+        if m := re.fullmatch(r"/webhooks/(\d+)", path):
+            w = next(w for w in WEBHOOKS if w["id"] == m[1])
+            if method == "DELETE":
+                WEBHOOKS.remove(w)
+                return b"", 204
+            w.update({k: v for k, v in b.items() if k != "avatar"})
+            if "avatar" in b:
+                w["avatar"] = "picked" if b["avatar"] else None
+            return (w,)
+
     def admin(self, method, path, b):
         """Server settings: applies a change and tells everyone about it."""
         if m := re.fullmatch(r"/channels/(\d+)/messages/pins", path):
@@ -821,7 +1084,9 @@ class H(BaseHTTPRequestHandler):
             INVITES[:] = [i for i in INVITES if i["code"] != m[1]]
             return b"", 204
         if m := re.fullmatch(r"/channels/(\d+)", path):
-            c = next(c for g in GUILDS for c in g["channels"] if c["id"] == m[1])
+            c = next((c for g in GUILDS for c in g["channels"] if c["id"] == m[1]), None)
+            if not c:
+                return {"message": "Unknown channel"}, 404
             if method == "DELETE":
                 next(g for g in GUILDS if g["id"] == c["guild_id"])["channels"].remove(c)
                 emit("CHANNEL_DELETE", c)
@@ -837,6 +1102,35 @@ class H(BaseHTTPRequestHandler):
                 c["permission_overwrites"].append({"id": m[2], **b})
             emit("CHANNEL_UPDATE", c)
             return b"", 204
+        if m := re.fullmatch(r"/guilds/\d+/voice-states/(@me|\d+)", path):
+            u, chan = ME if m[1] == "@me" else next(u for u in USERS if u["id"] == m[1]), b["channel_id"]
+            now = next(v for v in VOICE.values() if v["user_id"] == u["id"] and v["channel_id"] == chan)
+            invited, runs = not now["suppress"] and now["request_to_speak_timestamp"], live(chan)["guild_id"] == G0["id"]
+            if b.get("suppress") is False and u is not ME:
+                part(u, chan, False, "2026-01-01T00:00:00Z")
+            elif b.get("suppress") is False and not invited and not runs:
+                LOG.append("SPOKE WITHOUT BEING ASKED")
+            elif t := b.get("request_to_speak_timestamp"):
+                if chan not in STAGES:
+                    LOG.append("HAND RAISED BEFORE THE STAGE BEGAN")
+                part(u, chan, True, t)
+            else:
+                part(u, chan, not (b.get("suppress") is False or invited and "suppress" not in b))
+            return b"", 204
+        if m := re.fullmatch(r"/stage-instances(?:/(\d+))?", path):
+            chan = m[1] or b["channel_id"]
+            if method == "DELETE":
+                was = live(chan)
+                STAGES.pop(chan)
+                emit("STAGE_INSTANCE_DELETE", was)
+                for v in [v for v in VOICE.values() if v["channel_id"] == chan]:
+                    part(next(u for u in USERS if u["id"] == v["user_id"]), chan, True)
+                return b"", 204
+            STAGES[chan] = b["topic"]
+            emit("STAGE_INSTANCE_CREATE" if method == "POST" else "STAGE_INSTANCE_UPDATE", live(chan))
+            if method == "POST" and any(v["user_id"] == ME["id"] and v["channel_id"] == chan for v in VOICE.values()):
+                part(ME, chan, False)
+            return (live(chan),)
         if (m := re.fullmatch(r"/guilds/(\d+)/channels", path)) and method == "PATCH":
             self.reorder(next(g for g in GUILDS if g["id"] == m[1])["channels"], b[0])
             emit("CHANNEL_UPDATE_BULK", {"guild_id": m[1], "channels": next(g for g in GUILDS if g["id"] == m[1])["channels"]})
@@ -887,6 +1181,14 @@ class H(BaseHTTPRequestHandler):
             x = next(x for x in g["members"] if x["user"]["id"] == (ME["id"] if i == "@me" else i))
             if rid:
                 x["roles"] = [r for r in x["roles"] if r != rid] + ([rid] if method == "PUT" else [])
+            elif method == "PATCH" and i == "@me":
+                for k, v in b.items():
+                    if k == "nick":
+                        x["nick"] = v
+                    elif k == "avatar":
+                        x["avatar"] = "own" if v else None
+                    else:
+                        THERE.setdefault(g["id"], {})[k] = ("b1" if v else None) if k == "banner" else v
             elif method == "PATCH":
                 x.update(b)
             emit("GUILD_MEMBER_UPDATE", {"guild_id": g["id"], **x})
@@ -982,6 +1284,9 @@ class H(BaseHTTPRequestHandler):
         LOG.append(["WS", f["op"], f["d"] if f["op"] != 2 else "identify"])
         if f["op"] == 1:
             self.frame({"op": 11})
+        elif f["op"] == 6 and STALE:
+            STALE.clear()
+            self.frame({"op": 9, "d": False})
         elif f["op"] in (2, 6):
             with lock:
                 SOCKS[id(self)] = self
@@ -989,15 +1294,19 @@ class H(BaseHTTPRequestHandler):
                     return self.event("RESUMED", {})
                 if not f["d"].get("flags", 0) & 4:
                     LOG.append("NO THREADS FLAG")
+                self.ignored = f["d"].get("ignored_events", ())
+                if not f["d"].get("flags", 0) & 16:
+                    LOG.append("NO STAGES FLAG")
                 guilds = [{**g, "threads": [seen(t) for t in THREADS if t["guild_id"] == g["id"] and t["id"] in JOINED and not t["thread_metadata"]["archived"]]} if "threads" in g else g for g in GUILDS]
                 # Like Fluxer, only this account's own memberships and the people it knows.
-                guilds = [{**g, "voice_states": [v for v in VOICE.values() if v["guild_id"] == g["id"]]} for g in guilds]
+                guilds = [{**g, "voice_states": [v for v in VOICE.values() if v["guild_id"] == g["id"]],
+                           "stage_instances": [live(c) for c in STAGES if live(c)["guild_id"] == g["id"]], "stage_counts": [counts(c) for c in STAGES if live(c)["guild_id"] == g["id"]]} for g in guilds]
                 guilds = [{**g, "members": [{**m, "user": {"id": ME["id"]}} for m in g["members"] if m["user"] is ME]} for g in guilds]
                 known = {u["id"]: u for u in [ME, *[u for c in DMS for u in c["recipients"]], *[r["user"] for r in BONDS.values()]]}
                 self.event("READY", {"session_id": "s1", "user": ME, "guilds": guilds, "private_channels": DMS, "users": list(known.values()),
                                      "relationships": [{k: v for k, v in r.items() if k != "user"} for r in BONDS.values()],
                                      "presences": [{"user": {"id": "1002"}, "status": "idle", "custom_status": {"text": "soldering"}}], "read_states": list(READ.values()),
-                                     "user_settings": SETTINGS, "user_guild_settings": QUIET})
+                                     "user_settings": SETTINGS, "user_guild_settings": QUIET, "notes": NOTES})
         elif f["op"] == 4:
             self.voice(f["d"])
         elif f["op"] == 8:
@@ -1040,6 +1349,8 @@ class H(BaseHTTPRequestHandler):
         conn = conn or f"x{len(LOG)}"
         if next((c for g in GUILDS for c in g["channels"] if c["id"] == chan and g is GUILDS[2]), None):
             return self.frame({"op": 12, "d": {"code": "VOICE_CHANNEL_FULL", "message": "Voice channel is full"}})
+        if moved and FULL.pop(chan, None):
+            return self.event("VOICE_JOIN_QUEUED", {"guild_id": gid, "channel_id": chan, "retry_after_ms": 700})
         emit("VOICE_STATE_UPDATE", in_voice(ME, chan, gid, conn, self_mute=d["self_mute"], self_deaf=d["self_deaf"]))
         if moved:
             url = opt.voice[0] if opt.voice else BASE.replace("http", "ws")
@@ -1057,6 +1368,9 @@ class H(BaseHTTPRequestHandler):
                                                 "online_count": 9, "groups": groups, "ops": ops})
 
     def event(self, t, d):
+        # What the client asked not to get, it does not get.
+        if t in getattr(self, "ignored", ()):
+            return
         self.seq += 1
         self.frame({"op": 0, "t": t, "s": self.seq, "d": d})
 

@@ -1,13 +1,20 @@
 //! Pictures are asked for at the size they are drawn, and only drawn ones stay
 //! in memory. Animations keep the compressed file and a single decoded frame.
+//!
+//! Anyone can send a file, so what decoding it takes is worked out before it starts.
 
 use crate::canvas::Img;
 use crate::net::Http;
-use image::{codecs, imageops, AnimationDecoder, Frames, ImageDecoder, RgbaImage};
+use image::{
+    codecs, imageops, AnimationDecoder, DynamicImage, Frames, GenericImageView, ImageDecoder, ImageFormat, Rgba,
+};
 use std::collections::HashMap;
+use std::fs::File;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::io::Cursor;
-use std::sync::Arc;
+use std::io::{BufRead, BufReader, Cursor, Seek};
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 #[derive(Clone, Hash)]
@@ -41,7 +48,47 @@ impl ImgReq {
 
 pub enum Decoded {
     Still(Img),
-    Anim(Arc<[u8]>),
+    Anim(Moving),
+}
+
+/// An animation before it moves: its file and its first frame.
+pub struct Moving {
+    file: Source,
+    first: Img,
+    wait: Duration,
+    canvas: usize,
+    step: usize,
+}
+
+/// A large file stays on the disk, or a few long GIFs would fill the memory.
+#[derive(Clone)]
+enum Source {
+    Memory(Arc<[u8]>),
+    Disk(Arc<File>),
+}
+
+trait Input: BufRead + Seek {}
+impl<T: BufRead + Seek> Input for T {}
+
+impl Source {
+    fn new(b: Vec<u8>, path: &Path) -> Source {
+        let whole = |f: &File| b.len() > 256 << 10 && f.metadata().is_ok_and(|m| m.len() == b.len() as u64);
+        match File::open(path).ok().filter(whole) {
+            Some(f) => Source::Disk(Arc::new(f)),
+            None => Source::Memory(b.into()),
+        }
+    }
+
+    fn open(&self) -> Box<dyn Input> {
+        match self {
+            Source::Memory(b) => Box::new(Cursor::new(b.clone())),
+            Source::Disk(f) => {
+                let mut f = BufReader::new(f.clone());
+                let _ = f.rewind();
+                Box::new(f)
+            }
+        }
+    }
 }
 
 const DISK_CAP: u64 = 64 << 20;
@@ -50,9 +97,35 @@ fn cache_dir() -> std::path::PathBuf {
     crate::cache_dir().join("img")
 }
 
-/// Drops the least recently written files once the folder is over its cap.
+/// Looks after the pictures on the disk when nyxr starts.
 pub fn prune_disk() {
-    let Ok(rd) = std::fs::read_dir(cache_dir()) else { return };
+    // Folders of earlier versions were open to others.
+    crate::os::close_dir(&crate::cache_dir());
+    prune(&cache_dir(), DISK_CAP);
+}
+
+/// Forgets all pictures on the disk.
+pub fn forget() {
+    let _ = std::fs::remove_dir_all(cache_dir());
+}
+
+/// Puts a file into the folder, and makes room now and then.
+fn keep(path: &Path, bytes: &[u8], cap: u64, new: &AtomicU64) {
+    let Some(dir) = path.parent() else { return };
+    let _ = crate::os::own_dir(dir);
+    let tmp = path.with_extension(format!("{:?}", std::thread::current().id()).replace(['(', ')'], ""));
+    if std::fs::write(&tmp, bytes).is_ok() {
+        let _ = std::fs::rename(&tmp, path);
+    }
+    if new.fetch_add(bytes.len() as u64, Relaxed) > cap / 4 {
+        new.store(0, Relaxed);
+        prune(dir, cap);
+    }
+}
+
+/// Drops the least recently written files once the folder is over its cap.
+fn prune(dir: &Path, cap: u64) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
     let mut files: Vec<(SystemTime, u64, std::path::PathBuf)> = rd
         .flatten()
         .filter_map(|e| e.metadata().ok().and_then(|m| Some((m.modified().ok()?, m.len(), e.path()))))
@@ -60,7 +133,7 @@ pub fn prune_disk() {
     let mut total: u64 = files.iter().map(|f| f.1).sum();
     files.sort();
     for (_, len, path) in files {
-        if total <= DISK_CAP {
+        if total <= cap {
             break;
         }
         let _ = std::fs::remove_file(path);
@@ -70,116 +143,202 @@ pub fn prune_disk() {
 
 pub fn fetch(h: &Http, r: &ImgReq) -> Option<Decoded> {
     let path = cache_dir().join(format!("{:016x}", hash(stable(&r.url))));
-    if let Some(d) = std::fs::read(&path).ok().and_then(|b| decode(b, r)) {
+    if let Some(d) = std::fs::read(&path).ok().and_then(|b| decode(b, r, &path)) {
         return Some(d);
     }
     let bytes = h.media_bytes(&r.url).ok()?;
-    let _ = std::fs::create_dir_all(cache_dir());
-    let tmp = path.with_extension(format!("{:?}", std::thread::current().id()).replace(['(', ')'], ""));
-    if std::fs::write(&tmp, &bytes).is_ok() {
-        let _ = std::fs::rename(&tmp, &path);
-    }
-    decode(bytes, r)
+    static NEW: AtomicU64 = AtomicU64::new(0);
+    keep(&path, &bytes, DISK_CAP, &NEW);
+    decode(bytes, r, &path)
 }
 
-fn limits() -> image::Limits {
+/// What decoding a still picture may take for a moment. A photo of 40 megapixels fits.
+pub(crate) const MOST: u64 = 128 << 20;
+/// Pictures that take more than this are decoded one after the other.
+const SMALL: u64 = 4 << 20;
+static LARGE: Mutex<()> = Mutex::new(());
+
+pub(crate) fn limits(alloc: u64) -> image::Limits {
     let mut l = image::Limits::default();
     l.max_image_width = Some(8192);
     l.max_image_height = Some(8192);
-    l.max_alloc = Some(96 << 20);
+    l.max_alloc = Some(alloc);
     l
 }
 
-fn decode(bytes: Vec<u8>, r: &ImgReq) -> Option<Decoded> {
-    if r.animate && is_animated(&bytes) {
-        return Some(Decoded::Anim(bytes.into()));
+/// Decodes a file that is also at `path`, if it is in the cache.
+fn decode(bytes: Vec<u8>, r: &ImgReq, path: &Path) -> Option<Decoded> {
+    let kind = image::guess_format(&bytes).ok()?;
+    let (dims, moves) = match kind {
+        ImageFormat::Gif => (codecs::gif::GifDecoder::new(Cursor::new(&bytes)).ok()?.dimensions(), true),
+        ImageFormat::WebP => {
+            let d = codecs::webp::WebPDecoder::new(Cursor::new(&bytes)).ok()?;
+            (d.dimensions(), d.has_animation())
+        }
+        _ => ((1, 1), false),
+    };
+    let area = dims.0 as u64 * dims.1 as u64;
+    if area == 0 || r.w as u64 * r.h as u64 > 16 << 20 || kind == ImageFormat::WebP && !honest(&bytes, area) {
+        return None;
     }
-    let mut rd = image::ImageReader::new(Cursor::new(&bytes)).with_guessed_format().ok()?;
-    rd.limits(limits());
-    Some(Decoded::Still(fit(rd.decode().ok()?.into_rgba8(), r.w, r.h)))
+    // One canvas stays between two frames. The rest is only there during a step: the new
+    // frame, how it looks on the canvas, and with WebP what it was unpacked from.
+    let canvas = area * 4;
+    let step = canvas * if kind == ImageFormat::Gif { 2 } else { 3 };
+    if r.animate && moves && canvas <= RUNNING as u64 && step <= STEP as u64 {
+        let _one = (canvas + step > SMALL).then(|| LARGE.lock());
+        let file = Source::new(bytes, path);
+        let mut all = frames(&file)?;
+        // A broken file can give the same error without an end.
+        let (first, wait) =
+            all.by_ref().take(9).find_map(|f| f.ok()).map(|f| (fit(f.buffer(), r.w, r.h), delay(&f)))?;
+        // Many a GIF is only a picture.
+        if all.next().is_none() {
+            return Some(Decoded::Still(first));
+        }
+        return Some(Decoded::Anim(Moving { file, first, wait, canvas: canvas as usize, step: step as usize }));
+    }
+    let mut rd = image::ImageReader::with_format(Cursor::new(&bytes), kind);
+    rd.limits(limits(MOST));
+    let d = rd.into_decoder().ok()?;
+    let (w, h) = d.dimensions();
+    let extra = match kind {
+        ImageFormat::Gif => 4,
+        ImageFormat::WebP if moves => 12,
+        ImageFormat::WebP => 5,
+        ImageFormat::Jpeg if progressive(&bytes) => 2 * d.color_type().channel_count() as u64,
+        _ => 0,
+    };
+    let need = d.total_bytes() + w as u64 * h as u64 * extra;
+    if w == 0 || h == 0 || need > MOST {
+        return None;
+    }
+    let _one = (need > SMALL).then(|| LARGE.lock());
+    Some(Decoded::Still(fit(&DynamicImage::from_decoder(d).ok()?, r.w, r.h)))
 }
 
-fn is_animated(b: &[u8]) -> bool {
-    if b.starts_with(b"GIF8") {
-        return true;
+/// Whether no frame of a WebP is larger than the picture claims to be. The library
+/// unpacks a frame before it compares the two.
+fn honest(b: &[u8], area: u64) -> bool {
+    let word = |at: usize| b.get(at..at + 4).map_or(0, |v| u32::from_le_bytes([v[0], v[1], v[2], v[3]]));
+    let len = |at: usize| word(at + 4) as usize;
+    let fine = |at: usize| {
+        let size = word(at + 14);
+        !b[at..].starts_with(b"VP8 ") || (size & 0x3fff) as u64 * (size >> 16 & 0x3fff) as u64 <= area
+    };
+    let mut at = 12;
+    while at + 8 < b.len() {
+        let mut next = at + 8 + len(at);
+        if b[at..].starts_with(b"ANMF") {
+            let mut inner = at + 24;
+            if b.get(inner..).is_some_and(|b| b.starts_with(b"ALPH")) {
+                inner += 8 + len(inner).next_multiple_of(2);
+            }
+            if inner < b.len() && !fine(inner) {
+                return false;
+            }
+        } else {
+            next = next.next_multiple_of(2);
+        }
+        if !fine(at) {
+            return false;
+        }
+        at = next;
     }
-    codecs::webp::WebPDecoder::new(Cursor::new(b)).is_ok_and(|d| d.has_animation())
+    true
+}
+
+/// Whether a JPEG comes in several passes, which are all kept until the last one.
+fn progressive(b: &[u8]) -> bool {
+    let mut at = 2;
+    while let Some(&[0xff, kind, hi, lo]) = b.get(at..at + 4) {
+        match kind {
+            0xff => at += 1,
+            0xc2 => return true,
+            0xc0 | 0xc1 | 0xda => return false,
+            _ => at += 2 + u16::from_be_bytes([hi, lo]) as usize,
+        }
+    }
+    true
 }
 
 /// Scales to exactly w by h, cropping the longer side, and premultiplies.
-fn fit(im: RgbaImage, w: u32, h: u32) -> Img {
+fn fit(im: &impl GenericImageView<Pixel = Rgba<u8>>, w: u32, h: u32) -> Img {
     let (iw, ih) = im.dimensions();
     let (w, h) = (w.max(1), h.max(1));
-    if (iw, ih) == (w, h) {
-        return premul(&im);
-    }
     let (cw, ch) = if iw as u64 * h as u64 > ih as u64 * w as u64 {
         (((ih as u64 * w as u64) / h as u64).max(1) as u32, ih)
     } else {
         (iw, ((iw as u64 * h as u64) / w as u64).clamp(1, ih as u64) as u32)
     };
-    let view = imageops::crop_imm(&im, (iw - cw) / 2, (ih - ch) / 2, cw, ch).to_image();
-    drop(im);
-    if w < cw {
-        premul(&imageops::thumbnail(&view, w, h))
+    let view = imageops::crop_imm(im, (iw - cw) / 2, (ih - ch) / 2, cw, ch);
+    if (cw, ch) == (w, h) {
+        premul(&*view)
+    } else if w < cw {
+        premul(&imageops::thumbnail(&*view, w, h))
+    } else if w as u64 * h as u64 > 1 << 20 {
+        // Enlarging it well takes four times the memory. Drawing it does that too.
+        premul(&*view)
     } else {
-        premul(&imageops::resize(&view, w, h, imageops::FilterType::Triangle))
+        premul(&imageops::resize(&*view, w, h, imageops::FilterType::Triangle))
     }
 }
 
-fn premul(im: &RgbaImage) -> Img {
-    let px = im
-        .pixels()
-        .map(|p| {
-            let [r, g, b, a] = p.0.map(|v| v as u32);
-            (a << 24) | ((r * a / 255) << 16) | ((g * a / 255) << 8) | (b * a / 255)
-        })
-        .collect();
+pub(crate) fn premul(im: &impl GenericImageView<Pixel = Rgba<u8>>) -> Img {
+    let mut px = Vec::with_capacity(im.width() as usize * im.height() as usize);
+    px.extend(im.pixels().map(|(_, _, p)| {
+        let [r, g, b, a] = p.0.map(|v| v as u32);
+        (a << 24) | ((r * a / 255) << 16) | ((g * a / 255) << 8) | (b * a / 255)
+    }));
     Img { w: im.width(), h: im.height(), px }
 }
 
 pub struct Anim {
-    bytes: Arc<[u8]>,
+    file: Source,
     frames: Option<Frames<'static>>,
+    /// The bytes that stay while it runs, and those that a step needs on top.
+    canvas: usize,
+    step: usize,
     pub cur: Img,
     pub next: Instant,
     w: u32,
     h: u32,
 }
 
-fn frames(b: &Arc<[u8]>) -> Option<Frames<'static>> {
-    let c = Cursor::new(b.clone());
-    if b.starts_with(b"GIF8") {
+fn frames(file: &Source) -> Option<Frames<'static>> {
+    let mut c = file.open();
+    if c.fill_buf().ok()?.starts_with(b"GIF8") {
         let mut d = codecs::gif::GifDecoder::new(c).ok()?;
-        d.set_limits(limits()).ok()?;
+        // A frame can be larger than the canvas.
+        d.set_limits(limits((RUNNING + STEP) as u64)).ok()?;
         Some(d.into_frames())
     } else {
-        let mut d = codecs::webp::WebPDecoder::new(c).ok()?;
-        d.set_limits(limits()).ok()?;
-        Some(d.into_frames())
+        Some(codecs::webp::WebPDecoder::new(c).ok()?.into_frames())
     }
 }
 
+fn delay(f: &image::Frame) -> Duration {
+    let (n, d) = f.delay().numer_denom_ms();
+    let ms = (n / d.max(1)) as u64;
+    // Browsers treat very short delays as 100 ms.
+    Duration::from_millis(if ms <= 10 { 100 } else { ms })
+}
+
 impl Anim {
-    fn new(bytes: Arc<[u8]>, w: u32, h: u32) -> Option<Anim> {
-        let frames = frames(&bytes);
-        let mut a = Anim { bytes, frames, cur: Img { w: 0, h: 0, px: vec![] }, next: Instant::now(), w, h };
-        a.step(Instant::now());
-        (a.cur.w > 0).then_some(a)
+    fn new(m: Moving, w: u32, h: u32) -> Anim {
+        let next = Instant::now() + m.wait;
+        Anim { file: m.file, frames: None, canvas: m.canvas, step: m.step, cur: m.first, next, w, h }
     }
 
     /// Decodes the following frame, starting over at the end.
     pub fn step(&mut self, now: Instant) {
         for _ in 0..2 {
             if let Some(Ok(f)) = self.frames.as_mut().and_then(|f| f.next()) {
-                let (n, d) = f.delay().numer_denom_ms();
-                let ms = (n / d.max(1)) as u64;
-                // Browsers treat very short delays as 100 ms.
-                self.next = now + Duration::from_millis(if ms <= 10 { 100 } else { ms });
-                self.cur = fit(f.into_buffer(), self.w, self.h);
+                self.next = now + delay(&f);
+                self.cur = fit(f.buffer(), self.w, self.h);
                 return;
             }
-            self.frames = frames(&self.bytes);
+            self.frames = frames(&self.file);
         }
         self.next = now + Duration::from_secs(3600);
     }
@@ -187,6 +346,15 @@ impl Anim {
     /// Frees the decoder while nothing is looking at the animation.
     pub fn rest(&mut self) {
         self.frames = None;
+    }
+
+    fn held(&self) -> usize {
+        let file = if let Source::Memory(b) = &self.file { b.len() } else { 0 };
+        file + self.cur.px.len() * 4 + self.running()
+    }
+
+    fn running(&self) -> usize {
+        self.frames.as_ref().map_or(0, |_| self.canvas)
     }
 }
 
@@ -211,15 +379,17 @@ pub struct Store {
 }
 
 const BUDGET: usize = 20 << 20;
+/// The part of it that one step of an animation may take for a moment, and the part for
+/// the canvases of all that run. The others stand still.
+const STEP: usize = 12 << 20;
+const RUNNING: usize = BUDGET - STEP;
 
 impl Store {
     pub fn insert(&mut self, key: u64, d: Option<Decoded>) {
         let Some(e) = self.map.get_mut(&key) else { return };
         e.pic = match d {
             Some(Decoded::Still(i)) => Pic::Still(i),
-            Some(Decoded::Anim(b)) => {
-                Anim::new(b, e.size.0, e.size.1).map_or(Pic::Failed(Instant::now()), |a| Pic::Anim(Box::new(a)))
-            }
+            Some(Decoded::Anim(m)) => Pic::Anim(Box::new(Anim::new(m, e.size.0, e.size.1))),
             None => Pic::Failed(Instant::now()),
         };
     }
@@ -248,11 +418,41 @@ impl Store {
         }
     }
 
+    fn running(&self) -> impl Iterator<Item = &Anim> {
+        self.map.values().filter_map(|e| match &e.pic {
+            Pic::Anim(a) if a.frames.is_some() => Some(&**a),
+            _ => None,
+        })
+    }
+
+    /// Shows the next frame of an animation, unless too many run already.
+    pub fn step(&mut self, key: u64, now: Instant) {
+        let Some(own) = self.anim(key).map(|a| a.canvas - a.running()) else { return };
+        let full = |s: &Store| s.running().map(|a| a.canvas).sum::<usize>() + own > RUNNING;
+        if full(self) {
+            let frame = self.frame;
+            for e in self.map.values_mut().filter(|e| e.used < frame) {
+                if let Pic::Anim(a) = &mut e.pic {
+                    a.rest();
+                }
+            }
+        }
+        let (full, n) = (full(self), self.running().count() as u32 + 1);
+        let Some(a) = self.anim(key) else { return };
+        if full {
+            a.next = now + Duration::from_secs(5);
+            return;
+        }
+        let began = Instant::now();
+        a.step(now);
+        // All of them together leave most of the time to the rest of the window.
+        a.next = a.next.max(now + began.elapsed() * 4 * n);
+    }
+
     pub fn evict(&mut self) {
         let size = |p: &Pic| match p {
             Pic::Still(i) => i.px.len() * 4,
-            // The decoder holds about two more canvases while it runs.
-            Pic::Anim(a) => a.bytes.len() + a.cur.px.len() * if a.frames.is_some() { 12 } else { 4 },
+            Pic::Anim(a) => a.held(),
             _ => 0,
         };
         let frame = self.frame;
@@ -261,7 +461,8 @@ impl Store {
                 a.rest();
             }
         }
-        let mut total: usize = self.map.values().map(|e| size(&e.pic)).sum();
+        let step = self.running().map(|a| a.step).max().unwrap_or(0);
+        let mut total: usize = step + self.map.values().map(|e| size(&e.pic)).sum::<usize>();
         if total <= BUDGET {
             return;
         }
@@ -288,30 +489,147 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::{ExtendedColorType, ImageEncoder, RgbaImage};
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::Cell;
 
-    fn gif(frames: usize) -> Vec<u8> {
+    /// Counts what each thread holds, and the most it held.
+    struct Count;
+    thread_local! {
+        static HELD: Cell<(isize, isize)> = const { Cell::new((0, 0)) };
+    }
+    fn count(by: isize) {
+        let _ = HELD.try_with(|h| {
+            let now = h.get().0 + by;
+            h.set((now, h.get().1.max(now)));
+        });
+    }
+    // SAFETY: passes everything on to the system.
+    unsafe impl GlobalAlloc for Count {
+        unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+            count(l.size() as isize);
+            System.alloc(l)
+        }
+        unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
+            count(l.size() as isize);
+            System.alloc_zeroed(l)
+        }
+        unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+            count(-(l.size() as isize));
+            System.dealloc(p, l)
+        }
+        unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
+            count(n as isize - l.size() as isize);
+            System.realloc(p, l, n)
+        }
+    }
+    #[global_allocator]
+    static COUNT: Count = Count;
+
+    /// Runs something and says how many MB it held at most, and in the end.
+    fn weigh<T>(f: impl FnOnce() -> T) -> (T, isize, isize) {
+        let start = HELD.get().0;
+        HELD.set((start, start));
+        let t = f();
+        let (now, most) = HELD.get();
+        (t, (most - start) >> 20, (now - start) >> 20)
+    }
+
+    fn req(w: u32, h: u32, animate: bool) -> ImgReq {
+        ImgReq { url: String::new(), w, h, animate }
+    }
+
+    fn open(b: &[u8], r: &ImgReq) -> Option<Decoded> {
+        decode(b.to_vec(), r, Path::new(""))
+    }
+
+    fn gif_of(w: u32, h: u32, frames: usize) -> Vec<u8> {
         let mut out = Vec::new();
         {
-            let mut e = codecs::gif::GifEncoder::new(&mut out);
+            let mut e = codecs::gif::GifEncoder::new_with_speed(&mut out, 30);
             for i in 0..frames {
-                let im = RgbaImage::from_pixel(8, 4, image::Rgba([i as u8 * 90, 0, 0, 255]));
+                let im = RgbaImage::from_pixel(w, h, image::Rgba([i as u8 * 90, 0, 0, 255]));
                 e.encode_frame(image::Frame::from_parts(im, 0, 0, image::Delay::from_numer_denom_ms(50, 1))).unwrap();
             }
         }
         out
     }
 
+    fn gif(frames: usize) -> Vec<u8> {
+        gif_of(8, 4, frames)
+    }
+
+    fn chunk(id: &[u8; 4], d: &[u8]) -> Vec<u8> {
+        let mut out = [&id[..], &(d.len() as u32).to_le_bytes(), d].concat();
+        out.resize(out.len().next_multiple_of(2), 0);
+        out
+    }
+
+    /// An animated WebP. The first frame paints all of it, the others one point.
+    fn webp(w: u32, h: u32, frames: usize) -> Vec<u8> {
+        let b24 = |v: u32| v.to_le_bytes()[..3].to_vec();
+        let frame = |w: u32, h: u32| {
+            let mut one = Vec::new();
+            let e = codecs::webp::WebPEncoder::new_lossless(&mut one);
+            e.write_image(&vec![200; (w * h * 4) as usize], w, h, ExtendedColorType::Rgba8).unwrap();
+            let at = one.windows(4).position(|x| x == b"VP8L").unwrap();
+            chunk(b"ANMF", &[b24(0), b24(0), b24(w - 1), b24(h - 1), b24(20), vec![2], one[at..].to_vec()].concat())
+        };
+        let head = chunk(b"VP8X", &[vec![0b1_0010, 0, 0, 0], b24(w - 1), b24(h - 1)].concat());
+        let mut body = [b"WEBP".to_vec(), head, chunk(b"ANIM", &[0; 6]), frame(w, h)].concat();
+        body.extend(frame(1, 1).repeat(frames - 1));
+        chunk(b"RIFF", &body)
+    }
+
     #[test]
     fn animation_loops_with_one_frame_in_memory() {
-        let mut a = Anim::new(gif(3).into(), 4, 2).unwrap();
+        let Some(Decoded::Anim(m)) = open(&gif(3), &req(4, 2, true)) else { panic!("it moves") };
+        let mut a = Anim::new(m, 4, 2);
         let first = a.cur.px[0];
         let now = Instant::now();
+        a.step(now);
+        assert_eq!(a.cur.px[0], first);
         a.step(now);
         assert_ne!(a.cur.px[0], first);
         assert_eq!(a.next, now + Duration::from_millis(50));
         a.step(now);
         a.step(now);
         assert_eq!((a.cur.px[0], a.cur.w, a.cur.h), (first, 4, 2));
+    }
+
+    #[test]
+    fn the_folder_stays_small_and_private() {
+        let dir = std::env::temp_dir().join(format!("nyxr-test-{}", std::process::id())).join("img");
+        let new = AtomicU64::new(0);
+        for i in 0..40 {
+            keep(&dir.join(i.to_string()), &[0; 100], 1000, &new);
+        }
+        #[cfg(unix)]
+        let mode = std::os::unix::fs::PermissionsExt::mode(&dir.metadata().unwrap().permissions()) & 0o777;
+        let left = std::fs::read_dir(&dir).unwrap().count();
+        let last = dir.join("39").exists();
+        std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+        assert!((10..=13).contains(&left) && last, "{left} files are left");
+        #[cfg(unix)]
+        assert_eq!(mode, 0o700);
+    }
+
+    #[test]
+    fn a_large_animation_is_read_from_the_disk() {
+        let file = gif_of(300, 300, 3);
+        let path = std::env::temp_dir().join(format!("nyxr-test-{}.gif", std::process::id()));
+        // What follows the last frame doesn't matter.
+        let long = [&file[..], &vec![0; 1 << 20]].concat();
+        std::fs::write(&path, &long).unwrap();
+        let d = decode(long, &req(30, 30, true), &path);
+        let _ = std::fs::remove_file(&path);
+        let Some(Decoded::Anim(m)) = d else { panic!("it moves") };
+        let mut a = Anim::new(m, 30, 30);
+        let now = Instant::now();
+        let seen: Vec<u32> = std::iter::repeat_with(|| (a.step(now), a.cur.px[0]).1).take(6).collect();
+        assert_eq!(seen[..3], seen[3..]);
+        assert_ne!(seen[0], seen[1]);
+        assert!(a.held() < 1 << 20);
     }
 
     #[test]
@@ -337,11 +655,127 @@ mod tests {
 
     #[test]
     fn broken_files_do_not_panic() {
-        let r = ImgReq { url: String::new(), w: 5, h: 5, animate: true };
-        assert!(decode(b"GIF89a".to_vec(), &r).is_some_and(|d| match d {
-            Decoded::Anim(b) => Anim::new(b, 5, 5).is_none(),
-            _ => false,
-        }));
-        assert!(decode(b"nope".to_vec(), &r).is_none());
+        for animate in [true, false] {
+            assert!(open(b"GIF89a", &req(5, 5, animate)).is_none());
+            assert!(open(b"nope", &req(5, 5, animate)).is_none());
+            // A GIF without a size, but with a frame of one point in it.
+            for (w, h) in [(0, 0), (0, 5), (5, 0), (1, 1)] {
+                let mut b = b"GIF89a".to_vec();
+                b.extend([w, 0, h, 0, 0x80, 0, 0, 0, 0, 0, 255, 255, 255]);
+                b.extend([0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44, 1, 0, 0x3b]);
+                assert_eq!(open(&b, &req(64, 64, animate)).is_some(), w * h > 0, "{w}x{h}");
+            }
+        }
+    }
+
+    /// Puts copies of an animation on the screen and lets them run. Says how many MB
+    /// that took at most, and how many of them moved.
+    fn show(file: &[u8], n: usize) -> (isize, usize) {
+        let mut s = Store { frame: 1, ..Store::default() };
+        let (moved, most, _) = weigh(|| {
+            let keys: Vec<u64> = (0..n)
+                .map(|i| {
+                    let r = ImgReq { url: format!("u{i}"), ..req(64, 64, true) };
+                    let k = s.get(&r).0;
+                    s.insert(k, open(file, &r));
+                    k
+                })
+                .collect();
+            for i in 1..3 {
+                for k in &keys {
+                    s.step(*k, Instant::now() + Duration::from_secs(i * 10));
+                    s.evict();
+                }
+            }
+            s.running().count()
+        });
+        assert_eq!(s.map.values().filter(|e| matches!(e.pic, Pic::Anim(_))).count(), n, "all have a picture");
+        (most, moved)
+    }
+
+    #[test]
+    fn animations_keep_to_the_budget_while_they_run() {
+        // As they come from Fluxer, and as they come when it sends the original.
+        for (file, all, many) in [
+            (gif_of(420, 236, 3), 10, 24),
+            (webp(420, 420, 4), 10, 16),
+            (gif_of(1280, 720, 3), 2, 4),
+            (webp(1000, 1000, 4), 2, 4),
+        ] {
+            let (most, moved) = show(&file, many);
+            assert!(most <= 20, "{most} MB");
+            assert!((all..many).contains(&moved), "{moved} move");
+        }
+    }
+
+    /// A GIF of eight by four points that says it is larger.
+    fn stretched(w: u16, h: u16, frames: usize) -> Vec<u8> {
+        let mut b = gif(frames);
+        b[6..8].copy_from_slice(&w.to_le_bytes());
+        b[8..10].copy_from_slice(&h.to_le_bytes());
+        b
+    }
+
+    #[test]
+    fn too_large_an_animation_stands_still() {
+        let still = |b: &[u8]| weigh(|| matches!(open(b, &req(64, 64, true)), Some(Decoded::Still(_))));
+        assert!(still(&stretched(1920, 1080, 2)).0);
+        // Nor is one with a single frame an animation.
+        assert!(still(&gif(1)).0);
+        for w in [3340u32, 8192] {
+            let mut b = webp(8, 8, 9);
+            let at = b.windows(4).position(|x| x == b"VP8X").unwrap() + 12;
+            let size = (w - 1).to_le_bytes();
+            b[at..at + 6].copy_from_slice(&[size[0], size[1], size[2], size[0], size[1], size[2]]);
+            let (ok, most, _) = still(&b);
+            assert!(!ok && most < 2, "{w}: {most} MB");
+        }
+    }
+
+    #[test]
+    fn a_frame_larger_than_its_picture_is_refused() {
+        // Ten bytes say how large a VP8 frame is.
+        let vp8 = |w: u16| {
+            let head = [&[0x10, 2, 0, 0x9d, 1, 0x2a][..], &w.to_le_bytes(), &w.to_le_bytes()].concat();
+            chunk(b"VP8 ", &[head, vec![0; 200]].concat())
+        };
+        let file = |w: u16, flags: u8| {
+            let mut body = [b"WEBP".to_vec(), chunk(b"VP8X", &[flags, 0, 0, 0, 7, 0, 0, 7, 0, 0])].concat();
+            body.extend(match flags {
+                0 => vp8(w),
+                _ => {
+                    let frame = [vec![0, 0, 0, 0, 0, 0, 7, 0, 0, 7, 0, 0, 20, 0, 0, 0], vp8(w)].concat();
+                    [chunk(b"ANIM", &[0; 6]), chunk(b"ANMF", &frame)].concat()
+                }
+            });
+            chunk(b"RIFF", &body)
+        };
+        for flags in [0, 2] {
+            assert!(honest(&file(8, flags), 64));
+            let (d, most, _) = weigh(|| open(&file(16383, flags), &req(8, 8, true)));
+            assert!(d.is_none() && most < 2, "{most} MB");
+        }
+    }
+
+    #[test]
+    fn large_photos_open_and_take_little_more_than_themselves() {
+        let mut photo = Vec::new();
+        let row: Vec<u8> = (0..6000 * 3).map(|i| (i / 71) as u8).collect();
+        let e = codecs::jpeg::JpegEncoder::new(&mut photo);
+        e.write_image(&row.repeat(4000), 6000, 4000, ExtendedColorType::Rgb8).unwrap();
+        // A narrow part of it, because scaling is slow in tests.
+        let (d, most, _) = weigh(|| open(&photo, &req(10, 4000, false)));
+        assert!(matches!(d, Some(Decoded::Still(i)) if (i.w, i.h) == (10, 4000)));
+        assert!(most < 90, "{most} MB");
+
+        let mut grey = Vec::new();
+        let e = codecs::png::PngEncoder::new(&mut grey);
+        e.write_image(&vec![128; 1 << 22], 2048, 2048, ExtendedColorType::L8).unwrap();
+        let (d, most, _) = weigh(|| open(&grey, &req(420, 420, false)));
+        assert!(matches!(d, Some(Decoded::Still(i)) if i.px[0] == 0xff80_8080));
+        assert!(most < 8, "{most} MB");
+
+        let (d, most, _) = weigh(|| open(&stretched(8000, 8000, 1), &req(420, 420, false)));
+        assert!(d.is_none() && most < 2, "{most} MB");
     }
 }

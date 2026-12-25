@@ -1,0 +1,46 @@
+size 1000 700
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type off
+key enter
+wait 1200
+press Voice(
+wait 900
+move 500 400
+wait 100
+hover Reply(
+wait 700
+shot reply.png
+check name shown
+hover Mute
+wait 700
+shot mute.png
+check other name
+press Mute
+wait 200
+press Deafen
+wait 300
+move 500 300
+wait 200
+check no name
+shot deaf.png
+theme dusk
+hover Search
+wait 700
+shot dusk.png
+size 1500 1000 200
+wait 300
+shot large.png
+size 1000 700 100
+theme wired
+press Settings(Look
+wait 300
+shot settings.png
+press Flip(Icons
+wait 100
+key esc
+wait 200
+shot words.png
+check words

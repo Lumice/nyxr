@@ -1,16 +1,16 @@
 <p align="center"><img src="assets/nyxr.svg" width="112" alt=""></p>
 <h1 align="center">nyxr</h1>
-<p align="center">A small native client for <a href="https://fluxer.com">Fluxer</a> on Linux and macOS.</p>
+<p align="center">A small native client for <a href="https://fluxer.com">Fluxer</a> on Linux, Windows and macOS.</p>
 
 ![The Wired theme](docs/wired.png)
 
 nyxr draws on the CPU, so it uses no graphics memory of its own, and it sleeps
-when nothing happens. It is a single 20 MB program with no browser
+when nothing happens. It is a single 21 MB program with no browser
 inside.
 
 | | nyxr | Official desktop app |
 | --- | --- | --- |
-| Memory | 18 MB | 516 MB |
+| Memory | 19 MB | 516 MB |
 | Graphics memory | 0 | 217 MB |
 | Processor, window open | 0.3% | 8.3% |
 | Processes | 1 | 9 |
@@ -27,24 +27,66 @@ Unofficial. Not made or endorsed by Fluxer.
 
 - Servers and direct messages: send, reply, edit, delete, react
 - Pictures, files, GIFs, stickers and emoji, including animated ones
+- Attach by dialog, paste or drag and drop, several files at once, with a
+  preview, a description and a spoiler cover for each. Save received files
+- Forward messages to other channels and people
+- Unsent text is kept for each channel, also over a restart. A message that
+  could not be sent stays, to be sent again, changed or removed
+- Links to Fluxer channels and messages open inside nyxr
+- Colours in code blocks
+- Completion for people, roles, channels, `@everyone` and emoji, as far as your
+  roles allow
 - Threads and forums: posts with tags, search, archived ones, and who follows
+- Polls: vote, change or remove your vote, see who voted where Fluxer shows it,
+  write your own and end it early
 - Friends, friend requests and blocking
+- An inbox: recent mentions, which you can filter, mark read or remove, and
+  channels with something new
+- Join a server with an invite link or code, after seeing its name, picture and
+  size. Invite links in messages show as cards with a Join or Open button
+- Create a server, leave one, or find a public one
+- Group chats: start one, add people, remove them from your own, rename it,
+  change its picture, leave
+- Server folders and the order of your servers, as your account has them. Move a
+  server or folder up and down from its right-click menu
 - Favourite channels and saved media, in sync with your account
 - Voice channels and calls, with noise and echo removal that run on your
   computer, and a volume for each person
+- Push to talk, your own loudness, and a way to try the microphone
+- Calls also work where a network blocks UDP, over TCP or through a relay with TLS,
+  if the voice server offers that
+- Stage channels: listen, raise your hand, speak when invited, and run a stage if
+  your roles allow
+- Soft sounds for calls and notifications, each with a switch
 - Message formatting, spoilers, link previews, mentions, notifications
+- A question before a link or video leads to a site you didn't see named
 - Member list, message search with filters, and pinned messages
 - Select and copy text across messages
 - Full profiles, and a clear tag on bots and webhooks
-- Your own profile, status, notifications and privacy settings
-- Notification settings for each server
+- Your own profile, status, notifications and privacy settings, and a
+  nickname, picture, banner and about text for each server
+- Muting for a while or for good, and all, mentions or nothing, for a server, a
+  category or a channel
+- Private notes about people, the list of signed-in devices, and keyboard
+  shortcuts you can change
+- Streamer mode: keeps your account details, private notes, connected accounts
+  and invite links off the screen, and silences notifications and ringing
 - Server administration: roles, channels and who can use them, invites, bans,
-  emoji, nicknames, timeouts, kicks and the audit log. You only see what your
-  roles allow
-- Your own themes, and separate sizes for text, emoji and reactions
+  emoji, stickers, webhooks, nicknames, timeouts, kicks and the audit log, who
+  may write, the media filter, default notifications, where new members are
+  announced and the server's own invite link. You only see what your roles allow
+- Icons with their name and key when you rest on them, or words if you like
+  those better
+- Short, cheap movements when you scroll or open something. They can be turned off
+- Eight themes, light and dark, your own from three colours, and separate sizes
+  for text, emoji and reactions
 
-Not yet: video, screen sharing and stage channels. Calls need UDP, which some
-work and school networks block.
+Not yet: video, screen sharing, and the list of who listens to a stage. Making
+folders, or moving a server into or out of one. Filtering public servers by
+category. Adding a comment to a forwarded message. Files over 100 MB can't be
+attached. Signing another device out (Fluxer asks for your password, which nyxr
+never does). The key for push to talk works while the nyxr window has focus:
+niri, for one, offers programs no keys beyond that.
 
 | | |
 | --- | --- |
@@ -52,10 +94,8 @@ work and school networks block.
 
 ## Install
 
-### Linux
-
-Download the latest Linux release, unpack it and run `./install.sh`. Or build
-it with Rust:
+Download the latest release, unpack it and run `./install.sh`. Or build it with
+Rust:
 
     cargo build --release
     ./install.sh
@@ -63,45 +103,84 @@ it with Rust:
 Both install to `~/.local`. Set `PREFIX` for another place.
 
 Optional programs it uses when present: `wl-clipboard` (paste and copy),
-`notify-send` (notifications), `mpv` (videos), `kdialog` or `zenity` (attach).
+`notify-send` (notifications), `mpv` (videos), `kdialog` or `zenity` (attach and
+save).
 Calls need `libopus` and the PulseAudio client library, which most desktops
 already have, and PipeWire or PulseAudio. The list of microphones and speakers
 needs `pactl`.
 
+### Windows
+
+nyxr runs on 64-bit Windows 10 and 11. This is new and has been tried much less than
+the Linux version, so please report what goes wrong. Download the zip file of the latest release,
+unpack it where you like and start `nyxr.exe`. There is nothing to install. To
+remove it, delete it and the two folders below. Nobody has signed the program, so
+Windows may warn you the first time: choose "More info", then "Run anyway".
+
+To build it you need Rust, the C++ build tools of Visual Studio, and CMake.
+
+What is different from Linux:
+
+- Settings, themes and the session are in `%APPDATA%\nyxr`, pictures in
+  `%LOCALAPPDATA%\nyxr`. Where this page says `~/.config/nyxr`, read the first.
+- It needs none of the programs above. Only `mpv` is still used for videos when it
+  is in your `PATH`.
+- The themes use fonts that come with Windows, Segoe UI and Consolas, unless you
+  install the ones they name. Emoji look the way Windows draws them, but flat.
+- While a notification is on screen there is an icon next to the clock. A click on
+  either opens the channel.
+- Without a choice in the settings, calls use the devices that Windows has set for
+  communication. Windows may turn other programs down during a call. You can change
+  that in its sound settings, under "Communications".
+
 ### macOS
 
-Download the Mac release for your processor (`arm64` for Apple silicon, `x86_64`
-for Intel), unpack it and move `nyxr.app` to Applications. It needs macOS 11 or
-newer. Apple has not checked the app, so the first start is refused: allow it in
-System Settings, Privacy & Security, with "Open Anyway".
+nyxr runs on macOS 11 and newer, and has been tried on it even less than on Windows.
+Download the zip file for your processor (`arm64` for Apple silicon, `x86_64` for
+Intel), unpack it and move `nyxr.app` to Applications. Apple has not checked the app,
+so the first start is refused: allow it in System Settings, Privacy & Security, with
+"Open Anyway".
 
-Or build and install it with Rust:
+Or build it with Rust, for `~/Applications`. `APP_DIR` is another place:
 
-    brew install opus   # for voice calls
+    brew install opus   # for calls
     cargo build --release
     ./install.sh
 
-This makes `~/Applications/nyxr.app`; set `APP_DIR` for another place. The app
-gets its own copy of opus. macOS asks once about notifications and, in your first
-call, about the microphone. After an update it may ask again. Videos open in `mpv`
-when it is installed.
+What is different from Linux:
+
+- Settings, themes and the session are in `~/Library/Application Support/nyxr`,
+  pictures in `~/Library/Caches/nyxr`. Where this page says `~/.config/nyxr`, read
+  the first.
+- It needs none of the programs above. Only `mpv` is still used for videos when it
+  is installed. Opus is inside the app.
+- Use Command instead of Ctrl. Back and forward are Cmd+[ and Cmd+]. Option moves by
+  words, and Cmd+Left and Cmd+Right go to the ends of the line. Ctrl+click is a
+  right-click. In `config.toml`, `ctrl` means Command.
+- The themes use fonts that come with macOS, unless you install the ones they name.
+- macOS asks about notifications at the first one, and about the microphone in your
+  first call. After an update it may ask again.
+
+### First start
 
 Sign in with the button and approve the code in your browser. The session is
-stored in `~/.config/nyxr/session` on Linux and
-`~/Library/Application Support/nyxr/session` on a Mac, readable only by you.
+stored in `~/.config/nyxr/session`, readable only by you. Signing out deletes it
+and ends the session at Fluxer.
 
 ## Keys
 
-Use Command instead of Ctrl on a Mac. There, Cmd+[ and Cmd+] go back and forward,
-Option moves by words, and Cmd+Left and Cmd+Right go to the ends of the line.
+These are the keys as shipped. Change them in Settings, under Keys. Copying,
+pasting, Up, Shift+Enter and Esc stay as they are.
 
 | Key | Action |
 | --- | --- |
 | Ctrl+K | Find a channel or person |
-| Ctrl+F | Search messages: `from:name`, `in:channel`, `has:image` |
+| Ctrl+I | Inbox: mentions and unread channels |
+| Ctrl+F | Search messages. Filters such as `from:` and `has:` are offered as you type |
 | Ctrl+U | Show or hide the member list |
 | Ctrl+Shift+M | Mute or unmute yourself in a call |
 | Ctrl+Shift+D | Deafen: hear nobody and be muted |
+| Right Ctrl, held | Speak, with push to talk on. Pick another key in Settings, Voice |
 | Ctrl+C | Copy the selected text |
 | Ctrl+S | Saved media |
 | Ctrl+G | GIFs |
@@ -111,20 +190,49 @@ Option moves by words, and Cmd+Left and Cmd+Right go to the ends of the line.
 | Ctrl+Plus, Ctrl+Minus, Ctrl+0 | Zoom, also Ctrl+scroll |
 | Alt+Left, Alt+Right | Back and forward, also the side mouse buttons |
 | Up | Edit your last message |
+| Ctrl+Enter | Post the poll you are writing. Tab and Enter move between its fields |
 | Shift+Enter | New line |
+| Ctrl+Enter | Send a forwarded message to the places you ticked |
 | Esc | Close, or cancel a reply or edit |
 | Ctrl+Q | Quit |
 
+Streamer mode has no key until you give it one.
+
+Changed keys are kept in `~/.config/nyxr/config.toml`, where they can also be
+written by hand. An empty value takes a key away:
+
+    [keys]
+    find = "ctrl+p"
+    streamer = "ctrl+shift+s"
+    saved = ""
+
 Click a name or avatar for the profile. Double-click a word or drag to select
-text. Right-click messages, people, channels, servers and GIFs for more.
+text. Right-click messages, people, channels, categories, servers, GIFs and
+waiting files for more.
 
 ## Themes
 
-`wired` and `dusk` are built in. Add your own as
-`~/.config/nyxr/themes/NAME.toml` on Linux or
-`~/Library/Application Support/nyxr/themes/NAME.toml` on a Mac, then pick it
-with Ctrl+T. A theme only needs what it changes. Saved edits show up when you
-focus the window again.
+![The page, plain, pitch, beacon, carbon and tram themes](docs/themes.png)
+
+| Theme | Looks like |
+| --- | --- |
+| `wired` | A text-mode screen with VGA names. The one you start with |
+| `dusk` | Warm violet, soft corners |
+| `plain` | Neutral dark grey and a calm blue |
+| `page` | Light, in book type, for long reading |
+| `pitch` | True black for OLED screens |
+| `beacon` | High contrast, larger type |
+| `carbon` | A typed form in blue ink on yellow paper |
+| `tram` | Bottle green enamel, cream letters, yellow signs |
+
+Pick one with Ctrl+T. "Make" there builds a theme from a background, a text
+colour and an accent, and starts with the fonts of the theme you use. The other
+colours are worked out so that everything stays readable. "Copy" puts a theme on
+the clipboard as text, and "Paste" or Ctrl+V on that page adds one from a friend.
+
+Themes are files, `~/.config/nyxr/themes/NAME.toml`. You can also write one by
+hand. It only needs what it changes. Saved edits show up when you focus the
+window again.
 
     base = "wired"
 
@@ -133,7 +241,7 @@ focus the window again.
     accent = "#7fd1b9"
 
     [fonts]
-    ui = "Inter"
+    ui = "Inter, Noto Sans"
     size = 15.0
 
     [shape]
@@ -141,7 +249,9 @@ focus the window again.
     author_prefix = ""
     author_suffix = ""
 
-Every setting is listed in [themes/wired.toml](themes/wired.toml).
+A font can be a list; the first one you have is used. `contrast` under `[shape]`
+is how readable the colours of roles are made, from 1 to 7. Every setting is
+listed in [themes/page.toml](themes/page.toml).
 
 ## Contributing
 
@@ -152,4 +262,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Changes are listed in
 
 [AGPL-3.0-or-later](LICENSE). Noise removal uses
 [DPDFNet](https://github.com/ceva-ip/DPDFNet) by Ceva under
-[Apache-2.0](assets/voice.LICENSE).
+[Apache-2.0](assets/voice.LICENSE). The programs for Windows and macOS
+contain [Opus](https://opus-codec.org) under a [BSD licence](assets/opus.LICENSE).
+A release lists the libraries inside it, with their licences, in
+`THIRD-PARTY.txt` and `THIRD-PARTY-rust.html`.

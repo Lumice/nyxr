@@ -1,62 +1,28 @@
 //! Drives the client without a window, for tests and screenshots.
 //! One command per line: size W H, wait MS, hold and pull (at X Y, or in the middle of TEXT), release, move X Y, click X Y, right X Y,
 //! press ACTION, press-right ACTION and hover ACTION (the start of an `Act`, such as `Open(12)` or `Admin(*Bans`;
-//! `$chan` stands for the open channel),
+//! `$chan` stands for the open channel and
+//! `$mine` for your newest message there),
 //! drag-text TEXT (selects the message text containing it), wheel N, travel -1|1, type TEXT, key NAME, theme NAME, focus 0|1, attach TEXT,
-//! check NAME (partial repaints match a full one), shot FILE, text, log, lit, typing, where, strangers, speed, mem,
+//! drag 0|1 (files held over the window), drop PATH|PATH (letting go of them), restart,
+//! check NAME (partial repaints match a full one), shot FILE, text, log, lit, typing, where, toast, strangers, session, speed, mem, cpu,
+//! until-playing N (waits for that many moving pictures), playing NAME (says how many there are),
+//! paste TEXT, theme-file NAME (what is in it, and which theme is used), theme-write NAME TEXT,
 //! slide ACTION PERCENT (holds a row, drags to that part of its width and stays there until `release`),
-//! talking ID ID (these people are heard in our call, which works from then on).
+//! motion 1 (things glide, which they don't otherwise), notch N (a wheel that glides),
+//! cues NAME (the sounds that would have been heard since the last time), talk-key NAME 0|1 (a key goes up or down),
+//! voice-settings NAME (as they are saved, and how loud the microphone is that is being tried),
+//! talking ID ID (these people are heard in our call, which works from then on), tally (the open channel's polls).
 
 use crate::app::{App, Config, KeyIn, K};
+use crate::attach::Drag;
 use crate::canvas::{Canvas, Rect};
 use crate::net::{Ev, Http, Net};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
-#[cfg(target_os = "macos")]
-fn smaps(arg: &str) {
-    let pid = std::process::id().to_string();
-    if let Ok(out) = std::process::Command::new("vmmap").args(["-interleaved", &pid]).output() {
-        drop(std::fs::write(arg, out.stdout));
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-fn smaps(arg: &str) {
-    drop(std::fs::copy("/proc/self/smaps", arg));
-}
-
-#[cfg(target_os = "macos")]
-#[allow(deprecated)]
-fn memory_lines() -> Vec<String> {
-    // SAFETY: task_info only writes this plain struct for this flavor.
-    unsafe {
-        let mut info: libc::mach_task_basic_info = std::mem::zeroed();
-        let mut count = libc::MACH_TASK_BASIC_INFO_COUNT;
-        let ok = libc::task_info(
-            libc::mach_task_self(),
-            libc::MACH_TASK_BASIC_INFO as _,
-            &mut info as *mut _ as libc::task_info_t,
-            &mut count,
-        ) == 0;
-        if !ok {
-            return vec![];
-        }
-        let rss = std::ptr::read_unaligned(std::ptr::addr_of!(info.resident_size));
-        vec![format!("Rss: {} kB", rss / 1024)]
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-fn memory_lines() -> Vec<String> {
-    let s = std::fs::read_to_string("/proc/self/smaps_rollup").unwrap_or_default();
-    s.lines()
-        .filter(|l| ["Rss:", "Pss:", "Private_Dirty:"].iter().any(|k| l.starts_with(k)))
-        .map(str::to_string)
-        .collect()
-}
-
-pub fn run(path: &str) {
+/// The client as it comes up, with a fresh connection.
+fn start() -> (App, mpsc::Receiver<Ev>) {
     let cfg = Config::load();
     let (tx, rx) = mpsc::channel::<Ev>();
     let tx = Mutex::new(tx);
@@ -64,13 +30,21 @@ pub fn run(path: &str) {
     let net = Net::start(http, Arc::new(move |e| drop(tx.lock().unwrap().send(e))));
     let mut a = App::new(net, cfg, 1.0);
     a.headless = true;
+    (a, rx)
+}
+
+pub fn run(path: &str) {
+    let (mut a, mut rx) = start();
     let mut buf: Vec<u32> = Vec::new();
+    let mut cpu = 0.0;
     for line in std::fs::read_to_string(path).expect("script").lines() {
         let mut it = line.splitn(2, ' ');
         let (cmd, arg) = (it.next().unwrap_or(""), it.next().unwrap_or(""));
-        let arg = &arg.replace("$chan", &a.chan.to_string());
+        let mine = a.logs.get(&a.chan).and_then(|l| l.msgs.iter().rev().find(|m| m.author.id == a.d.me.id));
+        let arg = &arg.replace("$chan", &a.chan.to_string()).replace("$mine", &mine.map_or(0, |m| m.id).to_string());
         let n: Vec<i32> = arg.split(' ').filter_map(|s| s.parse().ok()).collect();
         let mut wait = 60;
+        let mut playing = 0;
         match cmd {
             "size" => a.resize(n[0], n[1], n.get(2).map_or(1.0, |s| *s as f32 / 100.0)),
             "wait" => wait = n[0] as u64,
@@ -86,7 +60,13 @@ pub fn run(path: &str) {
                 let mid = |r: &Rect| (r.x + r.w / 2, r.y + r.h / 2);
                 let found = a.hits.iter().enumerate().rev().find(|(i, h)| {
                     let (x, y) = mid(&h.r);
-                    named(&h.act, arg) && a.hits.iter().rposition(|o| o.r.contains(x, y)) == Some(*i)
+                    // A right press is for what has a menu: found by its action or by that.
+                    let fits = match (cmd, &h.alt) {
+                        ("press-right", Some(x)) => named(&h.act, arg) || named(x, arg),
+                        ("press-right", None) => false,
+                        _ => named(&h.act, arg),
+                    };
+                    fits && a.hits.iter().rposition(|o| o.r.contains(x, y)) == Some(*i)
                 });
                 let Some((x, y)) = found.map(|(_, h)| mid(&h.r)) else {
                     eprintln!("nothing to press for {arg}");
@@ -112,6 +92,13 @@ pub fn run(path: &str) {
                 a.pointer(r.x + r.w * part / 100, r.y + r.h / 2);
                 a.pull();
             }
+            "moving" => {
+                let l = a.log().scroll;
+                println!("log moving {arg}: {}, scroll {l}, rise {}", a.motion.at.is_some(), a.motion.rise);
+            }
+            "playing" => println!("log playing {arg}: {}", a.anims.len()),
+            // Loading takes as long as the machine is busy.
+            "until-playing" => (playing, wait) = (n[0] as usize, 15000),
             "volumes" => {
                 let saved = Config::load().volumes;
                 println!("log volumes {arg}: now {:?}, saved {saved:?}", a.cfg.volumes);
@@ -145,6 +132,25 @@ pub fn run(path: &str) {
                     a.pull();
                 }
             }
+            "cues" => println!("log cues {arg}: {:?}", std::mem::take(&mut a.sounds.made)),
+            "voice-settings" => {
+                let c = Config::load();
+                println!(
+                    "log voice-settings {arg}: gain {} push {} key {} calls {} messages {} volume {} trying {:?}",
+                    c.gain,
+                    c.push,
+                    c.talk_key,
+                    c.call_sounds,
+                    c.message_sounds,
+                    c.sound_volume,
+                    a.trying()
+                );
+            }
+            "talk-key" => {
+                let (key, down) = arg.split_once(' ').expect("talk-key NAME 0|1");
+                a.hold_key(key, down == "1");
+                println!("log talk-key {arg}: held {}", a.holding());
+            }
             "talking" => a.pretend(arg.split(' ').filter_map(|s| s.parse().ok()).collect()),
             "hold" => {
                 a.pointer(n[0], n[1]);
@@ -156,6 +162,8 @@ pub fn run(path: &str) {
             }
             "release" => a.up(),
             "wheel" => a.wheel(n[0] as f32),
+            "notch" => a.notch(n[0] as f32),
+            "motion" => a.motion.test = arg == "1",
             "type" => arg.chars().for_each(|c| a.typed(c.encode_utf8(&mut [0; 4]))),
             "key" => {
                 let ctrl = arg.contains("ctrl+");
@@ -198,6 +206,35 @@ pub fn run(path: &str) {
                 let bad = part.iter().zip(&buf).filter(|(a, b)| a != b).count();
                 println!("check {arg}: {bad} stale pixels");
             }
+            "paste" => {
+                // `\\n` stands for a new line, and @NAME for the text that copying this theme gives.
+                let s = match arg.strip_prefix('@') {
+                    Some(n) => format!("# nyxr theme: {n}\n{}", crate::theme::source(n).expect("a theme")),
+                    None => arg.replace("\\n", "\n"),
+                };
+                a.on_ev(Ev::Clipboard(crate::net::Clip::Text(s)));
+            }
+            "theme-file" => {
+                let s = crate::theme::read(arg);
+                let shown = if a.trying { "tries one" } else { &a.cfg.theme };
+                println!("log theme {arg}: {:?}, uses {shown}", s.as_deref().unwrap_or("none"));
+            }
+            "theme-write" => {
+                // As a person would with an editor.
+                let (name, src) = arg.split_once(' ').expect("theme-write NAME TEXT");
+                std::fs::create_dir_all(crate::theme::dir()).expect("folder");
+                std::fs::write(crate::theme::file(name).expect("name"), src.replace("\\n", "\n")).expect("file");
+            }
+            // Closes the client and opens it again, signed in as before.
+            "restart" => {
+                a.save_drafts();
+                let size = (a.size.0, a.size.1, a.base);
+                (a, rx) = start();
+                a.resize(size.0, size.1, size.2);
+            }
+            // Stands in for dragging files over the window and letting go.
+            "drag" => a.file_drag(if arg == "1" { Drag::Over } else { Drag::Left }),
+            "drop" => a.file_drag(Drag::Files(arg.split('|').map(std::path::PathBuf::from).collect())),
             "attach" => {
                 a.on_ev(Ev::Clipboard(crate::net::Clip::File { name: "note.txt".into(), data: arg.as_bytes().into() }))
             }
@@ -227,8 +264,25 @@ pub fn run(path: &str) {
                 let n = who.filter(|u| !g.members.contains_key(u)).count();
                 println!("log strangers {arg}: {n}");
             }
+            // Stands in for choosing where in the save dialog.
+            "savedir" => a.save_to = Some(arg.into()),
+            "toast" => println!("log toast {arg}: {}", a.toast.as_ref().map_or("", |t| &t.0)),
+            "session" => {
+                let there = |p: std::path::PathBuf| if p.exists() { "there" } else { "gone" };
+                println!(
+                    "log session {arg}: {}, pictures {}, {}",
+                    there(crate::app::token_path()),
+                    there(crate::cache_dir().join("img")),
+                    if a.quit { "ends" } else { "goes on" }
+                );
+            }
             "where" => println!("log where {arg}: {}", a.d.chan_name(a.chan)),
-            "text" => println!("composer: {:?}", a.ed_string()),
+            "tally" => println!("log tally {arg}: {}", a.poll_tally()),
+            "text" => {
+                let files = a.files.len();
+                let (reply, edit) = (a.reply.is_some(), a.editing.is_some());
+                println!("log composer {arg}: {:?} reply {reply} edit {edit} files {files}", a.ed_string());
+            }
             "speed" => {
                 let t = Instant::now();
                 for _ in 0..50 {
@@ -237,14 +291,21 @@ pub fn run(path: &str) {
                 }
                 println!("full repaint: {:.2} ms", t.elapsed().as_secs_f64() * 20.0);
             }
-            "smaps" => smaps(arg),
+            "cpu" => {
+                // Since the last time this was asked.
+                let now = crate::os::cpu();
+                println!("cpu {arg}: {:.1} ms", now - cpu);
+                cpu = now;
+            }
+            "smaps" => drop(std::fs::copy("/proc/self/smaps", arg)),
             "mem" => {
                 crate::give_back_memory();
-                for l in memory_lines() {
+                let s = std::fs::read_to_string("/proc/self/smaps_rollup").unwrap_or_default();
+                for l in s.lines().filter(|l| ["Rss:", "Pss:", "Private_Dirty:"].iter().any(|k| l.starts_with(k))) {
                     println!("mem {arg}: {l}");
                 }
             }
-            "" => {}
+            "" | "#" => {}
             _ => {
                 eprintln!("unknown command {cmd}");
                 std::process::exit(1);
@@ -258,7 +319,7 @@ pub fn run(path: &str) {
             }
             a.tick();
             paint(&mut a, &mut buf);
-            if Instant::now() >= end {
+            if Instant::now() >= end || playing > 0 && a.anims.len() >= playing {
                 break;
             }
         }

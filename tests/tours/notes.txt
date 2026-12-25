@@ -1,0 +1,44 @@
+size 1180 760
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 1200
+press-right Profile(1001
+wait 100
+press FullProfile(1001
+wait 700
+wheel -2000
+wait 100
+shot note.png
+press Ask(*Note about
+key ctrl+back
+type Likes soldering and tea
+shot note-ask.png
+key enter
+wait 700
+shot note-saved.png
+check note-saved
+press Ask(*Note about
+key ctrl+back
+key enter
+wait 700
+shot note-gone.png
+check note-gone
+key esc
+press-right Profile(1003
+wait 100
+press FullProfile(1003
+wait 700
+press Ask(*Note about
+type Owes me a coffee
+key enter
+wait 700
+shot note-new.png
+key esc
+press Profile(1003
+wait 700
+shot note-card.png
+check note-card

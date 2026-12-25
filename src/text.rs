@@ -18,6 +18,8 @@ pub const CODE: u8 = 16;
 #[derive(Clone, PartialEq)]
 pub enum Span {
     Link(String),
+    /// A link to a place in Fluxer, shown by its name. Made by the layout.
+    Jump(String),
     User(Id),
     Role(Id),
     Channel(Id),
@@ -25,6 +27,10 @@ pub enum Span {
     Emoji(Emoji),
     Spoiler,
     Code,
+    /// A word of a code block in its own colour.
+    Tint(crate::syntax::Tint),
+    /// A word of a system line that opens something.
+    Tap(crate::system::Tap),
 }
 
 #[derive(Clone)]
@@ -75,7 +81,7 @@ fn angle(s: &str) -> Option<(usize, String, Span)> {
     if let Some(r) = t.strip_prefix('#') {
         return Some((n, String::new(), Span::Channel(r.parse().ok()?)));
     }
-    if t.starts_with("http://") || t.starts_with("https://") {
+    if ["http://", "https://", "fluxer:/"].iter().any(|s| t.starts_with(s)) {
         return (!t.contains(char::is_whitespace)).then(|| (n, t.to_string(), Span::Link(t.to_string())));
     }
     if let Some(r) = t.strip_prefix("t:") {
@@ -185,7 +191,7 @@ fn inline(s: &str, st: u8, span: Option<&Span>, depth: u8, out: &mut Vec<Run>) {
                 if let Some((label, tail)) = rest[1..].split_once("](") {
                     if let Some((url, _)) = tail.split_once(')') {
                         let u = url.trim_matches(['<', '>']);
-                        let web = u.starts_with("https://") || u.starts_with("http://");
+                        let web = ["https://", "http://", "fluxer:/"].iter().any(|s| u.starts_with(s));
                         if web && !label.is_empty() && !label.contains('\n') && !u.contains(char::is_whitespace) {
                             flush(out);
                             inline(label, st, Some(&Span::Link(u.into())), depth + 8, out);
@@ -194,7 +200,10 @@ fn inline(s: &str, st: u8, span: Option<&Span>, depth: u8, out: &mut Vec<Run>) {
                     }
                 }
             }
-            'h' if !prev.is_alphanumeric() && (rest.starts_with("https://") || rest.starts_with("http://")) => {
+            'h' | 'f'
+                if !prev.is_alphanumeric()
+                    && ["https://", "http://", "fluxer:/"].iter().any(|s| rest.starts_with(s)) =>
+            {
                 let n = link_len(rest);
                 if n > 8 {
                     flush(out);
@@ -225,6 +234,24 @@ fn inline(s: &str, st: u8, span: Option<&Span>, depth: u8, out: &mut Vec<Run>) {
     push(out, &s[plain..], st, span.cloned());
 }
 
+/// A code block as runs, the parts to colour on their own.
+fn tinted(lang: &str, code: &str) -> Vec<Run> {
+    let run = |text: &str, span| Run { text: text.into(), st: CODE, span };
+    let mut out = Vec::new();
+    let mut done = 0;
+    for (r, tint) in crate::syntax::tint(lang, code) {
+        if r.start > done {
+            out.push(run(&code[done..r.start], None));
+        }
+        out.push(run(&code[r.clone()], Some(Span::Tint(tint))));
+        done = r.end;
+    }
+    if done < code.len() || out.is_empty() {
+        out.push(run(&code[done..], None));
+    }
+    out
+}
+
 pub fn parse(src: &str) -> Vec<Block> {
     let mut out: Vec<Block> = Vec::new();
     let mut rest = src.trim_end();
@@ -241,14 +268,13 @@ pub fn parse(src: &str) -> Vec<Block> {
         if let Some(body) = rest.strip_prefix("```") {
             if let Some(e) = body.find("```") {
                 flush(&mut para, &mut out);
-                let mut code = &body[..e];
+                let (mut code, mut name) = (&body[..e], "");
                 if let Some((lang, tail)) = code.split_once('\n') {
                     if !lang.contains(char::is_whitespace) && !tail.trim().is_empty() {
-                        code = tail;
+                        (code, name) = (tail, lang);
                     }
                 }
-                let run = Run { text: code.trim_matches('\n').into(), st: CODE, span: None };
-                out.push(Block { kind: Kind::Code, runs: vec![run] });
+                out.push(Block { kind: Kind::Code, runs: tinted(name, code.trim_matches('\n')) });
                 rest = body[e + 3..].trim_start_matches('\n');
                 continue;
             }
@@ -310,6 +336,10 @@ pub fn plain(src: &str, name: &dyn Fn(&Span) -> String) -> String {
             match &r.span {
                 Some(Span::Emoji(e)) => s += &format!(":{}:", e.name),
                 Some(Span::Spoiler) => s += "▒▒▒",
+                Some(sp @ Span::Link(u)) if r.text == *u => {
+                    let n = name(sp);
+                    s += if n.is_empty() { u } else { &n };
+                }
                 Some(sp) if r.text.is_empty() => s += &name(sp),
                 _ => s += &r.text,
             }
@@ -384,11 +414,33 @@ pub fn split_emoji(s: &str) -> Vec<(&str, bool)> {
     out
 }
 
-pub const EMOJI_FONT: &str = if cfg!(target_os = "macos") { "Apple Color Emoji" } else { "Noto Color Emoji" };
+/// Text without the marks that turn the direction of what comes after them. With those,
+/// an address or the name of a file reads as another one.
+pub fn clean(s: &str) -> std::borrow::Cow<'_, str> {
+    let turns = |c: char| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    if s.contains(turns) {
+        s.replace(turns, "").into()
+    } else {
+        s.into()
+    }
+}
+
+/// The same for names, which also have to stay on one line.
+pub fn line(s: &str) -> std::borrow::Cow<'_, str> {
+    let ends = |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}');
+    match clean(s) {
+        s if s.contains(ends) => s.replace(ends, " ").into(),
+        s => s,
+    }
+}
+
+pub const EMOJI_FONT: &str = "Noto Color Emoji";
 
 pub struct TextBlock {
     pub buf: Buffer,
     pub spans: Vec<Span>,
+    /// The links among them whose text is not their address.
+    pub veiled: Vec<usize>,
     pub w: i32,
     pub h: i32,
 }
@@ -402,6 +454,8 @@ pub struct Look<'a> {
     pub link: Color,
     pub mention: Color,
     pub code_color: Color,
+    /// Keywords, strings, numbers and comments in code.
+    pub tint: [Color; 4],
     pub emoji: f32,
     /// Size of unicode emoji relative to the text.
     pub uni: f32,
@@ -416,7 +470,8 @@ struct Installed {
 }
 
 impl Installed {
-    fn find(db: &fontdb::Database, locale: &str) -> Installed {
+    /// `han` is the font for Chinese characters when none of these are there.
+    fn find(db: &fontdb::Database, locale: &str, han: Option<&'static str>) -> Installed {
         let regions: [&str; 5] = match locale {
             l if l.starts_with("ja") => ["JP", "SC", "TC", "HK", "KR"],
             l if l.starts_with("ko") => ["KR", "SC", "TC", "HK", "JP"],
@@ -426,8 +481,7 @@ impl Installed {
         let list = |regions: &[&str]| -> &'static [&'static str] {
             let mut v: Vec<&'static str> = Vec::new();
             for r in regions {
-                for f in ["Noto Sans CJK", "Noto Sans", "Source Han Sans", "Noto Serif CJK"] {
-                    let name = format!("{f} {r}");
+                for name in crate::os::cjk(r) {
                     if db.faces().any(|x| x.families.iter().any(|(n, _)| *n == name)) {
                         // Built once per run, so leaking a few names is fine.
                         v.push(name.leak());
@@ -436,7 +490,8 @@ impl Installed {
             }
             v.leak()
         };
-        Installed { han: list(&regions), kana: list(&["JP", "SC", "TC"]), hangul: list(&["KR"]) }
+        let han = [list(&regions), han.map_or(&[], |h| vec![h].leak())].concat().leak();
+        Installed { han, kana: list(&["JP", "SC", "TC"]), hangul: list(&["KR"]) }
     }
 }
 
@@ -470,16 +525,53 @@ fn gap_key(c: char) -> u32 {
     }
 }
 
+/// Whether a character belongs to the large scripts, whose letters can only be drawn
+/// as they are. Searching for one that no font has takes milliseconds, and there are
+/// tens of thousands.
+fn rare(c: char) -> bool {
+    matches!(c as u32, 0x3400..=0xa4cf | 0x12000..=0x1b2ff | 0x20000..=0x2f7ff | 0x30000..=0x3ffff)
+        && c.is_alphanumeric()
+}
+
+/// The characters that at least one font has, a bit for each.
+fn drawable(db: &fontdb::Database) -> (Vec<u64>, Option<&'static str>) {
+    use cosmic_text::skrifa::{FontRef, MetadataProvider};
+    let mut all = vec![0; 0x40000 / 64];
+    let mut most = (0, None);
+    for face in db.faces() {
+        let mut han = 0;
+        db.with_face_data(face.id, |data, i| {
+            let Ok(font) = FontRef::from_index(data, i) else { return };
+            // Fallback fonts have to come in the normal weight.
+            let fits = face.weight == Weight::NORMAL || !font.axes().is_empty();
+            for (c, _) in font.charmap().mappings() {
+                if let Some(w) = all.get_mut(c as usize / 64) {
+                    *w |= 1 << (c % 64);
+                }
+                han += u32::from(fits && (0x4e00..0xa000).contains(&c));
+            }
+        });
+        if han > most.0 {
+            most = (han, face.families.first().map(|f| f.0.clone()));
+        }
+    }
+    // Built once per run, so leaking a name is fine.
+    (all, most.1.map(|n| &*n.leak()))
+}
+
 pub struct Fonts {
     pub fs: FontSystem,
     /// The font list before any font was opened, to start over from.
     pristine: fontdb::Database,
     locale: String,
     gaps: HashSet<u32>,
+    /// See `drawable`. Empty until it is needed.
+    drawable: Vec<u64>,
+    /// The font with the most Chinese characters.
+    han: Option<&'static str>,
     cache: SwashCache,
     labels: HashMap<(u64, u32, u32), TextBlock>,
     advance: HashMap<String, f32>,
-    aliases: HashMap<String, String>,
 }
 
 fn ct(c: Color) -> CtColor {
@@ -488,68 +580,112 @@ fn ct(c: Color) -> CtColor {
 
 impl Fonts {
     pub fn new() -> Fonts {
-        let (locale, pristine) = FontSystem::new().into_locale_and_db();
+        let (locale, mut pristine) = FontSystem::new().into_locale_and_db();
+        crate::os::stand_ins(&mut pristine);
         Fonts {
-            fs: Self::system(&locale, &pristine),
+            fs: Self::system(&locale, &pristine, None),
             pristine,
             locale,
             gaps: HashSet::new(),
+            drawable: vec![],
+            han: None,
             cache: SwashCache::new(),
             labels: HashMap::new(),
             advance: HashMap::new(),
-            aliases: HashMap::new(),
         }
     }
 
-    fn system(locale: &str, db: &fontdb::Database) -> FontSystem {
-        let found = Installed::find(db, locale);
+    fn system(locale: &str, db: &fontdb::Database, han: Option<&'static str>) -> FontSystem {
+        let found = Installed::find(db, locale, han);
         FontSystem::new_with_locale_and_db_and_fallback(locale.into(), db.clone(), found)
     }
 
+    /// The first installed font of a list such as "Inter, Noto Sans". Without
+    /// any, a common one of the same kind, so typewriter text stays that.
+    pub fn pick(&self, list: &str) -> String {
+        let find = |n: &str| {
+            let all = self.pristine.faces().flat_map(|f| &f.families);
+            all.map(|f| &f.0).find(|f| f.eq_ignore_ascii_case(n)).cloned()
+        };
+        let wanted: Vec<&str> = list.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+        if let Some(f) = wanted.iter().find_map(|n| find(n)) {
+            return f;
+        }
+        let low = list.to_lowercase();
+        let has = |words: &[&str]| words.iter().any(|w| low.contains(w));
+        let like: &[&str] = if has(&["mono", "code", "courier", "console", "terminal", "vga", "bios"]) {
+            &[
+                "DejaVu Sans Mono",
+                "Liberation Mono",
+                "Noto Sans Mono",
+                "Adwaita Mono",
+                "Hack",
+                "Ubuntu Mono",
+                "FreeMono",
+            ]
+        } else if has(&["serif"]) && !has(&["sans"]) {
+            &["Noto Serif", "DejaVu Serif", "Liberation Serif", "FreeSerif"]
+        } else {
+            &["Noto Sans", "DejaVu Sans", "Adwaita Sans", "Cantarell", "Liberation Sans", "Ubuntu", "FreeSans"]
+        };
+        // With none of these either, text shaping looks for one by itself.
+        like.iter().find_map(|n| find(n)).unwrap_or_else(|| wanted.first().map_or(String::new(), |s| s.to_string()))
+    }
+
+    /// Looks before a long text is drawn, not only after a search found nothing.
+    fn expect(&mut self, text: impl Iterator<Item = char>) {
+        if self.drawable.is_empty() && text.filter(|c| rare(*c)).nth(40).is_some() {
+            self.look();
+        }
+    }
+
+    /// Looks into every font for what it can draw, once.
+    fn look(&mut self) {
+        if self.drawable.is_empty() {
+            (self.drawable, self.han) = drawable(&self.pristine);
+            self.fs = Self::system(&self.locale, &self.pristine, self.han);
+        }
+    }
+
+    fn gap(&self, c: char) -> bool {
+        let seen = |c: usize| self.drawable.is_empty() || self.drawable[c / 64] >> (c % 64) & 1 == 1;
+        self.gaps.contains(&gap_key(c)) || rare(c) && !seen(c as usize)
+    }
+
     /// Replaces characters that no installed font can draw.
-    fn known<'a>(&self, s: &'a str) -> std::borrow::Cow<'a, str> {
-        if s.is_ascii() || !s.chars().any(|c| self.gaps.contains(&gap_key(c))) {
+    fn known<'a>(&mut self, s: &'a str) -> std::borrow::Cow<'a, str> {
+        if s.is_ascii() {
             return s.into();
         }
-        s.chars().map(|c| if self.gaps.contains(&gap_key(c)) { '\u{25a1}' } else { c }).collect::<String>().into()
+        self.expect(s.chars());
+        if !s.chars().any(|c| self.gap(c)) {
+            return s.into();
+        }
+        s.chars().map(|c| if self.gap(c) { '\u{25a1}' } else { c }).collect::<String>().into()
     }
 
     fn learn(&mut self, b: &Buffer) {
+        let mut more = false;
         for r in b.layout_runs() {
             for g in r.glyphs.iter().filter(|g| g.glyph_id == 0) {
                 // Joiners and the like inside a cluster are not gaps.
                 if let Some(c) = r.text[g.start..g.end].chars().next().filter(|c| !c.is_control() && !c.is_ascii()) {
                     self.gaps.insert(gap_key(c));
+                    more |= rare(c);
                 }
             }
+        }
+        if more {
+            self.look();
         }
     }
 
     /// Forgets shaped labels, rasterised glyphs and opened fonts. They come
     /// back on demand, and font IDs stay the same.
     pub fn trim(&mut self) {
-        self.fs = Self::system(&self.locale, &self.pristine);
+        self.fs = Self::system(&self.locale, &self.pristine, self.han);
         self.labels = HashMap::new();
         self.cache = SwashCache::new();
-    }
-
-    /// The closest installed font on Macs, where the Linux theme fonts are absent.
-    pub fn family(&mut self, family: &str) -> String {
-        if !cfg!(target_os = "macos") {
-            return family.into();
-        }
-        if let Some(f) = self.aliases.get(family) {
-            return f.clone();
-        }
-        let choices: &[&str] = match family {
-            "Noto Sans" => &[family, ".SF NS", "Helvetica Neue"],
-            "IBM Plex Mono" | "Space Mono" | "PxPlus IBM VGA 8x16" => &[family, "Menlo", "Monaco"],
-            _ => &[family],
-        };
-        let has = |name: &str| self.pristine.faces().any(|x| x.families.iter().any(|(n, _)| n == name));
-        let found = choices.iter().copied().find(|f| has(f)).unwrap_or(family).to_string();
-        self.aliases.insert(family.into(), found.clone());
-        found
     }
 
     /// Width of the placeholder letter, in ems.
@@ -557,9 +693,8 @@ impl Fonts {
         if let Some(&a) = self.advance.get(family) {
             return a;
         }
-        let picked = self.family(family);
         let mut b = Buffer::new(&mut self.fs, Metrics::new(100.0, 100.0));
-        b.set_text("M", &Attrs::new().family(Family::Name(&picked)), Shaping::Advanced, None);
+        b.set_text("M", &Attrs::new().family(Family::Name(family)), Shaping::Advanced, None);
         b.shape_until_scroll(&mut self.fs, false);
         let a = b.layout_runs().next().map_or(0.6, |r| r.line_w / 100.0);
         self.advance.insert(family.into(), a);
@@ -573,14 +708,20 @@ impl Fonts {
         width: i32,
         name: &dyn Fn(&Span) -> (String, Option<Color>),
     ) -> TextBlock {
+        self.expect(runs.iter().flat_map(|r| r.text.chars()));
         let em = self.em(look.family);
-        let family = self.family(look.family);
-        let code = self.family(look.code);
         let mut spans: Vec<Span> = Vec::new();
-        let base = Attrs::new().family(Family::Name(&family)).color(ct(look.color));
+        let mut veiled = Vec::new();
+        let base = Attrs::new().family(Family::Name(look.family)).color(ct(look.color));
         let mut parts: Vec<(String, Attrs)> = Vec::new();
         for r in runs {
+            let shown = clean(&r.text);
             let mut a = base.clone();
+            // A bare link to somewhere in Fluxer shows where it leads.
+            let jump = match &r.span {
+                Some(s @ Span::Link(u)) if r.text == *u => Some((u, name(s).0)).filter(|j| !j.1.is_empty()),
+                _ => None,
+            };
             if r.st & BOLD != 0 {
                 a = a.weight(Weight::BOLD);
             }
@@ -594,7 +735,12 @@ impl Fonts {
                 a = a.underline(cosmic_text::UnderlineStyle::Single);
             }
             if r.st & CODE != 0 {
-                a = a.family(Family::Name(&code)).color(ct(look.code_color));
+                a = a.family(Family::Name(look.code)).color(ct(look.code_color));
+            }
+            if let Some((u, label)) = jump {
+                spans.push(Span::Jump(u.clone()));
+                parts.push((self.known(&label).into_owned(), a.color(ct(look.mention)).metadata(spans.len())));
+                continue;
             }
             if let Some(s) = &r.span {
                 spans.push(s.clone());
@@ -605,16 +751,25 @@ impl Fonts {
                         parts.push(("M".into(), a));
                         continue;
                     }
-                    Span::Link(_) => a = a.color(ct(look.link)),
+                    Span::Link(u) => {
+                        if !crate::links::plain(&shown, u) {
+                            veiled.push(spans.len() - 1);
+                        }
+                        a = a.color(ct(look.link))
+                    }
                     Span::User(_) | Span::Role(_) | Span::Channel(_) | Span::Everyone => {
                         let (t, c) = if r.text.is_empty() { name(s) } else { (r.text.clone(), None) };
-                        parts.push((t, a.color(ct(c.unwrap_or(look.mention)))));
+                        parts.push((line(&t).into_owned(), a.color(ct(c.unwrap_or(look.mention)))));
                         continue;
                     }
-                    Span::Spoiler | Span::Code => {}
+                    Span::Tint(t) => a = a.color(ct(look.tint[*t as usize])),
+                    // Names stay as the line, the rest looks like a link.
+                    Span::Tap(crate::system::Tap::Person(_)) => {}
+                    Span::Tap(_) => a = a.color(ct(look.link)),
+                    Span::Jump(_) | Span::Spoiler | Span::Code => {}
                 }
             }
-            for (t, emoji) in split_emoji(&r.text) {
+            for (t, emoji) in split_emoji(&shown) {
                 let mut a = a.clone();
                 if emoji && r.st & CODE == 0 {
                     a = a.family(Family::Name(EMOJI_FONT));
@@ -630,10 +785,10 @@ impl Fonts {
         buf.set_wrap(Wrap::WordOrGlyph);
         buf.set_size(Some(width.max(1) as f32), None);
         buf.set_rich_text(parts.iter().map(|(t, a)| (t.as_str(), a.clone())), &base, Shaping::Advanced, None);
-        self.finish(buf, spans)
+        TextBlock { spans, veiled, ..self.finish(buf) }
     }
 
-    fn finish(&mut self, mut buf: Buffer, spans: Vec<Span>) -> TextBlock {
+    fn finish(&mut self, mut buf: Buffer) -> TextBlock {
         buf.shape_until_scroll(&mut self.fs, false);
         let (mut w, mut h) = (0f32, 0f32);
         for r in buf.layout_runs() {
@@ -641,7 +796,7 @@ impl Fonts {
             h = h.max(r.line_top + r.line_height);
         }
         self.learn(&buf);
-        TextBlock { buf, spans, w: w.ceil() as i32, h: h.ceil() as i32 }
+        TextBlock { buf, spans: vec![], veiled: vec![], w: w.ceil() as i32, h: h.ceil() as i32 }
     }
 
     fn label(&mut self, s: &str, family: &str, size: f32, bold: bool, max_w: i32) -> (u64, u32, u32) {
@@ -653,8 +808,7 @@ impl Fonts {
             if self.labels.len() > 500 {
                 self.labels.clear();
             }
-            let family = self.family(family);
-            let mut a = Attrs::new().family(Family::Name(&family));
+            let mut a = Attrs::new().family(Family::Name(family));
             if bold {
                 a = a.weight(Weight::BOLD);
             }
@@ -662,12 +816,12 @@ impl Fonts {
             buf.set_wrap(Wrap::None);
             buf.set_ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1)));
             buf.set_size(Some(max_w.max(1) as f32), None);
-            let one = self.known(&s.replace('\n', " ")).into_owned();
+            let one = self.known(&line(s)).into_owned();
             let parts = split_emoji(&one)
                 .into_iter()
                 .map(|(t, e)| (t, if e { a.clone().family(Family::Name(EMOJI_FONT)) } else { a.clone() }));
             buf.set_rich_text(parts, &a, Shaping::Advanced, None);
-            let t = self.finish(buf, Vec::new());
+            let t = self.finish(buf);
             self.labels.insert(key, t);
         }
         key
@@ -782,6 +936,16 @@ pub fn slice(t: &TextBlock, from: cosmic_text::Cursor, to: cosmic_text::Cursor) 
     out
 }
 
+/// The parts of a line on screen between two places, as left edge and width.
+pub fn marked(run: &cosmic_text::LayoutRun, from: cosmic_text::Cursor, to: cosmic_text::Cursor) -> Vec<(f32, f32)> {
+    // `highlight` takes every other paragraph for selected.
+    if (from.line..=to.line).contains(&run.line_i) {
+        run.highlight(from, to).collect()
+    } else {
+        vec![]
+    }
+}
+
 /// Where each marked span landed, as one rectangle per line it covers.
 pub fn span_rects(t: &TextBlock, x: i32, y: i32) -> Vec<(usize, Rect)> {
     let mut out: Vec<(usize, Rect)> = Vec::new();
@@ -853,9 +1017,43 @@ mod tests {
     #[test]
     fn blocks() {
         assert_eq!(show("# T\nx\n> q1\n> q2"), "Head(1)[T/1]Para[x]Quote[q1|\n|q2]");
-        assert_eq!(show("a```rust\nfn x\n```b"), "Para[a]Code[fn x/16]Para[b]");
+        assert_eq!(show("a```rust\nfn x\n```b"), "Para[a]Code[fn/16@other| x/16]Para[b]");
         assert_eq!(show("- a\n- b"), "Para[• a\n• b]");
         assert_eq!(show("```open"), "Para[```open]");
+    }
+
+    #[test]
+    fn letters_that_no_font_has_are_not_searched_for() {
+        let mut f = Fonts::new();
+        let look = Look {
+            family: "IBM Plex Mono",
+            code: "IBM Plex Mono",
+            size: 16.0,
+            line: 22.0,
+            color: 0,
+            link: 0,
+            mention: 0,
+            code_color: 0,
+            emoji: 1.4,
+            uni: 1.2,
+            tint: Default::default(),
+        };
+        let draw = |f: &mut Fonts, from: u32, to: u32| {
+            let s: String = (from..to).filter_map(char::from_u32).collect();
+            f.layout(&parse(&s)[0].runs, &look, 600, &|_| (String::new(), None));
+        };
+        // A few are searched for. What the fonts say about themselves fits with that.
+        draw(&mut f, 0x5000, 0x5020);
+        let found = f.gaps.clone();
+        f.look();
+        for c in 0x5000..0x5020 {
+            assert_eq!(f.drawable[c as usize / 64] >> (c % 64) & 1 == 0, found.contains(&c), "{c:x}");
+        }
+        // Of these many are missing in most fonts, and that is known before.
+        let mut f = Fonts::new();
+        draw(&mut f, 0x5000, 0x5400);
+        draw(&mut f, 0x17000, 0x17400);
+        assert!(f.gaps.is_empty(), "{} were searched for", f.gaps.len());
     }
 
     #[test]
@@ -903,6 +1101,19 @@ mod font_tests {
     }
 
     #[test]
+    fn missing_fonts_have_a_stand_in() {
+        let f = Fonts::new();
+        let any = f.pristine.faces().next().expect("a font").families[0].0.clone();
+        assert_eq!(f.pick(&format!("No Such Font, {any}")), any);
+        assert_eq!(f.pick(&any.to_uppercase()), any);
+        let has = |n: &str| f.pristine.faces().any(|x| x.families.iter().any(|y| y.0 == n));
+        if has("DejaVu Sans Mono") {
+            assert_eq!(f.pick("No Such Mono"), "DejaVu Sans Mono");
+        }
+        assert_eq!(f.pick(""), f.pick("No Such Font"));
+    }
+
+    #[test]
     fn a_character_without_a_font_is_searched_for_once() {
         let mut f = Fonts::new();
         f.width("\u{10fffd}", "IBM Plex Mono", 14.0, false);
@@ -920,5 +1131,89 @@ mod font_tests {
             f.width("日本語も中文", "IBM Plex Mono", 14.0, false);
             assert!(opened(&f) < 12, "opened {}", opened(&f));
         }
+    }
+
+    fn block(f: &mut Fonts, s: &str) -> TextBlock {
+        let color = Color::default();
+        let look = Look {
+            family: "IBM Plex Mono",
+            code: "IBM Plex Mono",
+            size: 14.0,
+            line: 20.0,
+            color,
+            link: color,
+            mention: color,
+            code_color: color,
+            emoji: 20.0,
+            uni: 1.0,
+            tint: [color; 4],
+        };
+        f.layout(&[Run { text: s.into(), st: 0, span: None }], &look, 300, &|_| Default::default())
+    }
+
+    #[test]
+    fn a_name_is_one_line_and_reads_from_its_beginning() {
+        let mut f = Fonts::new();
+        for s in ["Mira x", "Mira\u{2029}x", "Mira\u{2028}x", "Mira\u{85}x", "Mira\rx", "Mira\nx", "Mira\u{b}x"] {
+            let k = f.label(s, "IBM Plex Mono", 15.0, false, 300);
+            assert_eq!((f.labels[&k].buf.lines.len(), f.labels[&k].h), (1, 20), "{s:?}");
+        }
+        let k = f.label("photo\u{202e}gnp.exe", "IBM Plex Mono", 15.0, false, 300);
+        assert_eq!(f.labels[&k].buf.lines[0].text(), "photognp.exe");
+        let b = block(&mut f, "\u{202e}https://evil.example/moc.knab//:sptth");
+        let run = b.buf.layout_runs().next().unwrap();
+        assert!(run.glyphs.windows(2).all(|g| g[0].x < g[1].x && g[0].start < g[1].start));
+    }
+
+    #[test]
+    fn selecting_in_one_paragraph_leaves_the_others_alone() {
+        use cosmic_text::Cursor;
+        let long = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen";
+        let b = block(&mut Fonts::new(), &[long; 5].join("\n"));
+        let lines = |from, to| {
+            let mut v: Vec<usize> =
+                b.buf.layout_runs().filter(|r| !marked(r, from, to).is_empty()).map(|r| r.line_i).collect();
+            v.dedup();
+            v
+        };
+        assert!(b.buf.layout_runs().filter(|r| r.line_i == 2).count() > 1, "it has to wrap");
+        assert_eq!(lines(Cursor::new(2, 4), Cursor::new(2, 9)), [2]);
+        assert_eq!(lines(Cursor::new(1, 4), Cursor::new(3, 9)), [1, 2, 3]);
+        assert!(lines(Cursor::new(1, 4), Cursor::new(1, 4)).is_empty());
+    }
+
+    #[test]
+    fn moving_right_never_jumps_in_a_long_text() {
+        let long = "Wind is picking up, so I tied the mast down twice; it holds. ".repeat(12);
+        let b = block(&mut Fonts::new(), &format!("{long}\n{long}"));
+        for r in b.buf.layout_runs() {
+            let (first, last) = (r.glyphs.first().map_or(0, |g| g.start), r.glyphs.last().map_or(0, |g| g.end));
+            let mut was = first;
+            for x in -20..330 {
+                let c = b.buf.hit(x as f32, r.line_top + 5.0).expect("a place");
+                assert_eq!(c.line, r.line_i);
+                assert!(
+                    (first..=last).contains(&c.index) && (was..=was + 2).contains(&c.index) || x > 290,
+                    "{x}: {was} to {c:?}"
+                );
+                was = c.index;
+            }
+        }
+    }
+
+    #[test]
+    fn an_emoji_is_drawn_in_colour() {
+        let mut f = Fonts::new();
+        if !f.fs.db().faces().any(|x| x.families.iter().any(|(n, _)| n == EMOJI_FONT)) {
+            if cfg!(windows) {
+                panic!("Windows always has one");
+            }
+            return;
+        }
+        let clip = Rect::new(0, 0, 60, 60);
+        let mut buf = vec![0xff00_0000; 60 * 60];
+        f.text(&mut Canvas { buf: &mut buf, w: 60, clip }, "🎉", 4, 30, 50, "Noto Sans", 32.0, false, 0xffff_ffff);
+        let coloured = buf.iter().filter(|p| (*p >> 16 & 255).abs_diff(*p & 255) > 40).count();
+        assert!(coloured > 50, "{coloured} pixels");
     }
 }

@@ -1,0 +1,56 @@
+size 1180 760
+wait 300
+press Login
+wait 3000
+key ctrl+,
+wait 400
+press Settings(Keys
+wait 200
+shot keys.png
+press Rebind(Find
+wait 100
+type q
+shot keys-wait.png
+key ctrl+c
+wait 100
+shot keys-reserved.png
+key ctrl+j
+wait 200
+press Rebind(Search
+key ctrl+j
+wait 100
+shot keys-taken.png
+press Bind(Search, Some
+wait 200
+shot keys-moved.png
+check keys-moved
+press Rebind(Find
+key ctrl+y
+wait 200
+key esc
+wait 100
+key ctrl+k
+type gen
+text
+key ctrl+back
+key ctrl+y
+wait 100
+type off
+key enter
+wait 800
+where by new keys
+key ctrl+,
+wait 400
+press Settings(Keys
+press ResetKeys(None
+wait 200
+theme dusk
+wait 200
+shot keys-dusk.png
+check keys-dusk
+key esc
+key ctrl+k
+type gen
+key enter
+wait 800
+where by old keys

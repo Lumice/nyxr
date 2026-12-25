@@ -2,6 +2,7 @@
 //! the screen. It sleeps until something happens.
 
 use crate::app::{App, Config, KeyIn, Sz, K};
+use crate::attach::Drag;
 use crate::canvas::{Canvas, Rect};
 use crate::net::{Ev, Http, Net};
 use std::num::NonZeroU32;
@@ -11,7 +12,9 @@ use std::time::Instant;
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHandle};
-use winit::keyboard::{Key, ModifiersState, NamedKey};
+use winit::keyboard::{Key, ModifiersState, NamedKey, PhysicalKey};
+#[cfg(target_os = "linux")]
+use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
 use winit::window::{CursorIcon, Window, WindowId};
 
 type Surface = softbuffer::Surface<OwnedDisplayHandle, Rc<Window>>;
@@ -28,16 +31,7 @@ fn primary(mods: ModifiersState) -> bool {
 /// What the keys that move through text and pages do on a Mac, as the app knows them.
 #[cfg(any(target_os = "macos", test))]
 fn mac_key(mut e: KeyIn, cmd: bool) -> KeyIn {
-    let page = match e.text.as_str() {
-        "[" if cmd => Some(K::Left),
-        "]" if cmd => Some(K::Right),
-        _ => None,
-    };
     match e.k {
-        // Cmd+[ and Cmd+] go back and forward.
-        K::Char if page.is_some() => {
-            return KeyIn { k: page.unwrap_or(K::Char), text: String::new(), ctrl: false, shift: false, alt: true }
-        }
         // Option types letters of its own, such as @ on a German keyboard.
         K::Char => {}
         K::Left if cmd => (e.k, e.ctrl) = (K::Home, false),
@@ -57,12 +51,19 @@ struct Win {
     /// Damage of the previous frame, for buffers that are two frames old.
     last: Rect,
     title: String,
+    /// Whether the frame of the window was asked to be dark.
+    dark: Option<bool>,
     cursor: CursorIcon,
     down: bool,
     /// The left button counts as the right one until it is let go: Ctrl+click on a Mac.
     other: bool,
-    /// Primary-key wheel travel that has not become a zoom step yet.
+    /// Ctrl+wheel travel that has not become a zoom step yet.
     turn: f32,
+    /// Files dropped on an X11 or Windows window, which arrive one by one.
+    dropped: Vec<std::path::PathBuf>,
+    /// The same for Wayland, which winit leaves to us.
+    #[cfg(target_os = "linux")]
+    dnd: Option<crate::dnd::Dnd>,
 }
 
 pub fn run() {
@@ -70,13 +71,7 @@ pub fn run() {
     let http = match Http::discover(&cfg.instance) {
         Ok(h) => h,
         Err(e) => {
-            // Opened from a menu there is no terminal to read this in.
-            let msg = format!("Can't reach {}: {e}", cfg.instance);
-            eprintln!("nyxr: {msg}");
-            #[cfg(target_os = "macos")]
-            crate::mac::notice("nyxr", &msg);
-            #[cfg(not(target_os = "macos"))]
-            let _ = std::process::Command::new("notify-send").args(["-a", "nyxr", "nyxr", &msg]).status();
+            crate::os::complain(&format!("Can't reach {}: {e}", cfg.instance));
             std::process::exit(1);
         }
     };
@@ -84,8 +79,7 @@ pub fn run() {
     let proxy = el.create_proxy();
     let net = Net::start(http, Arc::new(move |e| drop(proxy.send_event(e))));
     crate::net::spawn("prune", crate::images::prune_disk);
-    #[cfg(target_os = "macos")]
-    crate::mac::watch_clicks(net.tx.clone());
+    crate::os::hear_clicks(net.tx.clone());
     let app = App::new(net, cfg, 1.0);
     let mut w = Win {
         app,
@@ -93,14 +87,27 @@ pub fn run() {
         mods: ModifiersState::empty(),
         last: Rect::default(),
         title: String::new(),
+        dark: None,
         cursor: CursorIcon::Default,
         down: false,
         other: false,
         turn: 0.0,
+        dropped: Vec::new(),
+        #[cfg(target_os = "linux")]
+        dnd: None,
     };
     if let Err(e) = el.run_app(&mut w) {
         eprintln!("nyxr: {e}");
     }
+}
+
+#[cfg(target_os = "linux")]
+fn listen_for_drops(el: &ActiveEventLoop, win: &Window, tx: crate::net::Tx) -> Option<crate::dnd::Dnd> {
+    let display = el.display_handle().ok()?.as_raw();
+    let surface = win.window_handle().ok()?.as_raw();
+    let (RawDisplayHandle::Wayland(d), RawWindowHandle::Wayland(s)) = (display, surface) else { return None };
+    // SAFETY: both belong to the open window, and `exiting` stops the listener first.
+    unsafe { crate::dnd::Dnd::start(d.display, s.surface, tx) }
 }
 
 impl Win {
@@ -136,12 +143,20 @@ impl Win {
 
     /// Called after every batch of events: repaint if needed, then sleep.
     fn settle(&mut self, el: &ActiveEventLoop) {
+        if !self.dropped.is_empty() {
+            self.app.file_drag(Drag::Files(std::mem::take(&mut self.dropped)));
+        }
         if self.app.quit {
             return el.exit();
         }
         if let Some((win, _)) = &self.win {
             if !self.app.dirty.empty() {
                 win.request_redraw();
+            }
+            let dark = self.app.theme.dark();
+            if self.dark != Some(dark) {
+                win.set_theme(Some(if dark { winit::window::Theme::Dark } else { winit::window::Theme::Light }));
+                self.dark = Some(dark);
             }
             let t = self.app.title();
             if t != self.title {
@@ -162,16 +177,27 @@ impl ApplicationHandler<Ev> for Win {
             .with_title("nyxr")
             .with_inner_size(winit::dpi::LogicalSize::new(1100.0, 740.0))
             .with_min_inner_size(winit::dpi::LogicalSize::new(380.0, 300.0));
-        #[cfg(target_os = "linux")]
-        let attrs = winit::platform::wayland::WindowAttributesExtWayland::with_name(attrs, "nyxr", "nyxr");
-        let win = Rc::new(el.create_window(attrs).expect("could not open a window"));
+        let win = Rc::new(el.create_window(crate::os::dress(attrs)).expect("could not open a window"));
         win.set_ime_allowed(true);
         let ctx = softbuffer::Context::new(el.owned_display_handle()).expect("display");
         let surf = Surface::new(&ctx, win.clone()).expect("window surface");
         let s = win.inner_size();
         self.app.resize(s.width as i32, s.height as i32, win.scale_factor() as f32);
+        #[cfg(target_os = "linux")]
+        {
+            self.dnd = listen_for_drops(el, &win, self.app.net.tx.clone());
+        }
         self.win = Some((win, surf));
         self.settle(el);
+    }
+
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        self.app.save_drafts();
+        // It reads from the connection, which closes with the event loop.
+        #[cfg(target_os = "linux")]
+        if let Some(d) = self.dnd.take() {
+            d.stop();
+        }
     }
 
     fn new_events(&mut self, _: &ActiveEventLoop, cause: StartCause) {
@@ -185,7 +211,7 @@ impl ApplicationHandler<Ev> for Win {
     fn user_event(&mut self, _: &ActiveEventLoop, e: Ev) {
         if let Ev::OpenChannel(c) = &e {
             if let Some((w, _)) = &self.win {
-                w.focus_window();
+                crate::os::raise(w);
             }
             if self.app.d.channels.is_empty() {
                 // The click started us. Once connected we go where we last were, so
@@ -211,6 +237,8 @@ impl ApplicationHandler<Ev> for Win {
                 }
                 self.draw();
             }
+            // Windows says this of a window that is put away.
+            WindowEvent::Resized(s) if s.width == 0 || s.height == 0 => {}
             WindowEvent::Resized(s) => {
                 let k = a.base;
                 a.resize(s.width as i32, s.height as i32, k);
@@ -219,6 +247,9 @@ impl ApplicationHandler<Ev> for Win {
                 let (w, h) = a.size;
                 a.resize(w, h, scale_factor as f32);
             }
+            WindowEvent::HoveredFile(_) => a.file_drag(Drag::Over),
+            WindowEvent::HoveredFileCancelled => a.file_drag(Drag::Left),
+            WindowEvent::DroppedFile(path) => self.dropped.push(path),
             WindowEvent::Focused(on) => a.focus(on),
             WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
             WindowEvent::CursorMoved { position: p, .. } => {
@@ -263,6 +294,7 @@ impl ApplicationHandler<Ev> for Win {
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
+                let notches = matches!(delta, MouseScrollDelta::LineDelta(..));
                 let dy = match delta {
                     MouseScrollDelta::LineDelta(_, y) => y * 60.0 * a.scale,
                     MouseScrollDelta::PixelDelta(p) => p.y as f32,
@@ -274,11 +306,17 @@ impl ApplicationHandler<Ev> for Win {
                         a.set_size(Sz::Zoom, self.turn.signum() as i32);
                         self.turn = 0.0;
                     }
+                } else if notches {
+                    a.notch(dy);
                 } else {
+                    a.stop_wheel();
                     a.wheel(dy);
                 }
             }
             WindowEvent::Ime(Ime::Commit(s)) => a.typed(&s),
+            WindowEvent::KeyboardInput { event, is_synthetic: false, .. }
+                if matches!(event.physical_key, PhysicalKey::Code(k)
+                    if !event.repeat && a.hold_key(&format!("{k:?}"), event.state == ElementState::Pressed)) => {}
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } if event.state == ElementState::Pressed => {
                 let (ctrl, shift, alt) = (primary(self.mods), self.mods.shift_key(), self.mods.alt_key());
                 let k = match &event.logical_key {
@@ -353,7 +391,6 @@ mod tests {
             q
         };
         assert_eq!((rub(true).as_str(), rub(false).as_str()), ("two ", ""));
-        assert!(press(K::Char, "[", true, false) == (K::Left, none(), false, true));
         assert!(press(K::Char, "@", false, true) == (K::Char, "@".into(), false, false));
         assert!(press(K::Char, "[", false, true) == (K::Char, "[".into(), false, false));
         assert!(press(K::Char, "k", true, false) == (K::Char, "k".into(), true, false));

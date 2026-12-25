@@ -1,0 +1,74 @@
+size 1100 740
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 900
+drag 1
+wait 200
+check held
+shot held.png
+drag 0
+wait 100
+check let-go
+drop holiday photo.png|notes.txt|tall.png
+wait 1500
+check waiting
+shot waiting.png
+press ShowFile(
+wait 1200
+check large
+shot large.png
+press ZoomBy(1)
+wait 200
+check closer
+key esc
+press Unattach(1)
+wait 200
+press-right FileMenu(
+wait 200
+press FileSpoiler(
+wait 200
+press FileMenu(
+wait 200
+press FileAbout(
+wait 200
+type The relay box, freshly painted
+shot describe.png
+key enter
+wait 300
+check marked
+shot marked.png
+drop too large.bin
+wait 500
+toast large
+type look at these
+key enter
+wait 900
+check sent
+shot sent.png
+press Spoiler(
+wait 1500
+check revealed
+shot revealed.png
+savedir saved
+right 565 520
+wait 200
+shot save-menu.png
+press Save(*tall.png
+wait 1500
+toast saved
+drop a folder
+wait 500
+toast folder
+theme dusk
+drop holiday photo.png|tall.png|notes.txt|a long name for a file that goes on and on and on.txt
+size 420 600
+wait 1500
+check narrow
+shot narrow.png
+drag 1
+wait 100
+shot held-dusk.png

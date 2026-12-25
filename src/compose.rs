@@ -1,0 +1,441 @@
+//! What is being written. Each channel keeps its own unsent text, reply and
+//! files, also over a restart (Fluxer keeps the text so). A message that did not
+//! go out stays under the others until it is sent again or removed.
+
+use crate::app::{Act, App};
+use crate::attach::Waiting;
+use crate::canvas::{Canvas, Rect};
+use crate::model::Id;
+use crate::net::Ev;
+use crate::view::Face;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// Everything the composer holds for one channel.
+#[derive(Default)]
+pub struct Draft {
+    pub text: String,
+    /// Mentions picked from the list: the visible "@name" and who it means.
+    pub picked: Vec<(String, Id)>,
+    pub reply: Option<Id>,
+    pub editing: Option<Id>,
+    pub files: Vec<Waiting>,
+    /// The new message that editing an old one interrupted.
+    pub aside: Option<Aside>,
+}
+
+#[derive(Default, Clone)]
+pub struct Aside {
+    pub text: String,
+    pub picked: Vec<(String, Id)>,
+    pub reply: Option<Id>,
+}
+
+impl Draft {
+    fn is_empty(&self) -> bool {
+        self.text.trim().is_empty()
+            && self.reply.is_none()
+            && self.editing.is_none()
+            && self.files.is_empty()
+            && self.aside.is_none()
+    }
+
+    /// The part that is not sent yet, whether or not an edit is in the way.
+    fn unsent(&self) -> (&str, &[(String, Id)], Option<Id>) {
+        match (&self.aside, self.editing) {
+            (Some(a), Some(_)) => (&a.text, &a.picked, a.reply),
+            (_, Some(_)) => ("", &[], None),
+            _ => (&self.text, &self.picked, self.reply),
+        }
+    }
+}
+
+/// What is written to disk. Files and edits stay in memory only.
+#[derive(Serialize, Deserialize, Default)]
+struct Saved {
+    user: Id,
+    drafts: HashMap<Id, SavedDraft>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedDraft {
+    text: String,
+    #[serde(default)]
+    picked: Vec<(String, Id)>,
+    #[serde(default)]
+    reply: Option<Id>,
+}
+
+pub type Files = Arc<Vec<(String, Vec<u8>)>>;
+
+/// Time left under slow mode, as short as it can be said. Empty for none.
+pub fn wait_text(secs: u64) -> String {
+    match secs {
+        0 => String::new(),
+        1..=60 => format!("{secs} s"),
+        61..=3600 => format!("{} min", secs.div_ceil(60)),
+        _ => format!("{} h {} min", secs / 3600, secs % 3600 / 60),
+    }
+}
+
+/// A message or edit on its way out, or one that did not get there.
+pub struct Pending {
+    pub nonce: String,
+    pub channel: Id,
+    /// As it was typed.
+    pub text: String,
+    pub picked: Vec<(String, Id)>,
+    pub reply: Option<Id>,
+    /// The message this changes, when it is an edit.
+    pub edit: Option<Id>,
+    pub body: Value,
+    pub files: Files,
+    /// Percent of the files that has gone out.
+    pub gone: u8,
+    pub error: Option<String>,
+}
+
+fn path() -> std::path::PathBuf {
+    crate::config_dir().join("drafts")
+}
+
+pub fn forget_saved() {
+    let _ = std::fs::remove_file(path());
+}
+
+/// Written so that nobody else on the computer can read it.
+fn write_private(text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    crate::os::own_dir(&crate::config_dir())?;
+    let tmp = path().with_extension("tmp");
+    let _ = std::fs::remove_file(&tmp);
+    crate::os::private_file(&tmp)?.write_all(text.as_bytes())?;
+    std::fs::rename(tmp, path())
+}
+
+impl App {
+    /// Puts what the composer holds away under `chan` and empties it.
+    pub fn stash(&mut self, chan: Id) {
+        let d = Draft {
+            text: self.ed_string(),
+            picked: std::mem::take(&mut self.picked),
+            reply: self.reply.take(),
+            editing: self.editing.take(),
+            files: std::mem::take(&mut self.files),
+            aside: self.aside.take(),
+        };
+        self.set_editor("");
+        if chan == 0 {
+            return;
+        }
+        if d.is_empty() {
+            self.drafts.remove(&chan);
+        } else {
+            self.drafts.insert(chan, d);
+        }
+    }
+
+    /// Takes out what was put away for `chan`. It is the composer's from here on,
+    /// so that a sent message can't come back.
+    pub fn unstash(&mut self, chan: Id) {
+        let d = self.drafts.remove(&chan).unwrap_or_default();
+        self.set_editor(&d.text);
+        (self.picked, self.reply, self.editing) = (d.picked, d.reply, d.editing);
+        (self.files, self.aside) = (d.files, d.aside);
+    }
+
+    /// Starts changing an old message, keeping the new one being written.
+    pub fn begin_edit(&mut self, id: Id, text: &str, picked: Vec<(String, Id)>) {
+        if self.editing.is_none() {
+            let (t, p) = (self.ed_string(), std::mem::take(&mut self.picked));
+            self.aside = Some(Aside { text: t, picked: p, reply: self.reply });
+        }
+        (self.editing, self.reply, self.picked) = (Some(id), None, picked);
+        self.set_editor(text);
+    }
+
+    /// Stops an edit and brings back what was being written before it.
+    pub fn end_edit(&mut self) {
+        if self.editing.take().is_none() {
+            return;
+        }
+        let a = self.aside.take().unwrap_or_default();
+        self.set_editor(&a.text);
+        (self.picked, self.reply) = (a.picked, a.reply);
+    }
+
+    /// Reads the drafts of an earlier run, once, and only this account's.
+    pub fn load_drafts(&mut self) {
+        if std::mem::replace(&mut self.drafts_read, true) {
+            return;
+        }
+        let Ok(text) = std::fs::read_to_string(path()) else { return };
+        let saved: Saved = serde_json::from_str(&text).unwrap_or_default();
+        if saved.user != self.d.me.id {
+            return;
+        }
+        for (chan, s) in saved.drafts {
+            let d = Draft { text: s.text, picked: s.picked, reply: s.reply, ..Default::default() };
+            self.drafts.entry(chan).or_insert(d);
+        }
+    }
+
+    /// Writes the unsent texts, when they changed since the last time.
+    pub fn save_drafts(&mut self) {
+        if !self.drafts_read {
+            return;
+        }
+        let keep = |text: &str, picked: &[(String, Id)], reply: Option<Id>| {
+            (!text.trim().is_empty() || reply.is_some()).then(|| SavedDraft {
+                text: text.into(),
+                picked: picked.to_vec(),
+                reply,
+            })
+        };
+        let mut drafts: HashMap<Id, SavedDraft> = self
+            .drafts
+            .iter()
+            .filter_map(|(c, d)| {
+                let (t, p, r) = d.unsent();
+                Some((*c, keep(t, p, r)?))
+            })
+            .collect();
+        let here = match (&self.aside, self.editing) {
+            (Some(a), Some(_)) => keep(&a.text, &a.picked, a.reply),
+            (_, Some(_)) => None,
+            _ => keep(&self.ed_string(), &self.picked, self.reply),
+        };
+        if let Some(d) = here.filter(|_| self.chan != 0) {
+            drafts.insert(self.chan, d);
+        }
+        // Sorted, so that the same drafts always give the same text.
+        let ordered: std::collections::BTreeMap<_, _> = drafts.into_iter().collect();
+        let text = json!({"user": self.d.me.id, "drafts": ordered}).to_string();
+        if text != self.drafts_written && write_private(&text).is_ok() {
+            self.drafts_written = text;
+        }
+    }
+
+    // ---- slow mode ----
+
+    /// Seconds until this person may write there again.
+    pub fn slow_left(&self, chan: Id) -> u64 {
+        let Some(until) = self.cool.get(&chan) else { return 0 };
+        if self.d.can_in(chan, crate::admin::HURRY) {
+            return 0;
+        }
+        until.saturating_duration_since(Instant::now()).as_millis().div_ceil(1000) as u64
+    }
+
+    /// Starts the wait that follows a message of ours sent `ago` seconds back.
+    pub fn cool_from(&mut self, chan: Id, ago: i64) {
+        let rate = self.d.channels.get(&chan).map_or(0, |c| i64::from(c.rate_limit_per_user));
+        let left = rate - ago.max(0);
+        if left > 0 {
+            let until = Instant::now() + Duration::from_secs(left as u64);
+            self.cool.entry(chan).and_modify(|t| *t = (*t).max(until)).or_insert(until);
+        }
+    }
+
+    /// When the time left that is on screen next reads differently.
+    pub fn slow_wake(&self) -> Option<Instant> {
+        let left = self.slow_left(self.chan);
+        if left == 0 {
+            return None;
+        }
+        // Minutes are shown until the last one.
+        let step = if left > 60 { (left - 1) % 60 + 1 } else { 1 };
+        Some(*self.cool.get(&self.chan)? - Duration::from_secs(left - step))
+    }
+
+    pub fn slow_tick(&mut self) {
+        let left = wait_text(self.slow_left(self.chan));
+        if left != self.slow_shown {
+            self.slow_shown = left;
+            self.dirty = self.dirty.union(&self.slow_at);
+        }
+    }
+
+    // ---- going out ----
+
+    /// Sends what `p` holds, and keeps it until Fluxer has taken it.
+    pub fn queue(&mut self, p: Pending) {
+        // Counted at once, so that a second one can't slip out behind it.
+        if p.edit.is_none() {
+            self.cool_from(p.channel, 0);
+        }
+        let nonce = p.nonce.clone();
+        self.pending.push(p);
+        self.dispatch(&nonce);
+    }
+
+    fn dispatch(&mut self, nonce: &str) {
+        let Some(p) = self.pending.iter().find(|p| p.nonce == nonce) else { return };
+        let messages = format!("/channels/{}/messages", p.channel);
+        let (method, path) = match p.edit {
+            Some(id) => ("PATCH", format!("{messages}/{id}")),
+            None => ("POST", messages),
+        };
+        let (body, files, nonce) = (p.body.clone(), p.files.clone(), p.nonce.clone());
+        if files.is_empty() {
+            self.net.post(move |h| Some(Ev::Sent { nonce, res: h.call(method, &path, Some(body)).map(|_| ()) }));
+        } else {
+            // An upload takes a while and must not hold up anything else.
+            let tx = self.net.tx.clone();
+            self.net.side(move |h| {
+                let tell = |pct| tx(Ev::Progress { nonce: nonce.clone(), pct });
+                let res = h.upload(&path, body, &files, &tell).map(|_| ());
+                Some(Ev::Sent { nonce, res })
+            });
+        }
+    }
+
+    pub fn progress(&mut self, nonce: &str, gone: u8) {
+        if let Some(p) = self.pending.iter_mut().find(|p| p.nonce == nonce) {
+            p.gone = gone;
+            self.all();
+        }
+    }
+
+    pub fn sent(&mut self, nonce: &str, res: Result<(), String>) {
+        let Some(i) = self.pending.iter().position(|p| p.nonce == nonce) else { return };
+        match res {
+            Ok(()) => drop(self.pending.remove(i)),
+            Err(e) => {
+                let chan = self.pending[i].channel;
+                self.pending[i].error = Some(e.clone());
+                if self.pending[i].edit.is_none() {
+                    self.cool.remove(&chan);
+                }
+                // Said out loud only when the message itself is out of sight.
+                if chan != self.chan || self.log().scroll > 0.0 {
+                    self.say(format!("Not sent to {}: {e}", self.d.chan_name(chan)));
+                }
+            }
+        }
+        self.all();
+    }
+
+    pub fn retry(&mut self, nonce: &str) {
+        if let Some(p) = self.pending.iter_mut().find(|p| p.nonce == nonce) {
+            p.error = None;
+            self.dispatch(nonce);
+        }
+        self.all();
+    }
+
+    pub fn unsend(&mut self, nonce: &str) {
+        self.pending.retain(|p| p.nonce != nonce);
+        self.all();
+    }
+
+    /// Puts a message that did not go out back into the composer.
+    pub fn rework(&mut self, nonce: &str) {
+        let Some(i) = self.pending.iter().position(|p| p.nonce == nonce && p.channel == self.chan) else { return };
+        let p = self.pending.remove(i);
+        if let Some(id) = p.edit {
+            self.end_edit();
+            return self.begin_edit(id, &p.text, p.picked);
+        }
+        self.end_edit();
+        // In front of what is there now, so that neither is lost.
+        let now = self.ed_string();
+        let text = match (p.text.is_empty(), now.trim().is_empty()) {
+            (true, _) => now,
+            (_, true) => p.text,
+            _ => format!("{}\n{now}", p.text),
+        };
+        self.set_editor(&text);
+        self.picked.extend(p.picked);
+        self.reply = p.reply.or(self.reply);
+        let after = std::mem::take(&mut self.files);
+        for (name, data) in Arc::unwrap_or_clone(p.files) {
+            self.add_file(name, data);
+        }
+        self.restore_listed(&p.body["attachments"]);
+        self.files.extend(after);
+        self.all();
+    }
+
+    pub fn pending_height(&self, chan: Id) -> i32 {
+        let rows = self.pending.iter().filter(|p| p.channel == chan);
+        let h: i32 = rows.map(|p| self.row_height(p)).sum();
+        if h > 0 {
+            h + self.px(6.0)
+        } else {
+            0
+        }
+    }
+
+    fn row_height(&self, p: &Pending) -> i32 {
+        match (&p.error, p.edit) {
+            (Some(_), _) => self.px(48.0),
+            // An edit on its way is already shown by the message it changes.
+            (None, Some(_)) => 0,
+            (None, None) => self.px(22.0),
+        }
+    }
+
+    pub fn pending_view(&mut self, cv: &mut Canvas, chan: Id, x: i32, mut y: i32, w: i32) {
+        let c = self.theme.colors.clone();
+        let list: Vec<usize> = (0..self.pending.len()).filter(|i| self.pending[*i].channel == chan).collect();
+        for i in list {
+            let p = &self.pending[i];
+            let h = self.row_height(p);
+            if h == 0 {
+                continue;
+            }
+            let mut text = p.text.replace('\n', " ");
+            if !p.files.is_empty() {
+                let names: Vec<&str> = p.files.iter().map(|f| f.0.as_str()).collect();
+                text = format!("{text}  [{}]", names.join(", ")).trim_start().into();
+            }
+            if text.is_empty() {
+                text = if p.edit.is_some() { "An edit" } else { "A sticker" }.into();
+            }
+            let (error, nonce, again) = (p.error.clone(), p.nonce.clone(), !p.text.is_empty() || !p.files.is_empty());
+            if error.is_none() && !p.files.is_empty() {
+                text = format!("Sending {}%  {text}", p.gone);
+            }
+            let col = if error.is_some() { c.text } else { c.faint };
+            self.txt(cv, &text, x, y + self.px(11.0), w, Face::Ui, col);
+            if let Some(e) = error {
+                let what = if self.pending[i].edit.is_some() { "Edit not saved" } else { "Not sent" };
+                let line = y + self.px(34.0);
+                let mut bx = x;
+                let why = format!("{what}: {e}");
+                let buttons = [
+                    ("retry", Some(Act::Resend(nonce.clone()))),
+                    ("edit", again.then(|| Act::Rework(nonce.clone()))),
+                    ("remove", Some(Act::Unsend(nonce))),
+                ];
+                let room = w - self.px(210.0).min(w / 2);
+                let used = self.tw(&why, Face::Small).min(room);
+                self.txt(cv, &why, bx, line, room, Face::Small, c.danger);
+                bx += used + self.px(10.0);
+                for (label, act) in buttons {
+                    let Some(act) = act else { continue };
+                    let bw = self.tw(label, Face::Small) + self.px(14.0);
+                    let r = Rect::new(bx, line - self.px(11.0), bw, self.px(22.0));
+                    self.button(cv, r, label, act, false);
+                    bx += bw + self.px(4.0);
+                }
+            }
+            y += h;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wait_text;
+
+    #[test]
+    fn a_wait_is_said_shortly() {
+        let said = [0, 1, 60, 61, 120, 3600, 3900].map(wait_text);
+        assert_eq!(said, ["", "1 s", "60 s", "2 min", "2 min", "60 min", "1 h 5 min"]);
+    }
+}

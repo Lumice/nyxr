@@ -1,0 +1,46 @@
+size 1180 760
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 1200
+type join https://fluxer.example/abc123 or fluxer.example/zz9
+key enter
+wait 800
+shot streamer-before.png
+key ctrl+,
+wait 400
+press Settings(Account)
+wait 700
+shot devices.png
+check devices
+press Settings(Privacy)
+wait 200
+press Flip(Streamer)
+wait 200
+shot streamer-switch.png
+check streamer-switch
+press Settings(Account)
+wait 700
+shot streamer-devices.png
+key esc
+wait 200
+shot streamer-chat.png
+check streamer-chat
+press-right Profile(1001
+wait 100
+press FullProfile(1001
+wait 700
+shot streamer-profile.png
+key esc
+right 30 124
+wait 100
+press Admin(
+wait 200
+press Admin(*Invites)
+wait 700
+press Invite(
+wait 800
+shot streamer-invites.png

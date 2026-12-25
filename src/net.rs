@@ -3,16 +3,16 @@
 //! timers running apart from the gateway heartbeat.
 
 use crate::images::{self, Decoded, ImgReq};
+use crate::keep::{Keep, Kept};
 use crate::model::*;
+use crate::os::{poll, watch, Wake};
+use crate::stage::StageEv;
 use serde::de::DeserializeOwned;
 use serde_json::{json, value::RawValue, Value};
-use std::io::{Read, Write};
 use std::net::TcpStream;
-use std::os::fd::AsRawFd;
-use std::os::unix::net::UnixStream;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
-use tungstenite::{stream::MaybeTlsStream, Message as Ws, WebSocket};
+use tungstenite::{protocol::WebSocketConfig, stream::MaybeTlsStream, Message as Ws, WebSocket};
 
 pub type Tx = Arc<dyn Fn(Ev) + Send + Sync>;
 type Res<T> = Result<T, String>;
@@ -23,6 +23,8 @@ pub enum Ev {
     /// Connection problem to show, or None when it is over.
     Offline(Option<String>),
     LoggedOut,
+    /// Whether signing out reached Fluxer, or why not.
+    SignedOut(Res<()>),
     LoginCode {
         code: String,
         url: String,
@@ -39,6 +41,12 @@ pub enum Ev {
         ev: ReactionEv,
         add: bool,
     },
+    /// Fluxer refused a reaction that already shows.
+    NotReacted {
+        ev: ReactionEv,
+        add: bool,
+        why: String,
+    },
     /// Who reacted with an emoji, or None if that could not be read.
     Reactors {
         message: Id,
@@ -51,6 +59,15 @@ pub enum Ev {
         emoji: Option<Emoji>,
     },
     Ack(ReadState),
+    /// A page of recent mentions, for the question asked.
+    Mentions {
+        path: String,
+        res: Res<Vec<Message>>,
+    },
+    MentionGone(Id),
+    /// An answer about invites, new servers or the public list.
+    Places(crate::join::Reply),
+    Groups(crate::group::Reply),
     Typing {
         channel: Id,
         guild: Id,
@@ -63,11 +80,14 @@ pub enum Ev {
     Way(Box<crate::calls::Way>),
     /// A call in a direct message, and whether it is over.
     Call(Box<crate::calls::Ringing>, bool),
+    Stage(StageEv),
     /// Fluxer refused something, by its code.
     Refused(String),
     /// From our own call, by its number.
     Voice(u64, crate::voice::News),
     Devices(Vec<crate::calls::Device>),
+    /// How loud the microphone is that is being tried.
+    Level(Result<f32, String>),
     ChannelDel(Id),
     GuildUp(Box<GuildIn>),
     GuildProps {
@@ -103,6 +123,18 @@ pub enum Ev {
         channels: Vec<(Id, Id)>,
     },
     FavChanged,
+    FavNew(Box<Favorite>),
+    FavGone(Vec<Id>),
+    /// Everything that is saved.
+    KeptAll(Box<Kept>),
+    /// The answer to saving something.
+    KeptOne {
+        keep: Box<Keep>,
+        res: Result<Box<Favorite>, String>,
+        said: bool,
+    },
+    /// Removing something failed, so what is saved has to be asked again.
+    KeptLost(String),
     Messages {
         channel: Id,
         at: At,
@@ -111,6 +143,11 @@ pub enum Ev {
     Sent {
         nonce: String,
         res: Res<()>,
+    },
+    /// How much of a message's files has gone out, in percent.
+    Progress {
+        nonce: String,
+        pct: u8,
     },
     Failed(String),
     Gifs {
@@ -144,9 +181,15 @@ pub enum Ev {
     NewEmoji(String, Vec<u8>),
     /// A picture chosen for the profile: which one, and the file.
     NewPicture(&'static str, String, Vec<u8>),
+    /// Where the account is signed in.
+    SignedIn(Res<Vec<crate::devices::Device>>),
+    /// The own profile in a server, and what to say about it.
+    MineHere(Id, Res<Box<crate::here::Mine>>, &'static str),
+    HereSaved(Id, Res<&'static str>),
     /// The own account, and what to say about it.
     Me(Res<Box<Account>>, &'static str),
     UserUp(Box<User>),
+    Note(crate::notes::Note),
     /// A friend, a request or a block, or None when that is over.
     Bond(Id, Option<Relationship>),
     Here(Box<Here>),
@@ -156,7 +199,10 @@ pub enum Ev {
     Joined(Id, Option<ThreadMember>),
     ThreadPeople(Box<ThreadPeople>),
     /// A channel that was asked for, to open at a message, if not 0.
-    Fetched(Box<Channel>, Id),
+    /// A thread that was asked for, a message in it, and where that was.
+    Fetched(Box<Channel>, Id, Id),
+    /// A thread that a message links to, to show its name.
+    Linked(Box<Channel>),
     /// Threads that aren't active, or posts that were searched for.
     Threads {
         to: crate::threads::List,
@@ -173,7 +219,16 @@ pub enum Ev {
     Direct(Box<Channel>),
     Image(u64, Option<Decoded>),
     Clipboard(Clip),
+    /// Something dragged onto the window.
+    Drag(crate::attach::Drag),
+    /// A small or large picture of a file waiting to be sent, and its own size.
+    Preview {
+        id: u64,
+        got: Option<(crate::canvas::Img, u32, u32)>,
+        large: bool,
+    },
     OpenChannel(Id),
+    Poll(crate::polls::News),
 }
 
 /// Which part of a channel's history was asked for.
@@ -197,23 +252,59 @@ pub struct Http {
     pub gateway: String,
     pub web: String,
     pub invite: String,
+    /// Where links into this instance can point.
+    pub hosts: Vec<String>,
+    /// The instance's rules on how much an account may do.
+    pub limits: Value,
     token: Mutex<String>,
+    /// Who may style their profile per server: see `here::gate`.
+    pub per_server: Option<Vec<Vec<String>>>,
 }
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+fn agent() -> ureq::Agent {
+    ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .user_agent(format!("nyxr/{VERSION} ({})", crate::os::NAME))
+            .timeout_connect(Some(Duration::from_secs(10)))
+            .timeout_global(Some(Duration::from_secs(120)))
+            .max_idle_connections(4)
+            .max_idle_connections_per_host(3)
+            .max_idle_age(Duration::from_secs(60))
+            .build(),
+    )
+}
+
+/// Two minutes, and time for it all at 20 kB a second.
+fn upload_limit(bytes: usize) -> Duration {
+    Duration::from_secs(120 + bytes as u64 / 20_000)
+}
+
+/// What marks this account out for the instance's limits, such as "premium".
+/// Only one's own account carries it, so the other people don't need the field.
+fn own_traits(ready: &str) -> Vec<String> {
+    #[derive(serde::Deserialize, Default)]
+    #[serde(default)]
+    struct Own {
+        traits: Vec<String>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Only {
+        user: Own,
+    }
+    serde_json::from_str::<Only>(ready).map(|o| o.user.traits).unwrap_or_default()
+}
+
+/// Without these, Fluxer says that threads don't exist, and leaves the poll
+/// permissions of roles as they were.
+const KNOW: (&str, &str) = ("X-Fluxer-Features", "channel_threads,polls,stage_channels");
 
 impl Http {
     /// Reads the instance's discovery document to find its endpoints.
     pub fn discover(instance: &str) -> Res<Http> {
-        let agent = ureq::Agent::new_with_config(
-            ureq::Agent::config_builder()
-                .http_status_as_error(false)
-                .user_agent(format!("nyxr/{} ({})", env!("CARGO_PKG_VERSION"), crate::platform_name()))
-                .timeout_connect(Some(Duration::from_secs(10)))
-                .timeout_global(Some(Duration::from_secs(120)))
-                .max_idle_connections(4)
-                .max_idle_connections_per_host(3)
-                .max_idle_age(Duration::from_secs(60))
-                .build(),
-        );
+        let agent = agent();
         let mut r = agent.get(format!("{instance}/.well-known/fluxer")).call().map_err(|e| e.to_string())?;
         let v: Value = r.body_mut().read_json().map_err(|e| e.to_string())?;
         let ep = |k: &str| v["endpoints"][k].as_str().unwrap_or_default().trim_end_matches('/').to_string();
@@ -227,6 +318,9 @@ impl Http {
             gateway: ep("gateway"),
             web: ep("webapp"),
             invite: ep("invite"),
+            per_server: crate::here::gate(&v["limits"]),
+            hosts: crate::jump::hosts(&v, instance),
+            limits: v["limits"].clone(),
             token: Mutex::new(String::new()),
             agent,
         })
@@ -236,11 +330,11 @@ impl Http {
         *self.token.lock().unwrap() = t.into();
     }
 
-    fn run(&self, method: &str, path: &str, body: Body) -> Res<Vec<u8>> {
+    /// `code` is set to Fluxer's name for what went wrong.
+    fn run(&self, method: &str, path: &str, body: Body<'_>, code: &mut String) -> Res<Vec<u8>> {
         let url = format!("{}/v1{path}", self.api);
         for attempt in 0..3 {
-            // Without this, Fluxer says that threads don't exist.
-            let (know, what) = ("X-Fluxer-Features", "channel_threads");
+            let (know, what) = KNOW;
             let mut b = ureq::http::Request::builder().method(method).uri(&url).header(know, what);
             let token = self.token.lock().unwrap().clone();
             if !token.is_empty() {
@@ -251,24 +345,34 @@ impl Http {
                 Body::Json(v) => self
                     .agent
                     .run(b.header("Content-Type", "application/json").body(v.to_string()).map_err(|e| e.to_string())?),
-                Body::Files(payload, files) => {
+                Body::Files(payload, files, tell) => {
                     let p = payload.to_string();
                     let names: Vec<String> = (0..files.len()).map(|i| format!("files[{i}]")).collect();
                     let mut form = ureq::unversioned::multipart::Form::new().text("payload_json", &p);
-                    for (n, (name, data)) in names.iter().zip(files) {
+                    for (n, (name, data)) in names.iter().zip(*files) {
                         form = form.part(n, ureq::unversioned::multipart::Part::bytes(data).file_name(name));
                     }
-                    let mut rq = self.agent.post(&url).header(know, what);
+                    // A large file on a slow line takes longer than any request
+                    // should, so the limit grows with what there is to send.
+                    let bytes: usize = files.iter().map(|f| f.1.len()).sum();
+                    let rq = self.agent.post(&url).config().timeout_global(None);
+                    let rq = rq.timeout_send_body(Some(upload_limit(bytes)));
+                    let rq = rq.timeout_recv_response(Some(Duration::from_secs(120)));
+                    let mut rq = rq.timeout_recv_body(Some(Duration::from_secs(60))).build().header(know, what);
                     rq = rq.header("Authorization", self.token.lock().unwrap().clone());
-                    rq.send(form)
+                    // Read through a counter, for the progress line. With the
+                    // length given, it goes out as it would have otherwise.
+                    let total = form.content_length().unwrap_or(0);
+                    let kind = format!("multipart/form-data; boundary={}", form.boundary());
+                    rq = rq.header("Content-Type", kind).header("Content-Length", total);
+                    let mut counted = Counted { inner: &mut form, done: 0, total, pct: 0, tell: *tell };
+                    rq.send(ureq::SendBody::from_reader(&mut counted))
                 }
             };
             let mut r = sent.map_err(|e| e.to_string())?;
             let status = r.status().as_u16();
             if status == 429 && attempt < 2 {
-                let wait =
-                    r.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<f64>().ok());
-                std::thread::sleep(Duration::from_secs_f64(wait.unwrap_or(2.0).clamp(0.2, 30.0)));
+                std::thread::sleep(pause(r.headers().get("retry-after").and_then(|v| v.to_str().ok())));
                 continue;
             }
             let data = r.body_mut().with_config().limit(32 << 20).read_to_vec().map_err(|e| e.to_string())?;
@@ -276,6 +380,7 @@ impl Http {
                 return Ok(data);
             }
             let v: Value = serde_json::from_slice(&data).unwrap_or_default();
+            *code = v["code"].as_str().unwrap_or_default().into();
             // A wrong field says more about itself than the whole answer does.
             let v = if v["errors"][0]["message"].is_string() { &v["errors"][0] } else { &v };
             return Err(v["message"].as_str().map_or(format!("Fluxer returned HTTP {status}"), |m| m.to_string()));
@@ -284,13 +389,47 @@ impl Http {
     }
 
     pub fn get<T: DeserializeOwned>(&self, path: &str) -> Res<T> {
-        serde_json::from_slice(&self.run("GET", path, Body::None)?).map_err(|e| e.to_string())
+        let data = self.run("GET", path, Body::None, &mut String::new())?;
+        serde_json::from_slice(&data).map_err(|e| e.to_string())
     }
     pub fn call(&self, method: &str, path: &str, body: Option<Value>) -> Res<Vec<u8>> {
-        self.run(method, path, body.map_or(Body::None, Body::Json))
+        self.run(method, path, body.map_or(Body::None, Body::Json), &mut String::new())
     }
-    pub fn upload(&self, path: &str, payload: Value, files: Vec<(String, Vec<u8>)>) -> Res<Vec<u8>> {
-        self.run("POST", path, Body::Files(payload, files))
+    /// Like `call`, but a failure says which one it was.
+    pub fn coded(&self, method: &str, path: &str, body: Value) -> Result<(), (String, String)> {
+        let mut code = String::new();
+        let done = self.run(method, path, Body::Json(body), &mut code);
+        done.map(|_| ()).map_err(|e| (code, e))
+    }
+    /// `tell` hears how many percent have gone out, each time that changes.
+    pub fn upload(&self, path: &str, payload: Value, files: &[(String, Vec<u8>)], tell: &dyn Fn(u8)) -> Res<Vec<u8>> {
+        self.run("POST", path, Body::Files(payload, files, tell), &mut String::new())
+    }
+
+    /// Writes what is at `url` into `to`, without holding it in memory.
+    pub fn download(&self, url: &str, to: &mut dyn std::io::Write) -> Res<()> {
+        let rq = self.agent.get(url).config().timeout_global(None);
+        let rq = rq.timeout_recv_response(Some(Duration::from_secs(60)));
+        let mut rq = rq.timeout_recv_body(Some(Duration::from_secs(3600))).build();
+        if url.starts_with(&format!("{}/", self.api)) {
+            rq = rq.header("Authorization", self.token.lock().unwrap().clone());
+        }
+        let mut r = rq.call().map_err(|e| e.to_string())?;
+        if !r.status().is_success() {
+            return Err(format!("HTTP {}", r.status()));
+        }
+        std::io::copy(&mut r.body_mut().as_reader(), to).map(drop).map_err(|e| e.to_string())
+    }
+
+    /// Ends the session at Fluxer, within seconds or not at all.
+    fn sign_out(&self, token: String) -> Res<()> {
+        let rq = self.agent.post(format!("{}/v1/auth/logout", self.api)).header("Authorization", token);
+        let rq = rq.header(KNOW.0, KNOW.1).config().timeout_global(Some(Duration::from_secs(5))).build();
+        match rq.send_empty().map_err(|e| e.to_string())?.status().as_u16() {
+            // 401: it had ended before.
+            200..=299 | 401 => Ok(()),
+            s => Err(format!("HTTP {s}")),
+        }
     }
 
     pub fn media_bytes(&self, url: &str) -> Res<Vec<u8>> {
@@ -308,10 +447,38 @@ impl Http {
     }
 }
 
-enum Body {
+enum Body<'a> {
     None,
     Json(Value),
-    Files(Value, Vec<(String, Vec<u8>)>),
+    Files(Value, &'a [(String, Vec<u8>)], &'a dyn Fn(u8)),
+}
+
+/// A body that says how far it has been read, which is how far it has been sent.
+struct Counted<'a> {
+    inner: &'a mut dyn std::io::Read,
+    done: u64,
+    total: u64,
+    pct: u8,
+    tell: &'a dyn Fn(u8),
+}
+
+impl std::io::Read for Counted<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.done += n as u64;
+        let pct = (self.done * 100 / self.total.max(1)).min(100) as u8;
+        if pct != self.pct {
+            self.pct = pct;
+            (self.tell)(pct);
+        }
+        Ok(n)
+    }
+}
+
+/// How long to wait before asking again, from what Fluxer says about it.
+fn pause(says: Option<&str>) -> Duration {
+    let secs = says.and_then(|v| v.parse::<f64>().ok()).filter(|v| !v.is_nan()).unwrap_or(2.0);
+    Duration::from_secs_f64(secs.clamp(0.2, 30.0))
 }
 
 pub fn enc(s: &str) -> String {
@@ -325,31 +492,38 @@ pub fn enc(s: &str) -> String {
 
 type Job = Box<dyn FnOnce(&Http) -> Option<Ev> + Send>;
 
+/// A thread that does one job after the other.
+fn queue(name: &str, http: &Arc<Http>, tx: &Tx) -> mpsc::Sender<Job> {
+    let (jobs, rx) = mpsc::channel::<Job>();
+    let (h, t) = (http.clone(), tx.clone());
+    spawn(name, move || {
+        for job in rx {
+            if let Some(e) = job(&h) {
+                t(e);
+            }
+        }
+    });
+    jobs
+}
+
 /// Handle the interface uses to start network work. Nothing here blocks.
 pub struct Net {
     pub http: Arc<Http>,
     api: mpsc::Sender<Job>,
+    post: mpsc::Sender<Job>,
     img: mpsc::Sender<ImgReq>,
-    cmd: Option<(mpsc::Sender<Value>, UnixStream)>,
+    cmd: Option<(mpsc::Sender<Value>, Wake)>,
     pub tx: Tx,
 }
 
 pub fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
-    let _ = std::thread::Builder::new().name(name.into()).stack_size(512 << 10).spawn(f);
+    let _ = std::thread::Builder::new().name(name.into()).stack_size(crate::os::STACK).spawn(f);
 }
 
 impl Net {
     pub fn start(http: Http, tx: Tx) -> Net {
         let http = Arc::new(http);
-        let (api, rx) = mpsc::channel::<Job>();
-        let (h, t) = (http.clone(), tx.clone());
-        spawn("api", move || {
-            for job in rx {
-                if let Some(e) = job(&h) {
-                    t(e);
-                }
-            }
-        });
+        let (api, post) = (queue("api", &http, &tx), queue("post", &http, &tx));
         let (img, rx) = mpsc::channel::<ImgReq>();
         let rx = Arc::new(Mutex::new(rx));
         for _ in 0..3 {
@@ -361,11 +535,16 @@ impl Net {
                 t(Ev::Image(key, images::fetch(&h, &req)));
             });
         }
-        Net { http, api, img, cmd: None, tx }
+        Net { http, api, post, img, cmd: None, tx }
     }
 
     pub fn job(&self, f: impl FnOnce(&Http) -> Option<Ev> + Send + 'static) {
         let _ = self.api.send(Box::new(f));
+    }
+    /// Messages keep their order, but wait for nothing else. Fluxer may hold
+    /// up another request, such as a reaction, for half a minute.
+    pub fn post(&self, f: impl FnOnce(&Http) -> Option<Ev> + Send + 'static) {
+        let _ = self.post.send(Box::new(f));
     }
     /// A request whose result only matters when it fails.
     pub fn fire(&self, method: &'static str, path: String, body: Option<Value>) {
@@ -387,18 +566,30 @@ impl Net {
     pub fn gateway(&self, op: u8, d: Value) {
         if let Some((tx, wake)) = &self.cmd {
             let _ = tx.send(json!({"op": op, "d": d}));
-            let _ = (&*wake).write_all(&[1]);
+            wake.ring();
         }
     }
 
     pub fn connect(&mut self, token: String) {
         self.http.set_token(&token);
         let (tx, rx) = mpsc::channel();
-        let Ok((a, b)) = UnixStream::pair() else { return };
-        let _ = b.set_nonblocking(true);
+        let Ok((a, b)) = Wake::pair() else { return };
         self.cmd = Some((tx, a));
         let (url, ev) = (self.http.gateway.clone(), self.tx.clone());
         spawn("gateway", move || gateway(url, token, rx, b, ev));
+    }
+
+    /// Leaves the gateway and ends the session.
+    pub fn sign_out(&mut self) {
+        self.cmd = None;
+        let token = std::mem::take(&mut *self.http.token.lock().unwrap());
+        self.side(move |h| {
+            images::forget();
+            let done = h.sign_out(token);
+            // Some may have been on their way.
+            images::forget();
+            Some(Ev::SignedOut(done))
+        });
     }
 
     pub fn login(&self) {
@@ -457,6 +648,8 @@ struct Frame<'a> {
 enum End {
     Retry(String),
     Fatal,
+    /// Nobody wants this connection any more.
+    Left,
 }
 
 struct Session {
@@ -465,12 +658,13 @@ struct Session {
     me: Id,
 }
 
-fn gateway(url: String, token: String, rx: mpsc::Receiver<Value>, wake: UnixStream, tx: Tx) {
+fn gateway(url: String, token: String, rx: mpsc::Receiver<Value>, wake: Wake, tx: Tx) {
     let mut ses = Session { id: String::new(), seq: None, me: 0 };
     let mut delay = 1;
-    loop {
+    while !wake.drain() {
         let began = Instant::now();
         match run_gateway(&url, &token, &rx, &wake, &tx, &mut ses) {
+            End::Left => return,
             End::Fatal => {
                 tx(Ev::LoggedOut);
                 return;
@@ -483,12 +677,6 @@ fn gateway(url: String, token: String, rx: mpsc::Receiver<Value>, wake: UnixStre
         std::thread::sleep(Duration::from_secs(delay));
         delay = (delay * 2).min(60);
     }
-}
-
-pub fn poll(fds: &mut [libc::pollfd], timeout: Duration) {
-    let ms = timeout.as_millis().min(i32::MAX as u128) as i32 + 1;
-    // SAFETY: fds is a valid, exclusively borrowed slice for the call.
-    unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, ms) };
 }
 
 pub type Sock = WebSocket<MaybeTlsStream<TcpStream>>;
@@ -505,7 +693,10 @@ pub fn dial(url: &str) -> Res<Sock> {
             Ok(s) => {
                 let _ = s.set_nodelay(true);
                 let _ = s.set_read_timeout(Some(Duration::from_secs(15)));
-                let (ws, _) = tungstenite::client_tls(url, s).map_err(|e| e.to_string())?;
+                // With many servers, READY may be longer than the usual 16 MB.
+                let most = WebSocketConfig::default().max_frame_size(Some(64 << 20));
+                let (ws, _) =
+                    tungstenite::client_tls_with_config(url, s, Some(most), None).map_err(|e| e.to_string())?;
                 return Ok(ws);
             }
             Err(e) => err = e.to_string(),
@@ -515,26 +706,19 @@ pub fn dial(url: &str) -> Res<Sock> {
 }
 
 /// Makes a web socket never wait, and gives what to poll instead.
-pub fn nonblocking(ws: &Sock) -> Option<i32> {
+pub fn nonblocking(ws: &Sock) -> Option<crate::os::Fd> {
     let tcp = match ws.get_ref() {
         MaybeTlsStream::Plain(s) => s,
         MaybeTlsStream::Rustls(s) => &s.sock,
         _ => return None,
     };
     tcp.set_nonblocking(true).ok()?;
-    Some(tcp.as_raw_fd())
+    Some(crate::os::raw(tcp))
 }
 
 const HEARTBEAT_GRACE: Duration = Duration::from_secs(12);
 
-fn run_gateway(
-    url: &str,
-    token: &str,
-    rx: &mpsc::Receiver<Value>,
-    wake: &UnixStream,
-    tx: &Tx,
-    ses: &mut Session,
-) -> End {
+fn run_gateway(url: &str, token: &str, rx: &mpsc::Receiver<Value>, wake: &Wake, tx: &Tx, ses: &mut Session) -> End {
     let sep = if url.contains('?') { "&" } else { "/?" };
     let mut ws = match dial(&format!("{url}{sep}v=1&encoding=json")) {
         Ok(w) => w,
@@ -632,39 +816,42 @@ fn run_gateway(
         if let Some(t) = unacked {
             until = until.min(t + HEARTBEAT_GRACE);
         }
-        let out = if blocked { libc::POLLOUT } else { 0 };
-        let mut fds = [
-            libc::pollfd { fd, events: libc::POLLIN | out, revents: 0 },
-            libc::pollfd { fd: wake.as_raw_fd(), events: libc::POLLIN, revents: 0 },
-        ];
-        poll(&mut fds, until.saturating_duration_since(Instant::now()));
-        let mut sink = [0; 64];
-        while matches!((&*wake).read(&mut sink), Ok(n) if n > 0) {}
+        poll(&mut [watch(fd, blocked), wake.watch()], until.saturating_duration_since(Instant::now()));
+        if wake.drain() {
+            return End::Left;
+        }
     }
 }
 
 fn identify(token: &str) -> Value {
     json!({"op": 2, "d": {
         "token": token,
-        "properties": {"os": crate::platform_name(), "browser": "nyxr", "device": "desktop", "e2ee_capable": true},
+        "properties": {"os": crate::os::NAME, "browser": "nyxr", "device": "desktop", "e2ee_capable": true},
         // Merged reactions, threads, and the Favorites collection.
-        "flags": 1 << 1 | 1 << 2 | 1 << 5,
+        "flags": 1 << 1 | 1 << 2 | 1 << 4 | 1 << 5,
         // Things this client doesn't show, so they never cross the network.
         "ignored_events": [
-            "PRESENCE_UPDATE", "GUILD_AUDIT_LOG_ENTRY_CREATE",
+            "GUILD_AUDIT_LOG_ENTRY_CREATE",
             "FAVORITE_MEME_CREATE", "FAVORITE_MEME_UPDATE", "FAVORITE_MEME_DELETE", "INVITE_CREATE", "INVITE_DELETE",
-            "WEBHOOKS_UPDATE", "CHANNEL_PINS_UPDATE", "SESSIONS_REPLACE", "USER_NOTE_UPDATE", "GUILD_MEMBER_ADD",
+            "WEBHOOKS_UPDATE", "CHANNEL_PINS_UPDATE", "SESSIONS_REPLACE", "GUILD_MEMBER_ADD",
             "GUILD_MEMBER_REMOVE", "GUILD_BAN_ADD", "GUILD_BAN_REMOVE",
         ],
     }})
 }
 
+/// What to say about an event nyxr can't read. The error itself quotes what was in
+/// there, which may be private.
+pub fn skipped(name: &str, e: &serde_json::Error) -> String {
+    format!("nyxr: skipped an event: {name}, line {} column {}", e.line(), e.column())
+}
+
 fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
-    fn p<T: DeserializeOwned>(d: &str) -> Option<T> {
+    let d = (name, d);
+    fn p<T: DeserializeOwned>((name, d): (&str, &str)) -> Option<T> {
         match serde_json::from_str(d) {
             Ok(v) => Some(v),
             Err(e) => {
-                eprintln!("nyxr: skipped an event: {e}");
+                eprintln!("{}", skipped(name, &e));
                 None
             }
         }
@@ -702,13 +889,19 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
         channels: Value,
         #[serde(deserialize_with = "nul")]
         voice_states: Vec<VoiceState>,
+        #[serde(deserialize_with = "nul")]
+        stage_counts: Vec<crate::stage::Count>,
         reactions: Vec<ReactionEv>,
         properties: Option<GuildProps>,
         name: Option<String>,
         icon: Option<String>,
+        default_message_notifications: Option<i32>,
+        #[serde(deserialize_with = "nul")]
+        features: Vec<String>,
     }
     let ev = match name {
-        "READY" => p::<Ready>(d).map(|r| {
+        "READY" => p::<Ready>(d).map(|mut r| {
+            r.traits = own_traits(d.1);
             ses.id = r.session_id.clone();
             ses.me = r.user.id;
             Ev::Ready(Box::new(r))
@@ -720,10 +913,19 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
         "MESSAGE_REACTION_REMOVE" => p(d).map(|ev| Ev::Reaction { ev, add: false }),
         "GUILD_MEMBER_LIST_UPDATE" => p(d).map(|m| Ev::MemberList(Box::new(m))),
         "MESSAGE_ACK" => p(d).map(Ev::Ack),
+        "RECENT_MENTION_DELETE" => p::<Mix>(d).map(|x| Ev::MentionGone(x.message_id)),
+        "CHANNEL_RECIPIENT_ADD" => p(d).map(|x| Ev::Groups(crate::group::Reply::Joined(x))),
+        "CHANNEL_RECIPIENT_REMOVE" => p(d).map(|x| Ev::Groups(crate::group::Reply::Left(x))),
+        n if n.starts_with("MESSAGE_POLL_") => crate::polls::News::event(n, d.1).map(Ev::Poll),
         "VOICE_STATE_UPDATE" => p(d).map(|v| Ev::VoiceState(Box::new(v))),
         "VOICE_SERVER_UPDATE" => p(d).map(|w| Ev::Way(Box::new(w))),
         "CALL_CREATE" | "CALL_UPDATE" => p(d).map(|c| Ev::Call(Box::new(c), false)),
         "CALL_DELETE" => p(d).map(|c| Ev::Call(Box::new(c), true)),
+        "STAGE_INSTANCE_CREATE" | "STAGE_INSTANCE_UPDATE" => p(d).map(|l| Ev::Stage(StageEv::Live(l, true))),
+        "STAGE_INSTANCE_DELETE" => p(d).map(|l| Ev::Stage(StageEv::Live(l, false))),
+        "STAGE_COUNTS_UPDATE" => p(d).map(|c| Ev::Stage(StageEv::Counts(vec![c]))),
+        "STAGE_VOICE_STATES_SYNC" => p(d).map(|v| Ev::Stage(StageEv::People(v))),
+        "VOICE_JOIN_QUEUED" => p(d).map(|q| Ev::Stage(StageEv::Queued(q))),
         "CHANNEL_CREATE" | "CHANNEL_UPDATE" | "THREAD_CREATE" | "THREAD_UPDATE" => {
             p(d).map(|c| Ev::ChannelUp(Box::new(c)))
         }
@@ -757,9 +959,25 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
         "RELATIONSHIP_REMOVE" => p::<Relationship>(d).map(|r| Ev::Bond(r.id, None)),
         "PRESENCE_UPDATE" => p(d).map(|h| Ev::Here(Box::new(h))),
         "USER_UPDATE" => p(d).map(|u| Ev::UserUp(Box::new(u))),
+        "USER_NOTE_UPDATE" => p(d).map(Ev::Note),
         "USER_SETTINGS_UPDATE" => p(d).map(|s| Ev::Settings(Box::new(s))),
         "USER_GUILD_SETTINGS_UPDATE" => p(d).map(|s| Ev::GuildSettings(Box::new(s))),
-        "FAVORITE_ITEM_CREATE" | "FAVORITE_ITEM_DELETE" => Some(Ev::FavChanged),
+        "FAVORITE_ITEM_CREATE" => {
+            #[derive(serde::Deserialize)]
+            struct New {
+                item: Box<Favorite>,
+            }
+            p::<New>(d).map(|n| Ev::FavNew(n.item))
+        }
+        "FAVORITE_ITEM_UPDATE" | "FAVORITE_ITEMS_UPDATE" => Some(Ev::FavChanged),
+        "FAVORITE_ITEM_DELETE" => {
+            #[derive(serde::Deserialize)]
+            struct Gone {
+                #[serde(default, deserialize_with = "ids")]
+                item_ids: Vec<Id>,
+            }
+            p::<Gone>(d).map(|g| Ev::FavGone(g.item_ids))
+        }
         "GUILD_MEMBER_UPDATE" => {
             // Its roles are IDs, unlike the ones `Mix` expects.
             #[derive(serde::Deserialize)]
@@ -824,6 +1042,8 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
                         name,
                         icon: x.icon.unwrap_or_default(),
                         owner_id: x.owner_id,
+                        default_message_notifications: x.default_message_notifications,
+                        features: x.features,
                     }));
                     props.map(|props| Ev::GuildProps { id: x.id, props })
                 }
@@ -841,6 +1061,9 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
                     Some(Ev::Members { guild: x.guild_id, members: x.members, nonce: x.nonce.parse().unwrap_or(0) })
                 }
                 _ => {
+                    if !x.stage_counts.is_empty() {
+                        tx(Ev::Stage(StageEv::Counts(x.stage_counts)));
+                    }
                     for v in x.voice_states {
                         tx(Ev::VoiceState(Box::new(VoiceState { guild_id: x.guild_id, ..v })));
                     }
@@ -857,5 +1080,123 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
     };
     if let Some(e) = ev {
         tx(e);
+    }
+}
+
+/// The network for tests: requests go to `api`, and what would go to the
+/// gateway comes out at the end.
+#[cfg(test)]
+pub fn fake(api: String) -> (Net, mpsc::Receiver<Ev>, mpsc::Receiver<Value>) {
+    let s = String::new;
+    let http = Http {
+        api,
+        media: s(),
+        gateway: s(),
+        web: s(),
+        invite: s(),
+        per_server: None,
+        hosts: vec![],
+        limits: Value::Null,
+        token: Mutex::default(),
+        agent: agent(),
+    };
+    let (tx, rx) = mpsc::channel();
+    let tx = Mutex::new(tx);
+    let mut net = Net::start(http, Arc::new(move |e| drop(tx.lock().unwrap().send(e))));
+    let (cmd, sent) = mpsc::channel();
+    net.cmd = Some((cmd, Wake::pair().unwrap().0));
+    (net, rx, sent)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Longer than the 16 MB the library takes by default.
+    #[test]
+    fn a_very_long_ready_arrives() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("ws://{}", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let mut ws = tungstenite::accept(l.accept().unwrap().0).unwrap();
+            let _ = ws.send(Ws::text("x".repeat(17 << 20)));
+            let _ = ws.read();
+        });
+        assert_eq!(dial(&url).unwrap().read().unwrap().len(), 17 << 20);
+    }
+
+    /// What is ignored never comes, so nothing may wait for it.
+    #[test]
+    fn nothing_that_is_used_is_ignored() {
+        let v = identify("t");
+        let ignored: Vec<&str> =
+            v["d"]["ignored_events"].as_array().unwrap().iter().map(|e| e.as_str().unwrap()).collect();
+        let d = r#"{"id": "5", "user": {"id": "5"}, "status": "idle"}"#;
+        let told = |name: &str| {
+            let (tx, rx) = mpsc::channel();
+            let tx: Tx = {
+                let tx = Mutex::new(tx);
+                Arc::new(move |e| drop(tx.lock().unwrap().send(e)))
+            };
+            dispatch(name, d, &tx, &mut Session { id: String::new(), seq: None, me: 1 });
+            rx.try_recv().is_ok()
+        };
+        assert!(told("PRESENCE_UPDATE") && told("USER_UPDATE"));
+        for name in ignored {
+            assert!(!told(name), "{name}");
+        }
+    }
+
+    fn offline() -> Net {
+        let http = Http {
+            agent: agent(),
+            api: String::new(),
+            media: String::new(),
+            gateway: "ws://127.0.0.1:1".into(),
+            web: String::new(),
+            invite: String::new(),
+            per_server: None,
+            hosts: vec![],
+            limits: Value::Null,
+            token: Mutex::default(),
+        };
+        Net::start(http, Arc::new(|_| {}))
+    }
+
+    #[test]
+    fn being_offline_for_long_does_not_stop_the_window() {
+        let (tx, rx) = mpsc::channel();
+        spawn("window", move || {
+            let mut net = offline();
+            net.connect(String::new());
+            // Far more than a pipe holds.
+            (0..20_000).for_each(|_| net.gateway(4, Value::Null));
+            let _ = tx.send(());
+        });
+        assert!(rx.recv_timeout(Duration::from_secs(10)).is_ok(), "it waits for the connection");
+    }
+
+    #[test]
+    fn what_someone_wrote_does_not_get_into_the_log() {
+        let e = serde_json::from_str::<Vec<u8>>("\"my private words\"").unwrap_err();
+        assert_eq!(skipped("MESSAGE_CREATE", &e), "nyxr: skipped an event: MESSAGE_CREATE, line 1 column 18");
+    }
+
+    #[test]
+    fn the_pause_before_asking_again_is_always_a_length_of_time() {
+        for (says, secs) in
+            [("1.5", 1.5), ("0", 0.2), ("-1", 0.2), ("nan", 2.0), ("inf", 30.0), ("1e99", 30.0), ("soon", 2.0)]
+        {
+            assert_eq!(pause(Some(says)), Duration::from_secs_f64(secs), "{says}");
+        }
+        assert_eq!(pause(None), Duration::from_secs(2));
+    }
+
+    #[test]
+    fn a_large_upload_gets_longer() {
+        let secs = |bytes| upload_limit(bytes).as_secs();
+        assert_eq!(secs(0), 120);
+        // 40 MB must survive a line that needs half an hour for it.
+        assert!(secs(40 << 20) > 1800);
     }
 }

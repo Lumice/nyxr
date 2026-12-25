@@ -1,0 +1,26 @@
+size 1100 740
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type general museum
+key enter
+wait 900
+where museum
+type !slow
+key enter
+wait 800
+type one
+key enter
+wait 600
+type two
+key enter
+wait 300
+text held
+check held
+shot slow.png
+wait 6500
+check waited
+key enter
+wait 600
+text later

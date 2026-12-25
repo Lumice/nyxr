@@ -4,10 +4,14 @@
 
 use crate::app::*;
 use crate::canvas::{with_alpha, Canvas, Color, Rect};
+use crate::folders::{Do, Item};
 use crate::friends::Circle;
+use crate::icons::Sign;
 use crate::images::{ImgReq, Pic};
+use crate::keep::Keep;
 use crate::model::*;
 use crate::net::At;
+use crate::system::{self, Tap};
 use crate::text::{self, Kind, Look, Run, Span, TextBlock};
 use crate::theme::{Rule, Theme};
 use cosmic_text::{Buffer, Cursor, Edit, Editor, Metrics};
@@ -15,11 +19,23 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+/// A folder's square in the server list, or the mark beside a server in an
+/// open one (with key -1).
+struct Tile {
+    key: i64,
+    color: Option<Color>,
+    open: bool,
+    servers: Vec<Id>,
+}
+
+/// One square of the server list: where it goes, its name, picture and ID.
+type Entry = (Place, String, Option<String>, Id, Option<Tile>);
+
 const HEAD: u8 = 1;
 const DAY: u8 = 2;
 const NEW: u8 = 4;
 
-enum Pk {
+pub(crate) enum Pk {
     Text(TextBlock, Color),
     /// Text that is part of a control and can't be selected.
     Mark(TextBlock, Color),
@@ -31,17 +47,25 @@ enum Pk {
     Icon(Option<String>, String, Id),
     Label(String, Face, Color),
     Centre(String, Face, Color),
+    /// The star on a picture, which shows while the pointer is there.
+    Star(Box<Keep>),
+    /// The card for an invite code, drawn from what is known by then.
+    Invite(String),
+    /// Lights up under the pointer, with this corner radius.
+    Hover(i32),
+    /// A label and whether it is the main action. The part's act is its own.
+    Button(String, bool),
 }
 
-struct Part {
-    r: Rect,
-    k: Pk,
-    act: Option<Act>,
+pub(crate) struct Part {
+    pub r: Rect,
+    pub k: Pk,
+    pub act: Option<Act>,
 }
 
-struct Lay {
-    h: i32,
-    parts: Vec<Part>,
+pub(crate) struct Lay {
+    pub h: i32,
+    pub parts: Vec<Part>,
 }
 
 #[derive(Default)]
@@ -53,6 +77,7 @@ pub struct Cache {
     /// Search results, laid out for this width.
     pub found: Vec<TextBlock>,
     found_w: i32,
+    day: i64,
 }
 
 impl Cache {
@@ -60,6 +85,14 @@ impl Cache {
         self.lays.clear();
         self.heights.clear();
         self.found.clear();
+    }
+    /// "today" is part of what is laid out. Says whether it is another day.
+    pub fn turn(&mut self, day: i64) -> bool {
+        let new = std::mem::replace(&mut self.day, day) != day;
+        if new {
+            self.clear();
+        }
+        new
     }
     pub fn forget(&mut self, id: Id) {
         self.lays.remove(&id);
@@ -98,9 +131,9 @@ impl Face {
 /// A guild's channels in sidebar order: loose ones, then each category. Every
 /// channel is followed by the threads in it that matter here.
 pub fn guild_rows(d: &Data, g: Id, collapsed: &HashSet<Id>, open: Id) -> Vec<Id> {
-    let shown = |c: &&Channel| c.guild_id == g && (matches!(c.kind, 0 | 2 | 4 | 5 | 998) || c.is_forum());
+    let shown = |c: &&Channel| c.guild_id == g && (matches!(c.kind, 0 | 2 | 4 | 5 | 13 | 998) || c.is_forum());
     let mut all: Vec<&Channel> = d.channels.values().filter(shown).collect();
-    all.sort_by_key(|c| (c.kind == 2, c.position, c.id));
+    all.sort_by_key(|c| (c.is_voice(), c.position, c.id));
     let cats: HashSet<Id> = all.iter().filter(|c| c.kind == 4).map(|c| c.id).collect();
     let mut out: Vec<Id> = all.iter().filter(|c| c.kind != 4 && !cats.contains(&c.parent_id)).map(|c| c.id).collect();
     for cat in all.iter().filter(|c| c.kind == 4) {
@@ -149,15 +182,13 @@ fn span(secs: u32) -> String {
     format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
 }
 
-fn bytes(n: u64) -> String {
+pub(crate) fn bytes(n: u64) -> String {
     match n {
         0..=1023 => format!("{n} B"),
         1024..=1_048_575 => format!("{} KB", n / 1024),
         _ => format!("{:.1} MB", n as f64 / 1_048_576.0),
     }
 }
-
-const AVATARS: [Color; 6] = [0xff4641d9, 0xfff0b100, 0xff00bba7, 0xff2b7fff, 0xffad46ff, 0xff6a7282];
 
 impl App {
     #[allow(clippy::too_many_arguments)]
@@ -238,16 +269,17 @@ impl App {
         ok
     }
 
-    fn icon(&mut self, cv: &mut Canvas, r: Rect, url: Option<String>, name: &str, id: Id, rad: i32) {
+    pub(crate) fn icon(&mut self, cv: &mut Canvas, r: Rect, url: Option<String>, name: &str, id: Id, rad: i32) {
         if let Some(url) = url {
             let req = ImgReq { url, w: r.w as u32, h: r.h as u32, animate: false };
             if self.pic(cv, r, &req, rad) {
                 return;
             }
         }
-        cv.rrect(r, rad, AVATARS[(id % 6) as usize]);
+        let (bg, fg) = (self.theme.colors.avatars[(id % 6) as usize], self.theme.colors.avatar_text);
+        cv.rrect(r, rad, bg);
         let s: String = name.chars().next().into_iter().flat_map(|c| c.to_uppercase()).collect();
-        self.centre(cv, &s, r, Face::Name, 0xffff_ffff);
+        self.centre(cv, &s, r, Face::Name, fg);
     }
 
     pub fn avatar(&mut self, cv: &mut Canvas, r: Rect, u: &User, guild: Id) {
@@ -280,7 +312,7 @@ impl App {
         ImgReq { url, w: px, h: px, animate: e.animated }
     }
 
-    fn sticker_req(&self, s: &Emoji, px: i32) -> ImgReq {
+    pub fn sticker_req(&self, s: &Emoji, px: i32) -> ImgReq {
         let url = format!("{}/stickers/{}.webp?size=160&animated={}", self.net.http.media, s.id, s.animated);
         ImgReq { url, w: px as u32, h: px as u32, animate: s.animated }
     }
@@ -298,10 +330,23 @@ impl App {
     }
 
     pub fn paint(&mut self, cv: &mut Canvas) {
+        self.stop_trying();
         self.hits.clear();
+        self.signs.clear();
+        self.glows.get_mut().clear();
         self.texts.clear();
         self.dots.clear();
+        self.polls_unseen();
         let whole = cv.clip == Rect::new(0, 0, self.size.0, self.size.1);
+        let (day, hour, min, ..) = crate::local(crate::now());
+        if self.lay.turn(day) {
+            self.midnight = None;
+            if !whole {
+                self.all();
+            }
+        }
+        let left = 86400 - 3600 * hour - 60 * min;
+        self.midnight.get_or_insert_with(|| Instant::now() + Duration::from_secs(left.max(60) as u64));
         let anims = std::mem::take(&mut self.anims);
         // Partial repaints skip most pictures, which are still in use.
         self.imgs.frame += u64::from(whole);
@@ -310,6 +355,7 @@ impl App {
         cv.fill(Rect::new(0, 0, w, h), t.colors.bg);
         match self.screen.clone() {
             Screen::Login { code, error, busy } => self.login_view(cv, code, error, busy),
+            Screen::Leaving => self.centre(cv, "Signing out", Rect::new(0, 0, w, h), Face::Ui, t.colors.muted),
             Screen::Connecting => {
                 let s = match &self.offline {
                     Some(e) => format!("Can't reach Fluxer: {e}. Trying again."),
@@ -319,11 +365,14 @@ impl App {
             }
             Screen::Main => self.main_view(cv),
         }
+        self.popup_moves();
         if self.popup.is_some() {
             self.popup_view(cv);
         } else {
             self.tip_view(cv);
+            self.hint_view(cv);
         }
+        self.let_go_of_large();
         self.toast_view(cv);
         for (k, r) in anims {
             // Animations outside the repainted part are still running.
@@ -342,7 +391,8 @@ impl App {
         let t = self.theme.clone();
         let max = self.size.0 - self.px(40.0);
         let w = (self.tw(&s, Face::Ui) + self.px(28.0)).min(max);
-        let r = Rect::new((self.size.0 - w) / 2, self.px(56.0), w, self.px(34.0));
+        let y = self.px(56.0) - (self.toast_off() * self.px(90.0) as f32) as i32;
+        let r = Rect::new((self.size.0 - w) / 2, y, w, self.px(34.0));
         cv.boxed(r, self.px(t.shape.radius as f32), self.px(1.0), t.colors.accent, t.colors.raised);
         self.centre(cv, &s, r.inset(self.px(8.0)), Face::Ui, t.colors.bright);
     }
@@ -400,7 +450,9 @@ impl App {
             right = if self.search.is_some() { left } else { 0 };
         }
         if right < left {
-            self.chat_view(cv, Rect::new(x, 0, left - right, h));
+            let chat = Rect::new(x, 0, left - right, h);
+            self.chat_view(cv, chat);
+            self.drop_view(cv, chat);
         } else {
             (self.area_msgs, self.area_ed) = (Rect::default(), Rect::default());
         }
@@ -430,7 +482,7 @@ impl App {
         let bw = (self.tw(&s, Face::Small) + self.px(8.0)).max(bh);
         let r = Rect::new(right - bw, cy - bh / 2, bw, bh);
         cv.rrect(r, self.px(self.theme.shape.radius as f32).min(bh / 2), c.danger);
-        self.centre(cv, &s, r, Face::Small, c.on_accent);
+        self.centre(cv, &s, r, Face::Small, c.on_danger);
     }
 
     /// Who is typing in a channel of the sidebar: small pictures and moving
@@ -471,34 +523,76 @@ impl App {
         cv.fill(Rect::new(area.right() - self.px(1.0), 0, self.px(1.0), area.h), c.border);
         let s = self.px(40.0);
         let gap = self.px(8.0);
-        let foot = 2 * (self.px(30.0) + self.px(4.0)) + gap;
+        let foot = 4 * (self.px(30.0) + self.px(4.0)) + gap;
         let list = Rect::new(area.x, 0, area.w, area.h - foot);
-        let total = (self.d.guilds.len() as i32 + 2) * (s + gap) + gap;
+        let mut entries: Vec<Entry> =
+            vec![(Place::Favs, "★".into(), None, 0, None), (Place::Dms, "@".into(), None, 0, None)];
+        for item in self.arranged() {
+            let (servers, tile) = match item {
+                Item::Server(g) => (vec![g], None),
+                Item::Folder { key, name, color, servers } => {
+                    let open = self.cfg.folders.contains(&key);
+                    let tile = Tile { key, color, open, servers: servers.clone() };
+                    entries.push((Place::Favs, name, None, 0, Some(tile)));
+                    (if open { servers } else { vec![] }, Some(color))
+                }
+            };
+            for g in servers.into_iter().filter_map(|g| self.d.guild(g)) {
+                // In an open folder the colour of the folder stays beside it.
+                let inside = tile.map(|color| Tile { key: -1, color, open: true, servers: vec![] });
+                entries.push((Place::Guild(g.id), g.name.clone(), self.guild_picture(g), g.id, inside));
+            }
+        }
+        let total = entries.len() as i32 * (s + gap) + gap;
         self.rail_scroll = self.rail_scroll.min((total - list.h).max(0) as f32);
         let old = cv.push_clip(list);
         let mut y = gap - self.rail_scroll as i32;
-        let mut entries: Vec<(Place, String, Option<String>, Id)> =
-            vec![(Place::Favs, "★".into(), None, 0), (Place::Dms, "@".into(), None, 0)];
-        for g in &self.d.guilds {
-            let url = (!g.icon.is_empty())
-                .then(|| format!("{}/icons/{}/{}.webp?size=128&animated=false", self.net.http.media, g.id, g.icon));
-            entries.push((Place::Guild(g.id), g.name.clone(), url, g.id));
-        }
         // One pass over the channels instead of one per guild.
         let mut pings: HashMap<Id, (u32, bool)> = HashMap::new();
-        for ch in self.d.channels.values() {
-            let e = pings.entry(ch.guild_id).or_default();
-            let muted = self.d.muted(ch.id);
-            if !muted {
-                e.0 += self.d.mentions(ch.id);
-                e.1 |= self.d.unread(ch.id);
+        let shown = !area.intersect(&old).empty();
+        for ch in self.d.channels.values().filter(|_| shown) {
+            let (n, new) = (self.d.mentions(ch.id), self.d.unread(ch.id));
+            if (n > 0 || new) && !self.d.muted(ch.id) {
+                let e = pings.entry(ch.guild_id).or_default();
+                e.0 += n;
+                e.1 |= new;
             }
         }
-        for (p, name, url, id) in entries {
+        for (p, name, url, id, tile) in entries {
             let r = Rect::new(area.x + (area.w - s) / 2, y, s, s);
             y += s + gap;
             if r.intersect(&list).empty() {
                 continue;
+            }
+            if let Some(f) = &tile {
+                if f.key == -1 {
+                    let x = area.right() - self.px(5.0);
+                    let tint = f.color.unwrap_or(c.accent);
+                    cv.fill(Rect::new(x, r.y - gap / 2, self.px(3.0), s + gap), tint);
+                } else {
+                    self.folder_tile(cv, r, &name, f.color, &f.servers, f.open);
+                    if !f.open {
+                        // What is inside lights the folder while it is closed.
+                        let (mut n, mut new) = (0, false);
+                        for g in &f.servers {
+                            let (a, b) = pings.get(g).copied().unwrap_or_default();
+                            (n, new) = (n + a, new || b);
+                        }
+                        let here = matches!(self.place, Place::Guild(g) if f.servers.contains(&g));
+                        if here || new || self.hot(&r) {
+                            let bh = if here { s } else { s / 3 };
+                            let col = if here { c.accent } else { c.text };
+                            cv.fill(Rect::new(area.x, r.y + (s - bh) / 2, self.px(3.0), bh), col);
+                        }
+                        if n > 0 {
+                            self.badge(cv, r.right() + self.px(5.0), r.bottom() - self.px(5.0), n);
+                        }
+                    }
+                    let (act, alt) = (Do::Toggle(f.key), Do::Menu(f.key));
+                    let hit = Hit { r: r.intersect(&list), act: Act::Folders(act), alt: Some(Act::Folders(alt)) };
+                    self.hits.push(hit);
+                    continue;
+                }
             }
             let on = self.place == p;
             let rad = self.px((t.shape.radius * 3 / 2) as f32);
@@ -511,7 +605,8 @@ impl App {
                     c.raised
                 };
                 cv.rrect(r, rad, bg);
-                self.centre(cv, &name, r, Face::Name, if on { c.selected_text } else { c.accent });
+                let s = if p == Place::Favs { Sign::Favourites } else { Sign::Messages };
+                self.sign(cv, s, r, Face::Name, if on { c.selected_text } else { c.accent });
             } else {
                 self.icon(cv, r, url, &name, id, rad);
             }
@@ -524,8 +619,13 @@ impl App {
                 Place::Guild(g) => pings.get(&g).copied().unwrap_or_default(),
             };
             let bar = self.px(3.0);
-            if on || unread || self.hot(&r) {
-                let bh = if on { s } else { s / 3 };
+            let want = match on {
+                true => s,
+                false if unread || self.hot(&r) => s / 3,
+                false => 0,
+            };
+            let bh = self.rail_bar(p, want);
+            if bh > 0 {
                 cv.fill(Rect::new(area.x, r.y + (s - bh) / 2, bar, bh), if on { c.accent } else { c.text });
             }
             if n > 0 {
@@ -538,9 +638,13 @@ impl App {
         cv.clip = old;
         let b = self.px(30.0);
         let mut r = Rect::new(area.x + self.px(6.0), area.bottom() - foot + gap / 2, area.w - self.px(13.0), b);
-        self.button(cv, r, "find", Act::Switcher, false);
+        self.sign_button(cv, r, Sign::Add, Act::Servers(crate::join::Do::Open));
         r.y += b + self.px(4.0);
-        self.button(cv, r, "look", Act::Settings(crate::me::Page::Look), false);
+        self.sign_button(cv, r, Sign::Inbox, Act::Inbox(crate::inbox::Do::Open));
+        r.y += b + self.px(4.0);
+        self.sign_button(cv, r, Sign::Find, Act::Switcher);
+        r.y += b + self.px(4.0);
+        self.sign_button(cv, r, Sign::Look, Act::Settings(crate::me::Page::Look));
     }
 
     fn side_view(&mut self, cv: &mut Canvas, area: Rect) {
@@ -570,6 +674,12 @@ impl App {
             self.centre(cv, &s, r, Face::Small, col);
             self.on(r, Act::Friends(if n > 0 { Circle::Requests } else { Circle::Friends }));
             tw -= r.w;
+            let w = self.tw("new group", Face::Small) + self.px(14.0);
+            let r = Rect::new(r.x - w, r.y, w, r.h);
+            let col = if self.hot(&r) { c.bright } else { c.muted };
+            self.centre(cv, "new group", r, Face::Small, col);
+            self.on(r, Act::Group(crate::group::Do::Pick(0)));
+            tw -= r.w;
         }
         self.txt(cv, &title, area.x + self.px(14.0), hh / 2, tw, Face::Name, c.bright);
         self.rule(cv, area.x, hh, area.w - line);
@@ -590,8 +700,14 @@ impl App {
         let mut rows: Vec<(Id, Option<String>)> = Vec::new();
         for id in chans {
             rows.push((id, None));
-            if matches!(place, Place::Guild(_)) && self.d.channels.get(&id).is_some_and(|c| c.kind == 2) {
-                rows.extend(self.d.in_voice(id).iter().map(|v| (id, Some(v.connection_id.clone()))));
+            let Some(ch) = self.d.channels.get(&id).filter(|c| c.is_voice() && matches!(place, Place::Guild(_))) else {
+                continue;
+            };
+            let there = if ch.kind == 13 { self.d.on_stage(id) } else { self.d.in_voice(id) };
+            rows.extend(there.iter().map(|v| (id, Some(v.connection_id.clone()))));
+            if self.d.stages.get(&id).is_some_and(|s| s.listeners > 0) {
+                // The audience has a row together.
+                rows.push((id, Some(String::new())));
             }
         }
         let own = self.px(44.0);
@@ -616,6 +732,11 @@ impl App {
                 continue;
             }
             if let Some(conn) = who {
+                if conn.is_empty() {
+                    let s = format!("{} listening", self.d.stages.get(&id).map_or(0, |s| s.listeners));
+                    let x = r.x + self.px(24.0);
+                    self.txt(cv, &s, x, r.y + r.h / 2, r.right() - x, Face::Small, c.faint);
+                }
                 self.voice_row(cv, r, list, &conn);
                 continue;
             }
@@ -628,7 +749,7 @@ impl App {
                 let col = if self.hot(&r) { c.text } else { c.muted };
                 self.txt(cv, if open { "-" } else { "+" }, r.x + self.px(4.0), cy, r.w, Face::Name, col);
                 self.txt(cv, &n, r.x + self.px(18.0), cy, r.w - self.px(24.0), Face::Name, col);
-                self.on(hit, Act::Collapse(id));
+                self.hits.push(Hit { r: hit, act: Act::Collapse(id), alt: Some(Act::ChanMenu(id)) });
                 continue;
             }
             let on = id == self.chan;
@@ -663,15 +784,18 @@ impl App {
             if !on {
                 right -= self.typing_view(cv, id, right, cy, list);
             }
-            let there = if ch.kind == 2 || ch.is_dm() { self.d.in_voice(id).len() } else { 0 };
+            let there = if ch.is_voice() || ch.is_dm() { self.d.in_voice(id).len() } else { 0 };
             let count = match (ch.is_dm(), ch.user_limit) {
                 (true, _) if there > 0 => "in a call".to_string(),
+                _ if ch.kind == 13 => {
+                    self.d.stages.get(&id).and_then(|s| s.topic.as_ref()).map_or("", |_| "live").to_string()
+                }
                 (false, 1..) => format!("{there}/{}", ch.user_limit),
                 _ => String::new(),
             };
             if !count.is_empty() {
                 let w = self.tw(&count, Face::Small);
-                let tint = match (on, ch.is_dm()) {
+                let tint = match (on, ch.is_dm() || ch.kind == 13) {
                     (true, _) => col,
                     (_, true) => c.accent,
                     _ => c.faint,
@@ -687,7 +811,8 @@ impl App {
                     Some(u) if ch.kind == 1 => self.avatar(cv, av, &u.clone(), 0),
                     _ => {
                         let rad = s * t.shape.avatar_radius / 100;
-                        self.icon(cv, av, None, &name, id, rad)
+                        let url = self.group_picture(&ch);
+                        self.icon(cv, av, url, &name, id, rad)
                     }
                 }
                 x += s + self.px(8.0);
@@ -719,7 +844,7 @@ impl App {
             }
             let act = match ch.kind {
                 998 => Act::Block,
-                2 => Act::Voice(id),
+                2 | 13 => Act::Voice(id),
                 _ => Act::Open(id),
             };
             self.hits.push(Hit { r: hit, act, alt: Some(Act::ChanMenu(id)) });
@@ -736,7 +861,7 @@ impl App {
         self.avatar(cv, Rect::new(area.x + self.px(12.0), cy - s / 2, s, s), &me, 0);
         let r = Rect::new(area.x, y, area.w - line, foot);
         self.hits.push(Hit { r, act: Act::FullProfile(me.id), alt: Some(Act::MeMenu) });
-        let sw = self.tw("settings", Face::Small) + self.px(16.0);
+        let sw = self.sign_w(Sign::Settings);
         let sr = Rect::new(area.right() - sw - self.px(6.0), cy - self.px(13.0), sw, self.px(26.0));
         let (x, w) = (area.x + self.px(48.0), sr.x - area.x - self.px(52.0));
         let doing = self.my_status();
@@ -747,7 +872,7 @@ impl App {
         if hot {
             cv.rrect(sr, self.px(t.shape.radius as f32), c.hover);
         }
-        self.centre(cv, "settings", sr, Face::Small, if hot { c.bright } else { c.muted });
+        self.sign(cv, Sign::Settings, sr, Face::Small, if hot { c.bright } else { c.muted });
         self.on(sr, Act::Settings(crate::me::Page::Profile));
     }
 
@@ -757,7 +882,8 @@ impl App {
         self.area_msgs = Rect::default();
         self.area_ed = Rect::default();
         if self.chan == 0 {
-            let hint = format!("Pick a channel, or press {}+K to find one.", crate::primary_key_name());
+            let find = self.cfg.keys.of(crate::keys::Cmd::Find).map(|k| format!(", or press {k} to find one"));
+            let hint = format!("Pick a channel{}.", find.unwrap_or_default());
             self.centre(cv, &hint, area, Face::Ui, c.muted);
             return;
         }
@@ -776,35 +902,36 @@ impl App {
             x = r.right() + self.px(8.0);
         }
         let nw = self.txt(cv, &name, x, hh / 2, end - x, Face::Name, c.bright);
-        let topic = text::plain(&ch.topic, &|s| self.d.mention(s, ch.guild_id).0);
+        let about = self.d.stages.get(&ch.id).and_then(|s| s.topic.as_ref()).unwrap_or(&ch.topic);
+        let topic = text::plain(&self.veil(about), &|s| self.d.mention(s, ch.guild_id).0);
         let mut right = end;
-        let mut tools = vec![("search", Act::Search, self.search.as_ref().is_some_and(|s| !s.pins))];
+        let mut tools = vec![(Sign::Search, Act::Search, self.search.as_ref().is_some_and(|s| !s.pins))];
         if self.can_follow(&ch) {
-            tools.insert(0, ("follow", self.follow(ch.id), false));
+            tools.insert(0, (Sign::Follow, self.follow(ch.id), false));
         }
         if matches!(ch.kind, 0 | 5) && self.d.guild(ch.guild_id).is_some_and(|g| g.threads) {
             let on = matches!(&self.popup, Some(Popup::Threads(_)));
-            tools.push(("threads", Act::Threads(ch.id, crate::threads::Tab::Active), on));
+            tools.push((Sign::Threads, Act::Threads(ch.id, crate::threads::Tab::Active), on));
         }
         if !ch.is_forum() {
-            tools.push(("pins", Act::Pins, self.search.as_ref().is_some_and(|s| s.pins)));
+            tools.push((Sign::Pins, Act::Pins, self.search.as_ref().is_some_and(|s| s.pins)));
         }
         if ch.guild_id != 0 || ch.kind == 3 {
-            tools.push(("people", Act::People, self.cfg.people && self.search.is_none()));
+            tools.push((Sign::People, Act::People, self.cfg.people && self.search.is_none()));
         }
         let ours = self.voice.call.as_ref().is_some_and(|c| c.chan == ch.id);
         match ch.kind {
-            1..=3 if ours => tools.push(("leave", Act::Leave, true)),
-            2 => tools.push(("join", Act::Join(ch.id), false)),
-            1 | 3 if !self.d.in_voice(ch.id).is_empty() => tools.push(("join call", Act::Join(ch.id), false)),
-            1 | 3 => tools.push(("call", Act::Call(ch.id), false)),
+            1..=3 | 13 if ours => tools.push((Sign::Leave, Act::Leave, true)),
+            2 | 13 => tools.push((Sign::Join, Act::Join(ch.id), false)),
+            1 | 3 if !self.d.in_voice(ch.id).is_empty() => tools.push((Sign::JoinCall, Act::Join(ch.id), false)),
+            1 | 3 => tools.push((Sign::Call, Act::Call(ch.id), false)),
             _ => {}
         }
         for (s, act, on) in tools.into_iter().rev() {
-            let w = self.tw(s, Face::Small) + self.px(14.0);
+            let w = self.sign_w(s);
             let r = Rect::new(right - w, (hh - self.px(26.0)) / 2, w, self.px(26.0));
             let col = if on || self.hot(&r) { c.bright } else { c.muted };
-            self.centre(cv, s, r, Face::Small, col);
+            self.sign(cv, s, r, Face::Small, col);
             tool_hits.push(Hit { r, act, alt: None });
             right -= w;
         }
@@ -871,7 +998,9 @@ impl App {
         let box_h = (shown * lh + 2 * inner).max(btn);
         let ctx_h = self.px(26.0);
         let has_ctx = self.reply.is_some() || self.editing.is_some();
-        let extra = if has_ctx { ctx_h } else { 0 } + if self.files.is_empty() { 0 } else { ctx_h };
+        let files_w = area.w - 2 * pad - 2 * inner;
+        let files_h = self.strip_height(files_w);
+        let extra = if has_ctx { ctx_h } else { 0 } + files_h;
         let outer = Rect::new(area.x + pad, area.bottom() - foot - box_h - extra, area.w - 2 * pad, box_h + extra);
         let rad = self.px(t.shape.radius as f32);
         cv.boxed(outer, rad, self.px(t.shape.border as f32), c.border, c.input);
@@ -891,39 +1020,28 @@ impl App {
             self.button(cv, r, "x", Act::CancelCtx, false);
             y += ctx_h;
         }
-        if !self.files.is_empty() {
-            let names: Vec<(usize, String)> = self
-                .files
-                .iter()
-                .enumerate()
-                .map(|(i, f)| (i, format!("{} ({}) x", f.0, bytes(f.1.len() as u64))))
-                .collect();
-            let mut x = tx;
-            for (i, n) in names {
-                let w = (self.tw(&n, Face::Small) + self.px(12.0)).min(self.px(220.0));
-                if x + w > outer.right() {
-                    break;
-                }
-                let r = Rect::new(x, y + self.px(3.0), w, ctx_h - self.px(6.0));
-                cv.rrect(r, rad.min(r.h / 2), if self.hot(&r) { c.hover } else { c.raised });
-                self.txt(cv, &n, x + self.px(6.0), r.y + r.h / 2, w - self.px(12.0), Face::Small, c.text);
-                self.on(r, Act::Unattach(i));
-                x += w + self.px(6.0);
-            }
-            y += ctx_h;
-        }
+        self.strip_view(cv, (outer.x + inner, y), files_w);
+        y += files_h;
         let by = outer.bottom() - btn;
         let small = self.px(3.0);
-        if self.d.can_attach(self.chan) {
+        let polls = self.can_poll(self.chan);
+        if polls || self.d.can_attach(self.chan) {
             let r = Rect::new(outer.x + small, by + small, btn - 2 * small, btn - 2 * small);
-            self.button(cv, r, "+", Act::Attach, false);
+            let (sign, act) = match polls {
+                true => (Sign::Plus, Act::Poll(crate::polls::PollAct::Plus)),
+                false => (Sign::Attach, Act::Attach),
+            };
+            self.sign_button(cv, r, sign, act);
         }
         let mut bx = outer.right() - small;
-        for (s, tab) in [(":)", Tab::Emoji), ("GIF", Tab::Gifs), ("★", Tab::Favs)] {
+        for (s, tab) in [(Some(Sign::Emoji), Tab::Emoji), (None, Tab::Gifs), (Some(Sign::Saved), Tab::Favs)] {
             let w = self.px(44.0);
             bx -= w;
             let r = Rect::new(bx, by + small, w - small, btn - 2 * small);
-            self.button(cv, r, s, Act::Picker(tab, None), false);
+            match s {
+                Some(s) => self.sign_button(cv, r, s, Act::Picker(tab, None)),
+                None => self.button(cv, r, "GIF", Act::Picker(tab, None), false),
+            }
         }
 
         let ex = outer.x + btn + inner;
@@ -954,16 +1072,23 @@ impl App {
         let who = self.typing.iter().filter(|t| t.0 == self.chan && self.d.users.contains_key(&t.1));
         let who: Vec<(String, Color)> = who
             .map(|t| {
-                let col = self.d.guild(guild).and_then(|g| g.color_of(t.1)).unwrap_or(c.text);
+                let col =
+                    self.d.guild(guild).and_then(|g| g.color_of(t.1)).map(|r| self.theme.readable(r)).unwrap_or(c.text);
                 (self.d.user_name(t.1, guild), col)
             })
             .collect();
         let slow = self.d.channels.get(&self.chan).map_or(0, |c| c.rate_limit_per_user);
+        self.slow_at = Rect::default();
+        self.slow_shown = crate::compose::wait_text(self.slow_left(self.chan));
         if slow > 0 && !self.d.can_in(self.chan, crate::admin::HURRY) {
-            let s = format!("slow mode, one message every {}", span(slow));
+            let (s, col) = match self.slow_shown.as_str() {
+                "" => (format!("slow mode, one message every {}", span(slow)), c.faint),
+                left => (format!("slow mode, wait {left}"), c.accent),
+            };
             let w = self.tw(&s, Face::Small);
             let x = outer.right() - w - self.px(4.0);
-            self.txt(cv, &s, x, area.bottom() - foot / 2, w + 1, Face::Small, c.faint);
+            self.txt(cv, &s, x, area.bottom() - foot / 2, w + 1, Face::Small, col);
+            self.slow_at = Rect::new(outer.x, area.bottom() - foot, outer.w, foot);
         }
         // Everyone in the colour of their role.
         let mut line: Vec<(String, Color)> = Vec::new();
@@ -994,7 +1119,7 @@ impl App {
         if let Some((a, b)) = ed.selection_bounds() {
             ed.with_buffer(|buf| {
                 for run in buf.layout_runs() {
-                    for (x, w) in run.highlight(a, b) {
+                    for (x, w) in text::marked(&run, a, b) {
                         let r = Rect::new(at.0 + x as i32, at.1 + run.line_top as i32, w.ceil() as i32, lh);
                         cv.fill(r, with_alpha(c.accent, 90));
                     }
@@ -1021,6 +1146,7 @@ impl App {
         let r = Rect::new(area.x + self.px(14.0), bottom - h, w, h);
         self.panel(cv, r);
         for (i, (s, e)) in items.into_iter().enumerate() {
+            let id = e.as_ref().map(|e| e.id);
             let row = Rect::new(r.x + self.px(4.0), r.y + self.px(4.0) + i as i32 * rh, r.w - self.px(8.0), rh);
             let on = i == sel;
             if on || self.hot(&row) {
@@ -1033,7 +1159,10 @@ impl App {
                 self.pic(cv, Rect::new(x, row.y + (rh - s) / 2, s, s), &req, 0);
                 x += s + self.px(8.0);
             }
-            let col = if on { c.selected_text } else { c.text };
+            // A role is written in its colour, which tells it from a person.
+            let guild = self.d.guild(self.guild_of(self.chan));
+            let role = id.and_then(|id| guild?.roles.get(&id)).filter(|r| r.color != 0);
+            let col = if on { c.selected_text } else { role.map_or(c.text, |r| 0xff00_0000 | r.color) };
             self.txt(cv, &s, x, row.y + rh / 2, row.right() - x, Face::Ui, col);
             self.on(row, Act::Complete(i));
         }
@@ -1041,6 +1170,7 @@ impl App {
 
     /// A floating surface that keeps clicks from reaching what is below.
     pub fn panel(&mut self, cv: &mut Canvas, r: Rect) {
+        self.popup_covers(cv, r);
         let t = self.theme.clone();
         let rad = self.px(t.shape.radius as f32);
         let one = self.px(1.0);
@@ -1066,7 +1196,7 @@ impl App {
         if log.mark != 0 && p.id <= log.mark && m.id > log.mark {
             f |= NEW | HEAD;
         }
-        let plain = |k: u8| matches!(k, 0 | 19);
+        let plain = |k: u8| !system::is(k);
         if m.author.id != p.author.id
             || m.author.username != p.author.username
             || b - a > 420
@@ -1095,6 +1225,9 @@ impl App {
         let m = &log.msgs[i];
         let f = Self::flags(log, i);
         let frame = self.imgs.frame;
+        if m.poll.is_some() && self.poll_outdated(m.id) {
+            self.lay.forget(m.id);
+        }
         if let Some(l) = self.lay.lays.get_mut(&m.id) {
             if l.0 == f {
                 l.2 = frame;
@@ -1130,11 +1263,7 @@ impl App {
             }
         }
         // Messages being sent sit under the newest one.
-        let mut foot = 0;
-        let mine: Vec<String> = self.pending.iter().filter(|p| p.channel == chan).map(|p| p.text.clone()).collect();
-        if !mine.is_empty() {
-            foot = mine.len() as i32 * self.px(22.0) + self.px(6.0);
-        }
+        let foot = self.pending_height(chan);
         // Walk up from the newest message. When the top of what is loaded
         // turns out to be on screen, the scroll position was too large.
         for _ in 0..2 {
@@ -1149,7 +1278,14 @@ impl App {
                 }
             }
         }
-        let mut y = area.bottom() - pad - foot + log.scroll as i32;
+        let newest = log.msgs.last().map_or(0, |m| m.id);
+        let still = log.scroll == 0.0 && !log.newer;
+        self.chat_moves(chan, newest, foot, still, |a, was| {
+            let i = log.msgs.iter().position(|m| m.id == was)?;
+            Some((i + 1..log.msgs.len()).map(|k| a.height(&log, k, area.w)).sum())
+        });
+        let down = foot - self.motion.rise as i32;
+        let mut y = area.bottom() - pad - down + log.scroll as i32;
         let mut top_seen = log.msgs.is_empty();
         let mut bar = None;
         for i in (0..log.msgs.len()).rev() {
@@ -1173,15 +1309,10 @@ impl App {
         }
         let bottom = area.bottom() - pad - foot + log.scroll as i32;
         self.new_seen(&mut log, area, bottom);
-        let mut fy = area.bottom() - pad - foot + log.scroll as i32 + self.px(6.0);
-        for s in mine {
-            let s = if s.is_empty() { "Sending".into() } else { s };
-            self.txt(cv, &s, area.x + self.px(64.0), fy + self.px(11.0), area.w - self.px(80.0), Face::Ui, c.faint);
-            fy += self.px(22.0);
-        }
+        let fy = area.bottom() - pad - down + log.scroll as i32 + self.px(6.0);
+        self.pending_view(cv, chan, area.x + self.px(64.0), fy, area.w - self.px(80.0));
         let need = top_seen && log.more && !log.loading && log.error.is_none();
         let oldest = log.msgs.first().map_or(0, |m| m.id);
-        let newest = log.msgs.last().map_or(0, |m| m.id);
         let fresh = log.newer && !log.loading && log.error.is_none() && log.scroll < area.h as f32;
         if log.msgs.is_empty() {
             let s = match &log.error {
@@ -1197,6 +1328,7 @@ impl App {
             cv.boxed(r, self.px(t.shape.radius as f32), self.px(1.0), c.border, c.raised);
             self.button(cv, r, "Jump to latest", Act::Bottom, false);
         }
+        self.chat_fade(cv, area);
         self.new_bar(cv, &log, area);
         cv.clip = old;
         self.logs.insert(chan, log);
@@ -1232,13 +1364,14 @@ impl App {
         let Some(first) = news.next() else { return };
         let n = 1 + news.count();
         let whole = first.id != log.msgs[0].id || !log.more;
+        let over = if log.newer { "More than " } else { "" };
         let what = if n == 1 { "message" } else { "messages" };
         // Only a full history knows the number and where it starts.
         let (s, to) = if whole {
             let t = unix_secs(first.id);
             let today = crate::local(t).0 == crate::local(crate::now()).0;
             let when = if today { crate::clock(t) } else { crate::day_name(t) };
-            (format!("{n} new {what} since {when}"), first.id)
+            (format!("{over}{n} new {what} since {when}"), first.id)
         } else {
             (format!("More than {n} new {what}"), log.mark)
         };
@@ -1269,6 +1402,7 @@ impl App {
             cv.fill(r, c.hover);
         }
         self.hits.push(Hit { r: clip, act: Act::Row, alt: Some(Act::MsgMenu(m.id)) });
+        self.poll_seen(m);
         let Some((f, lay, used)) = self.lay.lays.remove(&m.id) else { return false };
         let guild = self.guild_of(m.channel_id);
         let area = self.area_msgs;
@@ -1281,21 +1415,21 @@ impl App {
     fn message_bar(&mut self, cv: &mut Canvas, m: &Message, r: Rect, t: &Rc<Theme>) {
         let c = &t.colors;
         {
-            let (bw, bh) = (self.px(52.0), self.px(26.0));
+            let (bw, bh) = (self.px(if self.cfg.icons { 34.0 } else { 52.0 }), self.px(26.0));
             let mut acts = Vec::new();
             if self.d.can_react(m.channel_id) {
-                acts.push((":)", Act::Picker(Tab::Emoji, Some(m.id))));
+                acts.push((Sign::React, Act::Picker(Tab::Emoji, Some(m.id))));
             }
             if self.d.silenced(m.channel_id).is_none() && !matches!(m.kind, 18 | 21) {
-                acts.push(("reply", Act::Reply(m.id)));
+                acts.push((Sign::Reply, Act::Reply(m.id)));
             }
-            acts.push(("more", Act::MsgMenu(m.id)));
+            acts.push((Sign::More, Act::MsgMenu(m.id)));
             let n = acts.len() as i32;
             let y = (r.y - bh / 2).max(self.area_msgs.y + self.px(2.0));
             let bar = Rect::new(r.right() - self.px(20.0) - n * bw, y, n * bw, bh);
             cv.boxed(bar, self.px(t.shape.radius as f32), self.px(1.0), c.border, c.raised);
             for (i, (s, a)) in acts.into_iter().enumerate() {
-                self.button(cv, Rect::new(bar.x + i as i32 * bw, bar.y, bw, bh), s, a, false);
+                self.sign_button(cv, Rect::new(bar.x + i as i32 * bw, bar.y, bw, bh), s, a);
             }
         }
     }
@@ -1325,6 +1459,7 @@ impl App {
                     }
                 }
                 Pk::Centre(s, face, col) => self.centre(cv, s, pr, *face, *col),
+                Pk::Invite(code) => self.invite_card(cv, pr, code, area),
                 Pk::Text(b, col) => {
                     let mut sel = Vec::new();
                     if msg != 0 {
@@ -1334,6 +1469,17 @@ impl App {
                     self.block_view(cv, b, *col, pr, msg, area, &sel)
                 }
                 Pk::Mark(b, col) => self.block_view(cv, b, *col, pr, msg, area, &[]),
+                Pk::Star(_) => {}
+                Pk::Hover(rad) => {
+                    if self.hot(&pr.intersect(&area)) && self.popup.is_none() {
+                        cv.rrect(pr, *rad, c.hover);
+                    }
+                }
+                Pk::Button(s, strong) => {
+                    let n = self.hits.len();
+                    self.button(cv, pr, s, Act::Block, *strong);
+                    self.hits.truncate(n);
+                }
             }
             if let Some(a) = &p.act {
                 let alt = match a {
@@ -1341,6 +1487,9 @@ impl App {
                     _ => alt.clone(),
                 };
                 self.hits.push(Hit { r: pr.intersect(&area), act: a.clone(), alt });
+            }
+            if let Pk::Star(k) = &p.k {
+                self.star_view(cv, k, pr, area, msg);
             }
         }
     }
@@ -1364,17 +1513,23 @@ impl App {
         let rects = text::span_rects(b, r.x, r.y);
         for (i, sr) in &rects {
             let act = match &b.spans[*i] {
-                Span::Link(u) => Some(Act::Url(u.clone())),
+                Span::Link(u) => Some(self.leads(!b.veiled.contains(i), u)),
+                Span::Jump(u) => Some(Act::Url(u.clone())),
                 Span::Channel(c) if self.d.channels.contains_key(c) || guild_threads => Some(Act::Open(*c)),
-                Span::User(u) => Some(Act::Profile(*u)),
+                Span::User(u) | Span::Tap(Tap::Person(u)) => Some(Act::Profile(*u)),
+                Span::Tap(Tap::Message(c, m)) => Some(Act::Goto(*c, *m)),
+                Span::Tap(Tap::Thread(t)) if self.d.channels.contains_key(t) || guild_threads => Some(Act::Open(*t)),
+                Span::Tap(Tap::Pins) => Some(Act::Pins),
                 Span::Spoiler if !shown => Some(Act::Spoiler(msg)),
                 _ => None,
             };
             match &b.spans[*i] {
                 Span::Code => cv.fill(*sr, c.code_bg),
-                Span::User(_) | Span::Role(_) | Span::Everyone | Span::Channel(_) => cv.fill(*sr, c.mention_bg),
+                Span::User(_) | Span::Role(_) | Span::Everyone | Span::Channel(_) | Span::Jump(_) => {
+                    cv.fill(*sr, c.mention_bg)
+                }
                 Span::Spoiler => cv.fill(*sr, if shown { c.raised } else { c.faint }),
-                Span::Link(_) if self.hot(sr) => {
+                Span::Link(_) | Span::Tap(_) if self.hot(sr) => {
                     cv.fill(Rect::new(sr.x, sr.bottom() - self.px(3.0), sr.w, self.px(1.0)), c.link)
                 }
                 _ => {}
@@ -1409,7 +1564,7 @@ impl App {
     }
 
     /// One unwrapped piece of text at an exact pixel size.
-    fn plain_text(&mut self, s: &str, size: f32, col: Color) -> TextBlock {
+    pub(crate) fn plain_text(&mut self, s: &str, size: f32, col: Color) -> TextBlock {
         let t = self.theme.clone();
         let look = Look {
             family: &t.fonts.ui,
@@ -1420,6 +1575,7 @@ impl App {
             link: col,
             mention: col,
             code_color: col,
+            tint: [col; 4],
             emoji: size,
             uni: 1.0,
         };
@@ -1427,7 +1583,7 @@ impl App {
         self.fonts.layout(&runs, &look, 4000, &|_| (String::new(), None))
     }
 
-    fn rich(&mut self, runs: &[Run], size: f32, col: Color, w: i32, guild: Id, big: bool) -> TextBlock {
+    pub fn rich(&mut self, runs: &[Run], size: f32, col: Color, w: i32, guild: Id, big: bool) -> TextBlock {
         let t = self.theme.clone();
         let c = &t.colors;
         let k = self.cfg.size(Sz::Emoji);
@@ -1444,10 +1600,14 @@ impl App {
             link: c.link,
             mention: c.mention,
             code_color: c.code_text,
+            tint: [c.code_keyword, c.code_string, c.code_number, c.code_comment],
             emoji: emoji + 2.0 * self.scale,
         };
         let d = &self.d;
-        self.fonts.layout(runs, &look, w, &|s| d.mention(s, guild))
+        self.fonts.layout(runs, &look, w, &|s| {
+            let (name, col) = d.mention(s, guild);
+            (name, col.map(|r| t.readable(r)))
+        })
     }
 
     /// Lays out marked-up text at (x, y) and returns the y below it.
@@ -1464,7 +1624,7 @@ impl App {
     ) -> i32 {
         let t = self.theme.clone();
         let c = &t.colors;
-        let mut blocks = text::parse(src);
+        let mut blocks = text::parse(&self.veil(src));
         let big = tail.is_none() && text::only_emoji(&blocks);
         if let Some(s) = tail {
             let run = Run { text: format!(" {s}"), st: 0, span: None };
@@ -1510,6 +1670,39 @@ impl App {
         y
     }
 
+    /// Puts a star on the picture that was just laid out, if there is one.
+    fn star(&self, out: &mut Vec<Part>, from: usize, keep: impl FnOnce() -> Keep) {
+        let big = |p: &&Part| {
+            matches!((&p.k, &p.act), (Pk::Pic(..), Some(Act::Zoom(_) | Act::Play(_))))
+                && p.r.w >= self.px(90.0)
+                && p.r.h >= self.px(44.0)
+        };
+        if let Some(r) = out[from..].iter().rev().find(big).map(|p| p.r) {
+            out.push(Part { r, k: Pk::Star(Box::new(keep())), act: None });
+        }
+    }
+
+    fn star_view(&mut self, cv: &mut Canvas, k: &Keep, pic: Rect, area: Rect, msg: Id) {
+        if self.popup.is_some() || !self.hot(&pic.intersect(&area)) {
+            return;
+        }
+        self.kept_ask();
+        let t = self.theme.clone();
+        let c = &t.colors;
+        let (n, gap) = (self.px(30.0), self.px(6.0));
+        let r = Rect::new(pic.right() - n - gap, pic.y + gap, n, n);
+        let saved = self.stars.find(k).is_some();
+        cv.boxed(r, self.px(t.shape.radius as f32), self.px(1.0), c.border, c.raised);
+        let col = match (saved, self.hot(&r)) {
+            (true, _) => c.accent,
+            (_, true) => c.bright,
+            _ => c.muted,
+        };
+        self.sign(cv, if saved { Sign::Unsave } else { Sign::Save }, r, Face::Ui, col);
+        let alt = (msg != 0).then_some(Act::MsgMenu(msg));
+        self.hits.push(Hit { r: r.intersect(&area), act: Act::Star(Box::new(k.clone())), alt });
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn media(
         &mut self,
@@ -1528,7 +1721,7 @@ impl App {
         let r = Rect::new(x, y, mw, mh);
         let req = ImgReq { url: sized(&m.proxy_url, mw as u32, anim), w: mw as u32, h: mh as u32, animate: anim };
         let act = if video {
-            Act::Play(open.into())
+            self.original(open, &m.proxy_url, true)
         } else {
             let z = Zoom {
                 proxy: m.proxy_url.clone(),
@@ -1561,18 +1754,20 @@ impl App {
         // nothing to show for it.
         let usable = |m: &Option<Media>| m.clone().filter(|m| !m.proxy_url.is_empty() && m.width > 0 && m.height > 0);
         let bare = e.title.is_empty() && e.description.is_empty();
+        // Fluxer passes films on, so that the other site doesn't learn who watches.
+        let film = usable(&e.video).filter(|m| m.content_type.starts_with("video/")).map(|m| m.proxy_url);
         if e.kind == "gifv" || (e.kind == "image" && bare) {
             // The still or animated thumbnail is far cheaper than its video.
             if let Some(m) = usable(&e.thumbnail).or_else(|| usable(&e.image)) {
                 return self.media(out, &m, x, y, w, &e.url, e.kind == "gifv", false);
             }
             if let Some(m) = usable(&e.video) {
-                return self.media(out, &m, x, y, w, &m.url, false, true);
+                return self.media(out, &m, x, y, w, film.as_ref().unwrap_or(&m.url), false, true);
             }
         }
         if e.kind == "video" && bare {
             if let Some(m) = usable(&e.video).or_else(|| usable(&e.thumbnail)) {
-                return self.media(out, &m, x, y, w, &e.url, false, true);
+                return self.media(out, &m, x, y, w, film.as_ref().unwrap_or(&e.url), false, true);
             }
         }
         let w = w.min(self.px(480.0));
@@ -1655,7 +1850,8 @@ impl App {
         if small.is_none() {
             let is_video = video.is_some() || e.kind == "video";
             if let Some(m) = image.or(thumb) {
-                iy = self.media(out, &m, ix, iy, iw, if e.url.is_empty() { &m.url } else { &e.url }, false, is_video);
+                let open = film.as_ref().unwrap_or(if e.url.is_empty() { &m.url } else { &e.url });
+                iy = self.media(out, &m, ix, iy, iw, open, false, is_video);
             }
         }
         let mut foot = e.footer.as_ref().map(|f| f.name.clone()).unwrap_or_default();
@@ -1686,11 +1882,14 @@ impl App {
         &mut self,
         out: &mut Vec<Part>,
         s: &Snapshot,
+        msg: Id,
         x: i32,
         mut y: i32,
         w: i32,
         guild: Id,
         tail: Option<&str>,
+        // The channel and message, unless it was forwarded from elsewhere.
+        at: Option<(Id, Id)>,
     ) -> i32 {
         let t = self.theme.clone();
         let c = &t.colors;
@@ -1711,8 +1910,22 @@ impl App {
                 let s = format!("{} is no longer available", a.filename);
                 out.push(Part { r, k: Pk::Label(s, Face::Ui, c.muted), act: None });
                 y += self.px(26.0);
+            } else if u64::from(a.media.flags) & crate::attach::SPOILER != 0 && !self.revealed.contains(&msg) {
+                // Neither the picture nor the name is given away.
+                let r = Rect::new(x, y + self.px(2.0), w.min(self.px(380.0)), self.px(64.0));
+                let rad = self.px(t.shape.radius as f32);
+                out.push(Part { r, k: Pk::Box(c.border, c.raised, rad), act: Some(Act::Spoiler(msg)) });
+                let s = "Spoiler. Click to show.".to_string();
+                out.push(Part { r, k: Pk::Centre(s, Face::Ui, c.muted), act: None });
+                y = r.bottom() + self.px(6.0);
+                continue;
             } else if ((img && k != "image/svg+xml") || vid) && a.media.width > 0 && a.media.height > 0 {
+                let from = out.len();
                 y = self.media(out, &a.media, x, y + self.px(2.0), w, &a.media.url, false, vid);
+                self.star(out, from, || match at {
+                    Some((chan, msg)) => Keep::file(chan, msg, a.id, &a.media.url),
+                    None => Keep::url(&a.media.url),
+                });
             } else {
                 let act = if k.starts_with("audio/") {
                     Act::Play(a.media.url.clone())
@@ -1728,9 +1941,22 @@ impl App {
                 out.push(Part { r: sr, k: Pk::Label(bytes(a.size), Face::Small, c.muted), act: None });
                 y = r.bottom() + self.px(6.0);
             }
+            if !a.description.is_empty() {
+                let h = self.px(20.0);
+                let line = a.description.replace('\n', " ");
+                out.push(Part { r: Rect::new(x, y, w, h), k: Pk::Label(line, Face::Small, c.muted), act: None });
+                y += h + self.px(2.0);
+            }
         }
-        for e in &s.embeds {
+        for (n, e) in s.embeds.iter().enumerate() {
+            let from = out.len();
             y = self.embed(out, e, x, y + self.px(2.0), w, guild);
+            let media = [&e.image, &e.video, &e.thumbnail].into_iter().flatten().next();
+            let url = if e.kind == "gifv" { &e.url } else { media.map_or(&e.url, |m| &m.url) };
+            self.star(out, from, || match at {
+                Some((chan, msg)) => Keep::embed(chan, msg, n, e),
+                None => Keep::url(url),
+            });
         }
         for st in &s.stickers {
             let p = self.px(140.0);
@@ -1800,32 +2026,27 @@ impl App {
             let mut first = (**r).clone();
             first.kind = 0;
             first.reactions.clear();
+            // Votes are cast on the message itself.
+            if first.poll.is_some() {
+                first.content = crate::polls::brief(&first).unwrap_or_default();
+                first.poll = None;
+            }
             let l = self.lay_message(&first, HEAD, width);
             let dy = y + h - self.px(6.0);
             out.extend(l.parts.into_iter().map(|p| Part { r: Rect { y: p.r.y + dy, ..p.r }, ..p }));
             return Lay { h: l.h + dy, parts: out };
         }
-        if !matches!(m.kind, 0 | 19) {
-            let who = self.d.user_name(m.author.id, guild);
-            let s = match m.kind {
-                1 => format!("{who} added someone"),
-                2 => format!("{who} left or removed someone"),
-                3 => format!("{who} started a call"),
-                4 => format!("{who} renamed this to {}", m.content),
-                5 => format!("{who} changed the icon"),
-                6 => format!("{who} pinned a message"),
-                7 => format!("{who} joined"),
-                12 => format!("{who} followed an announcement channel"),
-                18 => format!("{who} started a thread: {}", m.content),
-                21 => "The message this thread started from is gone.".into(),
-                _ if m.content.is_empty() => format!("{who} did something this version can't show"),
-                _ => m.content.clone(),
-            };
-            let r = Rect::new(x, y, w, self.px(24.0));
-            let to = m.message_reference.map_or(0, |r| r.channel_id);
-            let act = (m.kind == 18 && to != 0).then_some(Act::Open(to));
-            out.push(Part { r, k: Pk::Label(format!("{s}  {when}"), Face::Ui, c.muted), act });
-            return Lay { h: y + self.px(26.0), parts: out };
+        if m.kind == crate::polls::RESULT {
+            return self.poll_result(m, x, y, w, guild);
+        }
+        if system::is(m.kind) {
+            // Muted text that wraps, with the time after it.
+            let mut runs = system::line(m, &self.d, guild);
+            runs.push(Run { text: format!("  {when}"), st: 0, span: None });
+            let text = self.rich(&runs, self.theme.fonts.size * 0.95, c.muted, w, guild, false);
+            let (tw, th) = (text.w, text.h);
+            out.push(Part { r: Rect::new(x, y + self.px(3.0), tw, th), k: Pk::Text(text, c.muted), act: None });
+            return Lay { h: y + th + self.px(6.0), parts: out };
         }
         if m.kind == 19 {
             let h = self.px(20.0);
@@ -1839,9 +2060,11 @@ impl App {
                     } else {
                         self.d.user_name(r.author.id, guild)
                     };
-                    let mut s = text::plain(&r.content, &|s| self.d.mention(s, guild).0);
+                    let said = crate::polls::brief(r)
+                        .unwrap_or_else(|| text::plain(&r.content, &|s| self.d.mention(s, guild).0));
+                    let mut s = self.veil(&said).into_owned();
                     if s.is_empty() {
-                        s = "an attachment".into();
+                        s = if r.message_snapshots.is_empty() { "an attachment" } else { "a forwarded message" }.into();
                     }
                     (format!("re {who}: {}", s.chars().take(160).collect::<String>()), Some(Act::Jump(r.id)))
                 }
@@ -1871,7 +2094,7 @@ impl App {
             let mut nx = x;
             for (s, face, col, act) in [
                 (t.shape.author_prefix.clone(), Face::MsgName, c.muted, None),
-                (name, Face::MsgName, col.unwrap_or(c.bright), who),
+                (name, Face::MsgName, col.map_or(c.bright, |r| t.readable(r)), who),
                 (t.shape.author_suffix.clone(), Face::MsgName, c.muted, None),
                 (tag.into(), Face::Tag, c.on_accent, None),
                 (when, Face::MsgSmall, c.muted, None),
@@ -1899,13 +2122,33 @@ impl App {
             attachments: m.attachments.clone(),
             stickers: m.stickers.clone(),
         };
-        y = self.body(&mut out, &own, x, y, w, guild, tail);
+        y = self.body(&mut out, &own, m.id, x, y, w, guild, tail, Some((m.channel_id, m.id)));
+        y = self.poll_parts(&mut out, m, x, y, w);
+        for code in self.invite_codes(m) {
+            let r = Rect::new(x, y + self.px(2.0), w.min(self.px(420.0)), self.invite_height());
+            out.push(Part { r, k: Pk::Invite(code), act: None });
+            y = r.bottom() + self.px(4.0);
+        }
         for s in &m.message_snapshots {
             let r = Rect::new(x, y, w, self.px(20.0));
-            out.push(Part { r, k: Pk::Label("Forwarded".into(), Face::Small, c.muted), act: None });
+            // Where it came from is named only to someone who can see it there.
+            let from = m.message_reference.filter(|r| r.kind == 1 && self.d.sees(r.channel_id));
+            let (label, act) = match from {
+                Some(r) => {
+                    let ch = self.d.channels.get(&r.channel_id);
+                    let (mark, there) = ch.map_or(("", 0), |c| (c.mark(), c.guild_id));
+                    let mut s = format!("Forwarded from {mark}{}", self.d.chan_name(r.channel_id));
+                    if let Some(g) = self.d.guild(there).filter(|g| g.id != guild) {
+                        s = format!("{s} in {}", g.name);
+                    }
+                    (s, Some(Act::Goto(r.channel_id, r.message_id)))
+                }
+                None => ("Forwarded".into(), None),
+            };
+            out.push(Part { r, k: Pk::Label(label, Face::Small, c.muted), act });
             let start = r.bottom();
             let dx = self.px(12.0);
-            y = self.body(&mut out, s, x + dx, start, w - dx, guild, None);
+            y = self.body(&mut out, s, m.id, x + dx, start, w - dx, guild, None, None);
             out.push(Part {
                 r: Rect::new(x, start, self.px(3.0), y - start),
                 k: Pk::Box(c.border, c.border, 0),
@@ -2012,8 +2255,10 @@ impl App {
             let b = self.text_part(m, p)?;
             let (line, i) = b.buf.lines.iter().enumerate().find_map(|(n, l)| Some((n, l.text().find(s)?)))?;
             let (from, to) = (Cursor::new(line, i), Cursor::new(line, i + s.len()));
-            let (top, h, (x, w)) =
-                b.buf.layout_runs().find_map(|r| Some((r.line_top, r.line_height, r.highlight(from, to).next()?)))?;
+            let (top, h, (x, w)) = b
+                .buf
+                .layout_runs()
+                .find_map(|r| Some((r.line_top, r.line_height, text::marked(&r, from, to).first().copied()?)))?;
             let r = Rect::new(at.x + x as i32, at.y + top as i32, w.ceil() as i32, h as i32);
             Some(r.intersect(&at)).filter(|r| r.y >= self.area_msgs.y && r.bottom() <= self.area_msgs.bottom())
         })
@@ -2066,7 +2311,7 @@ impl App {
         let Some((from, to)) = self.selected_in(b, msg, part) else { return vec![] };
         let mut out = Vec::new();
         for run in b.buf.layout_runs() {
-            for (x, w) in run.highlight(from, to) {
+            for (x, w) in text::marked(&run, from, to) {
                 out.push(Rect::new(x as i32, run.line_top as i32, w.ceil() as i32, run.line_height as i32));
             }
         }
@@ -2159,7 +2404,7 @@ impl App {
                     if !here {
                         cv.fill(ar, with_alpha(c.sidebar, 150));
                     }
-                    let col = self.d.guild(guild).and_then(|g| g.color_of(id)).unwrap_or(c.text);
+                    let col = self.d.guild(guild).and_then(|g| g.color_of(id)).map(|r| t.readable(r)).unwrap_or(c.text);
                     let col = if here { col } else { c.faint };
                     let tx = ar.right() + self.px(9.0);
                     let mut tw = r.right() - tx - self.px(4.0);
@@ -2186,9 +2431,15 @@ impl App {
     }
 
     fn search_view(&mut self, cv: &mut Canvas, area: Rect) {
+        let f = self.found_view(cv, area);
+        self.offers_view(cv, f);
+    }
+
+    /// The field and what was found. Gives where the field is.
+    fn found_view(&mut self, cv: &mut Canvas, area: Rect) -> Rect {
         let t = self.theme.clone();
         let c = &t.colors;
-        let Some(mut s) = self.search.take() else { return };
+        let Some(mut s) = self.search.take() else { return Rect::default() };
         let pad = self.px(12.0);
         let fh = self.px(34.0);
         let close = self.px(28.0);
@@ -2212,13 +2463,8 @@ impl App {
         let (x, w) = (area.x + pad, area.w - 2 * pad);
         let note = match (&s.error, &s.done) {
             (Some(e), _) => vec![e.clone()],
-            (_, None) => [
-                "Enter searches this server or conversation.",
-                "from:name  in:channel",
-                "has:image, video, file or link",
-            ]
-            .map(String::from)
-            .to_vec(),
+            (_, None) if s.offers.is_empty() => vec!["Enter searches this server or conversation.".into()],
+            (_, None) => vec![],
             _ if s.busy && s.hits.is_empty() => vec![if s.pins { "Loading" } else { "Searching" }.into()],
             _ if s.hits.is_empty() => vec![if s.pins { "Nothing is pinned here." } else { "Nothing found." }.into()],
             _ => vec![],
@@ -2229,7 +2475,7 @@ impl App {
         }
         if s.hits.is_empty() {
             self.search = Some(s);
-            return;
+            return f;
         }
         let guild = self.guild_of(self.chan);
         if self.lay.found_w != w {
@@ -2238,7 +2484,9 @@ impl App {
         }
         let size = t.fonts.size * self.scale * self.cfg.size(Sz::Text);
         for m in &s.hits[self.lay.found.len().min(s.hits.len())..] {
-            let mut body = text::plain(&m.content, &|s| self.d.mention(s, guild).0);
+            let said =
+                crate::polls::brief(m).unwrap_or_else(|| text::plain(&m.content, &|s| self.d.mention(s, guild).0));
+            let mut body = self.veil(&said).into_owned();
             if body.trim().is_empty() {
                 body = match (m.attachments.first(), m.embeds.first()) {
                     (Some(a), _) => a.filename.clone(),
@@ -2278,7 +2526,8 @@ impl App {
             let edge = if hot { c.accent } else { c.border };
             cv.boxed(r, self.px(t.shape.radius as f32), self.px(1.0), edge, c.raised);
             let cy = r.y + gap + self.px(8.0);
-            let col = self.d.guild(guild).and_then(|g| g.color_of(m.author.id)).unwrap_or(c.bright);
+            let col =
+                self.d.guild(guild).and_then(|g| g.color_of(m.author.id)).map(|r| t.readable(r)).unwrap_or(c.bright);
             let name = if m.webhook_id == 0 { self.d.user_name(m.author.id, guild) } else { m.author.display().into() };
             let nw = self.txt(cv, &name, r.x + pad, cy, w / 2, Face::Name, col);
             let when = crate::when(unix_secs(m.id));
@@ -2302,6 +2551,7 @@ impl App {
         }
         cv.clip = old;
         self.search = Some(s);
+        f
     }
 
     fn popup_view(&mut self, cv: &mut Canvas) {
@@ -2311,34 +2561,45 @@ impl App {
         }
         // Everything below stops reacting while a popup is open.
         self.hits.clear();
+        self.signs.clear();
         let (w, h) = self.size;
         self.on(Rect::new(0, 0, w, h), Act::Close);
+        self.popup_uncover();
         self.popup = Some(self.draw_popup(cv, p));
+        self.popup_fade(cv);
     }
 
     fn draw_popup(&mut self, cv: &mut Canvas, mut p: Popup) -> Popup {
         match &mut p {
             Popup::Menu { x, y, items } => self.menu_view(cv, *x, *y, items),
             Popup::Switcher { q, sel } => self.switcher_view(cv, q, *sel),
+            Popup::Forward(f) => self.forward_view(cv, f),
             Popup::Zoom(z) => self.zoom_view(cv, z),
             Popup::Ask(a) => self.ask_view(cv, a),
+            Popup::Way(w) => self.way_view(cv, w),
             Popup::Picker { tab, q, react, scroll } => *scroll = self.picker_view(cv, *tab, q, *react, *scroll),
             Popup::Profile(s) => s.scroll = self.profile_view(cv, s),
             Popup::Settings { page, scroll } => *scroll = self.settings_view(cv, *page, *scroll),
             Popup::Admin(a) => self.admin_view(cv, a),
+            Popup::Maker(m) => self.maker_view(cv, m),
             Popup::Threads(t) => self.threads_view(cv, t),
             Popup::Friends { circle, scroll } => *scroll = self.friends_view(cv, *circle, *scroll),
+            Popup::Inbox(i) => self.inbox_view(cv, i),
+            Popup::Places(p) => self.join_view(cv, p),
+            Popup::Group(p) => self.group_view(cv, p),
+            Popup::Polls(panel) => self.poll_panel(cv, panel),
         }
         p
     }
 
     /// Lays out someone's profile, `w` wide, and says how tall it is.
     /// `name` stands in for the name they go by, while it is being edited.
-    fn profile_parts(&mut self, s: &Sheet, w: i32, name: Option<String>) -> (Vec<Part>, i32) {
+    fn profile_parts(&mut self, s: &Sheet, w: i32, name: Option<(String, Id)>) -> (Vec<Part>, i32) {
         let t = self.theme.clone();
         let c = &t.colors;
         let user = s.user;
-        let guild = if name.is_some() { 0 } else { self.guild_of(self.chan) };
+        let preview = name.is_some();
+        let guild = name.as_ref().map_or_else(|| self.guild_of(self.chan), |n| n.1);
         let known = self.d.users.get(&user).cloned().unwrap_or(User { id: user, ..Default::default() });
         let full = s.data.as_ref().and_then(|d| d.as_ref().ok());
         let empty = ProfileData::default();
@@ -2392,8 +2653,8 @@ impl App {
 
         let mut y = ar.bottom() + self.px(10.0);
         let line = self.px(20.0);
-        let col = self.d.guild(guild).and_then(|g| g.color_of(user)).unwrap_or(c.bright);
-        let name = name.unwrap_or_else(|| self.d.user_name(user, guild));
+        let col = self.d.guild(guild).and_then(|g| g.color_of(user)).map(|r| t.readable(r)).unwrap_or(c.bright);
+        let name = name.map(|n| n.0).unwrap_or_else(|| self.d.user_name(user, guild));
         let (face, nh) = if s.full { (Face::Big, self.px(36.0)) } else { (Face::Name, line) };
         let nw = self.tw(&name, face).min(iw - self.px(60.0));
         out.push(Part { r: Rect::new(ix, y, nw + 1, nh), k: Pk::Label(name, face, col), act: None });
@@ -2401,7 +2662,7 @@ impl App {
             self.tag(&mut out, "BOT", ix + nw + self.px(8.0), y + nh / 2);
         }
         y += nh;
-        let mut under = known.handle();
+        let mut under = self.handle_of(&known);
         let pronouns = pick(&own.pronouns, &base.pronouns);
         if !pronouns.is_empty() {
             under += &format!(", {pronouns}");
@@ -2481,7 +2742,7 @@ impl App {
             } else {
                 rows.extend(friends.into_iter().map(|u| {
                     let act = Act::FullProfile(u.id);
-                    (Pk::Avatar(Box::new(u.clone())), u.display().to_string(), u.handle(), act)
+                    (Pk::Avatar(Box::new(u.clone())), u.display().to_string(), self.handle_of(u), act)
                 }));
             }
             for (icon, name, sub, act) in rows {
@@ -2538,14 +2799,14 @@ impl App {
                 y += th;
             }
         }
-        if !pr.connected_accounts.is_empty() {
+        if !pr.connected_accounts.is_empty() && !self.cfg.streamer {
             y += self.px(6.0);
             head(&mut out, &mut y, "Elsewhere");
             for a in &pr.connected_accounts {
                 let link = !a.url.is_empty();
                 let tw = self.tw(&a.name, Face::Ui).min(iw) + 1;
                 let k = Pk::Label(a.name.clone(), Face::Ui, if link { c.link } else { c.text });
-                let act = link.then(|| Act::Url(a.url.clone()));
+                let act = link.then(|| self.leads(crate::links::plain(&a.name, &a.url), &a.url));
                 out.push(Part { r: Rect::new(ix, y, tw, self.px(24.0)), k, act });
                 y += self.px(24.0);
             }
@@ -2564,7 +2825,7 @@ impl App {
             let (h, gap) = (self.px(22.0), self.px(5.0));
             let mut rx = ix;
             for (_, name, color) in roles {
-                let col = if color == 0 { c.text } else { 0xff00_0000 | color };
+                let col = if color == 0 { c.text } else { t.readable(color) };
                 let rw = (self.tw(&name, Face::Small) + self.px(14.0)).min(iw);
                 if rx + rw > ix + iw && rx > ix {
                     rx = ix;
@@ -2576,6 +2837,26 @@ impl App {
                 rx += rw + gap;
             }
             y += h + gap;
+        }
+        if !preview && !self.cfg.streamer {
+            y += self.px(6.0);
+            let act = Some(self.note_ask(user));
+            match self.d.notes.get(&user).cloned() {
+                Some(note) => {
+                    head(&mut out, &mut y, "Private note");
+                    let runs = [Run { text: note, st: 0, span: None }];
+                    let tb = self.rich(&runs, t.fonts.size, c.text, iw, guild, false);
+                    let (tw, th) = (tb.w, tb.h);
+                    out.push(Part { r: Rect::new(ix, y, tw, th), k: Pk::Text(tb, c.text), act });
+                    y += th;
+                }
+                None => {
+                    let s = "Add a private note";
+                    let r = Rect::new(ix, y, self.tw(s, Face::Small) + 1, line);
+                    out.push(Part { r, k: Pk::Label(s.into(), Face::Small, c.link), act });
+                    y += line;
+                }
+            }
         }
         (out, y)
     }
@@ -2647,13 +2928,14 @@ impl App {
     }
 
     /// The card inside `r`, only to look at.
-    pub fn preview_card(&mut self, cv: &mut Canvas, r: Rect, s: &Sheet, name: Option<String>) {
+    pub fn preview_card(&mut self, cv: &mut Canvas, r: Rect, s: &Sheet, name: Option<(String, Id)>) {
+        let guild = name.as_ref().map_or(0, |n| n.1);
         let (out, y) = self.profile_parts(s, r.w, name);
         let r = Rect::new(r.x, r.y, r.w, (y + self.px(12.0)).min(r.h));
         self.panel(cv, r);
         let old = cv.push_clip(r.inset(self.px(3.0)));
         let n = self.hits.len();
-        self.parts_view(cv, &out, (r.x, r.y), r, 0, 0);
+        self.parts_view(cv, &out, (r.x, r.y), r, 0, guild);
         self.hits.truncate(n);
         cv.clip = old;
     }
@@ -2661,8 +2943,9 @@ impl App {
     fn menu_view(&mut self, cv: &mut Canvas, x: i32, y: i32, items: &[(String, Act)]) {
         let t = self.theme.clone();
         let c = &t.colors;
-        let rh = self.px(30.0);
         let p = self.px(5.0);
+        // In a small window the rows move together, so that all of them fit.
+        let rh = self.px(30.0).min((self.size.1 - 4 * p) / items.len().max(1) as i32);
         let mut w = self.px(150.0);
         for (s, _) in items {
             w = w.max(self.tw(s, Face::Ui) + self.px(34.0));
@@ -2761,12 +3044,18 @@ impl App {
         let bar = self.px(52.0);
         let (iw, ih) = z.fitted(self.size, self.scale);
         let r = z.rect(self.size, self.scale);
+        let local = z.proxy.starts_with("waiting:");
         let req = ImgReq { url: sized(&z.proxy, iw as u32, z.anim), w: iw as u32, h: ih as u32, animate: z.anim };
-        if !self.pic(cv, r, &req, 0) {
+        if local {
+            match &self.large {
+                Some(i) => cv.image(r, i, 0),
+                None => self.centre(cv, "Loading", r, Face::Ui, c.muted),
+            }
+        } else if !self.pic(cv, r, &req, 0) {
             self.centre(cv, "This picture could not be loaded.", r, Face::Ui, c.muted);
         }
         // Up close, a sharper one replaces the blurred one once it is there.
-        let k = z.sharp(iw);
+        let k = if local { 1.0 } else { z.sharp(iw) };
         if k > 1.0 {
             let (sw, sh) = ((iw as f32 * k) as u32, (ih as f32 * k) as u32);
             let req = ImgReq { url: sized(&z.proxy, sw, false), w: sw, h: sh, animate: false };
@@ -2783,12 +3072,9 @@ impl App {
         let shown = (r.w as f32 / self.scale / z.w.max(1) as f32 * 100.0).round();
         let (b, s, gap) = (self.px(150.0), self.px(38.0), self.px(4.0));
         let pw = self.px(64.0);
-        let all = Rect::new(
-            (w - b - 2 * s - pw - 3 * gap) / 2,
-            h - bar + self.px(8.0),
-            b + 2 * s + pw + 3 * gap,
-            self.px(34.0),
-        );
+        // A picture not yet sent has no original to open.
+        let width = if local { 2 * s + pw + 2 * gap } else { b + 2 * s + pw + 3 * gap };
+        let all = Rect::new((w - width) / 2, h - bar + self.px(8.0), width, self.px(34.0));
         self.panel(cv, all);
         let mut x = all.x;
         let mut next = |w: i32| {
@@ -2799,7 +3085,12 @@ impl App {
         self.button(cv, less, "-", Act::ZoomBy(-1), false);
         self.button(cv, pc, &format!("{shown}%"), Act::ZoomBy(0), false);
         self.button(cv, more, "+", Act::ZoomBy(1), false);
-        self.button(cv, orig, "Open original", Act::Url(z.open.clone()), false);
+        if !local {
+            self.button(cv, orig, "Open original", self.original(&z.open, &z.proxy, false), false);
+            let w = self.tw("Save", Face::Ui) + self.px(24.0);
+            let save = Rect::new(orig.x - w - self.px(8.0), orig.y, w, orig.h);
+            self.button(cv, save, "Save", Act::Save(z.open.clone(), crate::save::name_in(&z.open)), false);
+        }
     }
 
     fn picker_view(&mut self, cv: &mut Canvas, tab: Tab, q: &str, react: Option<Id>, scroll: f32) -> f32 {
@@ -2850,7 +3141,18 @@ impl App {
         for h in &mut self.hits[first..] {
             h.r = h.r.intersect(&grid);
         }
-        self.txt(cv, &note, grid.x, r.bottom() - foot / 2 - self.px(3.0), grid.w, Face::Small, c.muted);
+        let mut room = grid.w;
+        if matches!(tab, Tab::Favs | Tab::Gifs) {
+            // The same switch as in the settings, so it counts everywhere.
+            let s = if self.cfg.animate { "Autoplay on" } else { "Autoplay off" };
+            let bw = self.tw(s, Face::Small) + 2 * p;
+            let b = Rect::new(grid.right() - bw, r.bottom() - foot - self.px(3.0), bw, foot);
+            self.button(cv, b, "", Act::Flip(crate::me::Flip::Animate), false);
+            let col = if self.hot(&b) { c.bright } else { c.text };
+            self.centre(cv, s, b, Face::Small, col);
+            room -= bw + p;
+        }
+        self.txt(cv, &note, grid.x, r.bottom() - foot / 2 - self.px(3.0), room, Face::Small, c.muted);
         let max = (total - grid.h).max(0) as f32;
         if tab == Tab::Favs && self.fav_next.is_some() && !self.grid_busy && scroll > max - 2.0 * grid.h as f32 {
             // The popup is out of `self` while it is drawn.
@@ -2948,7 +3250,7 @@ impl App {
         (cols[0].max(cols[1]), note)
     }
 
-    fn emoji_grid(&mut self, cv: &mut Canvas, grid: Rect, q: &str, scroll: f32) -> (i32, String) {
+    pub(crate) fn emoji_grid(&mut self, cv: &mut Canvas, grid: Rect, q: &str, scroll: f32) -> (i32, String) {
         let c = self.theme.colors.clone();
         let q = q.trim().trim_matches(':').to_lowercase();
         let here = self.guild_of(self.chan);
@@ -3080,12 +3382,19 @@ mod tests {
     #[test]
     fn sidebar_order() {
         let mut d = Data::default();
-        for (id, kind, position, parent_id) in
-            [(1, 4, 1, 0), (2, 0, 0, 1), (3, 2, 0, 1), (4, 0, 5, 1), (5, 0, 9, 0), (6, 4, 0, 0), (7, 13, 0, 0)]
-        {
+        for (id, kind, position, parent_id) in [
+            (1, 4, 1, 0),
+            (2, 0, 0, 1),
+            (3, 2, 0, 1),
+            (4, 0, 5, 1),
+            (5, 0, 9, 0),
+            (6, 4, 0, 0),
+            (7, 14, 0, 0),
+            (8, 13, 0, 1),
+        ] {
             d.channels.insert(id, Channel { id, kind, position, parent_id, guild_id: 9, ..Default::default() });
         }
-        assert_eq!(guild_rows(&d, 9, &HashSet::new(), 0), [5, 6, 1, 2, 4, 3]);
+        assert_eq!(guild_rows(&d, 9, &HashSet::new(), 0), [5, 6, 1, 2, 4, 3, 8]);
         assert_eq!(guild_rows(&d, 9, &HashSet::from([1]), 0), [5, 6, 1]);
         // Folded away, except for what is open or new.
         assert_eq!(guild_rows(&d, 9, &HashSet::from([1]), 4), [5, 6, 1, 4]);

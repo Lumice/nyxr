@@ -34,7 +34,7 @@ pub const HURRY: u8 = 52;
 pub const PINS: u8 = 51;
 
 /// The permissions a role page lists, by bit.
-pub const PERMS: [(u8, &str); 37] = [
+pub const PERMS: [(u8, &str); 39] = [
     (ADMIN, "Administrator: may do everything"),
     (10, "See channels"),
     (54, "See the member list"),
@@ -57,6 +57,7 @@ pub const PERMS: [(u8, &str); 37] = [
     (20, "Join voice channels"),
     (21, "Speak"),
     (9, "Share video"),
+    (32, "Ask to speak on a stage"),
     (MESSAGES, "Delete messages of others"),
     (PINS, "Pin messages"),
     (THREADS, "Manage threads and posts"),
@@ -66,6 +67,7 @@ pub const PERMS: [(u8, &str); 37] = [
     (BAN, "Ban people"),
     (22, "Mute people in voice"),
     (24, "Move people in voice"),
+    (55, "Run stages"),
     (EXPRESSIONS, "Manage emoji and stickers"),
     (29, "Manage webhooks"),
     (AUDIT, "See the audit log"),
@@ -100,6 +102,15 @@ pub struct Ask {
     req: Req,
 }
 
+impl Ask {
+    /// For the description of a file that waits to be sent. Nothing is
+    /// asked of Fluxer: `path` holds which file it is.
+    pub fn describe(title: String, q: String, file: u64) -> Ask {
+        let req = req("", file.to_string(), Value::Null, "");
+        Ask { title, q, hint: "What it shows", field: "describe", req }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Page {
     Roles,
@@ -113,6 +124,14 @@ pub enum Page {
     Bans,
     Emoji,
     Log,
+    /// Webhooks of one channel, or of the whole server (0).
+    Webhooks(Id),
+    /// Where to make a webhook (0) or move one, and the page to go back to.
+    HookTo(Id, Id),
+    Overview,
+    /// Choosing where joins are announced.
+    SystemChannel,
+    Stickers,
 }
 
 pub struct Admin {
@@ -121,12 +140,17 @@ pub struct Admin {
     pub scroll: f32,
     /// Invites, bans or the log, which only exist on the server.
     pub rows: Option<Result<Rows, String>>,
+    /// The webhook a picture is being chosen for.
+    pub picking: Id,
 }
 
 pub enum Rows {
     Invites(Vec<Invite>),
     Bans(Vec<Ban>),
     Log(crate::log::Log),
+    Hooks(Vec<crate::webhooks::Webhook>),
+    Overview(Box<crate::server::Overview>),
+    Stickers(Vec<crate::server::Sticker>),
 }
 
 #[derive(Deserialize, Default)]
@@ -158,9 +182,19 @@ pub struct Line {
     pub head: bool,
     pub col: Option<Color>,
     pub swatch: Vec<Color>,
+    /// Shows what a theme looks like.
+    pub sample: Option<Box<crate::theme::Theme>>,
     pub emoji: Option<Emoji>,
+    /// Whose picture leads the row.
+    pub face: Option<User>,
+    /// The picture is a sticker's.
+    pub sticker: bool,
     /// Present for a switch.
     pub on: Option<bool>,
+    /// Whose loudness can be set here, see `App::volume`.
+    pub slide: Option<Id>,
+    /// How far a bar is filled, from 0 to 1.
+    pub level: Option<f32>,
     pub main: Option<Act>,
     pub acts: Vec<(&'static str, Act)>,
 }
@@ -193,7 +227,7 @@ impl Data {
         }
     }
 
-    fn can(&self, guild: Id, bit: u8) -> bool {
+    pub fn can(&self, guild: Id, bit: u8) -> bool {
         self.powers(guild) & (1 << bit) != 0
     }
 
@@ -278,15 +312,19 @@ impl Data {
     /// The settings pages this account can use.
     fn pages(&self, g: Id) -> Vec<(&'static str, Page)> {
         [
+            ("Overview", Page::Overview, GUILD),
             ("Roles", Page::Roles, ROLES),
             ("Channels", Page::Channels, CHANNELS),
             ("Invites", Page::Invites, GUILD),
             ("Bans", Page::Bans, BAN),
             ("Emoji", Page::Emoji, EXPRESSIONS),
+            ("Stickers", Page::Stickers, EXPRESSIONS),
+            ("Webhooks", Page::Webhooks(0), crate::webhooks::WEBHOOKS),
             ("Log", Page::Log, AUDIT),
         ]
         .into_iter()
-        .filter(|p| self.can(g, p.2))
+        // Whoever may add stickers has a page for theirs.
+        .filter(|p| self.can(g, p.2) || p.1 == Page::Stickers && self.can(g, crate::server::CREATE_EXPRESSIONS))
         .map(|p| (p.0, p.1))
         .collect()
     }
@@ -311,8 +349,9 @@ pub fn data_url(file: &str, data: &[u8]) -> Result<String, String> {
 impl App {
     pub fn invite_items(&self, chan: Id) -> Vec<(String, Act)> {
         let g = self.guild_of(chan);
-        let thread = self.d.channels.get(&chan).is_some_and(|c| c.is_thread());
-        let ok = g != 0 && !thread && self.d.can_in(chan, INVITE);
+        // Neither a thread nor a category can be invited to.
+        let not = self.d.channels.get(&chan).is_some_and(|c| c.is_thread() || c.kind == 4);
+        let ok = g != 0 && !not && self.d.can_in(chan, INVITE);
         ok.then(|| ("Create invite".into(), Act::Invite(chan))).into_iter().collect()
     }
 
@@ -326,6 +365,7 @@ impl App {
             let r = req("PATCH", format!("/guilds/{g}"), json!({}), "");
             v.push(("Rename server".into(), ask("Rename server".into(), &name, "Server name", "name", r)));
         }
+        v.extend(self.here_items(g));
         if self.d.can(g, OWN_NICK) {
             let nick = self.d.guild(g).and_then(|x| x.members.get(&self.d.me.id)).map(|m| m.nick.clone());
             let r = req("PATCH", format!("/guilds/{g}/members/@me"), json!({}), "Nickname changed.");
@@ -401,6 +441,7 @@ impl App {
         }
         v.extend(self.voice_items(u));
         v.extend(self.bond_items(u));
+        v.extend(self.group_person_items(u));
         let name = self.d.user_name(u, g);
         let above = g != 0 && self.d.outranks(g, u);
         let path = format!("/guilds/{g}/members/{u}");
@@ -437,12 +478,15 @@ impl App {
         let same = matches!(&self.popup, Some(Popup::Admin(a)) if a.page == page);
         if !same {
             self.under = None;
-            self.popup = Some(Popup::Admin(Admin { guild, page, scroll: 0.0, rows: None }));
+            self.popup = Some(Popup::Admin(Admin { guild, page, scroll: 0.0, rows: None, picking: 0 }));
         }
         let bans = match page {
             Page::Bans => true,
             Page::Invites => false,
             Page::Log => return self.fetch_log(guild, false),
+            Page::Webhooks(c) => return self.fetch_hooks(guild, c, page),
+            Page::Overview => return self.fetch_overview(guild, page),
+            Page::Stickers => return self.fetch_stickers(guild, page),
             Page::Person(u) => return self.ask_member(guild, u),
             _ => return,
         };
@@ -470,11 +514,12 @@ impl App {
         if !self.popup.as_ref().is_some_and(Popup::stays) {
             self.popup = self.under.take().map(|p| *p);
         }
+        let from = self.chan;
         self.net.side(move |h| {
             let body = (!r.body.is_null()).then_some(r.body);
             let res = h.call(r.method, &r.path, body);
             if let (true, Ok(c)) = (r.open, res.as_ref().map(|b| serde_json::from_slice(b).unwrap_or_default())) {
-                return Some(Ev::Fetched(Box::new(c), 0));
+                return Some(Ev::Fetched(Box::new(c), 0, from));
             }
             Some(Ev::Done(res.map(|_| r.done)))
         });
@@ -487,7 +532,13 @@ impl App {
             Err(e) => self.say(e),
         }
         if let Some(Popup::Admin(a)) = &self.popup {
-            let (g, p) = (a.guild, a.page);
+            let (g, mut p) = (a.guild, a.page);
+            // A channel has been chosen: back to the list it was chosen for.
+            if let Page::HookTo(_, back) = p {
+                p = Page::Webhooks(back);
+            } else if p == Page::SystemChannel {
+                p = Page::Overview;
+            }
             self.admin(g, p);
         }
         self.all();
@@ -497,17 +548,28 @@ impl App {
         let Some(Popup::Ask(a)) = &self.popup else { return };
         let mut r = a.req.clone();
         let q = a.q.trim();
+        if a.field == "describe" {
+            let (file, text) = (r.path.parse().unwrap_or(0), q.to_string());
+            self.popup = None;
+            self.describe(file, &text);
+            return self.all();
+        }
         if a.field == "handle" && !q.is_empty() {
             r.body = crate::friends::handle(q);
             self.request(r);
             return self.all();
+        }
+        if a.field == "theme" {
+            let new = q.to_string();
+            return self.rename_theme(&r.path, &new);
         }
         let v = match a.field {
             "color" => match colour(q) {
                 Some(c) => json!(c),
                 None => return self.say("Write a colour like #9cbfae."),
             },
-            "nick" | "nickname" | "topic" | "custom_status" if q.is_empty() => Value::Null,
+            "nick" | "nickname" | "topic" | "custom_status" | "note" | "description" if q.is_empty() => Value::Null,
+            "tags" => json!(crate::server::tags(q)),
             "custom_status" => CustomStatus { text: q.into(), ..self.d.set.custom_status.clone() }.wire(),
             _ if q.is_empty() => return,
             _ => json!(q),
@@ -556,7 +618,7 @@ impl App {
         let rank = self.d.rank(g, self.d.me.id);
         let mut roles: Vec<&Role> = guild.roles.values().collect();
         roles.sort_by_key(|r| (r.id == g, -r.position, r.id));
-        let tint = |r: &Role| (r.color != 0).then_some(0xff00_0000 | r.color);
+        let tint = |r: &Role| (r.color != 0).then(|| self.theme.readable(r.color));
         match a.page {
             Page::Roles => {
                 let mine: Vec<Id> = roles.iter().filter(|r| r.id != g && r.position < rank).map(|r| r.id).collect();
@@ -641,6 +703,7 @@ impl App {
                 let mut top = vec![
                     ("New channel", ask("New channel".into(), "", "Channel name", "name", make(0))),
                     ("New voice", ask("New voice channel".into(), "", "Channel name", "name", make(2))),
+                    ("New stage", ask("New stage".into(), "", "Channel name", "name", make(13))),
                     ("New category", ask("New category".into(), "", "Category name", "name", make(4))),
                 ];
                 if guild.threads {
@@ -665,7 +728,7 @@ impl App {
                     }
                     Line {
                         text: format!("{mark}{}", c.name),
-                        sub: crate::text::plain(&c.topic, &|s| self.d.mention(s, g).0),
+                        sub: crate::text::plain(&self.veil(&c.topic), &|s| self.d.mention(s, g).0),
                         acts,
                         ..Default::default()
                     }
@@ -673,6 +736,11 @@ impl App {
                 (String::new(), top, rows.collect())
             }
             Page::Access(chan, who) => self.access_lines(a, chan, who),
+            Page::Webhooks(chan) => self.hook_lines(a, chan),
+            Page::HookTo(hook, back) => self.hook_targets(g, hook, back),
+            Page::Overview => self.overview_lines(a),
+            Page::SystemChannel => self.system_channels(g),
+            Page::Stickers => self.sticker_lines(a),
             Page::Log => match &a.rows {
                 None => ("Loading".into(), vec![], vec![]),
                 Some(Err(e)) => (e.clone(), vec![], vec![]),
@@ -706,7 +774,7 @@ impl App {
                     None => return ("Loading".into(), top, vec![]),
                     Some(Err(e)) => return (e.clone(), top, vec![]),
                     Some(Ok(Rows::Invites(v))) => v.iter().map(|i| self.invite_line(i)).collect(),
-                    Some(Ok(Rows::Log(_))) => vec![],
+                    Some(Ok(Rows::Log(_) | Rows::Hooks(_) | Rows::Overview(_) | Rows::Stickers(_))) => vec![],
                     Some(Ok(Rows::Bans(v))) => v
                         .iter()
                         .map(|b| {
@@ -743,13 +811,14 @@ impl App {
             sub += &format!(", until {}", crate::full_time(t));
         }
         let link = format!("{}/{}", self.net.http.invite, i.code);
-        let del = sure(format!("Revoke {}", i.code), req("DELETE", format!("/invites/{}", i.code), Value::Null, ""));
-        Line {
-            text: i.code.clone(),
-            sub,
-            acts: vec![("Copy", Act::CopyText(link)), ("Revoke", del)],
-            ..Default::default()
+        let hide = self.cfg.streamer;
+        let code = if hide { "Hidden invite" } else { &i.code };
+        let del = sure(format!("Revoke {code}"), req("DELETE", format!("/invites/{}", i.code), Value::Null, ""));
+        let mut acts = vec![("Revoke", del)];
+        if !hide {
+            acts.insert(0, ("Copy", Act::CopyText(link)));
         }
+        Line { text: code.into(), sub, acts, ..Default::default() }
     }
 
     /// A settings window: a title, tabs, and the space below them.
@@ -834,8 +903,18 @@ impl App {
             let mut x = row.x + pad / 2;
             if let Some(e) = &l.emoji {
                 let s = self.px(24.0);
-                let q = self.emoji_req(e, s);
+                let q = if l.sticker { self.sticker_req(e, s) } else { self.emoji_req(e, s) };
                 self.pic(cv, Rect::new(x, mid - s / 2, s, s), &q, 0);
+                x += s + self.px(10.0);
+            }
+            if let Some(s) = &l.sample {
+                let r = Rect::new(x, row.y + self.px(4.0), self.px(92.0), rh - self.px(8.0));
+                self.sample(cv, r, s);
+                x = r.right() + self.px(12.0);
+            }
+            if let Some(u) = &l.face {
+                let s = self.px(24.0);
+                self.avatar(cv, Rect::new(x, mid - s / 2, s, s), u, 0);
                 x += s + self.px(10.0);
             }
             let mut right = row.right() - pad / 2;
@@ -864,7 +943,7 @@ impl App {
                 if over {
                     cv.rrect(b, rad, c.hover);
                 }
-                let danger = matches!(act, Act::Sure(..));
+                let danger = matches!(act, Act::Sure(..) | Act::Make(crate::maker::Do::Delete(..)));
                 let col = if danger {
                     c.danger
                 } else if over {
@@ -874,6 +953,15 @@ impl App {
                 };
                 self.centre(cv, s, b, Face::Small, col);
                 self.on(b.intersect(&view), act);
+            }
+            let bar = self.px(if view.w > self.px(420.0) { 220.0 } else { 110.0 });
+            if let Some(u) = l.slide {
+                right -= bar;
+                self.slider(cv, Rect::new(right, row.y, bar, rh), &view, u);
+            }
+            if let Some(f) = l.level {
+                right -= bar;
+                self.meter(cv, Rect::new(right, row.y, bar, rh), f);
             }
             let dim = l.on.is_some() && l.main.is_none();
             let col = l.col.unwrap_or(if dim { c.muted } else { c.text });
@@ -892,7 +980,9 @@ impl App {
         let tabs = self.d.pages(a.guild).into_iter().map(|(s, page)| {
             let on = page == a.page
                 || page == Page::Roles && matches!(a.page, Page::Role(_))
-                || page == Page::Channels && matches!(a.page, Page::Access(..));
+                || page == Page::Channels && matches!(a.page, Page::Access(..))
+                || page == Page::Overview && a.page == Page::SystemChannel
+                || page == Page::Webhooks(0) && matches!(a.page, Page::Webhooks(_) | Page::HookTo(..));
             (s, Act::Admin(a.guild, page), on)
         });
         let area = self.shell(cv, &name, tabs.collect());
@@ -940,7 +1030,7 @@ mod tests {
             stickers: vec![],
             members: [(1, member(roles)), (3, member(&[20]))].into(),
             threads: true,
-            joined: 0,
+            ..Default::default()
         });
         d
     }

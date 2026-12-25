@@ -19,33 +19,71 @@ test with a script on a real account.
 - **Memory and idle CPU.** Nothing may wake up when nothing changes. Say in the
   pull request if a change adds a dependency or makes the client use more.
 - **Themes.** Take colours, fonts and corners from the theme. Check the change
-  in both `wired` and `dusk`.
+  in `wired`, `dusk` and `page`, which is light.
 - **Privacy.** The session is sent to the API and gateway only, never to the
   media host. The tour checks this.
+
+Code that asks where it runs belongs in `src/os/`, once for each system and under the
+same name. From Linux you can check the other half, with the `x86_64-pc-windows-gnu`
+target of Rust, a MinGW compiler and CMake:
+
+    cargo clippy --all-targets --target x86_64-pc-windows-gnu -- -D warnings
+
+On Windows, `cargo test -- --ignored time` checks your real speakers and microphone:
+it plays a second of silence and listens for a second.
+
+On a Mac, `tests/mac_app.sh nyxr.app DIR` opens an installed app against the fake
+server and puts pictures of it in `DIR`. It types into the window, so leave the
+keyboard alone. `.github/workflows/mac.yml` does that for every change, and tests the
+sound with a loopback device.
 
 Changed something in `src/voice/`? `tests/voice.py LIVEKIT_SERVER` holds real
 calls against LiveKit on your computer, without your microphone or speakers. It
 needs the `livekit-server` program and the Python packages `livekit` and `numpy`.
 
-On a Mac, `tests/mac_app.sh nyxr.app DIR` opens an installed app against the fake
-server and puts pictures of it in `DIR`. It types into the window, so leave the
-keyboard alone.
+Added a library? `python3 tools/licences.py x86_64-unknown-linux-gnu` collects the
+licence texts for a release, and says if one is missing.
 
 ## Where things are
 
 | File | Does |
 | --- | --- |
 | `src/app.rs` | State, input, and what each click does |
+| `src/app_tests.rs` | Tests of what the app does with events, without a server |
 | `src/view.rs` | Layout and drawing |
 | `src/admin.rs` | Server settings and moderation |
 | `src/order.rs`, `src/log.rs` | Moving channels and roles, channel permissions, the audit log |
 | `src/threads.rs` | Threads and forums |
+| `src/polls.rs` | Polls: counting, drawing, who voted and the form |
 | `src/friends.rs` | Friends, requests and blocks |
+| `src/inbox.rs` | Recent mentions and unread channels |
+| `src/join.rs` | Invites, new servers and the public list |
+| `src/group.rs` | Group direct messages |
+| `src/folders.rs` | Server folders and the order of servers |
 | `src/me.rs` | Your own settings and profile |
+| `src/here.rs` | Your profile in one server |
+| `src/keys.rs` | Keyboard shortcuts |
+| `src/notify.rs` | Muting and notification levels |
+| `src/notes.rs`, `src/devices.rs` | Private notes, signed-in devices |
+| `src/streamer.rs` | What streamer mode hides |
+| `src/server.rs`, `src/webhooks.rs` | Server settings and stickers, webhooks |
 | `src/text.rs` | Message formatting, text shaping and fonts |
+| `src/syntax.rs` | Colours in code blocks |
+| `src/system.rs` | Lines that Fluxer writes itself: joins, pins, calls |
+| `src/compose.rs`, `src/mention.rs` | Drafts, sending and retrying, completion |
+| `src/attach.rs`, `src/dnd.rs` | Files waiting to be sent, dropping them on Wayland |
+| `src/forward.rs`, `src/save.rs` | Forwarding messages, saving files |
+| `src/polls.rs` | Polls |
+| `src/find.rs` | Search filters, and what is offered while typing them |
+| `src/links.rs`, `src/jump.rs` | Links that lead out, links that open here |
 | `src/ask.rs` | Asking for names and roles without going over the limit |
 | `src/tips.rs` | Who reacted |
+| `src/icons.rs` | Icons and their names |
+| `src/motion.rs` | Scrolling and popups that glide |
 | `src/calls.rs` | Joining, ringing, and who is in which call |
+| `src/stage.rs` | Stage channels |
+| `src/talk.rs` | Push to talk, the own loudness, trying the microphone |
+| `src/sounds.rs` | When the program makes a sound of its own |
 | `src/voice/` | The call itself: connection, encryption, microphone and speakers |
 | `src/denoise.rs` | Noise removal. `tools/voice_model.py` makes its weights |
 | `src/echo.rs` | Takes the speakers out of the microphone |
@@ -53,5 +91,6 @@ keyboard alone.
 | `src/images.rs` | Picture cache and animation |
 | `src/model.rs` | What Fluxer sends |
 | `src/theme.rs`, `src/prefs.rs` | Themes, synced favourites |
-| `src/mac.rs` | Clipboard, notifications, file dialog and microphone access on a Mac |
+| `src/tint.rs`, `src/maker.rs` | Contrast and colour sums, making and sharing themes |
+| `src/os/` | Everything that depends on the system: `linux.rs` and `pulse.rs`, `mac.rs` and `coreaudio.rs`, `unix.rs` for both, and the rest for Windows |
 | `src/window.rs`, `src/script.rs` | The real window, and the one for tests |

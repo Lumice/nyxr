@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 /// The groups a category keeps apart: writing, talking, and categories themselves.
 fn rank(c: &Channel) -> u8 {
     match c.kind {
-        2 => 1,
+        2 | 13 => 1,
         4 => 2,
         _ => 0,
     }
@@ -123,7 +123,7 @@ impl App {
                     1 => "1 permission differs".into(),
                     n => format!("{n} permissions differ"),
                 };
-                let col = (color != 0).then_some(0xff00_0000 | color);
+                let col = (color != 0).then(|| self.theme.readable(color));
                 Line { text, sub, col, main: Some(Act::Admin(g, Page::Access(chan, id))), ..Default::default() }
             };
             let mut rows: Vec<Line> = roles.iter().map(|r| line(r.id, r.name.clone(), r.color)).collect();
@@ -182,7 +182,15 @@ fn applies(c: &Channel, bit: u8) -> bool {
     use crate::admin::*;
     let server = matches!(bit, ADMIN | KICK | BAN | GUILD | AUDIT | NICKS | OWN_NICK | TIMEOUT | EXPRESSIONS);
     let voice = matches!(bit, 8 | 9 | 20..=25);
-    !server && (!voice || matches!(c.kind, 2 | 4))
+    let stage = matches!(bit, 32 | 55);
+    !server
+        && match c.kind {
+            2 => !stage,
+            4 => true,
+            // Whether someone may speak there is not a permission.
+            13 => !matches!(bit, 8 | 21 | 23 | 25),
+            _ => !voice && !stage,
+        }
 }
 
 #[cfg(test)]

@@ -1,0 +1,605 @@
+//! What the app does with events, without a window or a server.
+
+use super::*;
+use crate::canvas::Canvas;
+use crate::net::fake;
+use std::io::{Read, Write};
+use std::sync::mpsc::Receiver;
+
+const ME: Id = 1;
+const MIRA: Id = 2;
+const TEA: Id = 10;
+const ROCKS: Id = 20;
+/// Channels of the first server, and one of the second.
+const GENERAL: Id = 100;
+const RANDOM: Id = 101;
+const FORUM: Id = 102;
+const QUARTZ: Id = 200;
+
+struct Desk {
+    a: App,
+    ev: Receiver<Ev>,
+    /// What the gateway was told.
+    sent: Receiver<Value>,
+    px: Vec<u32>,
+}
+
+fn ready() -> Value {
+    json!({
+        "session_id": "s", "user": {"id": "1", "username": "me"}, "users": [{"id": "2", "username": "mira"}],
+        "guilds": [
+            {"id": "10", "properties": {"name": "Tea"}, "threads": [], "channels": [
+                {"id": "100", "name": "general", "last_message_id": "1000"},
+                {"id": "101", "name": "random", "last_message_id": "1000"},
+                {"id": "102", "name": "questions", "type": 15}]},
+            {"id": "20", "properties": {"name": "Rocks"}, "channels": [
+                {"id": "200", "name": "quartz", "last_message_id": "1000"}]}],
+        "read_states": [
+            {"id": "100", "last_message_id": "1000"}, {"id": "101", "last_message_id": "1000"},
+            {"id": "200", "last_message_id": "1000"}],
+        "user_settings": {"guild_folders": [{"guild_ids": ["10", "20"]}]},
+    })
+}
+
+/// An app right after READY. No request gets an answer.
+fn desk() -> Desk {
+    desk_at("http://127.0.0.1:1".into())
+}
+
+fn desk_at(api: String) -> Desk {
+    let (net, ev, sent) = fake(api);
+    let mut cfg = Config::load();
+    (cfg.animate, cfg.notify) = (false, false);
+    let mut a = App::new(net, cfg, 1.0);
+    a.headless = true;
+    a.resize(1100, 740, 1.0);
+    let mut d = Desk { a, ev, sent, px: vec![] };
+    d.on(Ev::Ready(Box::new(from(ready()))));
+    d
+}
+
+fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
+    serde_json::from_value(v).unwrap()
+}
+
+fn msg(id: Id, chan: Id, author: Id) -> Message {
+    let guild = if chan < QUARTZ { TEA } else { ROCKS };
+    from(json!({
+        "id": id.to_string(), "channel_id": chan.to_string(), "guild_id": guild.to_string(),
+        "author": {"id": author.to_string(), "username": format!("u{author}")}, "content": format!("words {id}"),
+    }))
+}
+
+impl Desk {
+    fn on(&mut self, e: Ev) {
+        self.a.on_ev(e);
+    }
+    fn said(&mut self, id: Id, chan: Id, author: Id) {
+        self.on(Ev::Create(Box::new(msg(id, chan, author))));
+    }
+    /// Opens a channel with these messages in it.
+    fn open(&mut self, chan: Id, ids: std::ops::Range<Id>) {
+        self.a.open(chan);
+        self.page(At::Newest, ids);
+    }
+    fn page(&mut self, at: At, ids: std::ops::Range<Id>) {
+        let channel = self.a.chan;
+        self.on(Ev::Messages { channel, at, res: Ok(ids.map(|i| msg(i, channel, MIRA)).collect()) });
+    }
+    fn ids(&mut self) -> Vec<Id> {
+        self.a.log().msgs.iter().map(|m| m.id).collect()
+    }
+    /// The subscriptions sent since the last look.
+    fn subs(&self) -> Vec<Value> {
+        self.sent.try_iter().filter(|v| v["op"] == 14).map(|mut v| v["d"]["subscriptions"].take()).collect()
+    }
+    fn paint(&mut self) {
+        let (w, h) = self.a.size;
+        self.px.resize((w * h) as usize, 0);
+        let r = std::mem::take(&mut self.a.dirty);
+        let mut cv = Canvas { buf: &mut self.px, w, clip: r };
+        self.a.paint(&mut cv);
+    }
+}
+
+#[test]
+fn subscriptions_come_back_after_a_dead_line() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.open(QUARTZ, 990..1001);
+    d.a.follow_people(Some((0, 20)));
+    d.subs();
+    // The gateway heard none of that. It keeps the session all the same.
+    d.on(Ev::Offline(Some("connection lost".into())));
+    d.on(Ev::Resumed);
+    d.a.follow_people(Some((0, 20)));
+    let s = d.subs();
+    assert_eq!(s[0]["20"], json!({"active": true, "typing": true}));
+    assert_eq!(s[0]["10"]["active"], json!(false));
+    assert_eq!(s[1]["20"]["member_list_channels"], json!({"200": [[0, 99]]}));
+    // Going back to a server that has threads asks for those too.
+    d.a.open(GENERAL);
+    d.on(Ev::Resumed);
+    assert_eq!(d.subs().last().unwrap()["10"], json!({"active": true, "typing": true, "threads": true}));
+}
+
+/// A server that has had enough of reactions, for half a minute.
+fn limited() -> (String, Receiver<String>) {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = format!("http://{}", l.local_addr().unwrap());
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for s in l.incoming().flatten() {
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let (mut s, mut b) = (s, [0; 4096]);
+                let n = s.read(&mut b).unwrap_or(0);
+                let line = String::from_utf8_lossy(&b[..n]).lines().next().unwrap_or_default().to_string();
+                let answer = if line.contains("/reactions/") {
+                    "429 Too Many Requests\r\nRetry-After: 30\r\nContent-Length: 0"
+                } else {
+                    "200 OK\r\nContent-Length: 2"
+                };
+                let _ = write!(s, "HTTP/1.1 {answer}\r\nConnection: close\r\n\r\n[]");
+                let _ = tx.send(line);
+            });
+        }
+    });
+    (at, rx)
+}
+
+#[test]
+fn a_limited_reaction_holds_up_nothing_else() {
+    let (at, asked) = limited();
+    let mut d = desk_at(at);
+    d.open(GENERAL, 990..1001);
+    let next = || asked.recv_timeout(Duration::from_secs(10)).expect("held up");
+    assert!(next().starts_with("GET /v1/channels/100/messages"));
+    d.a.act(Act::React(1000, Emoji { name: "👍".into(), ..Default::default() }));
+    assert!(next().contains("/reactions/"));
+    d.a.post(json!({"content": "hi"}), vec![], "hi".into());
+    assert!(next().starts_with("POST /v1/channels/100/messages"));
+    d.a.open(RANDOM);
+    assert!(next().starts_with("GET /v1/channels/101/messages"));
+}
+
+#[test]
+fn a_server_chooses_what_notifies() {
+    let mut d = desk();
+    let level = |d: &Desk, c: Id| d.a.d.level(&d.a.d.channels[&c]);
+    assert_eq!(level(&d, GENERAL), 0);
+    let flat = |v: Value| Ev::GuildProps { id: TEA, props: from(v) };
+    d.on(flat(json!({"name": "Tea", "default_message_notifications": 1})));
+    assert_eq!(level(&d, GENERAL), 1);
+    d.on(flat(json!({"name": "Tea", "default_message_notifications": 0})));
+    assert_eq!(level(&d, GENERAL), 0);
+    // The person's own choice counts for more.
+    d.on(Ev::GuildSettings(Box::new(from(json!({"guild_id": "10", "message_notifications": 2})))));
+    assert_eq!(level(&d, GENERAL), 2);
+    // In a large server it is always only mentions.
+    let rocks = json!({"id": "20", "properties": {"name": "Rocks"}, "member_count": 251,
+        "channels": [{"id": "200", "name": "quartz"}]});
+    d.on(Ev::GuildUp(Box::new(from(rocks))));
+    assert_eq!(level(&d, QUARTZ), 1);
+}
+
+/// Moving the pointer must leave the same picture as drawing everything anew.
+#[test]
+fn hover_leaves_nothing_behind() {
+    let mut d = desk();
+    d.open(GENERAL, 960..1001);
+    d.a.tip = None;
+    d.a.all();
+    d.paint();
+    d.paint();
+    let mut seed = 7u64;
+    let mut n = |m: i32| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % m as u64) as i32
+    };
+    for step in 0..90 {
+        // Half of the moves are short, like those of a hand.
+        let (x, y) = d.a.mouse;
+        let to = if step % 2 == 0 { (n(1100), n(740)) } else { (x + n(60) - 30, y + n(60) - 30) };
+        d.a.pointer(to.0, to.1);
+        d.paint();
+        let moved = d.px.clone();
+        d.a.all();
+        d.paint();
+        let bad = moved.iter().zip(&d.px).position(|(a, b)| a != b);
+        assert!(bad.is_none(), "step {step}, pointer at {to:?}: old pixels at {:?}", bad.map(|i| (i % 1100, i / 1100)));
+    }
+}
+
+#[test]
+fn someone_reading_further_up_stays_there() {
+    let mut d = desk();
+    d.open(GENERAL, 951..1001);
+    d.a.log().scroll = 300.0;
+    d.a.all();
+    d.paint();
+    d.said(1001, GENERAL, MIRA);
+    d.paint();
+    // The middle, without what is said above and below about new messages.
+    let seen = |d: &Desk| {
+        let r = d.a.area_msgs;
+        let rows = r.y + 60..r.bottom() - 60;
+        rows.flat_map(|y| d.px[(y * 1100 + r.x) as usize..(y * 1100 + r.right()) as usize].to_vec()).collect::<Vec<_>>()
+    };
+    let before = seen(&d);
+    for i in 1002..3000 {
+        d.said(i, GENERAL, MIRA);
+        if i % 400 == 0 {
+            d.paint();
+        }
+    }
+    d.paint();
+    assert!(seen(&d) == before, "the place was lost");
+    let ids = d.ids();
+    assert!(ids[0] == 951 && ids.len() == MOST && ids.windows(2).all(|w| w[1] == w[0] + 1));
+    assert!(d.a.log().newer);
+    // What arrives in a channel left scrolled up doesn't pile up either.
+    d.open(RANDOM, 951..1001);
+    d.a.log().scroll = 300.0;
+    d.open(GENERAL, 2950..3000);
+    assert!(!d.a.log().newer && *d.ids().last().unwrap() == 2999);
+    (1001..1700).for_each(|i| d.said(i, RANDOM, MIRA));
+    assert!(d.a.logs[&RANDOM].msgs.len() <= 151);
+}
+
+#[test]
+fn no_message_is_lost_on_the_way_down() {
+    let mut d = desk();
+    d.open(GENERAL, 951..1001);
+    d.a.load(At::Around(500));
+    d.page(At::Around(500), 475..525);
+    d.a.load(At::After(524));
+    d.said(1001, GENERAL, MIRA);
+    d.page(At::After(524), 990..1001);
+    assert!(d.a.log().newer, "the message that just came is missing");
+    d.a.load(At::After(1000));
+    d.page(At::After(1000), 1001..1002);
+    assert!(!d.a.log().newer);
+    assert_eq!(d.ids().last(), Some(&1001));
+}
+
+#[test]
+fn a_deleted_newest_message_is_looked_for_once() {
+    let mut d = desk();
+    d.open(GENERAL, 951..1001);
+    d.a.load(At::Around(500));
+    d.page(At::Around(500), 475..525);
+    d.said(1001, GENERAL, MIRA);
+    d.a.load(At::After(524));
+    d.page(At::After(524), 990..1001);
+    d.a.load(At::After(1000));
+    d.page(At::After(1000), 0..0);
+    assert!(!d.a.log().newer);
+}
+
+#[test]
+fn history_has_no_hole() {
+    let mut d = desk();
+    d.open(GENERAL, 851..1001);
+    d.a.load(At::Before(851));
+    d.said(1001, GENERAL, MIRA);
+    d.said(1002, GENERAL, MIRA);
+    d.page(At::Before(851), 801..851);
+    assert_eq!(d.ids(), (801..1003).collect::<Vec<_>>());
+    d.said(1003, GENERAL, MIRA);
+    assert_eq!(d.ids(), (923..1004).collect::<Vec<_>>());
+}
+
+#[test]
+fn history_that_failed_is_asked_for_again() {
+    let mut d = desk();
+    let fail = || Ev::Messages { channel: GENERAL, at: At::Newest, res: Err("connection lost".into()) };
+    d.a.open(GENERAL);
+    d.on(fail());
+    assert!(!d.a.log().loading);
+    d.on(Ev::Resumed);
+    assert!(d.a.log().loading && d.a.log().error.is_none());
+    d.on(fail());
+    d.a.act(Act::Open(GENERAL));
+    assert!(d.a.log().loading && d.a.log().error.is_none());
+}
+
+#[test]
+fn a_server_that_comes_late_finds_its_place() {
+    let mut d = desk();
+    let whole = ready();
+    let mut late = whole.clone();
+    late["guilds"][0] = json!({"id": "10", "unavailable": true});
+    d.a.cfg.last = GENERAL;
+    d.on(Ev::Ready(Box::new(from(late))));
+    assert_eq!((d.a.chan, d.a.d.guilds.len()), (0, 1));
+    d.on(Ev::GuildUp(Box::new(from(whole["guilds"][0].clone()))));
+    assert_eq!(d.a.d.guilds.iter().map(|g| g.id).collect::<Vec<_>>(), [TEA, ROCKS]);
+    assert_eq!(d.a.chan, GENERAL);
+}
+
+#[test]
+fn a_new_session_asks_for_old_posts_again() {
+    let (at, asked) = limited();
+    let mut d = desk_at(at);
+    d.a.open(FORUM);
+    let old = |d: &mut Desk| {
+        let end = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < end {
+            d.a.all();
+            d.paint();
+            if asked.recv_timeout(Duration::from_millis(20)).is_ok_and(|s| s.contains("/102/threads/archived/")) {
+                return true;
+            }
+        }
+        false
+    };
+    assert!(old(&mut d));
+    d.on(Ev::Ready(Box::new(from(ready()))));
+    assert_eq!(d.a.chan, FORUM);
+    assert!(old(&mut d));
+}
+
+#[test]
+fn blocked_people_make_nothing_unread() {
+    let mut d = desk();
+    let rude = 9;
+    d.on(Ev::Bond(rude, Some(from(json!({"id": "9", "type": 2})))));
+    d.open(RANDOM, 990..1001);
+    let mut m = msg(1001, GENERAL, rude);
+    m.mentions.push(User { id: ME, ..Default::default() });
+    d.on(Ev::Create(Box::new(m)));
+    assert!(!d.a.d.unread(GENERAL) && d.a.d.mentions(GENERAL) == 0);
+    d.said(1002, GENERAL, MIRA);
+    d.said(1003, GENERAL, rude);
+    assert!(d.a.d.unread(GENERAL), "what someone else wrote was marked as read");
+}
+
+#[test]
+fn a_refused_reaction_goes_away() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let heart = Emoji { name: "♥".into(), ..Default::default() };
+    d.a.act(Act::React(1000, heart));
+    assert_eq!(d.a.log().msgs.last().unwrap().reactions.len(), 1);
+    while let Ok(e) = d.ev.recv_timeout(Duration::from_secs(10)) {
+        let end = matches!(e, Ev::NotReacted { .. });
+        d.on(e);
+        if end {
+            break;
+        }
+    }
+    assert!(d.a.log().msgs.last().unwrap().reactions.is_empty());
+    assert!(d.a.toast.is_some());
+}
+
+#[test]
+fn pins_leave_with_their_channel() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.act(Act::Pins);
+    d.on(Ev::Ready(Box::new(from(ready()))));
+    assert!(d.a.search.is_some(), "a new session closed them");
+    d.a.open(RANDOM);
+    assert!(d.a.search.is_none());
+    d.a.search = Some(Search::default());
+    d.a.open(GENERAL);
+    assert!(d.a.search.is_some(), "what was searched for went away");
+}
+
+#[test]
+fn a_new_day_lays_messages_out_again() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.all();
+    d.paint();
+    // Wakes for it, even if nothing else happens.
+    let wake = d.a.midnight.unwrap();
+    assert!(wake <= Instant::now() + Duration::from_secs(86400));
+    d.a.dirty = Rect::new(0, 0, 10, 10);
+    d.paint();
+    assert!(d.a.dirty.empty());
+    d.a.lay.turn(1);
+    d.a.dirty = Rect::new(0, 0, 10, 10);
+    // Asleep over midnight, the computer would wake too late for the next one.
+    d.a.midnight = Some(wake + Duration::from_secs(90_000));
+    d.paint();
+    assert_eq!(d.a.dirty, Rect::new(0, 0, 1100, 740));
+    assert!(d.a.midnight.unwrap() <= Instant::now() + Duration::from_secs(86400));
+    d.a.midnight = Some(Instant::now());
+    d.a.dirty = Rect::default();
+    d.a.tick();
+    assert!(!d.a.dirty.empty());
+}
+
+#[test]
+fn someone_known_changes_nothing() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let who = |nick: &str| Ev::Members {
+        guild: TEA,
+        members: vec![from(json!({"user": {"id": "2", "username": "mira"}, "nick": nick}))],
+        nonce: 0,
+    };
+    d.on(who("Mira"));
+    d.a.dirty = Rect::default();
+    d.on(who("Mira"));
+    assert!(d.a.dirty.empty());
+    d.on(who("Mirabel"));
+    assert!(!d.a.dirty.empty());
+}
+
+#[test]
+fn the_title_counts_what_can_be_seen() {
+    let mut d = desk();
+    let me = |id, chan| {
+        let mut m = msg(id, chan, MIRA);
+        m.mentions.push(User { id: ME, ..Default::default() });
+        Ev::Create(Box::new(m))
+    };
+    d.on(me(1001, GENERAL));
+    d.on(me(1001, QUARTZ));
+    assert!(d.a.title().starts_with("(2) "));
+    d.on(Ev::GuildSettings(Box::new(from(json!({"guild_id": "20", "muted": true})))));
+    assert!(d.a.title().starts_with("(1) "));
+    d.on(Ev::ChannelDel(GENERAL));
+    assert_eq!(d.a.title(), "nyxr");
+}
+
+#[test]
+fn a_large_server_is_caught_up_with_when_it_wakes() {
+    let mut d = desk();
+    d.open(QUARTZ, 951..1001);
+    let awake = |last: Id| {
+        let mut g = ready()["guilds"][1].clone();
+        g["channels"][0]["last_message_id"] = json!(last.to_string());
+        Ev::GuildUp(Box::new(from(g)))
+    };
+    // 1001 came before the server began to speak, 1002 after that.
+    d.on(awake(1001));
+    d.said(1002, QUARTZ, MIRA);
+    d.page(At::After(1000), 1001..1002);
+    assert_eq!(d.ids(), (951..1003).collect::<Vec<_>>());
+    assert!(d.a.log().scroll == 0.0 && d.a.log().grew.is_empty() && !d.a.log().newer);
+    // The same while the history is still on its way.
+    d.a.open(GENERAL);
+    d.a.open(QUARTZ);
+    d.on(awake(1003));
+    d.page(At::Newest, 951..1003);
+    d.page(At::After(1002), 1003..1004);
+    assert_eq!(d.ids().last(), Some(&1003));
+    // One that was deleted is asked for once.
+    d.on(awake(1010));
+    d.page(At::After(1003), 0..0);
+    assert!(!d.a.log().loading && !d.a.log().newer);
+}
+
+#[test]
+fn a_thread_that_comes_late_pulls_nobody_back() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let thread = || Box::new(from::<Channel>(json!({"id": "150", "type": 11, "guild_id": "10", "parent_id": "100"})));
+    d.a.fetch_thread(150, 0, false);
+    d.a.open(RANDOM);
+    d.on(Ev::Fetched(thread(), 0, GENERAL));
+    assert_eq!(d.a.chan, RANDOM);
+    d.on(Ev::Fetched(thread(), 0, RANDOM));
+    assert_eq!(d.a.chan, 150);
+}
+
+#[test]
+fn found_messages_follow_edits_and_deletions() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let show = |d: &mut Desk, pins| {
+        let hits = vec![msg(990, GENERAL, MIRA), msg(991, GENERAL, MIRA)];
+        d.a.search = Some(Search { pins, hits, total: 2, done: Some(format!("pins {GENERAL}")), ..Default::default() });
+    };
+    show(&mut d, false);
+    let edit = |v: Value| Ev::Update(Box::new(from(v)));
+    d.on(edit(json!({"id": "990", "channel_id": "100", "content": "new words", "pinned": false})));
+    assert_eq!(d.a.search.as_ref().unwrap().hits[0].content, "new words");
+    d.on(Ev::Delete { channel: GENERAL, ids: vec![990] });
+    let s = d.a.search.as_ref().unwrap();
+    assert!(s.hits.len() == 1 && s.total == 1);
+    show(&mut d, true);
+    d.on(edit(json!({"id": "990", "channel_id": "100", "pinned": false})));
+    assert_eq!(d.a.search.as_ref().unwrap().hits.len(), 1);
+}
+
+#[test]
+fn an_edit_brings_along_who_it_names() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let ines = json!({"id": "7", "username": "ines"});
+    let v = json!({"id": "1000", "channel_id": "100", "content": "<@7>", "mentions": [ines]});
+    d.on(Ev::Update(Box::new(from(v))));
+    assert_eq!(d.a.d.user_name(7, TEA), "ines");
+}
+
+#[test]
+fn an_answer_to_a_deleted_message_becomes_a_message() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.act(Act::Reply(1000));
+    d.a.insert("yes");
+    d.on(Ev::Delete { channel: GENERAL, ids: vec![999] });
+    assert!(d.a.reply.is_some());
+    d.on(Ev::Delete { channel: GENERAL, ids: vec![1000] });
+    assert!(d.a.reply.is_none() && d.a.ed_string() == "yes" && d.a.toast.is_some());
+}
+
+#[test]
+fn an_old_read_mark_changes_nothing() {
+    let mut d = desk();
+    let mut m = msg(1001, GENERAL, MIRA);
+    m.mentions.push(User { id: ME, ..Default::default() });
+    d.on(Ev::Create(Box::new(m)));
+    let ack = |id: Id, manual: bool| {
+        Ev::Ack(from(json!({"channel_id": "100", "message_id": id.to_string(), "mention_count": 0, "manual": manual})))
+    };
+    d.on(ack(995, false));
+    assert_eq!(d.a.d.mentions(GENERAL), 1);
+    d.on(ack(1001, false));
+    assert!(!d.a.d.unread(GENERAL));
+    // Someone may choose to go back.
+    d.on(ack(995, true));
+    assert!(d.a.d.unread(GENERAL));
+}
+
+#[test]
+fn a_new_name_shows_on_older_messages() {
+    let mut d = desk();
+    d.on(Ev::ChannelUp(Box::new(from(json!({"id": "300", "type": 1, "recipients": [{"id": "2", "username": "u2"}]})))));
+    d.open(300, 990..1001);
+    d.a.all();
+    d.paint();
+    let mut m = msg(1001, 300, MIRA);
+    (m.guild_id, m.author.global_name) = (0, "Another name".into());
+    d.on(Ev::Create(Box::new(m)));
+    d.paint();
+    let part = d.px.clone();
+    d.a.lay.clear();
+    d.a.all();
+    d.paint();
+    assert!(part == d.px, "an old name is still there");
+}
+
+#[test]
+fn a_long_menu_fits_a_small_window() {
+    let mut d = desk();
+    d.a.resize(380, 300, 1.0);
+    let items = (0..16).map(|i| (format!("Item {i}"), Act::Reply(i))).collect();
+    d.a.popup = Some(Popup::Menu { x: 10, y: 200, items });
+    d.a.all();
+    d.paint();
+    let rows: Vec<Rect> = d.a.hits.iter().filter(|h| matches!(h.act, Act::Reply(_))).map(|h| h.r).collect();
+    assert_eq!(rows.len(), 16);
+    assert!(rows.iter().all(|r| r.y >= 0 && r.bottom() <= 300), "{rows:?}");
+}
+
+#[test]
+fn posts_that_failed_to_load_are_asked_for_again() {
+    let (at, asked) = limited();
+    let mut d = desk_at(at);
+    let post = json!({"id": "160", "type": 11, "guild_id": "10", "parent_id": "102", "name": "a post", "member": {}});
+    d.on(Ev::ChannelUp(Box::new(from(post))));
+    d.a.open(FORUM);
+    let asks = |d: &mut Desk| {
+        let mut n = 0;
+        for _ in 0..25 {
+            d.a.all();
+            d.paint();
+            while let Ok(e) = d.ev.recv_timeout(Duration::from_millis(20)) {
+                d.on(e);
+            }
+            n += asked.try_iter().filter(|s| s.contains("/post-data")).count();
+        }
+        n
+    };
+    assert_eq!(asks(&mut d), 1, "once is enough while nothing changes");
+    d.on(Ev::Resumed);
+    assert_eq!(asks(&mut d), 1);
+}

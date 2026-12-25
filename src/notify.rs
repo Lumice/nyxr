@@ -1,0 +1,199 @@
+//! Muting and notification levels, for a server, a category or a channel.
+
+use crate::app::*;
+use crate::model::*;
+use crate::net::Ev;
+use serde_json::{json, Map, Value};
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Change {
+    /// For so many seconds, or until it is undone.
+    Mute(Option<i64>),
+    Unmute,
+    /// 0 all messages, 1 only mentions, 2 nothing, 3 as whatever it is in.
+    Level(i32),
+}
+
+const TIMES: [(&str, Option<i64>); 9] = [
+    ("For 15 minutes", Some(15 * 60)),
+    ("For 30 minutes", Some(30 * 60)),
+    ("For an hour", Some(3600)),
+    ("For 3 hours", Some(3 * 3600)),
+    ("For 4 hours", Some(4 * 3600)),
+    ("For 8 hours", Some(8 * 3600)),
+    ("For a day", Some(86400)),
+    ("For 3 days", Some(3 * 86400)),
+    ("Until I turn it back on", None),
+];
+
+const LEVELS: [(i32, &str); 3] = [(0, "All messages"), (1, "Only mentions"), (2, "Nothing")];
+
+/// The mute as Fluxer writes it.
+fn config(m: &Muting) -> Value {
+    if m.end_time.is_empty() {
+        return Value::Null;
+    }
+    json!({"end_time": m.end_time, "selected_time_window": m.selected_time_window})
+}
+
+/// One channel's settings in full: what nyxr doesn't know of goes back as it came.
+fn wire(o: &Override) -> Value {
+    let mut v = o.rest.clone();
+    if let Some(n) = o.unread_badges {
+        v.insert("unread_badges".into(), n.into());
+    }
+    v.entry("collapsed").or_insert(json!(false));
+    v.insert("muted".into(), o.muted.into());
+    v.insert("mute_config".into(), config(&o.mute_config));
+    v.insert("message_notifications".into(), o.message_notifications.unwrap_or(3).into());
+    Value::Object(v)
+}
+
+/// Applies a change to what is known, and returns what to tell Fluxer.
+fn apply(set: &mut GuildSettings, chan: Id, change: Change) -> Value {
+    let mute = |secs: Option<i64>| match secs {
+        // Fluxer keeps the chosen length in milliseconds.
+        Some(s) => Muting { end_time: iso(crate::now() + s), selected_time_window: s * 1000 },
+        None => Muting::default(),
+    };
+    if chan == 0 {
+        return match change {
+            Change::Level(n) => {
+                set.message_notifications = n;
+                json!({"message_notifications": n})
+            }
+            Change::Mute(secs) => {
+                (set.muted, set.mute_config) = (true, mute(secs));
+                json!({"muted": true, "mute_config": config(&set.mute_config)})
+            }
+            Change::Unmute => {
+                (set.muted, set.mute_config) = (false, Muting::default());
+                json!({"muted": false, "mute_config": null})
+            }
+        };
+    }
+    let new = || Override { message_notifications: Some(3), ..Default::default() };
+    let o = set.channel_overrides.entry(chan.to_string()).or_insert_with(new);
+    match change {
+        Change::Level(n) => o.message_notifications = Some(n),
+        Change::Mute(secs) => (o.muted, o.mute_config) = (true, mute(secs)),
+        Change::Unmute => (o.muted, o.mute_config) = (false, Muting::default()),
+    }
+    // Fluxer replaces all of them at once, so all of them are sent.
+    let all: Map<String, Value> = set.channel_overrides.iter().map(|(c, o)| (c.clone(), wire(o))).collect();
+    json!({"channel_overrides": all})
+}
+
+impl App {
+    pub fn notify_change(&mut self, guild: Id, chan: Id, change: Change) {
+        let new = || GuildSettings { guild_id: guild, message_notifications: 3, ..Default::default() };
+        let body = apply(self.d.gset.entry(guild).or_insert_with(new), chan, change);
+        let server = if guild == 0 { "@me".to_string() } else { guild.to_string() };
+        self.net.job(move |h| {
+            let r = h.call("PATCH", &format!("/users/@me/guilds/{server}/settings"), Some(body));
+            Some(match r.and_then(|b| serde_json::from_slice(&b).map_err(|e| e.to_string())) {
+                Ok(s) => Ev::GuildSettings(Box::new(s)),
+                Err(e) => Ev::Failed(e),
+            })
+        });
+        self.all();
+    }
+
+    /// Whether this is muted right now, and until when if that is known.
+    fn muting(&self, guild: Id, chan: Id) -> (bool, Option<i64>) {
+        let set = self.d.gset.get(&guild);
+        let found = if chan == 0 {
+            set.map(|s| (s.muted, &s.mute_config))
+        } else {
+            set.and_then(|s| s.channel_overrides.get(&chan.to_string())).map(|o| (o.muted, &o.mute_config))
+        };
+        match found {
+            Some((true, m)) if !m.over() => (true, iso_secs(&m.end_time)),
+            _ => (false, None),
+        }
+    }
+
+    /// The menu entry that mutes, or ends a mute.
+    pub fn mute_item(&self, guild: Id, chan: Id, what: &str) -> (String, Act) {
+        match self.muting(guild, chan) {
+            (false, _) => (format!("Mute {what}"), Act::Silence(guild, chan)),
+            (true, end) => {
+                // The day only matters when it isn't today.
+                let when = |t| {
+                    if crate::local(t).0 == crate::local(crate::now()).0 {
+                        crate::clock(t)
+                    } else {
+                        crate::date(t)
+                    }
+                };
+                let until = end.map(|t| format!(" (until {})", when(t))).unwrap_or_default();
+                (format!("Unmute {what}{until}"), Act::Notify(guild, chan, Change::Unmute))
+            }
+        }
+    }
+
+    /// What a channel's or category's menu offers. Threads have their own.
+    pub fn quiet_items(&self, chan: Id) -> Vec<(String, Act)> {
+        let Some(c) = self.d.channels.get(&chan).filter(|c| !c.is_thread()) else { return vec![] };
+        let what = match c.kind {
+            1 | 3 => "chat",
+            4 => "category",
+            999 => return vec![],
+            _ => "channel",
+        };
+        let mut v = vec![self.mute_item(c.guild_id, chan, what)];
+        // In a direct chat there is nothing but all messages or a mute.
+        if c.guild_id != 0 {
+            v.push(("Notifications".into(), Act::Levels(chan)));
+        }
+        v
+    }
+
+    /// How long to mute for.
+    pub fn silence_menu(&mut self, guild: Id, chan: Id) {
+        let items = TIMES.map(|(s, t)| (s.to_string(), Act::Notify(guild, chan, Change::Mute(t))));
+        self.over(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items: items.to_vec() });
+    }
+
+    /// Which messages of a channel or category notify.
+    pub fn level_menu(&mut self, chan: Id) {
+        let Some(c) = self.d.channels.get(&chan) else { return };
+        let guild = c.guild_id;
+        let now = self.d.gset.get(&guild).and_then(|s| s.channel_overrides.get(&chan.to_string()));
+        let now = now.and_then(|o| o.message_notifications).filter(|n| (0..=2).contains(n)).unwrap_or(3);
+        let inside = self.d.channels.get(&c.parent_id).map_or("server", |_| "category");
+        let mut items: Vec<(String, Act)> =
+            LEVELS.iter().map(|&(n, s)| (s.to_string(), Act::Notify(guild, chan, Change::Level(n)))).collect();
+        items.push((format!("Same as the {inside}"), Act::Notify(guild, chan, Change::Level(3))));
+        items.retain(|i| !matches!(i.1, Act::Notify(_, _, Change::Level(n)) if n == now));
+        self.over(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_channel_goes_back_with_a_change() {
+        let mut set: GuildSettings = serde_json::from_str(
+            r#"{"guild_id":"9","channel_overrides":{"5":{"collapsed":true,"muted":true,"message_notifications":1,
+                "mute_config":{"end_time":"2199-01-01T00:00:00Z","selected_time_window":900000},
+                "unread_badges":2,"flags":8192}}}"#,
+        )
+        .unwrap();
+        let b = apply(&mut set, 6, Change::Level(0));
+        let all = &b["channel_overrides"];
+        let kept = json!({"collapsed": true, "muted": true, "message_notifications": 1, "unread_badges": 2, "flags": 8192,
+            "mute_config": {"end_time": "2199-01-01T00:00:00Z", "selected_time_window": 900000}});
+        assert_eq!(all["5"], kept);
+        let new = json!({"collapsed": false, "muted": false, "mute_config": null, "message_notifications": 0});
+        assert_eq!(all["6"], new);
+        let b = apply(&mut set, 5, Change::Unmute);
+        assert_eq!(b["channel_overrides"]["5"]["mute_config"], Value::Null);
+        assert_eq!(b["channel_overrides"]["5"]["flags"], 8192);
+        let b = apply(&mut set, 0, Change::Mute(Some(900)));
+        assert_eq!(b["mute_config"]["selected_time_window"], 900_000);
+        assert!(set.muted && !set.mute_config.over() && b.get("channel_overrides").is_none());
+    }
+}

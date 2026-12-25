@@ -1,0 +1,36 @@
+size 1180 820
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 1200
+right 30 124
+wait 200
+shot here-menu.png
+press Settings(Here(
+wait 900
+shot here.png
+press Field(0)
+type Nyx on watch
+press Field(3)
+type Keeps the night log.
+wait 100
+shot here-typed.png
+check here-typed
+press SaveProfile
+wait 1200
+press Picture("avatar")
+wait 900
+press Picture("banner")
+wait 900
+shot here-saved.png
+check here-saved
+press NoPicture("banner", false)
+wait 100
+press NoPicture("banner", true)
+wait 900
+theme dusk
+wait 200
+shot here-dusk.png

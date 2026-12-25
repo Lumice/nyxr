@@ -1,0 +1,149 @@
+size 1180 900
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type off
+key enter
+wait 1500
+key ctrl+t
+wait 200
+shot themes-list.png
+check list
+press Make(New
+wait 200
+shot maker.png
+check maker
+press Make(Dark(false
+wait 100
+press Make(Round(false
+wait 100
+check light and square
+press Make(Accent(*4291791413
+wait 100
+slide Make(Grab(Hue 60
+check dragging
+release
+slide Make(Grab(Shade 80
+release
+wait 100
+shot maker-light.png
+check picked
+press Make(Focus(0
+type #777777
+wait 100
+shot maker-shifted.png
+check shifted
+key tab
+type #12
+wait 100
+press Make(Save(false
+wait 100
+check unfinished colour
+key ctrl+k
+type 3456
+key enter
+wait 300
+theme-file my theme
+check saved
+press Make(New
+press Make(Dark(true
+press Make(Focus(3
+type moss
+paste nothing much
+press Make(Focus(3
+type moss
+press Make(Focus(2
+paste #8fa35f
+key enter
+wait 300
+theme-file moss
+press Make(Edit("moss
+press Make(Accent(*4291791413
+wait 100
+key esc
+wait 100
+check cancelled
+theme-file moss
+press Make(Edit("moss
+press Make(Accent(*4291791413
+key enter
+wait 200
+press Ask(*Rename moss
+wait 100
+key ctrl+back
+type ../lichen
+key enter
+key ctrl+back
+type wired
+key enter
+wait 100
+shot rename.png
+key ctrl+back
+type lichen
+key enter
+wait 200
+theme-file moss
+theme-file lichen
+theme-write fern # by hand\n[colors]\naccent = "#6f9f7a"
+press Settings(Look
+press Make(Edit("fern
+press Make(Accent(*4283075780
+press Make(Save(false
+wait 100
+shot replace.png
+check question
+press Close
+wait 100
+theme-file fern
+press Make(Save(false
+wait 100
+press Make(Save(true
+wait 300
+theme-file fern
+press Make(Copy("fern
+press Make(Delete("lichen
+wait 100
+press Close
+press Make(Delete("my theme
+wait 100
+press Make(Delete("my theme", true
+wait 100
+press Make(Delete("fern
+wait 100
+press Make(Delete("fern", true
+wait 100
+theme-file gone
+check deleted
+paste @wired
+wait 200
+theme-file wired 2
+paste # nyxr theme: evil\n[colors]\nbg = "red"
+wait 100
+shot refused.png
+paste # nyxr theme: ../../evil\n[colors]\ntext = "#100e18"
+theme-file shared
+press Theme("wired")
+wait 100
+press Make(New
+press Make(Dark(false
+theme-file open
+travel 1
+key esc
+wait 100
+theme-file left
+theme beacon
+wait 300
+check beacon
+theme page
+wait 300
+check page
+size 700 420
+press Settings(Look
+press Make(New
+wait 200
+shot maker-small.png
+move 600 200
+wheel -400
+wait 100
+check small

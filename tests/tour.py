@@ -2,8 +2,8 @@
 """Walks the real client through a fake Fluxer without opening a window.
 
 Usage: tour.py [--bin target/debug/nyxr] [--only NAME] [--out DIR] [--jobs N]
-Every file in tests/tours runs at the same time, or N of them on a slow computer,
-each with its own server and settings. A tour fails if the client crashes, a partial repaint differs from a
+Every file in tests/tours runs at the same time, each with its own server and
+settings. A tour fails if the client crashes, a partial repaint differs from a
 full one, a request is wrong or missing, or the session reaches the media host.
 `--only screens --out docs` makes the pictures in the README.
 """
@@ -22,6 +22,8 @@ EXPECT = {
            r'PATCH /users/@me/settings .*"friend_source_flags": 0', r'PATCH /users/@me/settings .*"restricted_guilds": \["\d+"\]', r'POST .*allowed here'],
     "reading": [r'GET /channels/\d+/messages/\d+/reactions/[^/ ]+ ', r'copied "That light! :nod: Which trail is this\?"'],
     "selecting": [r'copied "Okonkwo: .*You: some code', r'copied "code"', r'copied "some code and plain words"', r'log scrolled: \d+ messages, scroll [1-9]\d\d'],
+    "leaving": [r'POST /auth/logout ', r'log session before: there, pictures there, goes on', r'log session unheard: gone, pictures gone, goes on',
+                r'log session after: gone, pictures gone, ends'],
     "returning": [r'log where new: welcome', r'log where chosen: logs', r'log where away: Mira', r'log where back: logs',
                   r'log strangers asked again: 0', r'log strangers back: 0'],
     "strangers": [r'log lit first: (?!.*(logs|off-topic)).*antennas.*news', r'log lit later: (?!.*logs).*news.*off-topic', r'log typing now: Ines, Rafael, Mira, Theo', r'WS 8 .*"user_ids": \["\d+"\]'],
@@ -29,11 +31,47 @@ EXPECT = {
               r'log volumes held: now \{1001: [3-5]\d\}, saved \{\}', r'log volumes loud: now \{1001: 200\}, saved \{1001: 200\}',
               r'log volumes normal: now \{\}, saved \{\}', r'log volumes silent: now \{1001: 0\}, saved \{1001: 0\}',
               r'WS 4 .*"channel_id": null', r'RTC /rtc .*access_token', r'POST /channels/\d+/call/ring ', r'POST /channels/\d+/call/stop-ringing '],
+    "motion": [r'log moving on the way: true', r'log moving arrived: false, scroll 1(79\.9|80)', r'log moving bottom: false, scroll 0,', r'log moving sent: true.*rise [1-9]', r'log moving risen: false.*rise 0$',
+               r'log moving menu: false', r'log moving off: false', r'log moving at once: false, scroll 120,'],
+    "saving": [r'POST /users/@me/favorites .*"embed_index": 0', r'POST /users/@me/favorites .*"attachment_id": "\d+"', r'DELETE /users/@me/favorites/\d+ ',
+               r'log playing saved: [2-9]', r'log playing stopped: 0', r'log playing again: [2-9]'],
+    "sounds": [r'log cues connecting: \[Mute, Unmute\]', r'log cues joined: \[Join\]', r'log cues two came: \[Came\]', r'log cues two went: \[Went\]',
+               r'log cues buttons: \[Mute, Unmute, Deafen, Undeafen, Deafen, Undeafen\]', r'log cues moderator: \[Mute, Unmute\]', r'log cues several messages: \[Message\]',
+               r'log cues while looking: \[\]', r'log cues thrown out: \[Lost\]', r'log cues there and back: \[Join, Leave\]', r'log cues sample: \[Unmute\]',
+               r'log voice-settings sounds: .* calls false messages true volume (?!100)', r'log cues switched off: \[\]', r'log cues only messages: \[Message\]',
+               r'log cues without notifications: \[\]'],
+    "stage": [r'log cues listening: \[Join\]', r'PATCH /guilds/\d+/voice-states/@me .*"request_to_speak_timestamp": "20', r'PATCH /guilds/\d+/voice-states/@me .*"request_to_speak_timestamp": null',
+              r'log cues invited: \[Came\]', r'log cues declined: \[\]', r'log cues speaking: \[Came, Unmute\]', r'log cues stepped down: \[Mute\]',
+              r'PATCH /guilds/\d+/voice-states/@me .*"suppress": false', r'PATCH /guilds/\d+/voice-states/@me .*"suppress": true', r'POST /guilds/\d+/channels .*"Night talk", "type": 13',
+              r'POST /stage-instances .*"topic": "Owls"', r'log cues started: \[Unmute\]', r'PATCH /guilds/\d+/voice-states/1002 .*"suppress": false',
+              r'PATCH /guilds/\d+/voice-states/1003 .*"suppress": true', r'DELETE /stage-instances/\d+ ', r'log cues ended: \[Mute\]'],
+    "talk": [r'log voice-settings refused: gain 100 push true key ControlRight', r'log voice-settings trying: gain 100 push true key F9 .* trying Some\(0\.[67]',
+             r'log voice-settings quieter: gain (?!100)[1-9]\d .* trying Some\(0\.[3-6]', r'log voice-settings closed: .* trying None',
+             r'log talk-key ControlRight 1: held false', r'log talk-key F9 1: held true', r'log talk-key Unfocused 0: held false', r'log talk-key F9 0: held false'],
     "unread": [r'POST /channels/\d+/messages/\d+/ack .*"manual": true', r'POST /channels/\d+/messages/\d+/ack .*"mention_count": 0}'],
+    "jump": [r'log where channel: relay', r'log where message: general', r'log where thread: Spare parts', r'log where panel: Cable or weather\?',
+              r'log where direct: Teddy', r'log where server: (welcome|general)', r'log toast hidden: That conversation isn.t there, or you can.t see it', r'log toast elsewhere: You don.t have access', r'log where hidden: general',
+              r'log where official: relay', r'log where app: general', r'log where words: relay', r'opened https://fluxer\.com\.example\.org/channels/',
+              r'copied "http://127\.0\.0\.1:\d+/channels/\d+/\d+"', r'copied "http://127\.0\.0\.1:\d+/channels/@me/\d+"', r'copied "http://127\.0\.0\.1:\d+/channels/\d+/\d+/\d+"'],
+    "searching": [r'POST /search/messages .*"author_id": \["1001"\].*"channel_ids": \["\d+"\].*"content": "the"', r'POST /search/messages .*"has": \["image"\]',
+                  r'POST /search/messages .*"has": \["image"\].*"max_id": "\d{18,}"', r'WS 8 .*"query": "zzqq"'],
     "finding": [r'log down: 2\d\d messages, scroll 0, ', r'POST /search/messages .*"author_id": \["1001"\].*"content": "the"', r'"page": 2',
                 r'WS 14 .*"member_list_channels": \{"\d+": \[\[0, 99\], \[100, 199\]\]', r'WS 14 .*"member_list_channels": \{"\d+": \[\]\}'],
     "writing": [r'POST /channels/\d+/messages .*hello \*\*there\*\* .*<@1001>', r'PATCH /channels/\d+/messages/\d+ .*to be edited now',
                 r'(PUT|DELETE) /channels/\d+/messages/\d+/reactions/', r'POST .*note\.txt', r'POST .*klipy\.com/gifs/', r'POST .*back again'],
+    "files": [r'POST /channels/\d+/messages .*look at these.*"holiday photo\.png".*"tall\.png"', r'log toast folder: a folder is a folder',
+              r'POST /channels/\d+/messages .*"description": "The relay box, freshly painted", "filename": "tall\.png", "flags": 8', r'log toast saved: Saved to saved/tall\.png', r'log toast large: too large\.bin is 3\.0 MB\. Files here can be up to 2\.0 MB\.'],
+    "drafts": [r'log composer elsewhere: "" reply false edit false files 0', r'log composer back: "hi @Mira how are you" reply true edit false files 1',
+               r'log composer restarted: "hi @Mira how are you" reply true edit false files 0', r'POST /channels/\d+/messages .*"content": "hi <@1001> how are you".*"message_reference"',
+               r'log composer sent: "" reply false edit false files 0', r'log composer editing: ".*" reply false edit true', r'log composer cancelled: "half a new message" reply false edit false',
+               r'log composer after-edit: "half a new message" reply false edit false', r'log composer reworked: ".* !fail" reply false edit true', r'log composer kept: "half a new message" reply false edit false',
+               r'log composer refused: "" reply false edit false files 0', r'log composer resent: "typing on"', r'log composer all-back: "!fail" reply true edit false files 1', r'log composer after-session: "" reply false edit false files 0', r'log composer taken-back: "!fail\\nnew words"',
+               r'log composer reconnected: "!lose again" reply false edit true', r'PATCH /channels/\d+/messages/\d+ .*"!lose again"', r'log composer reconnected-reply: "with everything" reply true edit false files 1'],
+    "forward": [r'POST /channels/\d+/messages .*"message_reference": \{"channel_id": "\d+", "guild_id": "\d+", "message_id": "\d+", "type": 1\}',
+                r'POST /users/@me/channels .*"recipient_id"', r'log toast sent: (Forwarded to|Not forwarded)', r'log where there: off-topic', r'log where source: general'],
+    "system": [r'copied "\d+"', r'log after-pin: \d+ messages, scroll [1-9]', r'log where thread: Cable or weather\?'],
+    "mentions": [r'POST /channels/\d+/messages .*"content": "@everyone <@&8000> <#\d+>"', r'log composer editing: "@everyone @Operators #relay" reply false edit true'],
+    "slowmode": [r'log composer held: "two"', r'log composer later: ""', r'POST /channels/\d+/messages .*"content": "two"'],
     "friends": [r'POST /users/@me/relationships .*"discriminator": "0005", "username": "sasha"|POST /users/@me/relationships .*"username": "sasha", "discriminator": "0005"', r'DELETE /users/@me/relationships/1005 ', r'PATCH /users/@me/relationships/1001 .*"nickname": "Mimi"',
                 r'PUT /users/@me/relationships/1003 .*"type": 1', r'PUT /users/@me/relationships/1004 .*"type": 2', r'DELETE /users/@me/relationships/1004 ', r'POST /users/@me/relationships/1006 '],
     "order": [r'PATCH /guilds/\d+/channels .*"lock_permissions": false', r'PATCH /guilds/\d+/roles .*"id": "8001", "position": 2|PATCH /guilds/\d+/roles .*"position": 2, "id": "8001"', r'PUT /channels/\d+/permissions/\d+ .*"allow": "0", "deny": "2048", "type": 0',
@@ -43,13 +81,63 @@ EXPECT = {
     "threads": [r'WS 14 .*"thread_member_lists": \["\d+"\]', r'WS 14 .*"thread_member_lists": \[\]', r'POST /channels/\d+/messages/\d+/threads .*"Weather log"', r'PATCH /channels/\d+ .*"name": "Weather log 2"',
                 r'PATCH /channels/\d+/thread-members/@me/settings .*"flags": 2', r'DELETE /channels/\d+/thread-members/@me ', r'PUT /channels/\d+/thread-members/@me ', r'DELETE /channels/\d+ ',
                 r'PATCH /channels/\d+ .*"archived": true', r'PATCH /channels/\d+ .*"archived": false', r'PATCH /channels/\d+ .*"locked": true', r'POST /channels/\d+/threads .*"type": 12'],
+    "themes": [r'log theme my theme: ".*radius = 0.*, uses my theme', r'log theme moss: ".*accent = ..#8fa35f.*, uses moss', r'log theme gone: "none", uses wired',
+               r'log theme open: "none", uses tries one', r'log theme left: "none", uses wired', r'log theme lichen: ".*accent = ..#cf8a35.*, uses lichen', r'log theme fern: ".*# by hand.*, uses tries one',
+               r'log theme fern: "\[colors\].*, uses fern', r'log theme wired 2: ".*, uses wired 2', r'log theme shared: "none"', r'copied "# nyxr theme: fern\\n\[colors\]'],
+    "webhooks": [r'POST /channels/\d+/webhooks .*"Weather"', r'PATCH /webhooks/\d+ .*"name": "Trail notes"',
+                 r'PATCH /webhooks/\d+ .*"avatar": "data:image/png', r'PATCH /webhooks/\d+ .*"avatar": null', r'PATCH /webhooks/\d+ .*"channel_id": "\d+"',
+                 r'DELETE /webhooks/\d+ ', r'copied "http://127.0.0.1:\d+/api/webhooks/\d+/\*\*\*"'],
+    "notes": [r'PUT /users/@me/notes/1001 .*"Likes soldering and tea"', r'PUT /users/@me/notes/1001 \{"note": null\}', r'PUT /users/@me/notes/1003 .*"Owes me a coffee"'],
+    "keys": [r'log composer .*: "gen"', r'log where by new keys: off-topic', r'log where by old keys: general'],
+    "here": [r'PATCH /guilds/\d+/members/@me .*"nick": "Nyx on watch"', r'PATCH /guilds/\d+/members/@me .*"bio": "Keeps the night log.', r'PATCH /guilds/\d+/members/@me .*"avatar": "data:image/png',
+             r'PATCH /guilds/\d+/members/@me .*"banner": "data:image/png', r'PATCH /guilds/\d+/members/@me \{"banner": null\}'],
+    "notify": [r'PATCH /users/@me/guilds/\d+/settings .*"channel_overrides": .*"selected_time_window": 3600000',
+               r'PATCH /users/@me/guilds/\d+/settings .*"message_notifications": 2', r'PATCH /users/@me/guilds/\d+/settings \{"mute_config": \{"end_time": "20[^"]*", "selected_time_window": 900000\}, "muted": true\}',
+               r'PATCH /users/@me/guilds/\d+/settings \{"mute_config": null, "muted": false\}', r'PATCH /users/@me/guilds/@me/settings .*"mute_config": null, "muted": true'],
+    "server": [r'PATCH /guilds/\d+ \{"system_channel_id": "\d+"\}', r'PATCH /guilds/\d+ \{"system_channel_flags": 1\}', r'PATCH /guilds/\d+ \{"default_message_notifications": 1\}',
+               r'PATCH /guilds/\d+ \{"verification_level": 3\}', r'PATCH /guilds/\d+ \{"explicit_content_filter": 2\}', r'PATCH /guilds/\d+/vanity-url \{"code": "night-relay"\}',
+               r'PATCH /guilds/\d+/vanity-url \{"code": null\}', r'POST /guilds/\d+/stickers .*"name": "picked", "tags": \[\]',
+               r'PATCH /guilds/\d+/stickers/\d+ .*"name": "Big wave"', r'PATCH /guilds/\d+/stickers/\d+ .*"tags": \["sea", "swell"\]',
+               r'PATCH /guilds/\d+/stickers/\d+ .*"description": "Said at dawn"', r'DELETE /guilds/\d+/stickers/\d+ '],
+    "links": [r'opened https://evil\.example/x', r'opened https://plain\.example/', r'PATCH /users/@me/settings .*"trusted_domains": \["evil\.example"\]',
+              r'opened https://evil\.example/again', r'opened http://127\.0\.0\.1:\d+/files/film\.mp4', r'opened https://tube\.example/watch'],
+    "polls": [r'PUT /channels/\d+/polls/\d+/answers/@me \{"answer_ids": \[12\]\}', r'answers/@me \{"answer_ids": \[21, 22\]\}', r'answers/@me \{"answer_ids": \[\]\}',
+              r'log tally voted: .*evening[^;]* \[2, 2, 0\] of 4 mine \[12\]; .*bring[^;]* \[2, 3, 0\] of 5 mine \[21, 22\]; .*key[^;]* hidden of 4 mine \[31\]; .*night[^;]* \[2, 1\] of 3 mine \[61\]; .*last seat[^;]* \[1, 0\] of 1 mine \[\]',
+              r'log tally others: .*evening[^;]* \[4, 2, 0\] of 6 mine \[12\]; .*bring[^;]* \[4, 3, 0\] of 7 mine \[21, 22\]; .*key[^;]* hidden of 6 mine \[31\]; .*night[^;]* \[4, 1\] of 5 mine \[61\]',
+              r'log tally removed: .*evening[^;]* \[4, 1, 0\] of 5 mine \[\]; .*bring[^;]* hidden of 5 mine \[\]',
+              r'log tally reconnected: .*evening[^;]* \[4, 1, 1\] of 6 mine \[13\]; .*bring[^;]* hidden of 5 mine \[\]; .*key[^;]* hidden of 6 mine \[31\]; .*night[^;]* \[4, 1\] of 5 mine \[61\]',
+              r'POST /channels/\d+/polls/\d+/expire ', r'log tally ended: .*meet[^;]* \[3, 0\] of 3 mine \[\] closed',
+              r'log tally soon: .*moment[^;]* hidden of 1 mine \[\]', r'log tally soon over: .*moment[^;]* \[1, 0\] of 1 mine \[\]'],
+    "polls-new": [r'POST /channels/\d+/messages .*"poll": .*"allow_multiselect": true, "anonymous_voting": true, .*"duration": 72, .*"question": \{"text": "Which way up\?"\}, "results_visibility": 2',
+              r'log tally made: .*Which way up\? hidden of 0 mine \[\]'],
     "panels": [r'POST /users/@me/channels .*1004', r'POST /channels/\d+/messages .*hello Okonkwo',
                r'PATCH /users/@me/guilds/\d+/settings '],
+    "inbox": [r'GET /users/@me/mentions .*"everyone": "false"', r'DELETE /users/@me/mentions/\d+ ', r'POST /channels/\d+/messages/\d+/ack .*"mention_count": 0',
+              r'POST /users/@me/mentions/read .*"message_ids": \["\d+"', r'POST /read-states/ack ', r'log where mention: general', r'log where live: logs'],
+    "places": [r'GET /invites/moss ', r'POST /invites/moss ', r'log where member: general', r'log where joined: general', r'log where made: general',
+               r'POST /guilds .*"name": "Night owls".*"icon": "data:image/png|POST /guilds .*"icon": "data:image/png.*"name": "Night owls"',
+               r'GET /discovery/guilds .*"query": "ridge"', r'POST /discovery/guilds/\d+/join ', r'log where listed: general'],
+    "folders": [r'PATCH /users/@me/settings .*"color": 5614216, "flags": 0, "guild_ids": .*"icon": "star", "id": 7, "name": "Work"'],
+    "groups": [r'POST /users/@me/channels .*"recipients": \["1001", "1002"\]', r'log where made: Mira, Teddy|log where made: Teddy, Mira', r'PATCH /channels/\d+ .*"name": "Signal crew"',
+               r'log where renamed: Signal crew', r'PATCH /channels/\d+ .*"icon": "data:image/png', r'PUT /channels/\d+/recipients/1001 ', r'DELETE /channels/\d+/recipients/1001 ',
+               r'DELETE /channels/\d+ '],
 }
 
 
 # Requests no tour may make.
-NEVER = [r"nothing of this may be sent", r'"accent_color": 0,']
+NEVER = [r"nothing of this may be sent", r'"accent_color": 0,', r' /invites/(hidden|code) ', r"opened http://127\.0\.0\.1:\d+/(channels|users)/", r"opened (https://web\.fluxer\.app|fluxer:)"]
+
+
+def sample_files(where):
+    """What the files tour drops on the window."""
+    wide = (HERE.parent / "docs/wired.png").read_bytes()
+    (where / "holiday photo.png").write_bytes(wide)
+    (where / "tall.png").write_bytes((HERE.parent / "docs/profile.png").read_bytes())
+    (where / "notes.txt").write_text("things to pack\n")
+    (where / "a long name for a file that goes on and on and on.txt").write_text("x")
+    (where / "a folder").mkdir(exist_ok=True)
+    # Over the 2 MB the mock server allows.
+    (where / "too large.bin").write_bytes(bytes(3 << 20))
 
 
 def free_port():
@@ -65,7 +153,10 @@ def run(tour, binary, out):
         conf = pathlib.Path(d, "nyxr")
         conf.mkdir()
         (conf / "config.toml").write_text(f'instance = "{base}"\n')
-        env = {**os.environ, "XDG_CONFIG_HOME": d, "XDG_CACHE_HOME": d + "/cache"}
+        env = {**os.environ, "XDG_CONFIG_HOME": d, "XDG_CACHE_HOME": d + "/cache",
+               "APPDATA": d, "LOCALAPPDATA": str(pathlib.Path(d, "cache"))}
+        if tour.stem in ("drafts", "files"):
+            sample_files(pathlib.Path(out or d))
         server = subprocess.Popen([sys.executable, HERE / "mock_server.py", "--port", str(port), *(["--lose"] if tour.stem == "returning" else [])], stdout=subprocess.PIPE, text=True)
         try:
             server.stdout.readline()
@@ -76,16 +167,21 @@ def run(tour, binary, out):
             return tour.stem, ["took longer than 90 seconds"]
         finally:
             server.kill()
+        # One tour signs out at its end.
+        if tour.stem != "leaving" and not (conf / "session").exists():
+            bad.append("the session was not saved")
     if p.returncode:
         bad.append(f"exit {p.returncode}: {p.stderr.strip()[-600:]}")
     bad += [x for x in p.stderr.splitlines() if "skipped an event" in x]
+    if "s3cr3t" in p.stdout + p.stderr:
+        bad.append("a webhook token was printed")
     checks = re.findall(r"check (.*): (\d+) stale pixels", p.stdout)
     if len(checks) != len(re.findall("^check ", tour.read_text(), re.M)):
         bad.append(f"only {len(checks)} checks ran")
     bad += [f"{name}: {n} stale pixels" for name, n in checks if n != "0"]
     bad += [x for x in log if isinstance(x, str)]
     sent = [f"{x[0]} {x[1]} {json.dumps(x[2])}" for x in log if isinstance(x, list)]
-    sent += re.findall("^(?:copied|log) .*", p.stdout, re.M)
+    sent += re.findall("^(?:copied |opened |log ).*", p.stdout, re.M)
     bad += [f"no request like {e}" for e in EXPECT.get(tour.stem, []) if not any(re.search(e, s) for s in sent)]
     bad += [f"must not be sent: {s}" for s in sent if any(re.search(n, s) for n in NEVER)]
     if opt.verbose:
@@ -98,12 +194,12 @@ ap.add_argument("--bin", default=HERE.parent / "target/debug/nyxr")
 ap.add_argument("--only")
 ap.add_argument("--verbose", action="store_true", help="show what the client said and asked for")
 ap.add_argument("--out", type=pathlib.Path)
-ap.add_argument("--jobs", type=int, help="how many tours run at the same time")
+ap.add_argument("--jobs", type=int, default=12, help="how many tours run at the same time")
 opt = ap.parse_args()
 tours = [t for t in sorted((HERE / "tours").glob("*.txt")) if opt.only in (None, t.stem)]
 if not tours:
     sys.exit("no such tour")
-with concurrent.futures.ThreadPoolExecutor(opt.jobs or len(tours)) as pool:
+with concurrent.futures.ThreadPoolExecutor(opt.jobs) as pool:
     results = list(pool.map(lambda t: run(t, pathlib.Path(opt.bin).resolve(), opt.out and opt.out.resolve()), tours))
 for name, bad in results:
     print(f"{'FAIL' if bad else 'ok  '} {name}")

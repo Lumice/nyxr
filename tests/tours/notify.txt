@@ -1,0 +1,60 @@
+size 1180 760
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 1200
+right 110 124
+wait 100
+shot notify-menu.png
+press Silence(
+wait 100
+shot notify-times.png
+press Notify(*Mute(Some(3600)))
+wait 500
+right 110 124
+wait 100
+shot notify-muted.png
+press Levels(
+wait 100
+shot notify-levels.png
+press Notify(*Level(2))
+wait 500
+check notify-muted-channel
+right 110 96
+wait 100
+shot notify-category.png
+press Silence(
+wait 100
+press Notify(*Mute(None))
+wait 500
+right 30 124
+wait 100
+press Silence(
+wait 100
+press Notify(*Mute(Some(900)))
+wait 500
+right 30 124
+wait 100
+shot notify-server.png
+press Notify(*Unmute)
+wait 500
+key ctrl+,
+wait 300
+press Settings(Alerts)
+wait 200
+shot notify-settings.png
+check notify-settings
+key esc
+press View(Dms)
+wait 300
+press-right Open(
+wait 100
+shot notify-dm.png
+press Silence(
+wait 100
+press Notify(*Mute(None))
+wait 500
+check notify-dm

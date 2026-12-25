@@ -5,7 +5,7 @@
 
 Each side plays a tone of its own, and has to hear the other's. This needs no
 microphone and makes no sound. It is not part of CI, because of what it downloads."""
-import asyncio, base64, hashlib, hmac, json, math, os, shutil, socket, subprocess, sys, tempfile, time, urllib.request
+import asyncio, base64, functools, hashlib, hmac, json, math, os, shutil, socket, subprocess, sys, tempfile, time, urllib.request
 import numpy as np
 from livekit import rtc
 
@@ -13,10 +13,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KEY, SECRET = "devkey", "a-secret-only-for-this-test-0123456789"
 
 
-def token(who, room):
+def token(who, room, speak=True, **more):
     b = lambda x: base64.urlsafe_b64encode(x).rstrip(b"=")
     now = int(time.time())
-    grant = {"room": room, "roomJoin": True, "canPublish": True, "canSubscribe": True}
+    grant = {"room": room, "roomJoin": True, "canPublish": speak, "canSubscribe": True, **more}
     body = {"iss": KEY, "sub": who, "nbf": now - 9, "exp": now + 600, "video": grant}
     head = b(b'{"alg":"HS256","typ":"JWT"}') + b"." + b(json.dumps(body).encode())
     return (head + b"." + b(hmac.new(SECRET.encode(), head, hashlib.sha256).digest())).decode()
@@ -80,7 +80,11 @@ class Peer:
             await self.src.capture_frame(rtc.AudioFrame(s.tobytes(), 48000, 1, 480))
 
     async def listen(self, track):
+        # A track that was replaced goes on in silence.
+        self.track = track
         async for e in rtc.AudioStream(track, sample_rate=48000, num_channels=1):
+            if self.track is not track:
+                break
             self.heard.append((time.time(), np.frombuffer(e.frame.data, np.int16) / 32768))
 
     def since(self, t):
@@ -92,13 +96,13 @@ class Peer:
 
 
 class Nyxr:
-    def __init__(self, exe, url, room, who, secret, pitch, seconds=60):
+    def __init__(self, exe, url, room, who, secret, pitch, seconds=60, speak=True, hold=False, **env):
         self.name = room
         self.file = tempfile.mktemp(suffix=".f32")
-        call = f"{url} {token(who, room)} {secret or '-'} {pitch} {seconds} {self.file} orders"
+        call = f"{url} {token(who, room, speak)} {secret or '-'} {pitch} {seconds} {self.file} orders{' hold' * hold}"
         self.p = subprocess.Popen(
             [exe, "--ignored", "--nocapture", "--exact", "voice::tests::call_someone"],
-            env={**os.environ, "NYXR_CALL": call}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+            env={**os.environ, "NYXR_CALL": call, **env}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 
     def say(self, line):
         self.p.stdin.write(line + "\n")
@@ -132,10 +136,10 @@ def check(what, ok, more=""):
         BAD.append(what)
 
 
-async def pair(exe, url, room, secret, peer_secret):
+async def pair(exe, url, room, secret, peer_secret, **more):
     peer = Peer(url, room, "user_77_a", peer_secret, 700)
     await peer.start()
-    n = Nyxr(exe, url, room, "user_55_b", secret, 440)
+    n = Nyxr(exe, url, room, "user_55_b", secret, 440, **more)
     await asyncio.sleep(5)
     return peer, n
 
@@ -179,6 +183,84 @@ async def stranger(exe, url):
     check("without the secret there is only silence", not np.any(got), f"{share(got, 700):.3f}")
     got = np.abs(peer.since(time.time() - 1)).max(initial=0)
     check("and for the other side too", got < 0.001, f"{got:.4f}")
+    out = n.stop()
+    if BAD:
+        print(out)
+    await peer.stop()
+
+
+async def around(exe, url, name, wait, **env):
+    """A network that lets less through."""
+    peer, n = await pair(exe, url, name, "s", "s", **env)
+    await asyncio.sleep(wait)
+    a, b = share(peer.since(time.time() - 1.5), 440), share(n.since(n.mark() - 576000), 700)
+    check(f"{name}: sound goes both ways", a > 0.95 and b > 0.95, f"{a:.3f} {b:.3f}")
+    # Long enough for a second round of whatever has to be renewed soon.
+    await asyncio.sleep(4)
+    a = share(peer.since(time.time() - 3), 440)
+    check(f"{name}: and keeps going", a > 0.95, f"{a:.3f}")
+    out = n.stop()
+    check(f"{name}: on the first try", "Live" in out and "Again" not in out)
+    if BAD:
+        print(name, out)
+    await peer.stop()
+
+
+def permit(url, room, who, speak):
+    b = {"room": room, "identity": who, "permission": {"can_publish": speak, "can_subscribe": True, "can_publish_data": True}}
+    head = {"Authorization": "Bearer " + token("admin", room, roomAdmin=True), "Content-Type": "application/json"}
+    to = url.replace("ws:", "http:") + "/twirp/livekit.RoomService/UpdateParticipant"
+    urllib.request.urlopen(urllib.request.Request(to, json.dumps(b).encode(), head)).read()
+
+
+async def stage(exe, url):
+    """Someone who may only listen, until they are let speak."""
+    peer, n = await pair(exe, url, "stage", None, None, speak=False)
+    b = share(n.since(n.mark() - 384000), 700)
+    check("stage: a listener hears", b > 0.95, f"{b:.3f}")
+    check("stage: and isn't heard", not peer.heard)
+    for turn in ("first", "second"):
+        permit(url, "stage", "user_55_b", True)
+        await asyncio.sleep(2.5)
+        a = share(peer.since(time.time() - 1), 440)
+        check(f"stage: a speaker is heard the {turn} time", a > 0.95, f"{a:.3f}")
+        permit(url, "stage", "user_55_b", False)
+        await asyncio.sleep(1)
+        t = time.time()
+        await asyncio.sleep(1)
+        quiet = np.abs(peer.since(t)).max(initial=0)
+        check(f"stage: and silent back in the audience", quiet < 0.001, f"{quiet:.4f}")
+    b = share(n.since(n.mark() - 384000), 700)
+    check("stage: hears all the time", b > 0.95, f"{b:.3f}")
+    out = n.stop()
+    check("stage: in one connection", "Again" not in out and "Failed" not in out)
+    if BAD:
+        print(out)
+    await peer.stop()
+
+
+async def key(exe, url):
+    """Push to talk, and the sounds of the program itself."""
+    peer, n = await pair(exe, url, "key", None, None, hold=True)
+    quiet = np.abs(peer.since(time.time() - 2)).max(initial=0)
+    check("key: silent until it is held", quiet < 0.001, f"{quiet:.4f}")
+    n.say("hold")
+    await asyncio.sleep(1.5)
+    a = share(peer.since(time.time() - 0.8), 440)
+    check("key: heard while it is held", a > 0.95, f"{a:.3f}")
+    n.say("let go")
+    await asyncio.sleep(1)
+    quiet = np.abs(peer.since(time.time() - 0.4)).max(initial=0)
+    check("key: silent again", quiet < 0.001, f"{quiet:.4f}")
+    check("key: nobody is told about a mute", not peer.muted)
+    n.say("deaf")
+    await asyncio.sleep(0.7)
+    at, t = n.mark(), time.time()
+    n.say("sound")
+    await asyncio.sleep(1)
+    own, theirs = np.abs(n.since(at)).max(initial=0), np.abs(peer.since(t)).max(initial=0)
+    check("key: the program's sounds are heard while deafened", own > 0.05, f"{own:.3f}")
+    check("key: but not by others", theirs < 0.001, f"{theirs:.4f}")
     out = n.stop()
     if BAD:
         print(out)
@@ -250,14 +332,36 @@ SERVERS = []
 ECHO = "false" if "--with-echo" in sys.argv else "true"
 
 
-def serve(exe, port):
+def certificate():
+    d = tempfile.mkdtemp()
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "2",
+                    "-subj", "/CN=localhost.localdomain", "-addext", "subjectAltName=DNS:localhost.localdomain", "-addext", "basicConstraints=critical,CA:FALSE",
+                    "-keyout", d + "/key", "-out", d + "/cert"], check=True, capture_output=True)
+    return d
+
+
+def address():
+    """This computer's own in its network. Nothing is sent to find it out."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.connect(("192.0.2.1", 9))
+        return s.getsockname()[0]
+
+
+def serve(exe, port, relay=None):
     if socket.socket().connect_ex(("127.0.0.1", port)) == 0:
         sys.exit(f"something else is using port {port}")
+    # A relay really goes to the address that the server names.
+    ip = address() if relay else "127.0.0.1"
     conf = {"port": port, "bind_addresses": ["127.0.0.1"], "keys": {KEY: SECRET},
-            "rtc": {"tcp_port": port + 1, "udp_port": port + 2, "node_ip": "127.0.0.1", "use_external_ip": False},
+            "rtc": {"tcp_port": port + 1, "udp_port": port + 2, "node_ip": ip, "use_external_ip": False},
             "logging": {"level": "info"}}
+    if relay:
+        # On other networks of this computer, such as Docker's, it would answer from the wrong address.
+        conf["rtc"]["ips"] = {"includes": [ip + "/32"]}
+        conf["turn"] = {"enabled": True, "domain": "localhost.localdomain", "tls_port": port + 3, "cert_file": relay + "/cert", "key_file": relay + "/key",
+                        "allow_restricted_peer_cidrs": [ip + "/32"]}
     log = open(os.path.join(tempfile.gettempdir(), f"livekit-{port}.log"), "w")
-    p = subprocess.Popen([exe, "--config-body", json.dumps(conf), "--node-ip", "127.0.0.1"], stdout=log, stderr=log)
+    p = subprocess.Popen([exe, "--config-body", json.dumps(conf), "--node-ip", ip], stdout=log, stderr=log)
     SERVERS.append(p)
     for _ in range(100):
         try:
@@ -273,14 +377,25 @@ async def main():
     build = subprocess.run(["cargo", "test", "--no-run", "--message-format=json"], cwd=ROOT, stdout=subprocess.PIPE, check=True)
     exe = [json.loads(l).get("executable") for l in build.stdout.splitlines()]
     exe = [e for e in exe if e][-1]
+    ssl = certificate()
     _, other = serve(sys.argv[1], 17880), serve(sys.argv[1], 17890)
+    serve(sys.argv[1], 17870, ssl)
     url = "ws://127.0.0.1:17880"
+    case = functools.partial
+    cases = [case(talk, exe, url, None), case(talk, exe, url, "a-secret-of-the-room"), case(stranger, exe, url), case(whole, url),
+             case(around, exe, url, "without UDP", 1, NYXR_SHUT="udp"),
+             case(around, exe, "ws://127.0.0.1:17870", "only TLS", 3, NYXR_SHUT="udp tcp", NYXR_ROOT=ssl + "/cert", NYXR_RELAY_PORT="17873"),
+             case(stage, exe, url), case(key, exe, url), case(restart, exe, 17890, other)]
+    # -o NAME runs one of them.
+    one = sys.argv[sys.argv.index("-o") + 1] if "-o" in sys.argv else None
     try:
-        await asyncio.gather(talk(exe, url, None), talk(exe, url, "a-secret-of-the-room"), stranger(exe, url), whole(url),
-                             restart(exe, 17890, other))
+        # Not all at once: a computer that is too busy sounds bad.
+        for some in (cases[:4], cases[4:]):
+            await asyncio.gather(*[c() for c in some if one in (None, c.func.__name__)])
     finally:
         for p in SERVERS:
             p.kill()
+        shutil.rmtree(ssl)
     sys.exit(1 if BAD else 0)
 
 

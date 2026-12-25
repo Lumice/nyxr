@@ -7,6 +7,8 @@ use crate::calls::Device;
 use crate::canvas::{Canvas, Rect};
 use crate::model::*;
 use crate::net::Ev;
+use crate::notify::Change;
+use crate::talk::SOUNDS;
 use crate::view::Face;
 use cosmic_text::{Action, Attrs, Buffer, Edit, Editor, Family, Metrics, Motion, Shaping, Wrap};
 use serde_json::{json, Value};
@@ -18,16 +20,20 @@ pub enum Page {
     Look,
     Alerts,
     Voice,
+    Keys,
     Privacy,
     Account,
+    /// The own profile in one server.
+    Here(Id),
 }
 
-const PAGES: [(&str, Page); 7] = [
+const PAGES: [(&str, Page); 8] = [
     ("Profile", Page::Profile),
     ("Status", Page::Status),
     ("Look", Page::Look),
     ("Notifications", Page::Alerts),
     ("Voice", Page::Voice),
+    ("Keys", Page::Keys),
     ("Privacy", Page::Privacy),
     ("Account", Page::Account),
 ];
@@ -40,6 +46,12 @@ pub enum Flip {
     Preview,
     Clean,
     Echo,
+    Icons,
+    Smooth,
+    Streamer,
+    Push,
+    CallSounds,
+    MessageSounds,
 }
 
 const STATUS: [(&str, &str); 4] =
@@ -65,6 +77,13 @@ pub struct Form {
     on: usize,
     /// What was sent and isn't answered yet.
     sent: Option<[String; 4]>,
+    /// The server this is the profile for, or 0 for everywhere.
+    guild: Id,
+    /// The profile everywhere, which shows where the server one is empty.
+    base: Account,
+    /// Which fields may be changed, and whether the banner may.
+    may: [bool; 4],
+    banner: bool,
 }
 
 fn values(a: &Account) -> [String; 4] {
@@ -100,6 +119,11 @@ impl Form {
         changes(&values(&self.was), &self.now()).map_or(true, |b| b != json!({}))
     }
 
+    /// The next field that may be written in, `by` places on.
+    fn step(&self, by: usize) -> usize {
+        (1..=4).map(|i| (self.on + i * by) % 4).find(|i| self.may[*i]).unwrap_or(self.on)
+    }
+
     pub fn insert(&mut self, s: &str) {
         let s = if self.on == BIO { s.to_string() } else { s.replace('\n', " ") };
         self.eds[self.on].insert_string(&s, None);
@@ -110,14 +134,14 @@ impl App {
     /// The form, while it is what the keyboard writes in.
     pub fn form(&mut self) -> Option<&mut Form> {
         match self.popup {
-            Some(Popup::Settings { page: Page::Profile, .. }) => self.edits.as_mut(),
+            Some(Popup::Settings { page: Page::Profile | Page::Here(_), .. }) => self.edits.as_mut(),
             _ => None,
         }
     }
 
     pub fn form_for(&mut self, was: Account) -> Form {
-        let family = self.fonts.family(&self.theme.fonts.ui);
-        let attrs = Attrs::new().family(Family::Name(&family));
+        let th = self.theme.clone();
+        let attrs = Attrs::new().family(Family::Name(&th.fonts.ui));
         let eds = values(&was).map(|v| {
             let mut ed = Editor::new(Buffer::new(&mut self.fonts.fs, Metrics::new(14.0, 20.0)));
             ed.with_buffer_mut(|b| {
@@ -127,11 +151,79 @@ impl App {
             ed.action(&mut self.fonts.fs, Action::Motion(Motion::BufferEnd));
             ed
         });
-        Form { was, eds, at: Default::default(), on: 0, sent: None }
+        let base = was.clone();
+        Form { was, eds, at: Default::default(), on: 0, sent: None, guild: 0, base, may: [true; 4], banner: true }
+    }
+
+    /// The same form, with other values in it.
+    fn reform(&mut self, old: &Form, was: Account) -> Form {
+        let f = self.form_for(was);
+        let on = if old.may[old.on] { old.on } else { f.on };
+        Form { on, guild: old.guild, base: old.base.clone(), may: old.may, banner: old.banner, ..f }
+    }
+
+    pub fn undo_profile(&mut self) {
+        if let Some(f) = self.edits.take() {
+            self.edits = Some(self.reform(&f, f.was.clone()));
+        }
+    }
+
+    /// The server whose profile page is open, even under a menu.
+    fn here_open(&self) -> Option<Id> {
+        match self.popup.as_ref().filter(|p| p.stays()).or(self.under.as_deref()) {
+            Some(Popup::Settings { page: Page::Here(g), .. }) => Some(*g),
+            _ => None,
+        }
+    }
+
+    /// The own profile in a server came from Fluxer.
+    pub fn here_came(&mut self, guild: Id, r: Result<Box<crate::here::Mine>, String>, say: &'static str) {
+        if !say.is_empty() {
+            self.say(say);
+        }
+        if self.here_open() != Some(guild) {
+            return;
+        }
+        let m = match r {
+            Ok(m) => *m,
+            Err(e) => return self.say(e),
+        };
+        let member = m.there.guild_member.unwrap_or_default();
+        let user = User { global_name: member.nick, avatar: member.avatar, ..m.account.user.clone() };
+        let was = Account { user, profile: m.there.guild_member_profile.unwrap_or_default(), ..Default::default() };
+        let styled = crate::here::passes(&self.net.http.per_server, &m.account.traits);
+        let may = [self.may_nick(guild), true, styled, styled];
+        let f = self.form_for(was);
+        let on = may.iter().position(|m| *m).unwrap_or(1);
+        let mut f = Form { on, guild, base: m.account, may, banner: styled, ..f };
+        // Keep what was typed while the answer was on its way.
+        if let Some(old) = self.edits.take().filter(|o| o.guild == guild) {
+            let typed = old.sent.as_ref().map_or_else(|| old.changed(), |s| *s != old.now());
+            if typed {
+                f = Form { was: f.was, base: f.base, ..old };
+                f.sent = None;
+            }
+        }
+        self.edits = Some(f);
+        self.all();
+    }
+
+    /// A change to the own profile in a server was answered.
+    pub fn here_saved(&mut self, guild: Id, r: Result<&'static str, String>) {
+        match r {
+            Ok(say) => self.fetch_here(guild, say),
+            Err(e) => {
+                if let Some(f) = &mut self.edits {
+                    f.sent = None;
+                }
+                self.say(e);
+            }
+        }
     }
 
     pub fn open_settings(&mut self, page: Page) {
         self.under = None;
+        self.binding = None;
         let fresh = !matches!(self.popup, Some(Popup::Settings { .. }));
         self.popup = Some(Popup::Settings { page, scroll: 0.0 });
         if fresh && !self.edits.as_ref().is_some_and(|f| f.changed()) {
@@ -140,12 +232,38 @@ impl App {
         if page == Page::Voice {
             self.find_devices();
         }
-        if page == Page::Profile && self.edits.is_none() {
-            self.net.side(|h| Some(Ev::Me(h.get("/users/@me").map(Box::new), "")));
+        if page == Page::Account {
+            self.devices = None;
+            self.fetch_devices();
+        }
+        let wanted = match page {
+            Page::Profile => Some(0),
+            Page::Here(g) => Some(g),
+            _ => None,
+        };
+        let Some(guild) = wanted else { return };
+        if self.edits.as_ref().is_some_and(|f| f.guild != guild) {
+            self.edits = None;
+        }
+        match self.edits {
+            Some(_) => {}
+            None if guild == 0 => self.net.side(|h| Some(Ev::Me(h.get("/users/@me").map(Box::new), ""))),
+            None => self.fetch_here(guild, ""),
         }
     }
 
     pub fn me_came(&mut self, r: Result<Box<Account>, String>, say: &'static str) {
+        // With a server's form open, only the account itself is news.
+        if self.here_open().is_some() {
+            match r {
+                Ok(a) => self.user_up(a.user.clone()),
+                Err(e) => return self.say(e),
+            }
+            if !say.is_empty() {
+                self.say(say);
+            }
+            return;
+        }
         let sent = self.edits.as_mut().and_then(|f| f.sent.take());
         match r {
             Ok(a) => {
@@ -186,9 +304,16 @@ impl App {
         let now = f.now();
         match changes(&values(&f.was), &now) {
             Ok(b) if b == json!({}) => {}
-            Ok(b) => {
+            Ok(mut b) => {
                 f.sent = Some(now);
-                self.net.side(move |h| Some(Ev::Me(patch_me(h, b), "Profile saved.")));
+                let guild = f.guild;
+                if guild == 0 {
+                    return self.net.side(move |h| Some(Ev::Me(patch_me(h, b), "Profile saved.")));
+                }
+                if let Some(v) = b.as_object_mut().and_then(|o| o.remove("global_name")) {
+                    b["nick"] = v;
+                }
+                self.patch_here(guild, b, "Profile saved.");
             }
             Err(e) => self.say(e),
         }
@@ -202,6 +327,9 @@ impl App {
     }
 
     pub fn set_picture(&mut self, which: &'static str, v: Value) {
+        if let Some(g) = self.here_open() {
+            return self.here_picture(which, g, v);
+        }
         self.say("Changing your profile");
         self.net.side(move |h| {
             let mut b = json!({});
@@ -221,6 +349,15 @@ impl App {
             Flip::Preview => self.cfg.preview = !self.cfg.preview,
             Flip::Clean => self.set_clean(),
             Flip::Echo => self.set_echo(),
+            Flip::Icons => self.cfg.icons = !self.cfg.icons,
+            Flip::Smooth => self.cfg.smooth = !self.cfg.smooth,
+            Flip::Streamer => {
+                self.cfg.streamer = !self.cfg.streamer;
+                self.lay.clear();
+            }
+            Flip::Push => self.set_push(),
+            Flip::CallSounds => self.cfg.call_sounds = !self.cfg.call_sounds,
+            Flip::MessageSounds => self.cfg.message_sounds = !self.cfg.message_sounds,
         }
         self.cfg.save();
     }
@@ -231,7 +368,7 @@ impl App {
         let Some(f) = self.edits.as_mut() else { return };
         match e.k {
             K::Tab => {
-                f.on = (f.on + if e.shift { 3 } else { 1 }) % 4;
+                f.on = f.step(if e.shift { 3 } else { 1 });
             }
             K::Enter if f.on != BIO || e.ctrl => return self.save_profile(),
             _ => match edit_key(&mut f.eds[f.on], &mut self.fonts, &e, f.on == BIO) {
@@ -291,6 +428,9 @@ impl App {
 
     /// What to show under the own name: the status text, or how one appears.
     pub fn my_status(&self) -> String {
+        if self.cfg.streamer {
+            return "Streamer mode".into();
+        }
         let s = &self.d.set;
         let name = STATUS.iter().find(|x| x.0 == s.status && s.status != "online").map(|x| x.1);
         match (s.custom_status.text.as_str(), name) {
@@ -307,7 +447,8 @@ impl App {
         let mut v = Vec::new();
         let mut note = String::new();
         match page {
-            Page::Profile => {}
+            Page::Profile | Page::Here(_) => {}
+            Page::Keys => return self.key_lines(),
             Page::Status => {
                 v.push(head("How you appear"));
                 for (id, name) in STATUS {
@@ -342,22 +483,9 @@ impl App {
                 }
             }
             Page::Look => {
-                v.push(head("Theme"));
-                for n in crate::theme::names() {
-                    let on = n == self.cfg.theme;
-                    let mut l = switch(&n, on, Act::Theme(n.clone()));
-                    // The theme's own colours, so it can be judged before switching.
-                    if let Ok(t) = crate::theme::load(&n) {
-                        l.swatch = vec![t.colors.bg, t.colors.text, t.colors.accent, t.colors.mention];
-                    }
-                    v.push(l);
-                }
-                v.push(Line {
-                    text: "Your own themes go in".into(),
-                    sub: crate::theme::dir().display().to_string(),
-                    col: Some(self.theme.colors.muted),
-                    ..Default::default()
-                });
+                v.extend(self.theme_lines());
+                v.push(head("Buttons"));
+                v.push(switch("Icons instead of words", self.cfg.icons, Act::Flip(Flip::Icons)));
                 v.push(head("Size"));
                 for (what, _) in SIZES {
                     let text = match what {
@@ -378,6 +506,7 @@ impl App {
                     });
                 }
                 v.push(head("Movement"));
+                v.push(switch("Glide instead of jumping", self.cfg.smooth, Act::Flip(Flip::Smooth)));
                 v.push(switch("Play GIFs, stickers and moving emoji", self.cfg.animate, Act::Flip(Flip::Animate)));
             }
             Page::Alerts => {
@@ -387,17 +516,23 @@ impl App {
                 if s.status == "dnd" {
                     note = "You are set to Do not disturb, so nothing is shown.".into();
                 }
+                v.push(head("Sounds"));
+                v.push(switch("With notifications", self.cfg.message_sounds, Act::Flip(Flip::MessageSounds)));
+                v.push(switch("In calls", self.cfg.call_sounds, Act::Flip(Flip::CallSounds)));
+                if self.cfg.message_sounds || self.cfg.call_sounds {
+                    v.push(Line { text: "How loud".into(), slide: Some(SOUNDS), ..Default::default() });
+                }
                 v.push(head("Servers"));
                 for g in &self.d.guilds {
                     let set = self.d.gset.get(&g.id);
-                    let muted = set.is_some_and(|s| s.muted);
+                    let muted = set.is_some_and(|s| s.muted && !s.mute_config.over());
                     let sub = match set.map_or(3, |s| s.message_notifications) {
                         _ if muted => "muted",
                         0 => "all messages",
                         2 => "nothing",
                         _ => "only mentions",
                     };
-                    let to = |n: u8| Act::GuildSet(g.id, json!({"message_notifications": n}));
+                    let to = |n| Act::Notify(g.id, 0, Change::Level(n));
                     v.push(Line {
                         text: g.name.clone(),
                         sub: sub.into(),
@@ -405,7 +540,11 @@ impl App {
                             ("All", to(0)),
                             ("Mentions", to(1)),
                             ("Nothing", to(2)),
-                            (if muted { "Unmute" } else { "Mute" }, Act::GuildSet(g.id, json!({"muted": !muted}))),
+                            if muted {
+                                ("Unmute", Act::Notify(g.id, 0, Change::Unmute))
+                            } else {
+                                ("Mute", Act::Silence(g.id, 0))
+                            },
                         ],
                         ..Default::default()
                     });
@@ -415,6 +554,7 @@ impl App {
                 v.push(head("Your voice"));
                 v.push(switch("Take the noise out of my microphone", self.cfg.clean, Act::Flip(Flip::Clean)));
                 v.push(switch("Keep the sound of my speakers out of it", self.cfg.echo, Act::Flip(Flip::Echo)));
+                v.extend(self.talk_rows());
                 for (title, mic, now) in [("Microphone", true, &self.cfg.mic), ("Speakers", false, &self.cfg.out)] {
                     v.push(head(title));
                     let device = |id: &str, name: &str| {
@@ -431,6 +571,9 @@ impl App {
                 }
             }
             Page::Privacy => {
+                v.push(head("On this computer"));
+                let text = "Streamer mode: hide my details, notes and invite links, and stay quiet";
+                v.push(switch(text, self.cfg.streamer, Act::Flip(Flip::Streamer)));
                 v.push(head("Who sees your whole profile"));
                 for (n, name) in [
                     (0, "Friends and everyone you share a server with"),
@@ -476,7 +619,7 @@ impl App {
                 let web = self.net.http.web.clone();
                 v.push(Line {
                     text: "Signed in as".into(),
-                    sub: self.d.me.handle(),
+                    sub: self.handle_of(&self.d.me),
                     acts: vec![("Copy", Act::CopyText(self.d.me.handle()))],
                     ..Default::default()
                 });
@@ -492,6 +635,8 @@ impl App {
                     acts: vec![("Open Fluxer", Act::Url(web))],
                     ..Default::default()
                 });
+                v.extend(self.device_lines());
+                v.push(head("This app"));
                 v.push(Line {
                     text: "This is nyxr".into(),
                     sub: env!("CARGO_PKG_VERSION").into(),
@@ -506,9 +651,10 @@ impl App {
     // ---- drawing ----
 
     pub fn settings_view(&mut self, cv: &mut Canvas, page: Page, scroll: f32) -> f32 {
-        let tabs = PAGES.iter().map(|&(s, p)| (s, Act::Settings(p), p == page)).collect();
+        let on = |p| p == page || p == Page::Profile && matches!(page, Page::Here(_));
+        let tabs = PAGES.iter().map(|&(s, p)| (s, Act::Settings(p), on(p))).collect();
         let area = self.shell(cv, "Settings", tabs);
-        if page != Page::Profile {
+        if !matches!(page, Page::Profile | Page::Here(_)) {
             let list = self.listing(page);
             return self.rows_view(cv, area, list, scroll);
         }
@@ -536,15 +682,31 @@ impl App {
         let (gap, label, inner) = (self.px(10.0), self.px(20.0), self.px(8.0));
         let bio_h = 6 * lh + 2 * inner;
         let one = lh + 2 * inner;
-        let pics = 2 * self.px(34.0) + gap;
-        let total = pics + 4 * (label + gap) + 3 * one + bio_h;
+        let pics = (1 + i32::from(f.banner)) * self.px(34.0) + gap;
+        let title = if f.guild == 0 { 0 } else { self.px(58.0) };
+        let fields = (0..4).filter(|i| f.may[*i]).map(|i| label + gap + if i == BIO { bio_h } else { one });
+        let total = title + pics + fields.sum::<i32>();
         let scroll = scroll.min((total - view.h).max(0) as f32);
         let old = cv.push_clip(view);
         let mut y = view.y - scroll as i32;
+        if f.guild != 0 {
+            let server = self.d.guild(f.guild).map(|g| g.name.clone()).unwrap_or_default();
+            let bw = self.tw("Everywhere", Face::Ui) + self.px(24.0);
+            let b = Rect::new(view.x + fw - bw, y, bw, self.px(30.0));
+            self.button_in(cv, view, b, "Everywhere", Act::Settings(Page::Profile));
+            self.txt(cv, &format!("Your profile in {server}"), view.x, y + b.h / 2, fw - bw, Face::Name, c.bright);
+            y += self.px(34.0);
+            let hint = "What is left empty shows as it does everywhere.";
+            self.txt(cv, hint, view.x, y + label / 2, fw, Face::Small, c.muted);
+            y += self.px(24.0);
+        }
         for (name, which, has) in [
             ("Picture", "avatar", !f.was.user.avatar.is_empty()),
             ("Banner", "banner", !f.was.profile.banner.is_empty()),
-        ] {
+        ]
+        .into_iter()
+        .take(1 + usize::from(f.banner))
+        {
             let h = self.px(30.0);
             self.txt(cv, name, view.x, y + h / 2, fw / 3, Face::Ui, c.text);
             let (cw, rw) = (self.px(84.0), self.px(84.0));
@@ -557,7 +719,8 @@ impl App {
             y += self.px(34.0);
         }
         y += gap;
-        for (i, (name, _)) in FIELDS.iter().enumerate() {
+        for (i, (name, _)) in FIELDS.iter().enumerate().filter(|x| f.may[x.0]) {
+            let name = if i == 0 && f.guild != 0 { "Nickname here" } else { name };
             self.txt(cv, name, view.x, y + label / 2, fw, Face::Small, c.muted);
             y += label;
             let h = if i == BIO { bio_h } else { one };
@@ -605,10 +768,20 @@ impl App {
     fn preview(&mut self, cv: &mut Canvas, r: Rect, f: &Form) {
         let [name, pronouns, hex, bio] = f.now();
         let accent_color = colour(&hex).filter(|_| !hex.trim().is_empty());
-        let user = User { global_name: name.trim().into(), ..f.was.user.clone() };
-        let user_profile = ProfileData { bio, pronouns, accent_color, banner: f.was.profile.banner.clone() };
-        let name = Some(user.display().to_string());
-        let data = Some(Ok(Box::new(Profile { user, user_profile, ..Default::default() })));
+        let written = ProfileData { bio, pronouns, accent_color, banner: f.was.profile.banner.clone() };
+        let (user, user_profile, there) = if f.guild == 0 {
+            let user = User { global_name: name.trim().into(), ..f.was.user.clone() };
+            (user, written, None)
+        } else {
+            let mut user = f.base.user.clone();
+            if !name.trim().is_empty() {
+                user.global_name = name.trim().into();
+            }
+            (user, f.base.profile.clone(), Some(written))
+        };
+        let name = Some((user.display().to_string(), f.guild));
+        let profile = Profile { user, user_profile, guild_member_profile: there, ..Default::default() };
+        let data = Some(Ok(Box::new(profile)));
         let sheet = Sheet { user: self.d.me.id, at: (0, 0), full: false, tab: 0, scroll: 0.0, data };
         self.preview_card(cv, r, &sheet, name);
     }
