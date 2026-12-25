@@ -36,9 +36,9 @@ type /sticker
 wait 700
 shot format-stickers.png
 theme page
+type  2
 wait 600
 shot format-stickers-page.png
-type  2
 key enter
 wait 700
 text sent
