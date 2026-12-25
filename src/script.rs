@@ -20,7 +20,7 @@
 use crate::app::{App, Config, KeyIn, Screen, K};
 use crate::attach::Drag;
 use crate::canvas::{Canvas, Rect};
-use crate::net::{Ev, Http, Net};
+use crate::net::{Ev, Net};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -29,8 +29,7 @@ fn start() -> (App, mpsc::Receiver<Ev>) {
     let cfg = Config::load();
     let (tx, rx) = mpsc::channel::<Ev>();
     let tx = Mutex::new(tx);
-    let http = Http::discover(&cfg.instance).expect("instance");
-    let net = Net::start(http, Arc::new(move |e| drop(tx.lock().unwrap().send(e))));
+    let net = Net::opening(cfg.instance.clone(), Arc::new(move |e| drop(tx.lock().unwrap().send(e))));
     let mut a = App::new(net, cfg, 1.0);
     a.headless = true;
     (a, rx)
@@ -278,6 +277,12 @@ pub fn run(path: &str) {
             "drop" => a.file_drag(Drag::Files(arg.split('|').map(std::path::PathBuf::from).collect())),
             "attach" => {
                 a.on_ev(Ev::Clipboard(crate::net::Clip::File { name: "note.txt".into(), data: arg.as_bytes().into() }))
+            }
+            "network" => {
+                let (offline, pending) = (a.offline.is_some(), a.pending.len());
+                let last = a.log().msgs.last().unwrap();
+                let count = last.reactions.first().map_or(0, |r| r.count);
+                println!("log {arg}: {offline}, pending {pending}, last {:?}, reactions {count}", last.content);
             }
             "log" => {
                 let l = a.log();

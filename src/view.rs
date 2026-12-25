@@ -452,6 +452,13 @@ impl App {
         match self.screen.clone() {
             Screen::Login { code, error, busy } => self.login_view(cv, code, error, busy),
             Screen::Leaving => self.centre(cv, "Signing out", Rect::new(0, 0, w, h), Face::Ui, t.colors.muted),
+            Screen::Incompatible => self.centre(
+                cv,
+                "Update nyxr to connect to this server.",
+                Rect::new(0, 0, w, h),
+                Face::Ui,
+                t.colors.muted,
+            ),
             Screen::Connecting => {
                 let s = match &self.offline {
                     Some(e) => format!("Can't reach Fluxer: {e}. Trying again."),
@@ -1550,14 +1557,24 @@ impl App {
         let need = top_seen && log.more && !log.loading && log.error.is_none();
         let oldest = log.msgs.first().map_or(0, |m| m.id);
         let fresh = log.newer && !log.loading && log.error.is_none() && log.scroll < area.h as f32;
-        if log.msgs.is_empty() {
-            let s = match &log.error {
-                Some(e) => format!("Couldn't load messages: {e}"),
-                None if log.loading => "Loading".into(),
-                None if self.d.silenced(chan).is_some() => "No messages yet. Check back later.".into(),
-                None => "Write the first message below.".into(),
+        if let Some(at) = log.error {
+            let w = self.px(210.0).min(area.w);
+            let h = self.px(32.0);
+            let y = match at {
+                At::Before(_) => area.y + self.px(8.0),
+                At::After(_) => area.bottom() - h - self.px(8.0),
+                _ => area.y + (area.h - h) / 2,
             };
-            self.centre(cv, &s, area, Face::Ui, c.muted);
+            let r = Rect::new(area.x + (area.w - w) / 2, y, w, h);
+            cv.boxed(r, self.px(t.shape.radius as f32), self.px(1.0), c.border, c.raised);
+            self.button(cv, r, "Retry loading messages", Act::RetryHistory, false);
+        } else if log.msgs.is_empty() {
+            let s = match self.d.silenced(chan) {
+                _ if log.loading => "Loading",
+                Some(_) => "No messages yet. Check back later.",
+                None => "Write the first message below.",
+            };
+            self.centre(cv, s, area, Face::Ui, c.muted);
         }
         if log.scroll > area.h as f32 || log.newer {
             let w = self.px(150.0);

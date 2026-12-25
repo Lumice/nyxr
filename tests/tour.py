@@ -251,7 +251,7 @@ def run(tour, binary, out, verbose=False):
                "APPDATA": d, "LOCALAPPDATA": str(pathlib.Path(d, "cache"))}
         if tour.stem in ("drafts", "files"):
             sample_files(pathlib.Path(out or d))
-        args = {"returning": ["--lose"], "first": ["--first"]}.get(tour.stem, [])
+        args = {"returning": ["--lose"], "first": ["--first"], "network": ["--faults"]}.get(tour.stem, [])
         if tour.stem == "uploads":
             args = ["--uploads"]
             where = pathlib.Path(out or d)
@@ -279,8 +279,10 @@ def run(tour, binary, out, verbose=False):
                 bad.append("automatic updates were not turned off")
             if log.count(["GET", "/releases/latest", {}]) != 2:
                 bad.append("expected one automatic and one manual check")
-        # One tour signs out at its end.
-        if tour.stem != "leaving" and not (conf / "session").exists():
+        if tour.stem == "network":
+            import mock_network
+            bad += mock_network.check(log, p.stdout)
+        elif tour.stem != "leaving" and not (conf / "session").exists():
             bad.append("the session was not saved")
     if p.returncode:
         bad.append(f"exit {p.returncode}: {p.stderr.strip()[-600:]}")

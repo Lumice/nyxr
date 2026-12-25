@@ -84,7 +84,8 @@ impl Desk {
     }
     fn page(&mut self, at: At, ids: std::ops::Range<Id>) {
         let channel = self.a.chan;
-        self.on(Ev::Messages { channel, at, res: Ok(ids.map(|i| msg(i, channel, MIRA)).collect()) });
+        let request = self.a.log().want.unwrap_or_default();
+        self.on(Ev::Messages { request, channel, at, res: Ok(ids.map(|i| msg(i, channel, MIRA)).collect()) });
     }
     fn ids(&mut self) -> Vec<Id> {
         self.a.log().msgs.iter().map(|m| m.id).collect()
@@ -295,13 +296,15 @@ fn history_has_no_hole() {
 #[test]
 fn history_that_failed_is_asked_for_again() {
     let mut d = desk();
-    let fail = || Ev::Messages { channel: GENERAL, at: At::Newest, res: Err("connection lost".into()) };
+    let fail = |request| Ev::Messages { request, channel: GENERAL, at: At::Newest, res: Err("connection lost".into()) };
     d.a.open(GENERAL);
-    d.on(fail());
+    let request = d.a.log().want.unwrap();
+    d.on(fail(request));
     assert!(!d.a.log().loading);
     d.on(Ev::Resumed);
     assert!(d.a.log().loading && d.a.log().error.is_none());
-    d.on(fail());
+    let request = d.a.log().want.unwrap();
+    d.on(fail(request));
     d.a.act(Act::Open(GENERAL));
     assert!(d.a.log().loading && d.a.log().error.is_none());
 }
@@ -794,3 +797,6 @@ fn reply_mentions_follow_the_recipient_and_stay_with_the_draft() {
     assert!(matches!(a.reply_to(991), Reply::Plain(991)));
     assert!(matches!(from::<Reply>(json!(990)), Reply::Plain(990)));
 }
+
+#[path = "network_tests.rs"]
+mod network;

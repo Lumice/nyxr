@@ -196,7 +196,7 @@ pub fn send(
     files: &[(String, Source)],
     cancel: &Cancel,
     tell: &dyn Fn(u8),
-) -> Result<(), String> {
+) -> Result<Vec<u8>, String> {
     let path = format!("/channels/{channel}/attachments");
     let mut request = Vec::new();
     let mut total = 0;
@@ -248,7 +248,7 @@ pub fn send(
     }
     // Once the message request has started it cannot be recalled here.
     cancel.0.compare_exchange(0, 2, Ordering::AcqRel, Ordering::Acquire).map_err(|_| "Upload cancelled.")?;
-    h.call("POST", &format!("/channels/{channel}/messages"), Some(body)).map(drop)
+    h.call("POST", &format!("/channels/{channel}/messages"), Some(body))
 }
 
 #[cfg(test)]

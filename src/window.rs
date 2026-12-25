@@ -4,7 +4,7 @@
 use crate::app::{App, Config, KeyIn, Sz, K};
 use crate::attach::Drag;
 use crate::canvas::{Canvas, Rect};
-use crate::net::{Ev, Http, Net};
+use crate::net::{Ev, Net};
 use std::num::NonZeroU32;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -68,16 +68,12 @@ struct Win {
 
 pub fn run() {
     let cfg = Config::load();
-    let http = match Http::discover(&cfg.instance) {
-        Ok(h) => h,
-        Err(e) => {
-            crate::os::complain(&format!("Can't reach {}: {e}", cfg.instance));
-            std::process::exit(1);
-        }
+    let Ok(el) = EventLoop::<Ev>::with_user_event().build() else {
+        crate::os::complain("No display to open a window on.");
+        std::process::exit(1);
     };
-    let el = EventLoop::<Ev>::with_user_event().build().expect("no display to open a window on");
     let proxy = el.create_proxy();
-    let net = Net::start(http, Arc::new(move |e| drop(proxy.send_event(e))));
+    let net = Net::opening(cfg.instance.clone(), Arc::new(move |e| drop(proxy.send_event(e))));
     crate::net::spawn("prune", crate::images::prune_disk);
     crate::os::hear_clicks(net.tx.clone());
     let mut app = App::new(net, cfg, 1.0);
