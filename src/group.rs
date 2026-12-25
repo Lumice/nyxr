@@ -206,13 +206,14 @@ mod tests {
             "recipients": [{"id": "2"}, {"id": "3", "bot": true}]}))
         .unwrap();
         d.channels.insert(9, c);
-        let owns = |d: &Data, u| {
-            d.group_person_items(9, u).iter().any(
-                |(_, a)| matches!(a, Act::Sure(_, r) if r.method == "PATCH" && r.body["owner_id"] == u.to_string()),
-            )
+        let offer = |u| {
+            d.group_person_items(9, u).into_iter().find_map(|(_, a)| match a {
+                Act::Sure(_, r) if r.method == "PATCH" => Some(r.body),
+                _ => None,
+            })
         };
-        assert!(owns(&d, 2));
-        assert!(!owns(&d, 1) && !owns(&d, 3) && !owns(&d, 4));
+        assert_eq!(offer(2), Some(json!({"type": 3, "owner_id": "2"})));
+        assert!(offer(1).is_none() && offer(3).is_none() && offer(4).is_none());
         d.channels.get_mut(&9).unwrap().owner_id = 2;
         assert!(d.group_person_items(9, 2).is_empty());
     }
