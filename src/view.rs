@@ -2971,6 +2971,7 @@ impl App {
             Popup::Topic { scroll } => self.topic_view(cv, scroll),
             Popup::Zoom(z) => self.zoom_view(cv, z),
             Popup::Ask(a) => self.ask_view(cv, a),
+            Popup::Note(f) => self.note_view(cv, f),
             Popup::Way(w) => self.way_view(cv, w),
             Popup::Picker { tab, q, react, scroll } => *scroll = self.picker_view(cv, *tab, q, *react, *scroll),
             Popup::Profile(s) => s.scroll = self.profile_view(cv, s),
@@ -3252,7 +3253,7 @@ impl App {
         }
         if !preview && !self.cfg.streamer {
             y += self.px(6.0);
-            let act = Some(self.note_ask(user));
+            let act = Some(Act::EditNote(user));
             match self.d.notes.get(&user).cloned() {
                 Some(note) => {
                     head(&mut out, &mut y, "Private note");

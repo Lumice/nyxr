@@ -249,6 +249,9 @@ pub enum Act {
     Sure(String, Box<Req>),
     Ask(Box<Ask>),
     Answer,
+    EditNote(Id),
+    NoteClick,
+    SaveNote,
     Judge(crate::judge::Do),
     Report(crate::report::Do),
     Admin(Id, Page),
@@ -364,6 +367,7 @@ pub enum Popup {
     Topic { scroll: f32 },
     Gate(Id, crate::age::Gate, Box<Act>),
     Ask(Ask),
+    Note(Box<crate::notes::Form>),
     Way(crate::links::Way),
     Admin(Admin),
     Case(Box<crate::judge::Case>),
@@ -3344,6 +3348,9 @@ impl App {
             }
             Act::Ask(a) => self.over(Popup::Ask(*a)),
             Act::Answer => self.answer(),
+            Act::EditNote(user) => self.edit_note(user),
+            Act::NoteClick => self.note_click(),
+            Act::SaveNote => self.save_note(),
             Act::Admin(g, p) => self.admin(g, p),
             Act::Judge(d) => self.judge(d),
             Act::Report(d) => self.report(d),
@@ -4262,6 +4269,7 @@ impl App {
         let soon = Some(Instant::now() + Duration::from_millis(350));
         match &mut self.popup {
             Some(Popup::Ask(a)) => a.q += &line,
+            Some(Popup::Note(f)) => f.paste(&t),
             Some(Popup::Case(_)) => return self.case_paste(&line),
             Some(Popup::Admin(a)) if a.page.searches() => {
                 a.q += &line;
@@ -4328,6 +4336,9 @@ impl App {
         };
         if e.ctrl && e.k == K::Char && e.text.eq_ignore_ascii_case("v") {
             return self.paste();
+        }
+        if matches!(self.popup, Some(Popup::Note(_))) {
+            return self.note_key(&e);
         }
         if self.form().is_some() {
             return self.form_key(e);

@@ -13,16 +13,24 @@ wait 700
 wheel -2000
 wait 100
 shot note.png
-press Ask(*Note about
-key ctrl+back
+press EditNote(
+key shift+enter
+type Third line
+shot note-lines.png
+key enter
+wait 500
+press EditNote(
+key ctrl+a
+key back
 type Likes soldering and tea
 shot note-ask.png
 key enter
 wait 700
 shot note-saved.png
 check note-saved
-press Ask(*Note about
-key ctrl+back
+press EditNote(
+key ctrl+a
+key back
 key enter
 wait 700
 shot note-gone.png
@@ -32,7 +40,7 @@ press-right Profile(1003
 wait 100
 press FullProfile(1003
 wait 700
-press Ask(*Note about
+press EditNote(
 type Owes me a coffee
 key enter
 wait 700
