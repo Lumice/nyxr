@@ -99,6 +99,23 @@ struct Format {
     fields: [u32; 50],
 }
 
+impl Format {
+    fn stride(&self, mode: Mode) -> Result<i32, String> {
+        let least = match mode.pixels {
+            Pixels::Mjpeg => 0,
+            Pixels::Nv12 => mode.w,
+            Pixels::Yuyv => mode.w * 2,
+        };
+        if self.kind != CAPTURE
+            || self.fields[..3] != [mode.w, mode.h, mode.pixels as u32]
+            || !(least..=i32::MAX as u32).contains(&self.fields[4])
+        {
+            return Err(FORMAT.into());
+        }
+        Ok(self.fields[4] as i32)
+    }
+}
+
 struct Device(File);
 impl Device {
     // SAFETY: private to this module. Each call below pairs the request
@@ -224,14 +241,11 @@ pub fn camera(
     if flags & 0x04000001 != 0x04000001 {
         return Err(FORMAT.into());
     }
-    let Mode { w, h, pixels, .. } = dev.modes()?;
+    let mode @ Mode { w, h, pixels, .. } = dev.modes()?;
     let mut fmt = Format { kind: CAPTURE, align: [], fields: [0; 50] };
     fmt.fields[..3].copy_from_slice(&[w, h, pixels as u32]);
     dev.request(5, &mut fmt).map_err(explain)?;
-    if fmt.fields[..3] != [w, h, pixels as u32] {
-        return Err(FORMAT.into());
-    }
-    let stride = fmt.fields[4] as i32;
+    let stride = fmt.stride(mode)?;
     let mut rate = [0u32; 51];
     rate[0] = CAPTURE;
     rate[3..5].copy_from_slice(&[1, 30]);
@@ -301,6 +315,24 @@ mod tests {
             assert_eq!(size_of::<Format>(), 208);
         }
     }
+    #[test]
+    fn only_accept_the_negotiated_single_plane_format() {
+        let mode = Mode { pixels: Pixels::Yuyv, w: 640, h: 480, fps: 30 };
+        let mut fmt = Format { kind: CAPTURE, align: [], fields: [0; 50] };
+        fmt.fields[..5].copy_from_slice(&[640, 480, Pixels::Yuyv as u32, 1, 1281]);
+        assert_eq!(fmt.stride(mode).unwrap(), 1281);
+        assert!(fmt.stride(Mode { w: 320, ..mode }).is_err());
+        assert!(fmt.stride(Mode { pixels: Pixels::Nv12, ..mode }).is_err());
+        fmt.kind = 9; // VIDEO_CAPTURE_MPLANE has a different layout.
+        assert!(fmt.stride(mode).is_err());
+        fmt.kind = CAPTURE;
+        fmt.fields[4] = 1279;
+        assert!(fmt.stride(mode).is_err());
+        fmt.fields[2] = Pixels::Mjpeg as u32;
+        fmt.fields[4] = 0;
+        assert_eq!(fmt.stride(Mode { pixels: Pixels::Mjpeg, ..mode }).unwrap(), 0);
+    }
+
     #[test]
     fn prefer_smooth_raw_video_when_possible() {
         let mode = |pixels, fps| Mode { pixels, w: 1280, h: 720, fps }.score();
