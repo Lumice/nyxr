@@ -7,12 +7,12 @@
 //! is in each of 481 bands, the other repairs the lowest 96 bands from the last
 //! five spectra. All values are laid out as rows of bands and columns of channels.
 
+use std::collections::VecDeque;
 use std::f32::consts::PI;
 
 /// Samples in one step.
 pub const STEP: usize = 480;
 /// How much later than the input the output is.
-#[cfg(test)]
 pub const DELAY: usize = 5 * STEP;
 
 const BANDS: usize = 481;
@@ -782,6 +782,8 @@ pub struct Denoiser {
     window: Vec<f32>,
     before: [f32; STEP],
     rest: Vec<f32>,
+    /// The last spectra as they came in, from the one that comes out now.
+    past: VecDeque<Spec>,
     /// Steps of silence so far. The network sleeps once nothing is left in it.
     quiet: u32,
 }
@@ -795,12 +797,15 @@ impl Denoiser {
             window: (0..960).map(|i| (PI / 2.0 * rise(i) * rise(i)).sin()).collect(),
             before: [0.0; STEP],
             rest: vec![0.0; STEP],
+            past: vec![vec![[0.0; 2]; BANDS]; DELAY / STEP - 1].into(),
             quiet: 0,
         }
     }
 
-    /// Replaces a step of sound with the clean sound of 50 ms before.
-    pub fn run(&mut self, x: &mut [f32; STEP]) {
+    /// Replaces a step of sound with the clean sound of 50 ms before. `strength` goes
+    /// up to 100, which leaves nothing of the noise. Half of it makes noise 12 dB
+    /// quieter.
+    pub fn run(&mut self, x: &mut [f32; STEP], strength: i32) {
         self.quiet = if x.iter().all(|v| v.abs() < 1e-6) { self.quiet.saturating_add(1) } else { 0 };
         if self.quiet > 10 {
             return x.fill(0.0);
@@ -809,7 +814,12 @@ impl Denoiser {
         self.before = *x;
         let mut spec = self.fft.forth(&both);
         spec.iter_mut().flatten().for_each(|v| *v /= 960.0);
-        let clean = self.net.run(spec);
+        self.past.push_back(spec.clone());
+        let mut clean = self.net.run(spec);
+        let left = (1.0 - strength.clamp(0, 100) as f32 / 100.0).powi(2);
+        for (c, was) in clean.iter_mut().zip(self.past.pop_front().unwrap_or_default()) {
+            *c = [c[0] + (was[0] - c[0]) * left, c[1] + (was[1] - c[1]) * left];
+        }
         let y = self.fft.back(&clean);
         for i in 0..STEP {
             x[i] = y[i] * 960.0 * self.window[i] + self.rest[i];
@@ -865,12 +875,12 @@ mod tests {
         (0..n).map(|_| next() * loud).collect()
     }
 
-    fn run(x: &[f32]) -> Vec<f32> {
+    fn run(x: &[f32], strength: i32) -> Vec<f32> {
         let mut d = Denoiser::new();
         let mut out = vec![];
         for step in x.as_chunks::<STEP>().0 {
             let mut s = *step;
-            d.run(&mut s);
+            d.run(&mut s, strength);
             out.extend(s);
         }
         out
@@ -879,15 +889,28 @@ mod tests {
     #[test]
     fn noise_goes_and_a_voice_stays() {
         let n = 60000;
-        let out = run(&hiss(n, 0.05));
+        let out = run(&hiss(n, 0.05), 100);
         let (was, is) = (rms(&hiss(n, 0.05)[n / 2..]), rms(&out[n / 2..]));
         assert!(is < was / 10.0, "noise from {was} to {is}");
         let v = voice(n);
-        let out = run(&v);
+        let out = run(&v, 100);
         // Compared with the input at the time it was said.
         let (a, b) = (&v[n / 2..n - DELAY], &out[n / 2 + DELAY..]);
         let same = a.iter().zip(b).map(|(x, y)| x * y).sum::<f32>() / (rms(a) * rms(b) * a.len() as f32);
         assert!(same > 0.9, "like the input: {same}");
         assert!(rms(b) > rms(a) * 0.6, "from {} to {}", rms(a), rms(b));
+    }
+
+    #[test]
+    fn less_strength_leaves_some_of_the_noise() {
+        let n = 48000;
+        let x = hiss(n, 0.05);
+        let part = |s| rms(&run(&x, s)[n / 2..]) / rms(&x[n / 2..]);
+        let (most, half) = (part(80), part(50));
+        assert!(most < 0.1 && (0.2..0.3).contains(&half), "{most} {half}");
+        // Without any, everything comes out as it went in, only later.
+        let (out, late) = (run(&x, 0), &x[DELAY..n - DELAY]);
+        let off = out[2 * DELAY..].iter().zip(late).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+        assert!(off < 1e-3, "{off}");
     }
 }

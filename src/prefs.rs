@@ -165,7 +165,7 @@ pub fn base64(b: &[u8]) -> String {
     s
 }
 
-fn unbase64(s: &str) -> Option<Vec<u8>> {
+pub fn unbase64(s: &str) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(s.len() / 4 * 3);
     let (mut acc, mut bits) = (0u32, 0);
     for c in s.trim_end_matches('=').bytes() {

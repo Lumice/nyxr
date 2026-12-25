@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::*;
-use windows_sys::Win32::Networking::WinSock::{WSAPoll, POLLRDNORM, POLLWRNORM, SOCKET, WSAPOLLFD};
+use windows_sys::Win32::Networking::WinSock::{
+    setsockopt, WSAPoll, POLLRDNORM, POLLWRNORM, SOCKET, SOL_SOCKET, SO_RCVBUF, WSAPOLLFD,
+};
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
 };
@@ -157,6 +159,16 @@ fn user() -> std::io::Result<String> {
     }
 }
 
+/// Move a program without ever overwriting another copy.
+pub fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::MoveFileW;
+    // SAFETY: both paths are zero-terminated and live through the call.
+    if unsafe { MoveFileW(wide(from).as_ptr(), wide(to).as_ptr()) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 /// Makes a folder. Those in a person's AppData are closed to others already.
 pub fn own_dir(d: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(d)
@@ -246,6 +258,12 @@ impl Wake {
     }
 }
 
+/// Makes room for packets that come all at once, as those of a large picture do.
+pub fn room(s: &impl AsRawSocket, bytes: i32) {
+    let size = std::mem::size_of_val(&bytes) as i32;
+    // SAFETY: an open socket and a valid int. If the system says no, less fits.
+    unsafe { setsockopt(s.as_raw_socket() as SOCKET, SOL_SOCKET, SO_RCVBUF, (&raw const bytes).cast(), size) };
+}
 pub fn raw(s: &impl AsRawSocket) -> Fd {
     s.as_raw_socket() as Fd
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Walks the real client through a fake Fluxer without opening a window.
 
-Usage: tour.py [--bin target/debug/nyxr] [--only NAME] [--out DIR] [--jobs N]
+Usage: tour.py [--bin target/debug/nyxr] [--only NAME] [--skip NAME] [--out DIR] [--jobs N]
 Every file in tests/tours runs at the same time, each with its own server and
 settings. A tour fails if the client crashes, a partial repaint differs from a
 full one, a request is wrong or missing, or the session reaches the media host.
@@ -12,6 +12,9 @@ import argparse, concurrent.futures, json, os, pathlib, re, socket, subprocess, 
 HERE = pathlib.Path(__file__).resolve().parent
 # Requests each tour has to make: a pattern for "METHOD path body".
 EXPECT = {
+    "updates": [r'GET /releases/latest ', r'GET /releases/download/v1.10.0/nyxr-v1.10.0-x86_64-(linux|windows|macos).bin.gz.sha256 ',
+                r'GET /releases/download/v1.10.0/nyxr-v1.10.0-x86_64-(linux|windows|macos).bin.gz ', r'log session restart: there, pictures there, ends',
+                r'log composer restored: "A draft before restarting"'],
     "admin": [r'DELETE /guilds/\d+/members/1004/roles/8000 ', r'PUT /guilds/\d+/members/1004/roles/8001 ', r'POST /guilds/\d+/roles .*"Night watch"', r'PATCH /guilds/\d+/roles/80\d+ .*"mentionable": true',
               r'PATCH /guilds/\d+/roles/80\d+ .*"color": 16746496', r'POST /guilds/\d+/channels .*"field-notes", "type": 0', r'DELETE /channels/\d+ ',
               r'copied "https://fluxer\.example/relay0"', r'DELETE /invites/relay0', r'PATCH /guilds/\d+/members/1003 .*"communication_disabled_until": "20',
@@ -27,11 +30,14 @@ EXPECT = {
     "returning": [r'log where new: welcome', r'log where chosen: logs', r'log where away: Mira', r'log where back: logs',
                   r'log strangers asked again: 0', r'log strangers back: 0'],
     "strangers": [r'log lit first: (?!.*(logs|off-topic)).*antennas.*news', r'log lit later: (?!.*logs).*news.*off-topic', r'log typing now: Ines, Rafael, Mira, Theo', r'WS 8 .*"user_ids": \["\d+"\]'],
+    "carrying": [r'PATCH /guilds/\d+/members/1003 \{"channel_id": "\d+"\}', r'log moving nowhere: false'],
     "voice": [r'WS 4 .*"channel_id": "\d+".*"self_deaf": false', r'WS 4 .*"connection_id": "x.*"self_deaf": true|WS 4 .*"self_deaf": true.*"connection_id": "x',
               r'log volumes held: now \{1001: [3-5]\d\}, saved \{\}', r'log volumes loud: now \{1001: 200\}, saved \{1001: 200\}',
               r'log volumes normal: now \{\}, saved \{\}', r'log volumes silent: now \{1001: 0\}, saved \{1001: 0\}',
               r'WS 4 .*"channel_id": null', r'RTC /rtc .*access_token', r'POST /channels/\d+/call/ring ', r'POST /channels/\d+/call/stop-ringing '],
-    "motion": [r'log moving on the way: true', r'log moving arrived: false, scroll 1(79\.9|80)', r'log moving going: true', r'log moving gone: false', r'log moving bottom: false, scroll 0,', r'log moving sent: true.*rise [1-9]', r'log moving risen: false.*rise 0$',
+    "watching": [r'log watching too soon: nothing', r'WS 4 .*"viewer_stream_keys": \["\d+:\d+:c1003"\]', r'log watching opened: Waiting 0x0', r'log watching made smaller: Playing 1920x1080', r'log watching stopped: nothing',
+                 r'WS 4 .*"channel_id": "\d+".*"viewer_stream_keys": \[\]', r'log volumes theirs: now \{\d+: [3-5]\d\}', r'log watching they went: nothing', r'log watching left: nothing', r'WS 4 .*"channel_id": null'],
+    "motion": [r'log moving on the way: true', r'log moving arrived: false, scroll 1(79\.9|80)', r'log moving going: true', r'log moving gone: false', r'log moving far away: true, scroll [1-9]\d\d', r'log moving let go: false, scroll [1-9]\d\d', r'log moving escaped: false', r'log moving bottom: false, scroll 0,', r'log moving sent: true.*rise [1-9]', r'log moving risen: false.*rise 0$',
                r'log moving menu: false', r'log moving off: false', r'log moving at once: false, scroll 120,'],
     "saving": [r'POST /users/@me/favorites .*"embed_index": 0', r'POST /users/@me/favorites .*"attachment_id": "\d+"', r'DELETE /users/@me/favorites/\d+ ',
                r'log playing saved: [2-9]', r'log playing stopped: 0', r'log playing again: [2-9]'],
@@ -167,6 +173,11 @@ def run(tour, binary, out):
             return tour.stem, ["took longer than 90 seconds"]
         finally:
             server.kill()
+        if tour.stem == "updates":
+            if "auto_update = false" not in (conf / "config.toml").read_text():
+                bad.append("automatic updates were not turned off")
+            if log.count(["GET", "/releases/latest", {}]) != 2:
+                bad.append("expected one automatic and one manual check")
         # One tour signs out at its end.
         if tour.stem != "leaving" and not (conf / "session").exists():
             bad.append("the session was not saved")
@@ -192,11 +203,12 @@ def run(tour, binary, out):
 ap = argparse.ArgumentParser()
 ap.add_argument("--bin", default=HERE.parent / "target/debug/nyxr")
 ap.add_argument("--only")
+ap.add_argument("--skip", help="a tour to leave out")
 ap.add_argument("--verbose", action="store_true", help="show what the client said and asked for")
 ap.add_argument("--out", type=pathlib.Path)
 ap.add_argument("--jobs", type=int, default=12, help="how many tours run at the same time")
 opt = ap.parse_args()
-tours = [t for t in sorted((HERE / "tours").glob("*.txt")) if opt.only in (None, t.stem)]
+tours = [t for t in sorted((HERE / "tours").glob("*.txt")) if opt.only in (None, t.stem) and t.stem != opt.skip]
 if not tours:
     sys.exit("no such tour")
 with concurrent.futures.ThreadPoolExecutor(opt.jobs) as pool:

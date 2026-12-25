@@ -11,6 +11,7 @@ use crate::voice::Check;
 /// Loudnesses that are not a person's. No user has such an ID.
 pub const MIC: Id = 1;
 pub const SOUNDS: Id = 2;
+pub const NOISE: Id = 3;
 
 /// Speaking without holding a key.
 const VAD: u8 = 25;
@@ -19,7 +20,7 @@ const VAD: u8 = 25;
 #[derive(Default)]
 pub struct Talk {
     /// The microphone being tried, and how loud it is.
-    check: Option<Check>,
+    pub check: Option<Check>,
     level: f32,
     /// Where that is drawn.
     pub meter: Rect,
@@ -153,12 +154,21 @@ impl App {
         matches!(self.popup, Some(Popup::Settings { page: Page::Voice, .. }))
     }
 
+    /// How much of the noise to take out, in percent.
+    pub fn strength(&self) -> i32 {
+        if self.cfg.clean {
+            self.cfg.strength
+        } else {
+            0
+        }
+    }
+
     /// Starts and stops trying the microphone.
     pub fn try_mic(&mut self) {
         self.talk.level = 0.0;
         if self.talk.check.take().is_none() {
             let (ports, tx) = (self.choice(0).ports, self.net.tx.clone());
-            self.talk.check = Some(Check::start(ports, self.cfg.clean, self.cfg.gain, move |l| tx(Ev::Level(l))));
+            self.talk.check = Some(Check::start(ports, self.strength(), self.cfg.gain, move |l| tx(Ev::Level(l))));
         }
         self.all();
     }

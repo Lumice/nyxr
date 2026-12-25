@@ -99,6 +99,4 @@ shot pins.png
 check pins
 press Goto(
 wait 500
-press CloseSearch
-wait 300
 check closed

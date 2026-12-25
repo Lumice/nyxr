@@ -57,3 +57,25 @@ move 500 400
 notch 120
 moving at once
 check at once
+key ctrl+k
+type off
+key enter
+wait 600
+move 500 300
+middle 1
+move 500 200
+wait 500
+shot middle.png
+moving far away
+middle 0
+wait 200
+moving let go
+middle 1
+middle 0
+moving stays
+check mark
+move 500 500
+wait 300
+key esc
+wait 100
+moving escaped

@@ -268,10 +268,19 @@ pub enum Act {
     Deafen,
     /// Declines the call that rings.
     Ignore,
+    /// Shows the screen that a connection shares.
+    Watch(String),
+    StopWatching,
+    /// Whether it fills the window.
+    WatchFull(bool),
+    WatchMenu,
     /// How loud someone is, as a row to drag in.
     Volume(Id),
     Device(Box<crate::calls::Device>),
     Inbox(crate::inbox::Do),
+    CheckUpdates,
+    News(bool),
+    Restart,
     Servers(crate::join::Do),
     Group(crate::group::Do),
     Folders(crate::folders::Do),
@@ -317,9 +326,11 @@ pub enum Popup {
     Settings { page: me::Page, scroll: f32 },
     Maker(Box<Maker>),
     Inbox(crate::inbox::Inbox),
+    News { all: bool, scroll: f32 },
     Places(crate::join::Panel),
     Group(crate::group::Pick),
     Polls(crate::polls::Panel),
+    Pins(Search),
 }
 impl Popup {
     /// Whether it is still there after a menu or question on top of it.
@@ -332,6 +343,7 @@ impl Popup {
                 | Popup::Settings { .. }
                 | Popup::Maker(_)
                 | Popup::Inbox(_)
+                | Popup::News { .. }
                 | Popup::Places(_)
                 | Popup::Group(_)
                 | Popup::Profile(Sheet { full: true, .. })
@@ -394,8 +406,6 @@ pub struct People {
 #[derive(Default)]
 pub struct Search {
     pub q: String,
-    /// Shows the channel's pinned messages instead of a search.
-    pub pins: bool,
     /// Whether typing goes here instead of to the composer.
     pub focus: bool,
     pub busy: bool,
@@ -409,6 +419,18 @@ pub struct Search {
     /// What could stand for the last word, and which line is chosen.
     pub offers: Vec<crate::find::Offer>,
     pub pick: Option<usize>,
+}
+
+/// The lists of messages on show: what was searched for, and the pins.
+fn lists<'a>(
+    search: &'a mut Option<Search>,
+    popup: &'a mut Option<Popup>,
+) -> impl Iterator<Item = (&'a mut Search, bool)> {
+    let pins = match popup {
+        Some(Popup::Pins(s)) => Some((s, true)),
+        _ => None,
+    };
+    search.as_mut().map(|s| (s, false)).into_iter().chain(pins)
 }
 
 /// A place in the text of a message.
@@ -602,14 +624,16 @@ pub struct Config {
     pub sizes: [i32; 4],
     pub people: bool,
     pub animate: bool,
+    pub auto_update: bool,
     pub notify: bool,
     /// Whether notifications show the message itself.
     pub preview: bool,
     /// The microphone and speakers for calls. Empty for the system's own choice.
     pub mic: String,
     pub out: String,
-    /// Whether noise is taken out of the microphone.
+    /// Whether noise is taken out of the microphone, and how much of it, in percent.
     pub clean: bool,
+    pub strength: i32,
     pub echo: bool,
     /// Whether buttons have icons instead of words.
     pub icons: bool,
@@ -661,11 +685,13 @@ impl Config {
             sizes: SIZES.map(|s| size(s.1)),
             people: on("people"),
             animate: on("animate"),
+            auto_update: on("auto_update"),
             notify: on("notify"),
             preview: on("notify_text"),
             mic: s("microphone").unwrap_or_default(),
             out: s("speakers").unwrap_or_default(),
             clean: on("noise_removal"),
+            strength: loud("noise_strength").min(100),
             echo: on("echo_removal"),
             icons: on("icons"),
             smooth: on("smooth"),
@@ -713,10 +739,12 @@ impl Config {
         t.insert("inbox_off".into(), i64::from(self.inbox_off).into());
         t.insert("folders".into(), self.folders.iter().copied().collect::<Vec<i64>>().into());
         t.insert("noise_removal".into(), self.clean.into());
+        t.insert("noise_strength".into(), i64::from(self.strength).into());
         t.insert("streamer".into(), self.streamer.into());
         t.insert("echo_removal".into(), self.echo.into());
         t.insert("icons".into(), self.icons.into());
         t.insert("smooth".into(), self.smooth.into());
+        t.insert("auto_update".into(), self.auto_update.into());
         t.insert("microphone_volume".into(), i64::from(self.gain).into());
         t.insert("push_to_talk".into(), self.push.into());
         t.insert("talk_key".into(), self.talk_key.clone().into());
@@ -812,6 +840,7 @@ pub struct App {
     pub fonts: Fonts,
     pub theme: Rc<Theme>,
     pub cfg: Config,
+    pub updates: crate::updates::Updates,
     pub imgs: Store,
     pub screen: Screen,
     pub place: Place,
@@ -882,6 +911,7 @@ pub struct App {
     pub pending: Vec<Pending>,
     pub voice: crate::calls::Voices,
     pub talk: crate::talk::Talk,
+    pub watch: Option<crate::watch::Watch>,
     pub sounds: crate::sounds::Sounds,
     pub toast: Option<(String, Instant)>,
     pub offline: Option<String>,
@@ -975,6 +1005,7 @@ impl App {
             d: Data::default(),
             fonts,
             theme: Rc::new(theme),
+            updates: Default::default(),
             cfg,
             imgs: Store::default(),
             screen: Screen::Connecting,
@@ -1002,6 +1033,7 @@ impl App {
             pending: Vec::new(),
             voice: Default::default(),
             talk: Default::default(),
+            watch: None,
             sounds: Default::default(),
             toast: None,
             offline: None,
@@ -1189,6 +1221,7 @@ impl App {
 
     pub fn focus(&mut self, on: bool) {
         self.focused = on;
+        self.steer_end();
         if on {
             if !self.trying && theme_mtime(&self.cfg.theme) != self.theme_time {
                 let n = self.cfg.theme.clone();
@@ -1464,7 +1497,10 @@ impl App {
             return;
         }
         let (guild, forum, parent) = (c.guild_id, c.is_forum(), c.parent_id);
-        (self.popup, self.under) = (None, None);
+        // Pins stay when their channel is opened again, as after a lost connection.
+        let pins = format!("pins {id}");
+        let own = |p: &Popup| matches!(p, Popup::Pins(s) if s.done.as_ref() == Some(&pins));
+        (self.popup, self.under) = (self.popup.take().filter(own), None);
         if self.place != Place::Favs || !self.d.prefs.channels.iter().any(|f| f.channel == id) {
             self.place = if guild == 0 { Place::Dms } else { Place::Guild(guild) };
         }
@@ -1545,9 +1581,6 @@ impl App {
                 self.logs.remove(&k);
             }
         }
-        // Pins belong to their channel; what was searched for stays.
-        let pins = format!("pins {id}");
-        self.search = self.search.take().filter(|s| !s.pins || s.done.as_ref() == Some(&pins));
         self.lay.clear();
         self.revealed.clear();
         self.want_ack();
@@ -1800,7 +1833,7 @@ impl App {
         s.done = Some(q.clone());
         s.offers.clear();
         s.error = None;
-        self.lay.found.clear();
+        self.lay.forget_found();
         match body {
             Ok(mut b) => {
                 s.busy = true;
@@ -1926,6 +1959,7 @@ impl App {
 
     pub fn on_ev(&mut self, ev: Ev) {
         match ev {
+            Ev::Checked(r) => self.checked(r),
             Ev::Ready(r) => self.ready(*r),
             Ev::Resumed => {
                 self.ask.cut(Instant::now());
@@ -1992,15 +2026,15 @@ impl App {
                         self.ask.want(self.guild_of(self.chan), u.id);
                     }
                 }
-                if let Some(s) = &mut self.search {
+                for (s, pins) in lists(&mut self.search, &mut self.popup) {
                     if let Some(i) = s.hits.iter().position(|m| m.id == p.id) {
                         amend(&mut s.hits[i], (*p).clone());
-                        if s.pins && p.pinned == Some(false) {
+                        if pins && p.pinned == Some(false) {
                             s.hits.remove(i);
                             s.total = s.total.saturating_sub(1);
                         }
-                        self.lay.found.clear();
-                        self.all();
+                        self.lay.forget_found();
+                        self.dirty = Rect::new(0, 0, self.size.0, self.size.1);
                     }
                 }
                 if let Some(m) = self.logs.get_mut(&p.channel_id).and_then(|l| l.msgs.iter_mut().find(|m| m.id == p.id))
@@ -2023,13 +2057,13 @@ impl App {
                     self.reply = None;
                     self.say("The message you were answering was deleted.");
                 }
-                if let Some(s) = &mut self.search {
+                for (s, _) in lists(&mut self.search, &mut self.popup) {
                     let n = s.hits.len();
                     s.hits.retain(|m| !ids.contains(&m.id));
                     if n != s.hits.len() {
                         s.total = s.total.saturating_sub((n - s.hits.len()) as u32);
-                        self.lay.found.clear();
-                        self.all();
+                        self.lay.forget_found();
+                        self.dirty = Rect::new(0, 0, self.size.0, self.size.1);
                     }
                 }
                 if let Some(l) = self.logs.get_mut(&channel) {
@@ -2313,9 +2347,15 @@ impl App {
             Ev::UserUp(u) => self.user_up(*u),
             Ev::Note(n) => self.note_came(n),
             Ev::Found { q, page, res } => {
-                let Some(s) = self.search.as_mut().filter(|s| s.done.as_ref() == Some(&q) && s.page == page) else {
-                    return;
-                };
+                if let Ok(f) = &res {
+                    for m in &f.messages {
+                        let guild = self.d.channels.get(&m.channel_id).map_or(0, |c| c.guild_id);
+                        self.ask.want(guild, if m.webhook_id == 0 { m.author.id } else { 0 });
+                    }
+                }
+                let mut threads = vec![];
+                let mut all = lists(&mut self.search, &mut self.popup);
+                let Some((s, _)) = all.find(|(s, _)| s.done.as_ref() == Some(&q) && s.page == page) else { return };
                 s.busy = false;
                 match res {
                     Ok(f) if f.indexing => {
@@ -2323,19 +2363,15 @@ impl App {
                     }
                     Ok(f) => {
                         s.total = f.total;
-                        for m in &f.messages {
-                            let guild = self.d.channels.get(&m.channel_id).map_or(0, |c| c.guild_id);
-                            self.ask.want(guild, if m.webhook_id == 0 { m.author.id } else { 0 });
-                        }
                         let have: HashSet<Id> = s.hits.iter().map(|m| m.id).collect();
                         s.hits.extend(f.messages.into_iter().filter(|m| !have.contains(&m.id)));
                         s.hits.iter_mut().for_each(|m| m.thread = None);
-                        for t in f.threads {
-                            self.put_channel(t);
-                        }
+                        threads = f.threads;
                     }
                     Err(e) => s.error = Some(e),
                 }
+                drop(all);
+                threads.into_iter().for_each(|t| self.put_channel(t));
                 self.all();
             }
             Ev::Sent { nonce, res } => self.sent(&nonce, res),
@@ -2472,6 +2508,7 @@ impl App {
                 self.order_guilds();
             }
         }
+        self.check_watch();
     }
 
     fn settings(&mut self, mut s: Settings) {
@@ -2824,8 +2861,21 @@ impl App {
             Act::Mute => self.hush_self(false),
             Act::Deafen => self.hush_self(true),
             Act::Ignore => self.ignore(),
+            Act::Watch(conn) => self.watch(&conn),
+            Act::StopWatching => self.stop_watching(),
+            Act::WatchFull(on) => drop(self.watch_size(on)),
+            Act::WatchMenu => {
+                let items = self.watch_items();
+                self.popup = Some(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
+            }
             Act::Device(d) => self.set_device(*d),
             Act::Inbox(d) => self.inbox_act(d),
+            Act::CheckUpdates => self.check_updates(true),
+            Act::News(all) => {
+                self.updates.seen = true;
+                self.popup = Some(Popup::News { all, scroll: 0.0 });
+            }
+            Act::Restart => self.restart(),
             Act::Servers(d) => self.join_act(d),
             Act::Group(d) => self.group_act(d),
             Act::Folders(d) => self.folder_act(d),
@@ -3132,6 +3182,9 @@ impl App {
                 self.jump(id);
             }
             Act::Goto(c, id) => {
+                if matches!(self.popup, Some(Popup::Pins(_))) {
+                    self.popup = None;
+                }
                 match self.d.channels.get(&c) {
                     None => return self.fetch_thread(c, id, false),
                     Some(c) if !c.has_text() => {
@@ -3154,24 +3207,21 @@ impl App {
             }
             Act::Search | Act::SearchField => {
                 self.popup = None;
-                if self.search.as_ref().is_some_and(|s| s.pins) {
-                    self.search = None;
-                    self.lay.found.clear();
-                }
                 self.search.get_or_insert_with(Search::default).focus = true;
                 self.offer();
             }
             Act::CloseSearch => {
                 self.search = None;
-                self.lay.found.clear();
+                self.lay.forget_found();
             }
             Act::Offer(i) => self.take_offer(i),
             Act::MoreFound => self.find(true),
             Act::Pins => {
                 let q = format!("pins {}", self.chan);
-                self.lay.found.clear();
-                self.search =
-                    Some(Search { pins: true, busy: true, page: 1, done: Some(q.clone()), ..Default::default() });
+                self.lay.forget_found();
+                self.under = None;
+                self.popup =
+                    Some(Popup::Pins(Search { busy: true, page: 1, done: Some(q.clone()), ..Default::default() }));
                 let path = format!("/channels/{}/messages/pins", self.chan);
                 self.net.side(move |h| {
                     let res = h.get::<Pins>(&path).map(|p| {
@@ -3469,6 +3519,7 @@ impl App {
         }
         self.tip_follow();
         self.hint_follow();
+        self.steer_on();
         click
     }
 
@@ -3541,6 +3592,9 @@ impl App {
             self.grab(Some(g));
             return;
         }
+        if self.pick_up() {
+            return;
+        }
         if matches!(self.hit(x, y), Some(Hit { act: Act::Grab, .. })) {
             (self.press, self.dragged) = (Some((x, y)), false);
         } else if self.popup.is_none() && self.screen == Screen::Main && self.area_msgs.contains(x, y) {
@@ -3570,6 +3624,9 @@ impl App {
         }
         if self.grip.is_some() {
             return self.pull_colour();
+        }
+        if self.voice.carry.is_some() {
+            return self.carry_on();
         }
         let Some((x, y)) = self.press else { return };
         let (mx, my) = self.mouse;
@@ -3612,7 +3669,7 @@ impl App {
             }
             return self.cfg.save();
         }
-        if self.grab(None) {
+        if self.grab(None) || self.put_down() {
             return;
         }
         let Some(at) = self.press.take() else { return };
@@ -3657,6 +3714,8 @@ impl App {
                 | Popup::Threads(Threads { scroll, .. })
                 | Popup::Friends { scroll, .. }
                 | Popup::Inbox(crate::inbox::Inbox { scroll, .. })
+                | Popup::Pins(Search { scroll, .. })
+                | Popup::News { scroll, .. }
                 | Popup::Places(crate::join::Panel { scroll, .. })
                 | Popup::Group(crate::group::Pick { scroll, .. })
                 | Popup::Admin(Admin { scroll, .. }),
@@ -3706,12 +3765,23 @@ impl App {
         }
     }
 
-    /// Takes a key that is a shortcut, or is about to become one.
+    /// Takes a key that works wherever the focus is: a shortcut, one that is about to
+    /// become a shortcut, or Esc for what the pointer holds.
     pub fn hot_key(&mut self, e: &KeyIn) -> bool {
-        self.screen == Screen::Main && (self.capture_key(e) || self.shortcut(e))
+        if self.steer_end() && e.k == K::Esc {
+            return true;
+        }
+        if self.screen != Screen::Main {
+            return false;
+        }
+        if e.k == K::Esc && self.voice.carry.take().is_some() {
+            self.all();
+            return true;
+        }
+        self.capture_key(e) || self.shortcut(e)
     }
 
-    /// A key that is no shortcut.
+    /// Any other key.
     pub fn plain_key(&mut self, e: KeyIn) {
         if self.screen != Screen::Main {
             if e.k == K::Enter && matches!(self.screen, Screen::Login { busy: false, .. }) {
@@ -3784,6 +3854,7 @@ impl App {
                     self.act(Act::Edit(id));
                 }
             }
+            (K::Esc, _) if self.watch_size(false) => {}
             (K::Esc, _) => {
                 if self.reply.is_some() || self.editing.is_some() {
                     self.act(Act::CancelCtx);
@@ -4009,6 +4080,7 @@ impl App {
             self.toast_wake(),
             self.voice_wake(),
             self.poll_wake(),
+            self.updates.at,
         ]
         .into_iter()
         .flatten()
@@ -4047,6 +4119,9 @@ impl App {
             self.motion_step(now);
         }
         self.poll_tick(now);
+        if self.updates.at.is_some_and(|t| t <= now) {
+            self.check_updates(false);
+        }
         if self.dots_move() && self.dot_at <= now {
             self.dot = (self.dot + 1) % 3;
             self.dot_at = now + Duration::from_millis(350);

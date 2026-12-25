@@ -18,6 +18,8 @@ pub const CODE: u8 = 16;
 #[derive(Clone, PartialEq)]
 pub enum Span {
     Link(String),
+    /// A link in release notes always asks first.
+    External(String),
     /// A link to a place in Fluxer, shown by its name. Made by the layout.
     Jump(String),
     User(Id),
@@ -751,6 +753,7 @@ impl Fonts {
                         parts.push(("M".into(), a));
                         continue;
                     }
+                    Span::External(_) => a = a.color(ct(look.link)),
                     Span::Link(u) => {
                         if !crate::links::plain(&shown, u) {
                             veiled.push(spans.len() - 1);

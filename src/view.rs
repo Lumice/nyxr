@@ -3,6 +3,7 @@
 //! are cached while they are near the screen.
 
 use crate::app::*;
+use crate::calls::Seat;
 use crate::canvas::{with_alpha, Canvas, Color, Rect};
 use crate::folders::{Do, Item};
 use crate::friends::Circle;
@@ -77,9 +78,9 @@ pub struct Cache {
     heights: HashMap<Id, (u8, i32)>,
     width: i32,
     pub jump: Option<Id>,
-    /// Search results, laid out for this width.
-    pub found: Vec<TextBlock>,
-    found_w: i32,
+    /// Search results, laid out for this width, and pinned messages.
+    found: (Vec<TextBlock>, i32),
+    pinned: (Vec<TextBlock>, i32),
     day: i64,
 }
 
@@ -87,7 +88,11 @@ impl Cache {
     pub fn clear(&mut self) {
         self.lays.clear();
         self.heights.clear();
-        self.found.clear();
+        self.forget_found();
+    }
+    pub fn forget_found(&mut self) {
+        self.found.0.clear();
+        self.pinned.0.clear();
     }
     /// "today" is part of what is laid out. Says whether it is another day.
     pub fn turn(&mut self, day: i64) -> bool {
@@ -376,7 +381,9 @@ impl App {
             self.tip_view(cv);
             self.hint_view(cv);
         }
+        self.carry_view(cv);
         self.popup_gone(cv);
+        self.steer_view(cv);
         self.let_go_of_large();
         self.toast_view(cv);
         for (k, r) in anims {
@@ -431,6 +438,12 @@ impl App {
 
     fn main_view(&mut self, cv: &mut Canvas) {
         let (w, h) = self.size;
+        if self.watch_fills() {
+            (self.area_msgs, self.area_ed) = (Rect::default(), Rect::default());
+            (self.area_side, self.area_right, self.area_rail) = Default::default();
+            self.watch_view(cv, Rect::new(0, 0, w, h));
+            return;
+        }
         let rail = self.px(60.0);
         // Narrow windows give the space to the conversation.
         let side = if w < self.px(640.0) { 0 } else { self.px(232.0).min(w / 3) };
@@ -528,7 +541,8 @@ impl App {
         cv.fill(Rect::new(area.right() - self.px(1.0), 0, self.px(1.0), area.h), c.border);
         let s = self.px(40.0);
         let gap = self.px(8.0);
-        let foot = 4 * (self.px(30.0) + self.px(4.0)) + gap;
+        let news = self.updates.news.is_some() || self.updates.since.is_some() && !self.updates.seen;
+        let foot = (4 + i32::from(news)) * (self.px(30.0) + self.px(4.0)) + gap;
         let list = Rect::new(area.x, 0, area.w, area.h - foot);
         let mut entries: Vec<Entry> =
             vec![(Place::Favs, "★".into(), None, 0, None), (Place::Dms, "@".into(), None, 0, None)];
@@ -643,6 +657,11 @@ impl App {
         cv.clip = old;
         let b = self.px(30.0);
         let mut r = Rect::new(area.x + self.px(6.0), area.bottom() - foot + gap / 2, area.w - self.px(13.0), b);
+        if news {
+            self.button(cv, r, "", Act::News(false), false);
+            self.sign(cv, Sign::News, r, Face::Ui, c.accent);
+            r.y += b + self.px(4.0);
+        }
         self.sign_button(cv, r, Sign::Add, Act::Servers(crate::join::Do::Open));
         r.y += b + self.px(4.0);
         self.sign_button(cv, r, Sign::Inbox, Act::Inbox(crate::inbox::Do::Open));
@@ -720,6 +739,7 @@ impl App {
         let foot = own + bars;
         let list = Rect::new(area.x, hh + line, area.w - line, area.h - hh - line - foot);
         self.area_side = list;
+        self.voice.spots.clear();
         let rh =
             if place == Place::Guild(0) || !matches!(place, Place::Guild(_)) { self.px(38.0) } else { self.px(28.0) };
         let total = rows.len() as i32 * rh + self.px(16.0);
@@ -735,6 +755,13 @@ impl App {
             y += rh;
             if r.intersect(&list).empty() {
                 continue;
+            }
+            if self.d.channels.get(&id).is_some_and(|c| c.is_voice()) {
+                let person = who.as_ref().and_then(|c| self.d.voices.get(c)).map(|v| Seat::Person(v.user_id));
+                self.voice.spots.push((r.intersect(&list), id, person.unwrap_or(Seat::Channel)));
+            }
+            if self.carry_over(id) {
+                cv.rrect(r, self.px(t.shape.radius as f32), c.hover);
             }
             if let Some(conn) = who {
                 if conn.is_empty() {
@@ -916,7 +943,7 @@ impl App {
         let about = self.d.stages.get(&ch.id).and_then(|s| s.topic.as_ref()).unwrap_or(&ch.topic);
         let topic = text::plain(&self.veil(about), &|s| self.d.mention(s, ch.guild_id).0);
         let mut right = end;
-        let mut tools = vec![(Sign::Search, Act::Search, self.search.as_ref().is_some_and(|s| !s.pins))];
+        let mut tools = vec![(Sign::Search, Act::Search, self.search.is_some())];
         if self.can_follow(&ch) {
             tools.insert(0, (Sign::Follow, self.follow(ch.id), false));
         }
@@ -925,7 +952,7 @@ impl App {
             tools.push((Sign::Threads, Act::Threads(ch.id, crate::threads::Tab::Active), on));
         }
         if !ch.is_forum() {
-            tools.push((Sign::Pins, Act::Pins, self.search.as_ref().is_some_and(|s| s.pins)));
+            tools.push((Sign::Pins, Act::Pins, matches!(self.popup, Some(Popup::Pins(_)))));
         }
         if ch.guild_id != 0 || ch.kind == 3 {
             tools.push((Sign::People, Act::People, self.cfg.people && self.search.is_none()));
@@ -960,7 +987,8 @@ impl App {
         self.rule(cv, area.x, hh, area.w);
         self.hits.push(Hit { r: Rect::new(area.x, 0, area.w, hh), act: Act::Row, alt: Some(Act::ChanMenu(ch.id)) });
         self.hits.extend(tool_hits);
-        let below = hh + self.px(1.0);
+        let mut below = hh + self.px(1.0);
+        below += self.watch_view(cv, Rect::new(area.x, below, area.w, area.h - below));
         if ch.is_forum() {
             let writing = self.forum.as_ref().is_some_and(|f| f.writing);
             // Drawn after the list, which may reach under it.
@@ -975,7 +1003,7 @@ impl App {
         }
 
         let top = self.composer(cv, area);
-        let list = Rect::new(area.x, hh + self.px(1.0), area.w, top - hh - self.px(1.0));
+        let list = Rect::new(area.x, below, area.w, (top - below).max(0));
         self.messages_view(cv, list);
         self.complete_view(cv, area, top);
     }
@@ -1507,7 +1535,7 @@ impl App {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn block_view(
+    pub(crate) fn block_view(
         &mut self,
         cv: &mut Canvas,
         b: &TextBlock,
@@ -1525,6 +1553,7 @@ impl App {
         let rects = text::span_rects(b, r.x, r.y);
         for (i, sr) in &rects {
             let act = match &b.spans[*i] {
+                Span::External(u) => Some(Act::Out(crate::links::Way { url: u.clone(), play: false })),
                 Span::Link(u) => Some(self.leads(!b.veiled.contains(i), u)),
                 Span::Jump(u) => Some(Act::Url(u.clone())),
                 Span::Channel(c) if self.d.channels.contains_key(c) || guild_threads => Some(Act::Open(*c)),
@@ -1541,7 +1570,7 @@ impl App {
                     cv.fill(*sr, c.mention_bg)
                 }
                 Span::Spoiler => cv.fill(*sr, if shown { c.raised } else { c.faint }),
-                Span::Link(_) | Span::Tap(_) if self.hot(sr) => {
+                Span::Link(_) | Span::External(_) | Span::Tap(_) if self.hot(sr) => {
                     cv.fill(Rect::new(sr.x, sr.bottom() - self.px(3.0), sr.w, self.px(1.0)), c.link)
                 }
                 _ => {}
@@ -2459,46 +2488,78 @@ impl App {
         let fh = self.px(34.0);
         let close = self.px(28.0);
         let f = Rect::new(area.x + pad, (self.px(48.0) - fh) / 2, area.w - 2 * pad - close, fh);
-        if s.pins {
-            self.txt(cv, "Pinned messages", f.x, f.y + fh / 2, f.w, Face::Name, c.bright);
-        } else if s.focus {
+        if s.focus {
             self.field(cv, f, &s.q, "Search messages");
         } else {
             cv.boxed(f, self.px(t.shape.radius as f32), self.px(1.0), c.border, c.input);
             let (q, col) = if s.q.is_empty() { ("Search messages", c.faint) } else { (s.q.as_str(), c.text) };
             self.txt(cv, q, f.x + self.px(10.0), f.y + fh / 2, f.w - self.px(24.0), Face::Ui, col);
         }
-        if !s.pins {
-            self.on(f, Act::SearchField);
-        }
+        self.on(f, Act::SearchField);
         self.button(cv, Rect::new(f.right() + self.px(4.0), f.y, close, fh), "x", Act::CloseSearch, false);
         let top = self.px(48.0);
         self.rule(cv, area.x, top, area.w);
         let view = Rect::new(area.x, top + self.px(3.0), area.w, area.h - top - self.px(3.0));
-        let (x, w) = (area.x + pad, area.w - 2 * pad);
         let note = match (&s.error, &s.done) {
-            (Some(e), _) => vec![e.clone()],
-            (_, None) if s.offers.is_empty() => vec!["Enter searches this server or conversation.".into()],
-            (_, None) => vec![],
-            _ if s.busy && s.hits.is_empty() => vec![if s.pins { "Loading" } else { "Searching" }.into()],
-            _ if s.hits.is_empty() => vec![if s.pins { "Nothing is pinned here." } else { "Nothing found." }.into()],
-            _ => vec![],
+            (Some(e), _) => e,
+            (_, None) if s.offers.is_empty() => "Enter searches this server or conversation.",
+            _ if s.done.is_none() || !s.hits.is_empty() => "",
+            _ if s.busy => "Searching",
+            _ => "Nothing found.",
         };
-        for (i, l) in note.iter().enumerate() {
-            let y = view.y + self.px(22.0) + i as i32 * self.px(22.0);
-            self.txt(cv, l, x, y, w, Face::Small, if s.error.is_some() { c.danger } else { c.muted });
+        let col = if s.error.is_some() { c.danger } else { c.muted };
+        self.txt(cv, note, view.x + pad, view.y + self.px(22.0), view.w - 2 * pad, Face::Small, col);
+        if !s.hits.is_empty() {
+            let hs = self.lay_hits(&s, view.w);
+            self.hits_view(cv, &mut s, view, &hs);
         }
-        if s.hits.is_empty() {
-            self.search = Some(s);
-            return f;
+        self.search = Some(s);
+        f
+    }
+
+    /// The pinned messages, below their button.
+    fn pins_view(&mut self, cv: &mut Canvas, s: &mut Search) {
+        let c = self.theme.colors.clone();
+        let (gap, edge) = (self.px(8.0), self.px(3.0));
+        // The conversation ends where the list of people begins.
+        let right = if self.area_msgs.empty() { self.size.0 } else { self.area_right.x };
+        let w = self.px(400.0).min(right - 2 * gap);
+        let top = self.px(48.0) + edge + gap;
+        let head = self.px(40.0);
+        std::mem::swap(&mut self.lay.found, &mut self.lay.pinned);
+        let hs = self.lay_hits(s, w - 2 * edge);
+        let all = if hs.is_empty() { self.px(34.0) } else { self.hits_height(s, &hs) + gap };
+        let h = (head + all + edge).min(self.size.1 * 7 / 10);
+        let r = Rect::new(right - gap - w, top, w, h);
+        self.panel(cv, r);
+        let (x, tw) = (r.x + self.px(12.0) + edge, r.w - 2 * self.px(12.0) - 2 * edge);
+        self.txt(cv, "Pinned messages", x, r.y + head / 2, tw, Face::Name, c.bright);
+        let view = Rect::new(r.x + edge, r.y + head, r.w - 2 * edge, r.h - head - edge);
+        if hs.is_empty() {
+            let (note, col) = match &s.error {
+                Some(e) => (e.as_str(), c.danger),
+                _ if s.busy => ("Loading", c.muted),
+                _ => ("Nothing is pinned here.", c.muted),
+            };
+            self.txt(cv, note, x, view.y + self.px(12.0), tw, Face::Small, col);
+        } else {
+            self.hits_view(cv, s, view, &hs);
         }
+        std::mem::swap(&mut self.lay.found, &mut self.lay.pinned);
+    }
+
+    /// Lays out messages that were found for a list `width` wide. Gives their heights.
+    fn lay_hits(&mut self, s: &Search, width: i32) -> Vec<i32> {
+        let t = self.theme.clone();
+        let c = &t.colors;
+        let pad = self.px(12.0);
+        let w = width - 2 * pad;
         let guild = self.guild_of(self.chan);
-        if self.lay.found_w != w {
-            self.lay.found.clear();
-            self.lay.found_w = w;
+        if self.lay.found.1 != w {
+            self.lay.found = (vec![], w);
         }
         let size = t.fonts.size * self.scale * self.cfg.size(Sz::Text);
-        for m in &s.hits[self.lay.found.len().min(s.hits.len())..] {
+        for m in &s.hits[self.lay.found.0.len().min(s.hits.len())..] {
             let said =
                 crate::polls::brief(m).unwrap_or_else(|| text::plain(&m.content, &|s| self.d.mention(s, guild).0));
             let mut body = self.veil(&said).into_owned();
@@ -2513,15 +2574,29 @@ impl App {
             let body: String = body.chars().take(300).collect();
             let runs = [Run { text: body, st: 0, span: None }];
             let b = self.rich(&runs, size, c.text, w - 2 * pad, guild, false);
-            self.lay.found.push(b);
+            self.lay.found.0.push(b);
         }
         let head = self.px(26.0);
         let most = (size * 1.5 * 4.0) as i32;
         let gap = self.px(8.0);
-        let hs: Vec<i32> = self.lay.found.iter().map(|b| head + b.h.min(most) + 2 * gap).collect();
+        self.lay.found.0.iter().map(|b| head + b.h.min(most) + 2 * gap).collect()
+    }
+
+    fn hits_height(&self, s: &Search, hs: &[i32]) -> i32 {
         let more = (s.hits.len() as u32) < s.total;
         let line = self.px(30.0);
-        let all = line + hs.iter().sum::<i32>() + gap * hs.len() as i32 + if more { self.px(44.0) } else { 0 };
+        line + hs.iter().sum::<i32>() + self.px(8.0) * hs.len() as i32 + if more { self.px(44.0) } else { 0 }
+    }
+
+    /// Draws them, `hs` being how tall they are.
+    fn hits_view(&mut self, cv: &mut Canvas, s: &mut Search, view: Rect, hs: &[i32]) {
+        let t = self.theme.clone();
+        let c = &t.colors;
+        let (pad, head, gap, line) = (self.px(12.0), self.px(26.0), self.px(8.0), self.px(30.0));
+        let (x, w) = (view.x + pad, view.w - 2 * pad);
+        let guild = self.guild_of(self.chan);
+        let more = (s.hits.len() as u32) < s.total;
+        let all = self.hits_height(s, hs);
         s.scroll = s.scroll.min((all - view.h).max(0) as f32);
         let mut y = view.y - s.scroll as i32;
         let old = cv.push_clip(view);
@@ -2529,15 +2604,15 @@ impl App {
             if s.total == 1 { "1 message".into() } else { format!("{} messages", s.total.max(s.hits.len() as u32)) };
         self.txt(cv, &count, x, y + line / 2, w, Face::Small, c.muted);
         y += line;
-        let blocks = std::mem::take(&mut self.lay.found);
+        let blocks = std::mem::take(&mut self.lay.found.0);
         for ((m, b), h) in s.hits.iter().zip(&blocks).zip(hs) {
-            let r = Rect::new(x, y, w, h);
+            let r = Rect::new(x, y, w, *h);
             y += h + gap;
             let seen = r.intersect(&view);
             if seen.empty() {
                 continue;
             }
-            let hot = self.hot(&seen) && self.popup.is_none();
+            let hot = self.hot(&seen);
             let edge = if hot { c.accent } else { c.border };
             cv.boxed(r, self.px(t.shape.radius as f32), self.px(1.0), edge, c.raised);
             let cy = r.y + gap + self.px(8.0);
@@ -2555,7 +2630,7 @@ impl App {
             cv.clip = inner;
             self.on(seen, Act::Goto(m.channel_id, m.id));
         }
-        self.lay.found = blocks;
+        self.lay.found.0 = blocks;
         if more {
             let r = Rect::new(x, y + self.px(4.0), w, self.px(34.0));
             if s.busy {
@@ -2565,8 +2640,6 @@ impl App {
             }
         }
         cv.clip = old;
-        self.search = Some(s);
-        f
     }
 
     fn popup_view(&mut self, cv: &mut Canvas) {
@@ -2600,9 +2673,11 @@ impl App {
             Popup::Threads(t) => self.threads_view(cv, t),
             Popup::Friends { circle, scroll } => *scroll = self.friends_view(cv, *circle, *scroll),
             Popup::Inbox(i) => self.inbox_view(cv, i),
+            Popup::News { all, scroll } => *scroll = self.news_view(cv, *all, *scroll),
             Popup::Places(p) => self.join_view(cv, p),
             Popup::Group(p) => self.group_view(cv, p),
             Popup::Polls(panel) => self.poll_panel(cv, panel),
+            Popup::Pins(s) => self.pins_view(cv, s),
         }
         p
     }

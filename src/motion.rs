@@ -15,6 +15,8 @@ const LEAVE: f32 = 0.14;
 const FILL: f32 = 0.26;
 /// What moves towards a place gets two thirds nearer in this time.
 const PULL: f32 = 0.055;
+/// This near to where the middle button was pressed nothing scrolls, in points.
+const REST: f32 = 12.0;
 
 pub struct Motion {
     /// For scripts, where nothing moves unless asked to.
@@ -34,6 +36,9 @@ pub struct Motion {
     spot: (i32, i32),
     /// How far the messages still have to move up for new ones.
     pub rise: f32,
+    /// Where the middle button was pressed. The further the pointer is from there, the
+    /// faster it scrolls.
+    pub steer: Option<(i32, i32)>,
     /// The open channel, its newest message, and the room below it.
     seen: (Id, Id, i32),
     /// When the open channel or popup appeared.
@@ -65,6 +70,7 @@ impl Default for Motion {
             wheel: 0.0,
             spot: (0, 0),
             rise: 0.0,
+            steer: None,
             seen: (0, 0, 0),
             chan: None,
             popup: None,
@@ -82,6 +88,13 @@ impl Default for Motion {
 /// How far along something is that began then: fast at first, and it comes to rest gently.
 fn along(since: Instant, takes: f32) -> f32 {
     1.0 - (1.0 - since.elapsed().as_secs_f32() / takes).max(0.0).powi(3)
+}
+
+/// How fast to scroll in points a second, when the pointer is so many points from
+/// where the middle button was pressed.
+fn pace(far: f32) -> f32 {
+    let far = far.signum() * (far.abs() - REST).max(0.0);
+    (far * (6.0 + far.abs() * 0.06)).clamp(-9000.0, 9000.0)
 }
 
 /// The part of the way to go in some time.
@@ -140,6 +153,71 @@ impl App {
         self.move_on();
     }
 
+    /// Whether something under the pointer can be scrolled.
+    fn can_scroll(&self) -> bool {
+        let (x, y) = self.mouse;
+        match &self.popup {
+            Some(Popup::Zoom(_) | Popup::Menu { .. } | Popup::Ask(_) | Popup::Way(_) | Popup::Switcher { .. }) => false,
+            Some(_) => self.motion.panel.contains(x, y),
+            None => {
+                let forum = self.forum.as_ref().filter(|f| f.id == self.chan).map(|f| f.area);
+                let areas = [self.area_right, self.area_msgs, self.area_side, self.area_rail];
+                areas.into_iter().chain(forum).any(|r| r.contains(x, y))
+            }
+        }
+    }
+
+    /// The middle button goes down: scrolling follows the pointer from here on.
+    pub fn steer(&mut self) {
+        if !self.steer_end() && self.can_scroll() {
+            self.stop_wheel();
+            self.motion.steer = Some(self.mouse);
+            self.dirty = self.dirty.union(&self.steer_mark(self.mouse));
+        }
+    }
+    /// It comes up again. Whoever moved meanwhile only wanted to scroll until then.
+    pub fn unsteer(&mut self) {
+        if self.steer_speed() != 0.0 {
+            self.steer_end();
+        }
+    }
+    /// Ends that. Says whether there was something to end.
+    pub fn steer_end(&mut self) -> bool {
+        let Some(at) = self.motion.steer.take() else { return false };
+        self.dirty = self.dirty.union(&self.steer_mark(at));
+        true
+    }
+    /// The pointer moved.
+    pub fn steer_on(&mut self) {
+        if self.steer_speed() != 0.0 {
+            self.move_on();
+        }
+    }
+    /// How fast it scrolls down now, in pixels a second.
+    pub fn steer_speed(&self) -> f32 {
+        let far = self.motion.steer.map_or(0, |at| self.mouse.1 - at.1);
+        pace(far as f32 / self.scale) * self.scale
+    }
+    fn steer_mark(&self, at: (i32, i32)) -> Rect {
+        let s = self.px(28.0);
+        Rect::new(at.0 - s / 2, at.1 - s / 2, s, s)
+    }
+    /// Shows where it began.
+    pub fn steer_view(&self, cv: &mut Canvas) {
+        let Some(at) = self.motion.steer else { return };
+        let (r, c) = (self.steer_mark(at), &self.theme.colors);
+        cv.boxed(r, r.w / 2, self.px(1.0), c.border, c.raised);
+        let one = self.px(1.0);
+        for i in 0..self.px(4.0) {
+            // An arrow up and one down, row by row.
+            let w = 2 * i + one;
+            cv.fill(Rect::new(at.0 - w / 2, r.y + self.px(6.0) + i, w, 1), c.bright);
+            cv.fill(Rect::new(at.0 - w / 2, r.bottom() - self.px(6.0) - i - 1, w, 1), c.bright);
+        }
+        let dot = self.px(3.0);
+        cv.fill(Rect::new(at.0 - dot / 2, at.1 - dot / 2, dot, dot), c.muted);
+    }
+
     /// Something else happened, so the wheel no longer counts.
     pub fn stop_wheel(&mut self) {
         self.motion.wheel = 0.0;
@@ -160,6 +238,15 @@ impl App {
         }
         let m = &mut self.motion;
         busy |= m.wheel != 0.0;
+        let speed = self.steer_speed();
+        if let Some(at) = self.motion.steer.filter(|_| speed != 0.0) {
+            busy = true;
+            let was = std::mem::replace(&mut self.mouse, at);
+            self.wheel(-speed * secs);
+            self.mouse = was;
+            self.dirty = self.dirty.union(&self.steer_mark(at));
+        }
+        let m = &mut self.motion;
         if m.rise != 0.0 {
             m.rise -= part(m.rise, secs);
             busy |= m.rise != 0.0;
@@ -432,6 +519,13 @@ mod tests {
                 assert_eq!(*p != 0, seen.contains(x, y), "{x} {y} of {w} {h}");
             }
         }
+    }
+
+    #[test]
+    fn scrolling_rests_near_the_middle_and_has_a_limit() {
+        assert_eq!([0.0, 12.0, -12.0].map(pace), [0.0; 3]);
+        assert!(pace(20.0) > 0.0 && pace(-20.0) == -pace(20.0) && pace(200.0) > 2.0 * pace(100.0));
+        assert_eq!(pace(1e6), 9000.0);
     }
 
     #[test]

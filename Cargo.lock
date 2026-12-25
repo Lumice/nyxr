@@ -1572,7 +1572,7 @@ dependencies = [
 
 [[package]]
 name = "nyxr"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aes",
  "block2 0.6.2",
@@ -1582,6 +1582,7 @@ dependencies = [
  "dimpl",
  "dispatch2",
  "emojis",
+ "flate2",
  "image",
  "libc",
  "objc2 0.6.5",

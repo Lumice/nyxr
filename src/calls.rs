@@ -8,7 +8,7 @@ use crate::canvas::{Canvas, Rect};
 use crate::icons::Sign;
 use crate::model::*;
 use crate::net::Ev;
-use crate::talk::{MIC, SOUNDS};
+use crate::talk::{MIC, NOISE, SOUNDS};
 use crate::view::Face;
 use crate::voice::{self, Choice, Cue, Grant, News, Ports};
 use serde::Deserialize;
@@ -95,7 +95,28 @@ pub struct Voices {
     /// A call that rings here, until when, and its sound.
     pub ring: Option<(Id, Instant, Option<voice::Chime>)>,
     pub devices: Vec<Device>,
+    /// Someone who is being dragged to another channel.
+    pub carry: Option<Carry>,
+    /// The people in the sidebar and where they are, for picking them up.
+    pub spots: Vec<(Rect, Id, Seat)>,
     count: u64,
+}
+
+/// What a row about a voice channel stands for: the channel or someone in it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Seat {
+    Channel,
+    Person(Id),
+}
+
+pub struct Carry {
+    user: Id,
+    from: Id,
+    /// Where it began. It moves once the pointer is far enough from there.
+    at: (i32, i32),
+    moves: bool,
+    /// Where the picture that follows the pointer was drawn.
+    seen: Rect,
 }
 
 impl Data {
@@ -153,12 +174,13 @@ fn refusal(code: &str) -> Option<&'static str> {
 }
 
 impl App {
-    fn tell_voice(&self) {
+    pub fn tell_voice(&self) {
         let Some(c) = &self.voice.call else { return };
         let guild = (c.guild != 0).then(|| c.guild.to_string());
         let mut d = json!({
             "guild_id": guild, "channel_id": c.chan.to_string(), "self_mute": self.voice.muted || self.voice.deaf,
             "self_deaf": self.voice.deaf, "self_video": false, "self_stream": false, "is_mobile": false,
+            "viewer_stream_keys": self.watch_keys(),
         });
         if !c.conn.is_empty() {
             d["connection_id"] = json!(c.conn);
@@ -181,9 +203,11 @@ impl App {
         match &mut self.voice.call {
             // Within a server, and with an answer to the last request, one can walk over.
             Some(v) if v.guild == guild && guild != 0 && !v.conn.is_empty() => {
+                self.watch = None;
                 (v.chan, v.live, v.until, v.greeted) = (chan, false, until, None);
                 v.queued = None;
                 if let Some(s) = &v.sound {
+                    s.watch(None);
                     s.bitrate(rate(bits));
                 }
             }
@@ -233,6 +257,7 @@ impl App {
     /// Leaves without a sound. Says whether we really were in the call.
     fn quit(&mut self) -> bool {
         let Some(c) = self.voice.call.take() else { return false };
+        self.watch = None;
         let conn = (!c.conn.is_empty()).then_some(&c.conn);
         let guild = (c.guild != 0).then(|| c.guild.to_string());
         self.net.gateway(4, json!({"guild_id": guild, "channel_id": null, "connection_id": conn}));
@@ -285,7 +310,7 @@ impl App {
         Choice {
             muted: self.voice.muted,
             deaf: self.voice.deaf,
-            clean: self.cfg.clean,
+            clean: self.strength(),
             echo: self.cfg.echo,
             push: self.must_hold(chan),
             gain: self.cfg.gain,
@@ -313,7 +338,11 @@ impl App {
         }
         let (tx, no) = (self.net.tx.clone(), c.no);
         match voice::Call::start(grant, choice, volumes, self.sounds.cues(), move |n| tx(Ev::Voice(no, n))) {
-            Ok(s) => c.sound = Some(s),
+            Ok(s) => {
+                // Someone was quick.
+                s.watch(self.watch.as_ref().map(|w| w.screen.clone()));
+                c.sound = Some(s);
+            }
             Err(e) => self.hung_up(&format!("The call can't start: {e}.")),
         }
         self.all();
@@ -338,6 +367,7 @@ impl App {
             }
             News::Failed(why) => return self.hung_up(&format!("The call ended: {why}.")),
             News::Trouble(why) => return self.say(why),
+            News::Picture => return self.watch_news(),
             News::Talking(mut who, own) => {
                 who.retain(|u| *u != me);
                 if own {
@@ -375,6 +405,7 @@ impl App {
         if self.d.heard_of(v) {
             self.all();
             self.compare(before);
+            self.check_watch();
         }
         if !ours {
             return;
@@ -382,6 +413,7 @@ impl App {
         self.part_changed(part);
         if chan == 0 {
             // Our own leaving has already been dealt with.
+            self.watch = None;
             if self.voice.call.take().is_some_and(|c| c.greeted.is_some()) {
                 self.cue(Cue::Lost);
             }
@@ -390,6 +422,7 @@ impl App {
         }
         if let Some(c) = self.voice.call.as_mut().filter(|c| c.chan != chan) {
             (c.chan, c.greeted) = (chan, None);
+            self.check_watch();
         }
         if muted != was {
             self.cue(if muted { Cue::Mute } else { Cue::Unmute });
@@ -409,6 +442,7 @@ impl App {
         if !over {
             self.compare(before);
         }
+        self.check_watch();
         let rings = !over && c.ringing.contains(&self.d.me.id);
         let here = self.voice.call.as_ref().is_some_and(|c| c.chan == id);
         match &self.voice.ring {
@@ -490,10 +524,15 @@ impl App {
     }
     pub fn set_clean(&mut self) {
         self.cfg.clean = !self.cfg.clean;
+        self.tell_strength();
+    }
+    fn tell_strength(&self) {
         if let Some(s) = self.sound() {
-            s.clean(self.cfg.clean);
+            s.clean(self.strength());
         }
-        self.retry_mic();
+        if let Some(c) = &self.talk.check {
+            c.clean(self.strength());
+        }
     }
     pub fn set_echo(&mut self) {
         self.cfg.echo = !self.cfg.echo;
@@ -501,11 +540,12 @@ impl App {
             s.echo(self.cfg.echo);
         }
     }
-    /// How loud someone is, in percent. MIC and SOUNDS stand for what is our own.
+    /// How loud someone is, in percent. MIC, SOUNDS and NOISE stand for what is our own.
     pub fn volume(&self, u: Id) -> i32 {
         match u {
             MIC => self.cfg.gain,
             SOUNDS => self.cfg.sound_volume,
+            NOISE => self.cfg.strength,
             _ => self.cfg.volumes.get(&u).copied().unwrap_or(100),
         }
     }
@@ -517,7 +557,7 @@ impl App {
     /// The pointer drags a volume. It is heard at once, and saved on release.
     pub fn slide_to(&mut self, x: i32) {
         let Some((u, line)) = self.slide else { return };
-        let v = percent(x - line.x, line.w);
+        let v = percent(x - line.x, line.w, most(u));
         if v == self.volume(u) {
             return;
         }
@@ -527,6 +567,10 @@ impl App {
                 self.set_gain();
             }
             SOUNDS => self.cfg.sound_volume = v,
+            NOISE => {
+                self.cfg.strength = v;
+                self.tell_strength();
+            }
             _ => {
                 if v == 100 {
                     self.cfg.volumes.remove(&u);
@@ -550,7 +594,7 @@ impl App {
         let w = self.tw(&now, Face::Small);
         self.txt(cv, "Volume", line.x, cy, line.w - w - self.px(8.0), Face::Ui, c.text);
         self.txt(cv, &now, line.right() - w, cy, w, Face::Small, c.muted);
-        self.knob(cv, line, v);
+        self.knob(cv, line, v, MAX);
         self.on(row, Act::Volume(u));
     }
     /// The same in the settings, where the words stand before it.
@@ -562,7 +606,7 @@ impl App {
         self.txt(cv, &now, r.x + w - tw, mid, tw, Face::Small, self.theme.colors.muted);
         let hit = Rect::new(r.x + w, r.y, r.w - w, r.h);
         let line = Rect { y: mid - self.px(4.0) / 2, ..self.track(&hit) };
-        self.knob(cv, line, v);
+        self.knob(cv, line, v, most(u));
         self.on(hit.intersect(view), Act::Volume(u));
     }
     /// How loud the microphone is.
@@ -577,17 +621,19 @@ impl App {
         }
         self.talk.meter = line;
     }
-    fn knob(&mut self, cv: &mut Canvas, line: Rect, v: i32) {
+    fn knob(&mut self, cv: &mut Canvas, line: Rect, v: i32, most: i32) {
         let t = self.theme.clone();
         let c = &t.colors;
         let (round, knob) = (line.h / 2, self.px(12.0));
-        let at = line.x + line.w * v / MAX;
+        let at = line.x + line.w * v / most;
         cv.rrect(line, round, c.border);
         cv.rrect(Rect { w: at - line.x, ..line }, round, c.accent);
-        // Where normal is.
-        let (tick, long) = (self.px(2.0), self.px(10.0));
         let mid = line.y + line.h / 2;
-        cv.fill(Rect::new(line.x + line.w / 2 - tick / 2, mid - long / 2, tick, long), c.faint);
+        if most > 100 {
+            // Where normal is.
+            let (tick, long) = (self.px(2.0), self.px(10.0));
+            cv.fill(Rect::new(line.x + line.w / 2 - tick / 2, mid - long / 2, tick, long), c.faint);
+        }
         cv.rrect(Rect::new(at - knob / 2, mid - knob / 2, knob, knob), knob / 2, c.bright);
     }
 
@@ -602,6 +648,9 @@ impl App {
         }
         if self.d.channels.get(&chan).is_some_and(|c| c.kind == 13) {
             v.extend(self.stage_items(at));
+        }
+        if ours && at.self_stream && u != self.d.me.id {
+            v.push(("Watch their screen".into(), Act::Watch(at.connection_id.clone())));
         }
         if g == 0 || u == self.d.me.id {
             return v;
@@ -619,6 +668,99 @@ impl App {
             v.push(("Take out of voice".into(), to(json!({"channel_id": null}), "Taken out.")));
         }
         v
+    }
+
+    // ---- dragging people ----
+
+    /// Whether someone in one voice channel may be put into another one.
+    pub fn may_carry(&self, u: Id, from: Id, to: Id) -> bool {
+        let ch = &self.d.channels;
+        let (Some(a), Some(b)) = (ch.get(&from), ch.get(&to)) else { return false };
+        from != to
+            && b.is_voice()
+            && a.guild_id == b.guild_id
+            && self.d.can_in(to, CONNECT)
+            && (u == self.d.me.id || self.d.can_in(from, MOVE) && self.d.can_in(to, MOVE))
+    }
+
+    /// The button went down on someone in a voice channel. A click waits for the release then.
+    pub fn pick_up(&mut self) -> bool {
+        let (x, y) = self.mouse;
+        if self.popup.is_some() || !self.area_side.contains(x, y) {
+            return false;
+        }
+        let spot = self.voice.spots.iter().find(|s| s.0.contains(x, y));
+        let Some(&(_, from, Seat::Person(user))) = spot else { return false };
+        if user != self.d.me.id && !self.d.can_in(from, MOVE) {
+            return false;
+        }
+        self.voice.carry = Some(Carry { user, from, at: (x, y), moves: false, seen: Rect::default() });
+        true
+    }
+
+    pub fn carry_on(&mut self) {
+        let ((x, y), far) = (self.mouse, self.px(4.0));
+        let Some(c) = &mut self.voice.carry else { return };
+        c.moves |= (x - c.at.0).abs().max((y - c.at.1).abs()) >= far;
+        if c.moves {
+            let r = c.seen;
+            self.dirty = self.dirty.union(&self.area_side).union(&r).union(&self.carry_rect());
+        }
+    }
+
+    /// Where the pointer would put them, if they may go there.
+    fn carry_to(&self) -> Option<Id> {
+        let c = self.voice.carry.as_ref().filter(|c| c.moves)?;
+        let (x, y) = self.mouse;
+        let to = self.voice.spots.iter().find(|s| s.0.contains(x, y))?.1;
+        self.may_carry(c.user, c.from, to).then_some(to)
+    }
+
+    /// Whether the row of a voice channel is where they would go.
+    pub fn carry_over(&self, chan: Id) -> bool {
+        self.carry_to() == Some(chan)
+    }
+
+    /// The button is up again. Says whether that was about someone who was picked up.
+    pub fn put_down(&mut self) -> bool {
+        let to = self.carry_to();
+        let Some(c) = self.voice.carry.take() else { return false };
+        self.all();
+        if !c.moves {
+            self.click(false);
+            return true;
+        }
+        let there = self.d.voices.values().any(|v| v.user_id == c.user && v.channel_id == c.from);
+        let Some(to) = to.filter(|_| there) else { return true };
+        if c.user == self.d.me.id {
+            self.act(Act::Join(to));
+        } else {
+            let path = format!("/guilds/{}/members/{}", self.guild_of(c.from), c.user);
+            self.act(Act::Do(Box::new(req("PATCH", path, json!({"channel_id": to.to_string()}), ""))));
+        }
+        true
+    }
+
+    fn carry_rect(&self) -> Rect {
+        let (x, y) = self.mouse;
+        Rect::new(x + self.px(10.0), y + self.px(6.0), self.px(170.0), self.px(30.0))
+    }
+
+    /// The person beside the pointer.
+    pub fn carry_view(&mut self, cv: &mut Canvas) {
+        let r = self.carry_rect();
+        let Some(c) = self.voice.carry.as_mut().filter(|c| c.moves) else { return };
+        c.seen = r;
+        let (u, guild) = (c.user, self.guild_of(self.voice.carry.as_ref().map_or(0, |c| c.from)));
+        let t = self.theme.clone();
+        let user = self.d.users.get(&u).cloned().unwrap_or(User { id: u, ..Default::default() });
+        let name = self.d.user_name(u, guild);
+        let (s, gap) = (self.px(20.0), self.px(6.0));
+        let w = (self.tw(&name, Face::Ui) + s + 3 * gap).min(r.w);
+        cv.boxed(Rect { w, ..r }, self.px(t.shape.radius as f32), self.px(1.0), t.colors.border, t.colors.raised);
+        self.avatar(cv, Rect::new(r.x + gap, r.y + (r.h - s) / 2, s, s), &user, guild);
+        let x = r.x + s + 2 * gap;
+        self.txt(cv, &name, x, r.y + r.h / 2, r.x + w - gap - x, Face::Ui, t.colors.bright);
     }
 
     // ---- drawing ----
@@ -726,9 +868,18 @@ impl App {
             self.sign(cv, s, Rect::new(right - w, r.y, w, r.h), Face::Small, c.faint);
             right -= w + self.px(8.0);
         }
+        let mut watch = None;
         for (s, _) in [(part, listens), ("live", v.self_stream)].into_iter().filter(|w| w.1).rev() {
             let w = self.tw(s, Face::Small);
-            self.txt(cv, s, right - w, cy, w, Face::Small, if s == "live" { c.accent } else { c.faint });
+            let live = s == "live";
+            let at = Rect::new(right - w - self.px(6.0), r.y, w + self.px(10.0), r.h);
+            let col = match (live, live && self.hot(&at)) {
+                (_, true) => c.bright,
+                (true, _) => c.accent,
+                _ => c.faint,
+            };
+            self.txt(cv, s, right - w, cy, w, Face::Small, col);
+            watch = watch.or((live && v.user_id != self.d.me.id).then_some(at));
             right -= w + self.px(8.0);
         }
         let name = self.d.user_name(v.user_id, v.guild_id);
@@ -738,13 +889,25 @@ impl App {
         self.txt(cv, &name, x, cy, right - x, Face::Ui, col);
         let (act, alt) = (Act::Profile(v.user_id), Some(Act::PersonMenu(v.user_id)));
         self.hits.push(Hit { r: r.intersect(&list), act, alt });
+        if let Some(at) = watch {
+            self.on(at.intersect(&list), Act::Watch(v.connection_id));
+        }
     }
 }
 
 /// The volume at `x` on a line `w` long, in steps of 5.
-fn percent(x: i32, w: i32) -> i32 {
-    let v = x as f32 / w.max(1) as f32 * MAX as f32;
-    ((v / 5.0).round() as i32 * 5).clamp(0, MAX)
+fn percent(x: i32, w: i32, most: i32) -> i32 {
+    let v = x as f32 / w.max(1) as f32 * most as f32;
+    ((v / 5.0).round() as i32 * 5).clamp(0, most)
+}
+
+/// Where the line of a volume ends.
+fn most(u: Id) -> i32 {
+    if u == NOISE {
+        100
+    } else {
+        MAX
+    }
 }
 
 /// The bits per second to send, from what a channel allows. Direct messages say nothing.
@@ -780,8 +943,8 @@ mod tests {
 
     #[test]
     fn a_volume_goes_from_silent_to_double() {
-        assert_eq!([-50, 0, 88, 100, 101, 200, 900].map(|x| percent(x, 200)), [0, 0, 90, 100, 100, 200, 200]);
-        assert_eq!(percent(5, 0), 200);
+        assert_eq!([-50, 0, 88, 100, 101, 200, 900].map(|x| percent(x, 200, MAX)), [0, 0, 90, 100, 100, 200, 200]);
+        assert_eq!(percent(5, 0, MAX), 200);
     }
 
     #[test]

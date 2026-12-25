@@ -9,9 +9,10 @@
 //! until-playing N (waits for that many moving pictures), playing NAME (says how many there are),
 //! paste TEXT, theme-file NAME (what is in it, and which theme is used), theme-write NAME TEXT,
 //! slide ACTION PERCENT (holds a row, drags to that part of its width and stays there until `release`),
-//! motion 1 (things glide, which they don't otherwise), notch N (a wheel that glides),
+//! motion 1 (things glide, which they don't otherwise), notch N (a wheel that glides), middle 1|0 (the middle button),
 //! cues NAME (the sounds that would have been heard since the last time), talk-key NAME 0|1 (a key goes up or down),
 //! voice-settings NAME (as they are saved, and how loud the microphone is that is being tried),
+//! screen W H (a picture of the screen being watched), screen waiting|foreign|broken (none), watching NAME (what is on show),
 //! talking ID ID (these people are heard in our call, which works from then on), tally (the open channel's polls).
 
 use crate::app::{App, Config, KeyIn, K};
@@ -46,6 +47,11 @@ pub fn run(path: &str) {
         let mut wait = 60;
         let mut playing = 0;
         match cmd {
+            #[cfg(debug_assertions)]
+            "updates" => {
+                let port = a.cfg.instance.strip_prefix("http://127.0.0.1:").unwrap().parse().unwrap();
+                a.updates.pretend(port, a.cfg.auto_update);
+            }
             "size" => a.resize(n[0], n[1], n.get(2).map_or(1.0, |s| *s as f32 / 100.0)),
             "wait" => wait = n[0] as u64,
             "move" => drop(a.pointer(n[0], n[1])),
@@ -149,6 +155,8 @@ pub fn run(path: &str) {
                 a.pull();
             }
             "release" => a.up(),
+            "middle" if arg == "1" => a.steer(),
+            "middle" => a.unsteer(),
             "wheel" => a.wheel(n[0] as f32),
             "notch" => a.notch(n[0] as f32),
             "motion" => a.motion.test = arg == "1",
@@ -265,6 +273,25 @@ pub fn run(path: &str) {
                 );
             }
             "where" => println!("log where {arg}: {}", a.d.chan_name(a.chan)),
+            // Stands in for a picture of the screen being watched.
+            "screen" => {
+                use crate::voice::State;
+                let screen = a.watch.as_ref().expect("watching").screen.clone();
+                match arg.as_str() {
+                    "waiting" => drop(screen.set(State::Waiting)),
+                    "foreign" => drop(screen.set(State::Foreign)),
+                    "broken" => drop(screen.set(State::Broken)),
+                    _ => screen.show(crate::voice::Picture::sample(n[0] as usize, n[1] as usize)),
+                }
+                a.watch_news();
+            }
+            "watching" => {
+                let what = a.watch.as_ref().map(|w| {
+                    let p = w.screen.pic.lock().unwrap();
+                    format!("{:?} {}x{}", w.screen.state(), p.w, p.h)
+                });
+                println!("log watching {arg}: {}", what.unwrap_or("nothing".into()));
+            }
             "tally" => println!("log tally {arg}: {}", a.poll_tally()),
             "text" => {
                 let files = a.files.len();

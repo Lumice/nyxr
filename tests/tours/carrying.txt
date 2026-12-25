@@ -1,0 +1,39 @@
+size 1000 760
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type off
+key enter
+wait 900
+hold 150 265
+pull 150 207
+shot carrying.png
+release
+wait 400
+check carried
+shot carried.png
+hold 150 293
+pull 150 123
+shot carrying-nowhere.png
+moving nowhere
+release
+hold 150 293
+pull 150 207
+key esc
+release
+wait 200
+check let-go
+hold 150 293
+release
+wait 300
+shot carrying-click.png
+key esc
+wait 300
+press Pins
+wait 500
+shot pins-menu.png
+check pins
+click 900 24
+wait 300
+shot pins-closed.png

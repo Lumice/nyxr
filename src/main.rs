@@ -57,8 +57,10 @@ mod theme;
 mod threads;
 mod tint;
 mod tips;
+mod updates;
 mod view;
 mod voice;
+mod watch;
 mod webhooks;
 mod window;
 
@@ -159,6 +161,7 @@ fn main() {
     match args.first().map(String::as_str) {
         None => window::run(),
         Some("--script") if args.len() == 2 => script::run(&args[1]),
+        Some("--formats") => println!("{}", voice::look().iter().map(|c| c.name()).collect::<Vec<_>>().join(" ")),
         Some("--version") => println!("nyxr {}", env!("CARGO_PKG_VERSION")),
         _ => println!("Usage: nyxr [--version]\n\nSettings and themes live in {}", config_dir().display()),
     }

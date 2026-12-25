@@ -31,7 +31,10 @@ jobs:
           ./configure --prefix="$RUNNER_TEMP/opus" --disable-static --disable-doc --disable-extra-programs > /dev/null
           make -j4 install > /dev/null
           cp COPYING "$RUNNER_TEMP/opus"
-      - run: cargo build --release --locked
+      # Only what is published looks for updates.
+      - run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then export NYXR_RELEASE=1; fi
+          cargo build --release --locked
       - name: Pack
         run: |
           mkdir dist
@@ -49,18 +52,23 @@ jobs:
           (cd dist && shasum -a 256 "$z" > "$z.sha256")
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with: { name: "mac-${{ matrix.arch }}", path: dist/ }
+      # Only a debug build can pretend that there is an update, so that tour comes later.
       - name: Tour the packed app
         run: |
           python3 -m venv "$RUNNER_TEMP/py" && "$RUNNER_TEMP/py/bin/pip" -q install Pillow
           mkdir unpacked shots
           ditto -x -k dist/*.zip unpacked
-          "$RUNNER_TEMP/py/bin/python" tests/tour.py --bin unpacked/nyxr.app/Contents/MacOS/nyxr --out shots --jobs 4
+          "$RUNNER_TEMP/py/bin/python" tests/tour.py --bin unpacked/nyxr.app/Contents/MacOS/nyxr --out shots --jobs 4 --skip updates
       - name: Open its window
         if: ${{ !cancelled() }}
         run: PATH="$RUNNER_TEMP/py/bin:$PATH" tests/mac_app.sh unpacked/nyxr.app shots
       - name: Test
         if: ${{ !cancelled() }}
-        run: cargo clippy --locked --all-targets -- -D warnings && cargo test --locked
+        run: |
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          cargo build --locked
+          "$RUNNER_TEMP/py/bin/python" tests/tour.py --only updates
       - name: Sound and notifications
         if: ${{ !cancelled() }}
         run: |

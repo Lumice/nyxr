@@ -138,7 +138,10 @@ pub struct Track {
     pub audio: bool,
     pub muted: bool,
     pub encrypted: bool,
+    /// 1: a camera, 2: a microphone, 3: a screen, 4: the sound of one.
     pub source: u64,
+    /// The kinds of picture that the server can send of it, such as "video/H264".
+    pub mimes: Vec<String>,
 }
 
 impl Person {
@@ -157,6 +160,8 @@ impl Person {
                             2 => t.audio = v.num() == 0,
                             4 => t.muted = v.num() != 0,
                             9 => t.source = v.num(),
+                            11 => t.mimes.push(v.str()),
+                            13 => t.mimes.extend(v.msg().filter(|f| f.0 == 1).map(|f| f.1.str())),
                             16 => t.encrypted = v.num() != 0,
                             _ => {}
                         }
@@ -341,6 +346,12 @@ pub fn subscribe(sids: &[String], on: bool) -> Vec<u8> {
     Out::default().msg(6, m.num(2, on as u64)).0
 }
 
+/// Whether to send a picture at all. It should be as large as there is.
+pub fn picture(sid: &str, on: bool) -> Vec<u8> {
+    let m = Out::default().str(1, sid).num(3, !on as u64).num(4, 2);
+    Out::default().msg(7, m.num(5, 1920).num(6, 1080)).0
+}
+
 pub fn leave() -> Vec<u8> {
     // Reason 1: the person left.
     Out::default().msg(8, Out::default().num(2, 1)).0
@@ -361,7 +372,10 @@ mod tests {
         let bytes = Out::default().msg(5, Out::default().msg(1, who)).0;
         let Some(Signal::People(p)) = read(&bytes) else { panic!("not people") };
         assert_eq!(p[0].identity, "user_5_x");
-        assert_eq!(p[0].tracks[0], Track { sid: "TR_a".into(), audio: true, muted: true, encrypted: true, source: 2 });
+        assert_eq!(
+            p[0].tracks[0],
+            Track { sid: "TR_a".into(), audio: true, muted: true, encrypted: true, source: 2, mimes: vec![] }
+        );
         // A cut or garbled message must not bring the call down.
         for n in 0..bytes.len() {
             let _ = read(&bytes[..n]);

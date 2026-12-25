@@ -8,7 +8,7 @@ use crate::canvas::{Canvas, Rect};
 use crate::model::*;
 use crate::net::Ev;
 use crate::notify::Change;
-use crate::talk::SOUNDS;
+use crate::talk::{NOISE, SOUNDS};
 use crate::view::Face;
 use cosmic_text::{Action, Attrs, Buffer, Edit, Editor, Family, Metrics, Motion, Shaping, Wrap};
 use serde_json::{json, Value};
@@ -23,11 +23,12 @@ pub enum Page {
     Keys,
     Privacy,
     Account,
+    About,
     /// The own profile in one server.
     Here(Id),
 }
 
-const PAGES: [(&str, Page); 8] = [
+const PAGES: [(&str, Page); 9] = [
     ("Profile", Page::Profile),
     ("Status", Page::Status),
     ("Look", Page::Look),
@@ -36,6 +37,7 @@ const PAGES: [(&str, Page); 8] = [
     ("Keys", Page::Keys),
     ("Privacy", Page::Privacy),
     ("Account", Page::Account),
+    ("About", Page::About),
 ];
 
 /// Switches that only matter on this computer.
@@ -52,6 +54,7 @@ pub enum Flip {
     Push,
     CallSounds,
     MessageSounds,
+    AutoUpdate,
 }
 
 const STATUS: [(&str, &str); 4] =
@@ -345,6 +348,7 @@ impl App {
                 self.imgs.clear();
                 self.lay.clear();
             }
+            Flip::AutoUpdate => self.toggle_updates(),
             Flip::Notify => self.cfg.notify = !self.cfg.notify,
             Flip::Preview => self.cfg.preview = !self.cfg.preview,
             Flip::Clean => self.set_clean(),
@@ -552,6 +556,9 @@ impl App {
             Page::Voice => {
                 v.push(head("Your voice"));
                 v.push(switch("Take the noise out of my microphone", self.cfg.clean, Act::Flip(Flip::Clean)));
+                if self.cfg.clean {
+                    v.push(Line { text: "How much of it".into(), slide: Some(NOISE), ..Default::default() });
+                }
                 v.push(switch("Keep the sound of my speakers out of it", self.cfg.echo, Act::Flip(Flip::Echo)));
                 v.extend(self.talk_rows());
                 for (title, mic, now) in [("Microphone", true, &self.cfg.mic), ("Speakers", false, &self.cfg.out)] {
@@ -613,6 +620,32 @@ impl App {
                     l.on = Some(!off);
                 }
             }
+            Page::About => {
+                v.push(Line {
+                    text: format!("nyxr {}", crate::updates::VERSION),
+                    acts: vec![("What's new", Act::News(false))],
+                    ..Default::default()
+                });
+                if self.updates.enabled() {
+                    v.push(switch("Automatic updates", self.cfg.auto_update, Act::Flip(Flip::AutoUpdate)));
+                    let mut line = Line::default();
+                    if let Some(news) = &self.updates.news {
+                        line.text = format!(
+                            "nyxr {} is {}",
+                            news.version,
+                            if self.updates.ready() { "ready" } else { "available" }
+                        );
+                    } else if self.updates.checking {
+                        line.text = "Checking GitHub…".into();
+                    } else {
+                        line.text = "Updates from GitHub".into();
+                    }
+                    if !self.updates.checking && !self.updates.ready() {
+                        line.acts.push(("Check now", Act::CheckUpdates));
+                    }
+                    v.push(line);
+                }
+            }
             Page::Account => {
                 let id = self.d.me.id.to_string();
                 let web = self.net.http.web.clone();
@@ -635,10 +668,8 @@ impl App {
                     ..Default::default()
                 });
                 v.extend(self.device_lines());
-                v.push(head("This app"));
                 v.push(Line {
-                    text: "This is nyxr".into(),
-                    sub: env!("CARGO_PKG_VERSION").into(),
+                    text: "This device".into(),
                     acts: vec![("Sign out", Act::AskLogout)],
                     ..Default::default()
                 });

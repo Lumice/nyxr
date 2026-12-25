@@ -5,6 +5,19 @@
 - Runs on macOS, on Apple silicon and Intel: an app with its own notifications, file
   dialogs, shortcuts with Command, and calls through CoreAudio.
 
+## 0.2.0
+
+- Watch the screen that someone shares in a call: press "live" next to their name.
+  It is shown above the chat or in the whole window. Linux only for now.
+- Press the middle mouse button and move the pointer to scroll. A click, a key or
+  the wheel ends it, and so does letting go after moving.
+- Noise removal has a strength, so that some of the room can stay.
+- Drag people to another voice channel, or yourself to join it.
+- Pinned messages open below their button and no longer replace the list of
+  people. A second click closes them.
+- Official builds can update themselves. Open What's new to read the changes
+  and restart when you're ready.
+
 ## 0.1.0
 
 The first release, for Linux and Windows. It is young: expect rough edges, and

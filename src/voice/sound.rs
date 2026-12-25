@@ -20,6 +20,9 @@ const HOLD: Duration = Duration::from_millis(300);
 /// How long we are still heard after the key is let go, so that no word is cut short.
 const LINGER: Duration = Duration::from_millis(200);
 
+/// Together with a user, this stands for the sound of the screen they share.
+pub const SCREEN: u64 = 1 << 62;
+
 /// What the threads of a call share.
 #[derive(Default)]
 pub struct Shared {
@@ -33,7 +36,8 @@ pub struct Shared {
     pub held: AtomicBool,
     /// How loud our own voice is sent, in percent.
     pub gain: AtomicI32,
-    pub clean: AtomicBool,
+    /// How much of the noise is taken out, in percent.
+    pub clean: AtomicI32,
     pub echo: AtomicBool,
     /// What the speakers got, for the microphone to leave out.
     pub played: Mutex<Played>,
@@ -136,8 +140,9 @@ fn rms(x: &[f32]) -> f32 {
 
 /// Takes the noise out, evens the voice out and gives it the loudness that was chosen.
 fn polish(step: &mut [f32; STEP], clean: &mut Option<Denoiser>, even: &mut Even, sh: &Shared) {
-    if sh.clean.load(Relaxed) {
-        clean.get_or_insert_with(Denoiser::new).run(step);
+    let strength = sh.clean.load(Relaxed);
+    if strength > 0 {
+        clean.get_or_insert_with(Denoiser::new).run(step, strength);
     } else {
         *clean = None;
     }
@@ -317,8 +322,11 @@ impl Shared {
     pub fn talking(&self) -> Vec<u64> {
         let now = Instant::now();
         let lines = self.lines.lock().unwrap();
-        let mut v: Vec<u64> =
-            lines.values().filter(|v| v.heard.is_some_and(|t| now < t + HOLD)).map(|v| v.user).collect();
+        let mut v: Vec<u64> = lines
+            .values()
+            .filter(|v| v.user & SCREEN == 0 && v.heard.is_some_and(|t| now < t + HOLD))
+            .map(|v| v.user)
+            .collect();
         v.sort_unstable();
         v.dedup();
         v
@@ -330,7 +338,7 @@ pub struct Check(Arc<Shared>);
 
 impl Check {
     /// Says ten times a second how loud others would hear us, from 0 to 1.
-    pub fn start(ports: Ports, clean: bool, gain: i32, tell: impl Fn(Result<f32, String>) + Send + 'static) -> Check {
+    pub fn start(ports: Ports, clean: i32, gain: i32, tell: impl Fn(Result<f32, String>) + Send + 'static) -> Check {
         let sh = Arc::new(Shared::default());
         sh.clean.store(clean, Relaxed);
         sh.gain.store(gain, Relaxed);
@@ -372,6 +380,9 @@ impl Check {
     }
     pub fn gain(&self, percent: i32) {
         self.0.gain.store(percent, Relaxed);
+    }
+    pub fn clean(&self, percent: i32) {
+        self.0.clean.store(percent, Relaxed);
     }
 }
 

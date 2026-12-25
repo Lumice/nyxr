@@ -6,6 +6,9 @@ press Settings(
 wait 200
 press Settings(Voice
 wait 200
+slide Volume(3 60
+release
+shot talk-noise.png
 press Flip(Clean
 press Flip(Push
 wait 100

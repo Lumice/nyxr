@@ -3,6 +3,7 @@
 //! for TLS already, and small crates for the two things ring doesn't have.
 //! At the bottom is the encryption between the people in a call.
 
+use super::video::Codec;
 use aes::cipher::{BlockCipherEncrypt, KeyInit, KeyIvInit, StreamCipher};
 use ring::{aead, digest, hmac, pbkdf2, rand, rand::SecureRandom, signature, signature::KeyPair};
 use std::sync::Arc;
@@ -329,21 +330,87 @@ impl Secret {
     }
 
     pub fn open(&self, frame: &[u8]) -> Option<Vec<u8>> {
+        self.open_after(frame, 1)
+    }
+
+    /// The same for a picture, of which more stays readable: what the server needs to
+    /// tell pictures apart.
+    pub fn open_picture(&self, codec: Codec, frame: &[u8]) -> Option<Vec<u8>> {
+        match codec {
+            Codec::Vp8 => {
+                let whole = frame.first()? & 1 == 0;
+                self.open_after(frame, if whole { 10 } else { 3 })
+            }
+            Codec::H264 => {
+                let head = slice_at(frame)? + 2;
+                let (head, rest) = frame.split_at_checked(head)?;
+                self.open_after(&[head, &unescape(rest)].concat(), head.len())
+            }
+        }
+    }
+
+    fn open_after(&self, frame: &[u8], head: usize) -> Option<Vec<u8>> {
         let (rest, tail) = frame.split_at_checked(frame.len().checked_sub(TAIL)?)?;
-        let (head, rest) = rest.split_at_checked(1)?;
+        let (head, rest) = rest.split_at_checked(head)?;
         if tail[12] != 12 || rest.len() < 16 {
             return None;
         }
-        let mut out = vec![head[0]];
-        out.resize(1 + rest.len() - 16, 0);
-        self.gcm.open(tail[..12].try_into().ok()?, &[head], rest, &mut out[1..]).ok()?;
+        let mut out = head.to_vec();
+        out.resize(head.len() + rest.len() - 16, 0);
+        self.gcm.open(tail[..12].try_into().ok()?, &[head], rest, &mut out[head.len()..]).ok()?;
         Some(out)
     }
 }
 
+/// Where the first part of an H.264 frame begins that holds a bit of the picture.
+fn slice_at(frame: &[u8]) -> Option<usize> {
+    let mut at = frame.windows(4).enumerate().filter(|(_, w)| w[..3] == [0, 0, 1]);
+    at.find(|(_, w)| matches!(w[3] & 31, 1 | 5)).map(|(i, _)| i + 3)
+}
+
+/// Takes out the bytes that keep encrypted data from looking like a start of a part.
+fn unescape(b: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(b.len());
+    let mut zeros = 0;
+    for &b in b {
+        if zeros >= 2 && b == 3 {
+            zeros = 0;
+            continue;
+        }
+        zeros = if b == 0 { zeros + 1 } else { 0 };
+        out.push(b);
+    }
+    out
+}
+
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
+
+    /// Pictures as they were packed, and as LiveKit's JavaScript sealed them.
+    pub fn frames() -> Vec<(Codec, bool, Vec<u8>, Vec<u8>)> {
+        let lines = include_str!("../../tests/frames.txt").lines().filter(|l| !l.starts_with('#'));
+        let bytes = |s: &str| crate::prefs::unbase64(s).unwrap();
+        lines
+            .map(|l| {
+                let v: Vec<&str> = l.split(' ').collect();
+                let codec = Codec::ALL.into_iter().find(|c| c.name() == v[0]).unwrap();
+                (codec, v[1] == "key", bytes(v[2]), bytes(v[3]))
+            })
+            .collect()
+    }
+
+    /// The same nonsense each time, with many zeros, ones and threes in it.
+    pub fn noise(seed: u32, len: usize) -> Vec<u8> {
+        let mut x = seed.wrapping_mul(2654435761) | 1;
+        let mut next = || {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            x
+        };
+        (0..len).map(|_| if next() % 3 == 0 { next() as u8 } else { [0, 0, 1, 3, 0x65][next() as usize % 5] }).collect()
+    }
 
     fn hex(s: &str) -> Vec<u8> {
         (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap()).collect()
@@ -380,5 +447,61 @@ mod tests {
         let mut other = frame.clone();
         other[0] ^= 1;
         assert!(a.open(&other).is_none(), "the readable byte is protected too");
+    }
+
+    #[test]
+    fn pictures_open_as_livekit_seals_them() {
+        let (ours, other) = (Secret::new("the key"), Secret::new("another"));
+        for (codec, _, plain, sealed) in frames() {
+            assert_eq!(ours.open_picture(codec, &sealed).as_ref(), Some(&plain), "{codec:?}");
+            assert!(other.open_picture(codec, &sealed).is_none());
+            for cut in 0..sealed.len() {
+                assert!(ours.open_picture(codec, &sealed[..cut]).is_none());
+            }
+            // All but the last byte, the number of the key: there is only one key.
+            for i in 0..sealed.len() - 1 {
+                let mut bad = sealed.clone();
+                bad[i] ^= 1;
+                assert!(ours.open_picture(codec, &bad).is_none(), "{codec:?} with byte {i} changed");
+            }
+        }
+    }
+
+    #[test]
+    fn nonsense_is_no_picture() {
+        let s = Secret::new("the key");
+        for n in 0..3000 {
+            let b = noise(n, n as usize % 200);
+            Codec::ALL.iter().for_each(|c| assert!(s.open_picture(*c, &b).is_none()));
+            assert!(unescape(&b).len() <= b.len());
+            if let Some(at) = slice_at(&b) {
+                assert!(at >= 3 && at < b.len() && b[at - 3..at] == [0, 0, 1] && matches!(b[at] & 31, 1 | 5));
+            }
+        }
+    }
+
+    #[test]
+    fn what_was_escaped_comes_back() {
+        // As LiveKit does it.
+        let escape = |b: &[u8]| {
+            let (mut out, mut zeros) = (vec![], 0);
+            for &b in b {
+                if b <= 3 && zeros >= 2 {
+                    out.push(3);
+                    zeros = 0;
+                }
+                out.push(b);
+                zeros = if b == 0 { zeros + 1 } else { 0 };
+            }
+            out
+        };
+        for n in 0..3000 {
+            let b = noise(n, n as usize % 200);
+            let e = escape(&b);
+            assert!(!e.windows(3).any(|w| matches!(w, [0, 0, 0..=2])), "a start code is left");
+            assert_eq!(unescape(&e), b);
+        }
+        assert_eq!(slice_at(&[0, 0, 0, 1, 0x67, 9, 0, 0, 1, 0x65]), Some(9));
+        assert_eq!(slice_at(&[0, 0, 0, 1, 0x67, 9, 0, 0, 1]), None);
     }
 }
