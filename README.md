@@ -55,7 +55,7 @@ Unofficial. Not made or endorsed by Fluxer.
 - Server folders and the order of your servers, as your account has them. Drag a
   server to move it, or onto another to make a folder
 - Drag channels, categories and roles into order, and the lists to another width
-- Favourite channels and saved media, in sync with your account
+- Favourite channels, emoji, stickers and saved media, in sync with your account
 - Voice channels and calls, with noise and echo removal that run on your
   computer, and a volume for each person. Drag people to another channel
 - Share one screen or window on Linux, up to 1080p and 30 frames a second

@@ -27,8 +27,18 @@
 - A double click in a text field takes the word, a third the line, and shift
   extends the selection.
 - Muted channels are dimmer.
+- Favourite emoji and stickers, shared with your Fluxer account: right-click one in
+  the picker.
+- Hold shift over a message for a button that deletes it at once.
+- The buttons over a message stay while the pointer is on them. Before, the message
+  above took over halfway.
+- Profile pictures can be round or square, whatever the theme says.
 - `:heart:` and other emoji names from messages turn into emoji.
 - Messages fade in the same way when you go back to a server.
+
+**Calls**
+
+- Share a screen or window, without its sound. Linux only for now.
 
 ## 0.2.0
 
