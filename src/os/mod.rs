@@ -69,7 +69,7 @@ mod camera;
 #[cfg(target_os = "linux")]
 pub use camera::{camera, cameras, CameraFrame, Pixels};
 #[cfg(not(target_os = "linux"))]
-pub const NO_CAMERA: &str = if cfg!(windows) {
+pub const NO_CAMERA: &str = if cfg!(any(windows, target_os = "macos")) {
     "You can watch cameras here. Sending a camera is only available on Linux."
 } else {
     "nyxr can't use a camera on this system yet."

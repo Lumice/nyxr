@@ -2,6 +2,7 @@
 use super::{Codec, Picture, Res, MOST, TINY};
 
 enum Unpack {
+    #[cfg(windows)]
     H264(crate::os::H264),
     Vp8(Box<vp8_decoder::Decoder>),
 }
@@ -15,6 +16,9 @@ pub(super) struct Decoder {
 impl Decoder {
     pub fn new(codec: Codec) -> Res<Self> {
         let unpack = match codec {
+            #[cfg(not(windows))]
+            Codec::H264 => return Err("Only VP8 can be shown here.".into()),
+            #[cfg(windows)]
             Codec::H264 => Unpack::H264(crate::os::H264::new(MOST).map_err(|e| {
                 format!("Windows could not start H.264 ({e:#x}). On Windows N, install the Media Feature Pack.")
             })?),
@@ -28,13 +32,14 @@ impl Decoder {
     }
 
     pub fn decode(&mut self, data: &[u8]) -> Res<bool> {
-        let vp8 = match &mut self.unpack {
+        let frame = match &mut self.unpack {
+            #[cfg(windows)]
             Unpack::H264(d) => {
                 return d.decode(data, &mut self.next).map_err(|e| format!("Windows could not decode H.264 ({e:#x})."))
             }
-            Unpack::Vp8(d) => d,
+            Unpack::Vp8(d) => d.decode(data).map_err(|e| e.to_string())?,
         };
-        let Some(p) = vp8.decode(data).map_err(|e| e.to_string())? else { return Ok(false) };
+        let Some(p) = frame else { return Ok(false) };
         let (w, h) = (p.width as usize, p.height as usize);
         if w <= TINY as usize || h <= TINY as usize {
             return Ok(false);
@@ -63,17 +68,17 @@ impl Decoder {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{encode::Encoder, Secret};
+    use super::super::{pack::Encoder, Secret};
     use super::*;
     use crate::voice::crypto::tests::frames;
 
     #[test]
     fn encrypted_vp8_round_trip() {
         let key = Secret::new("test");
-        assert!(super::super::formats().contains(&Codec::Vp8));
         for bgr in [true, false] {
             let mut encoder = Encoder::new((321, 241, bgr)).unwrap();
             let mut decoder = Decoder::new(Codec::Vp8).unwrap();
+            assert_eq!(decoder.codec, Codec::Vp8);
             let mut picture = Picture::default();
             let stride = 336 * 4;
             let colour = if bgr { [0, 0, 255, 255] } else { [255, 0, 0, 255] };
@@ -106,6 +111,31 @@ mod tests {
     }
 
     #[test]
+    fn watch_vp8_on_a_screen_and_a_camera() {
+        use super::super::{formats, Piece, Reel, Screen, State};
+        use std::sync::{mpsc, Arc};
+        use std::time::Duration;
+
+        #[cfg(not(any(windows, target_os = "macos")))]
+        if !formats().contains(&Codec::Vp8) {
+            return;
+        }
+        assert!(formats().contains(&Codec::Vp8));
+        let (codec, key, _, sealed) = frames().into_iter().find(|f| f.0 == Codec::Vp8 && f.1).unwrap();
+        let secret = Arc::new(Secret::new("the key"));
+        for screen in [Arc::new(Screen::new("a", 1)), Screen::camera("b", 2)] {
+            let (tx, rx) = mpsc::channel();
+            let mut reel = Reel::start(screen.clone(), Some(secret.clone()), move || tx.send(()).unwrap(), || {});
+            reel.push(Piece { codec, data: sealed.clone().into(), key, gap: false });
+            rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert_eq!(screen.state(), State::Playing);
+            let p = screen.pic.lock().unwrap();
+            assert_eq!((p.w, p.h), (67, 51));
+            assert!(p.planes[0][48 * p.w + 5].abs_diff(123) < 12);
+        }
+    }
+
+    #[test]
     fn linux_vp8_with_odd_dimensions() {
         let mut d = Decoder::new(Codec::Vp8).unwrap();
         let mut p = Picture::default();
@@ -123,6 +153,7 @@ mod tests {
         assert!(d.decode(&bad.unwrap()).is_err());
     }
 
+    #[cfg(windows)]
     #[test]
     fn livekit_h264_changes_size() {
         if !crate::os::has_h264() {

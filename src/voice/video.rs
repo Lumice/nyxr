@@ -1,15 +1,16 @@
-//! Pictures of a call. The system codecs and, on Windows, built-in VP8.
+//! Pictures of a call. The system codecs and, on Windows and macOS, built-in VP8.
 //! Each job has a thread of its own while sharing or watching.
 
 #[cfg(not(windows))]
 pub mod encode;
+#[cfg(any(windows, test))]
+pub mod pack;
 #[cfg(windows)]
-#[path = "video/pack.rs"]
-pub mod encode;
-#[cfg(windows)]
-mod win;
-#[cfg(windows)]
-use win::Decoder;
+pub use pack as encode;
+#[cfg(any(windows, target_os = "macos", test))]
+mod unpack;
+#[cfg(any(windows, target_os = "macos"))]
+use unpack::Decoder;
 
 use super::crypto::Secret;
 #[cfg(not(windows))]
@@ -20,7 +21,9 @@ use std::ffi::{c_char, c_void};
 #[cfg(not(windows))]
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering::Relaxed};
-use std::sync::{mpsc, Arc, Mutex, OnceLock};
+#[cfg(not(target_os = "macos"))]
+use std::sync::OnceLock;
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 type Res<T> = Result<T, String>;
@@ -72,14 +75,19 @@ pub fn formats() -> &'static [Codec] {
     }
 }
 
-#[cfg(windows)]
+#[cfg(target_os = "macos")]
+pub fn formats() -> &'static [Codec] {
+    &[Codec::Vp8]
+}
+
+#[cfg(any(windows, target_os = "macos"))]
 pub fn look() -> Vec<Codec> {
     formats().to_vec()
 }
 
 /// What this computer can unpack. Loading the library to find out would keep a few
 /// megabytes for the rest of the time, so a short run of nyxr itself looks.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn formats() -> &'static [Codec] {
     static FOUND: OnceLock<Vec<Codec>> = OnceLock::new();
     FOUND.get_or_init(|| {
@@ -99,7 +107,7 @@ pub fn formats() -> &'static [Codec] {
 }
 
 /// The same, by loading the library.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn look() -> Vec<Codec> {
     let Ok(av) = Av::load() else { return vec![] };
     Codec::ALL.into_iter().filter(|c| Decoder::new(av, *c).is_ok()).collect()
@@ -137,18 +145,22 @@ struct Frame {
 #[derive(Clone, Copy)]
 struct Av {
     version: u32,
+    #[cfg(not(target_os = "macos"))]
     find: unsafe extern "C" fn(*const c_char) -> *mut c_void,
     new: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
     open: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> c_int,
     free: Free,
     set: unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char, c_int) -> c_int,
     packet: unsafe extern "C" fn() -> *mut Packet,
+    #[cfg(not(target_os = "macos"))]
     packet_room: unsafe extern "C" fn(*mut Packet, c_int) -> c_int,
     packet_empty: unsafe extern "C" fn(*mut Packet),
     packet_free: Free,
     frame: unsafe extern "C" fn() -> *mut Frame,
     frame_free: Free,
+    #[cfg(not(target_os = "macos"))]
     send: unsafe extern "C" fn(*mut c_void, *const Packet) -> c_int,
+    #[cfg(not(target_os = "macos"))]
     receive: unsafe extern "C" fn(*mut c_void, *mut Frame) -> c_int,
 }
 
@@ -181,24 +193,28 @@ impl Av {
         quiet(-8);
         Ok(Av {
             version: v,
+            #[cfg(not(target_os = "macos"))]
             find: find(l, "avcodec_find_decoder_by_name")?,
             new: find(l, "avcodec_alloc_context3")?,
             open: find(l, "avcodec_open2")?,
             free: find(l, "avcodec_free_context")?,
             set: find(u, "av_opt_set")?,
             packet: find(l, "av_packet_alloc")?,
+            #[cfg(not(target_os = "macos"))]
             packet_room: find(l, "av_new_packet")?,
             packet_empty: find(l, "av_packet_unref")?,
             packet_free: find(l, "av_packet_free")?,
             frame: find(u, "av_frame_alloc")?,
             frame_free: find(u, "av_frame_free")?,
+            #[cfg(not(target_os = "macos"))]
             send: find(l, "avcodec_send_packet")?,
+            #[cfg(not(target_os = "macos"))]
             receive: find(l, "avcodec_receive_frame")?,
         })
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 struct Decoder {
     av: Av,
     codec: Option<Codec>,
@@ -209,7 +225,7 @@ struct Decoder {
     next: *mut Frame,
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 impl Decoder {
     fn new(av: Av, codec: Codec) -> Res<Decoder> {
         Self::named(av, Some(codec))
@@ -296,7 +312,7 @@ impl Decoder {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 impl Drop for Decoder {
     fn drop(&mut self) {
         // SAFETY: each was made by the library, is freed once, and may be null.
@@ -529,15 +545,15 @@ impl<T: Fn(), N: Fn()> Player<T, N> {
             Some(s) => s.open_picture(p.codec, &p.data).ok_or("it is locked with another key")?,
             None => p.data.to_vec(),
         };
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "macos")))]
         let codec = Some(p.codec);
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         let codec = p.codec;
         if self.dec.as_ref().is_none_or(|d| d.codec != codec) {
             self.dec = None;
-            #[cfg(not(windows))]
+            #[cfg(not(any(windows, target_os = "macos")))]
             let d = Decoder::new(Av::load()?, p.codec)?;
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             let d = Decoder::new(p.codec)?;
             self.dec = Some(d);
         }
@@ -599,7 +615,7 @@ impl<T: Fn(), N: Fn()> Player<T, N> {
     }
 }
 
-#[cfg(all(test, not(windows)))]
+#[cfg(all(test, not(any(windows, target_os = "macos"))))]
 mod tests {
     use super::super::crypto::tests::{frames, noise};
     use super::*;
