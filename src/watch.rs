@@ -862,13 +862,15 @@ struct Mix {
     /// It doesn't get smaller, or keeps its size.
     grows: bool,
     same: bool,
+    half: bool,
 }
 
 impl Mix {
     /// For the new pixels `a..b` of `len`, from `own` old ones.
     fn new(a: i32, b: i32, len: i32, own: usize) -> Mix {
         let (from, part) = (Vec::with_capacity((b - a) as usize), Vec::new());
-        let mut m = Mix { from, part, grows: own as i32 <= len, same: own as i32 == len };
+        let mut m =
+            Mix { from, part, grows: own as i32 <= len, same: own as i32 == len, half: own == 2 * len as usize };
         let (len, last) = (len as f64, own - 1);
         let step = own as f64 / len;
         for i in a..b {
@@ -931,6 +933,18 @@ fn plane(r: &mut Rows, data: &[u8], w: usize, y: usize, down: &Mix, across: &Mix
     let parts = down.part[a..b].iter().enumerate().map(|(i, k)| (first + i, k));
     r.sum.clear();
     r.out.clear();
+    // At half size, each pixel is exactly four samples of brightness and one of each colour.
+    if across.same && down.same {
+        let start = first * w + across.from[0].0;
+        return r.out.extend(data[start..][..across.from.len()].iter().map(|&v| v as i32));
+    }
+    if across.half && down.half {
+        let start = first * w + across.from[0].0;
+        let row = |at: usize| data[at..][..2 * across.from.len()].chunks_exact(2);
+        return r.out.extend(
+            row(start).zip(row(start + w)).map(|(a, b)| (a[0] as i32 + a[1] as i32 + b[0] as i32 + b[1] as i32) >> 2),
+        );
+    }
     if across.grows {
         r.sum.resize(across.from.len(), 0);
         for (i, k) in parts {
@@ -1030,6 +1044,32 @@ mod tests {
     fn flat(w: usize, h: usize, yuv: [u8; 3], full: bool) -> Picture {
         let n = w.div_ceil(2) * h.div_ceil(2);
         Picture { w, h, planes: [vec![yuv[0]; w * h], vec![yuv[1]; n], vec![yuv[2]; n]], full }
+    }
+
+    #[test]
+    fn one_to_one_and_two_to_one_need_no_intermediate_rows() {
+        let data: Vec<u8> = (0..60).map(|i| (i * 73 + 19) as u8).collect();
+        for step in [1, 2] {
+            let down = Mix::new(1, 3, 6 / step, 6);
+            let across = Mix::new(1, 5, 10 / step, 10);
+            let mut rows = Rows::default();
+            for y in 0..2 {
+                plane(&mut rows, &data, 10, y, &down, &across);
+                let mut want = vec![];
+                for x in 1..5 {
+                    let mut sum = 0;
+                    for dy in 0..step {
+                        for dx in 0..step {
+                            let at = ((y as i32 + 1) * step + dy) * 10 + x * step + dx;
+                            sum += data[at as usize] as i32;
+                        }
+                    }
+                    want.push(sum / (step * step));
+                }
+                assert_eq!(rows.out, want);
+                assert!(rows.sum.is_empty() && rows.wide.iter().all(|(_, row)| row.is_empty()));
+            }
+        }
     }
 
     #[test]
