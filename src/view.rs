@@ -1060,9 +1060,16 @@ impl App {
         let x = av.right() + self.px(8.0);
         let w = sr.x - x - self.px(4.0);
         let doing = self.my_status();
-        let up = if doing.is_empty() { 0 } else { self.px(8.0) };
+        let emoji = self.d.set.custom_status.symbol().filter(|_| !self.cfg.streamer);
+        let up = if doing.is_empty() && emoji.is_none() { 0 } else { self.px(8.0) };
         self.txt(cv, me.display(), x, cy - up, w, Face::Name, c.text);
-        self.txt(cv, &doing, x, cy + self.px(8.0), w, Face::Small, c.muted);
+        let mut dx = 0;
+        if let Some(e) = emoji {
+            let side = self.px(16.0);
+            self.pic(cv, Rect::new(x, cy, side, side), &self.emoji_req(&e, side), 0);
+            dx = side + self.px(4.0);
+        }
+        self.txt(cv, &doing, x + dx, cy + self.px(8.0), w - dx, Face::Small, c.muted);
         self.sign_button(cv, sr, Sign::Settings, Act::Settings(crate::me::Page::Profile));
     }
 
@@ -3568,7 +3575,7 @@ impl App {
         self.panel(cv, r);
         let th = self.px(30.0);
         let mut y = r.y + p;
-        if react.is_none() {
+        if react.is_none() && !self.choosing_status() {
             let tabs =
                 [("Favourites", Tab::Favs), ("GIFs", Tab::Gifs), ("Emoji", Tab::Emoji), ("Stickers", Tab::Stickers)];
             let tw = (w - 2 * p) / 4;

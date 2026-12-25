@@ -12,6 +12,9 @@ import argparse, concurrent.futures, json, os, pathlib, re, socket, subprocess, 
 HERE = pathlib.Path(__file__).resolve().parent
 # Requests each tour has to make: a pattern for "METHOD path body".
 EXPECT = {
+    "status": [r'PATCH /users/@me/settings .*"status": "dnd", "status_resets_at": "20.*"status_resets_to": "online"',
+               r'PATCH /users/@me/settings .*"emoji_id": "5004".*"expires_at": "20.*"text": "watching"',
+               r'PATCH /users/@me/settings .*"custom_status": null', r'PATCH /users/@me/settings .*"status": "idle", "status_resets_at": null, "status_resets_to": null'],
     "keyboard": [r'log target login: Some\(\(Login', r'log target code: Some\(\(CopyText', r'copied "WXYZ-1234"',
                  r'log target start: Some\(\(View\(Favs', r'log target direct: Some\(\(View\(Dms', r'log where direct: .+',
                  r'log target older: .*MsgMenu', r'log target menu: Some\(\(Reply', r'log target forward: Some\(\(Forward',

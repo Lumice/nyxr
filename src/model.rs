@@ -564,6 +564,8 @@ pub struct Folder {
 #[serde(default)]
 pub struct Settings {
     pub status: String,
+    pub status_resets_at: Option<String>,
+    pub status_resets_to: Option<String>,
     pub guild_folders: Vec<Folder>,
     #[serde(deserialize_with = "nul")]
     pub synced_preferences: String,

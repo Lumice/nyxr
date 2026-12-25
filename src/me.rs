@@ -13,6 +13,8 @@ use crate::view::Face;
 use cosmic_text::{Action, Attrs, Buffer, Edit, Editor, Family, Metrics, Motion, Shaping, Wrap};
 use serde_json::{json, Value};
 
+mod status;
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Page {
     Profile,
@@ -413,7 +415,7 @@ impl App {
     fn ask_doing(&self) -> Act {
         let q = &self.d.set.custom_status.text;
         let r = req("PATCH", "/users/@me/settings".into(), json!({}), "");
-        ask("What are you doing?".into(), q, "Empty for nothing", "custom_status", r)
+        ask("What are you doing?".into(), q, "Status text", "custom_status", r)
     }
 
     /// The menu on the own name.
@@ -423,8 +425,12 @@ impl App {
             ("Edit profile".into(), Act::Settings(Page::Profile)),
             ("Set a status text".into(), self.ask_doing()),
         ];
+        if !self.d.set.custom_status.empty() {
+            v.push(("Clear custom status".into(), self.set(json!({"custom_status": null}))));
+        }
+        v.push(("Status and duration".into(), Act::Settings(Page::Status)));
         for (id, name) in STATUS.iter().filter(|s| s.0 != self.d.set.status) {
-            v.push((format!("Appear as {}", name.to_lowercase()), self.set(json!({"status": id}))));
+            v.push((format!("Appear as {}", name.to_lowercase()), self.appear(id)));
         }
         v.push(("Settings".into(), Act::Settings(Page::Look)));
         v.push(("Copy user ID".into(), Act::CopyText(self.d.me.id.to_string())));
@@ -438,8 +444,8 @@ impl App {
         }
         // The mark on the picture says the same as "Online" or "Away" would.
         match self.d.set.status.as_str() {
-            "invisible" if self.d.set.custom_status.text.is_empty() => "Invisible".into(),
-            _ => self.d.set.custom_status.text.clone(),
+            "invisible" if self.d.set.custom_status.empty() => "Invisible".into(),
+            _ => self.d.set.custom_status.label(),
         }
     }
 
@@ -453,39 +459,7 @@ impl App {
         match page {
             Page::Profile | Page::Here(_) => {}
             Page::Keys => return self.key_lines(),
-            Page::Status => {
-                v.push(head("How you appear"));
-                for (id, name) in STATUS {
-                    v.push(switch(name, s.status == id, self.set(json!({"status": id}))));
-                }
-                v.push(head("What you are doing"));
-                let doing = &s.custom_status;
-                let some = !doing.text.is_empty();
-                let until = |secs: Option<i64>| {
-                    let expires_at = secs.map(|s| iso(crate::now() + s));
-                    self.set(json!({"custom_status": CustomStatus { expires_at, ..doing.clone() }.wire()}))
-                };
-                let mut acts = vec![("Change", self.ask_doing())];
-                if some {
-                    acts.push(("Clear", self.set(json!({"custom_status": null}))));
-                }
-                let text = if some { doing.text.clone() } else { "Nothing set".into() };
-                v.push(Line { text, acts, ..Default::default() });
-                if some {
-                    let end = doing.expires_at.as_deref().and_then(iso_secs);
-                    v.push(Line {
-                        text: "Clears".into(),
-                        sub: end.map_or("never".into(), crate::full_time),
-                        acts: vec![
-                            ("In an hour", until(Some(3600))),
-                            ("In 4 hours", until(Some(4 * 3600))),
-                            ("In a day", until(Some(86400))),
-                            ("Never", until(None)),
-                        ],
-                        ..Default::default()
-                    });
-                }
-            }
+            Page::Status => v = self.status_lines(),
             Page::Look => {
                 v.extend(self.theme_lines());
                 v.push(head("Buttons"));

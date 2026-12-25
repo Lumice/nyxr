@@ -1365,6 +1365,9 @@ class H(BaseHTTPRequestHandler):
                 emit("TYPING_START", {"channel_id": c, "user_id": USERS[i]["id"], "timestamp": int(time.time())})
             # What a large server that isn't open sends every half a minute.
             emit("PASSIVE_UPDATES", {"guild_id": GUILDS[2]["id"], "channels": {next(c["id"] for c in GUILDS[2]["channels"] if c["name"] == "off-topic"): snow()}})
+        if m["content"] == "reset soon" and m["author"] is ME:
+            SETTINGS.update(status_resets_at=iso(-1), status_resets_to="idle")
+            emit("USER_SETTINGS_UPDATE", SETTINGS)
         if m["content"] == "any answer" and m["author"] is ME:
             for i, t in enumerate(["The first answer", "And one more"]):
                 threading.Timer(.6 + .2 * i, lambda t=t: self.post(message(m["channel_id"], USERS[2], t, 0))).start()

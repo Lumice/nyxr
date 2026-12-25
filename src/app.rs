@@ -194,6 +194,8 @@ pub enum Act {
     Flip(me::Flip),
     /// What a right click on the own name offers.
     MeMenu,
+    StatusTime(Option<&'static str>),
+    StatusEmoji,
     AskLogout,
     Switcher,
     Close,
@@ -1041,6 +1043,7 @@ pub struct App {
     kept: Id,
     /// When a timeout here ends and writing is possible again.
     pub hush: Option<Instant>,
+    pub status_at: Option<Instant>,
     pub gifs: Vec<Gif>,
     pub favs: Vec<Favorite>,
     pub fav_next: Option<String>,
@@ -1199,6 +1202,7 @@ impl App {
             picture_for: 0,
             edits: None,
             hush: None,
+            status_at: None,
             flash: None,
             press: None,
             dragged: false,
@@ -2659,6 +2663,7 @@ impl App {
         }
         self.d.prefs_raw = std::mem::take(&mut s.synced_preferences);
         self.d.set = s;
+        self.status_at = self.status_wake();
         self.order_guilds();
     }
 
@@ -3246,6 +3251,9 @@ impl App {
             }
             Act::UnFav(id) => self.unkeep(id),
             Act::Poll(a) => self.poll_act(a),
+            Act::StatusTime(id) => self.status_time(id),
+            Act::StatusEmoji => self.over(Popup::Picker { tab: Tab::Emoji, q: String::new(), react: None, scroll: 0.0 }),
+            Act::Emoji(e) if self.choosing_status() => self.choose_status(e),
             Act::Emoji(e) if self.poll_emoji(&e) => {}
             Act::Emoji(e) => {
                 let react = match &self.popup {
@@ -4410,6 +4418,7 @@ impl App {
             self.toast_wake(),
             self.voice_wake(),
             self.poll_wake(),
+            self.status_at,
             self.updates.at,
         ]
         .into_iter()
@@ -4449,6 +4458,7 @@ impl App {
             self.motion_step(now);
         }
         self.poll_tick(now);
+        self.status_tick(now);
         if self.updates.at.is_some_and(|t| t <= now) {
             self.check_updates(false);
         }

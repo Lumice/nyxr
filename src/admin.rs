@@ -674,9 +674,9 @@ impl App {
                 Some(c) => json!(c),
                 None => return self.say("Write a colour like #9cbfae."),
             },
-            "nick" | "nickname" | "topic" | "custom_status" | "note" | "description" if q.is_empty() => Value::Null,
+            "nick" | "nickname" | "topic" | "note" | "description" if q.is_empty() => Value::Null,
             "tags" => json!(crate::server::tags(q)),
-            "custom_status" => CustomStatus { text: q.into(), ..self.d.set.custom_status.clone() }.wire(),
+            "custom_status" => CustomStatus { text: q.into(), ..self.d.set.custom_status.clone() }.patch(),
             _ if q.is_empty() => return,
             _ => json!(q),
         };

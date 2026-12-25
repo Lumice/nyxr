@@ -102,6 +102,7 @@ press Ask(*What are you
 type on the roof
 key enter
 wait 400
+press StatusTime(None)
 press Do(*expires_at": String("20
 wait 400
 shot me-status.png
