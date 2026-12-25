@@ -184,9 +184,9 @@ impl App {
     }
 
     /// Writes the unsent texts, when they changed since the last time.
-    pub fn save_drafts(&mut self) {
+    pub fn save_drafts(&mut self) -> bool {
         if !self.drafts_read {
-            return;
+            return true;
         }
         let keep = |text: &str, picked: &[(String, Id)], reply: Option<Id>| {
             (!text.trim().is_empty() || reply.is_some()).then(|| SavedDraft {
@@ -214,9 +214,13 @@ impl App {
         // Sorted, so that the same drafts always give the same text.
         let ordered: std::collections::BTreeMap<_, _> = drafts.into_iter().collect();
         let text = json!({"user": self.d.me.id, "drafts": ordered}).to_string();
-        if text != self.drafts_written && write_private(&text).is_ok() {
+        if text != self.drafts_written {
+            if write_private(&text).is_err() {
+                return false;
+            }
             self.drafts_written = text;
         }
+        true
     }
 
     // ---- slow mode ----

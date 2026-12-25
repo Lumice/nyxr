@@ -534,7 +534,8 @@ impl App {
         cv.fill(Rect::new(area.right() - self.px(1.0), 0, self.px(1.0), area.h), c.border);
         let s = self.px(40.0);
         let gap = self.px(8.0);
-        let foot = 4 * (self.px(30.0) + self.px(4.0)) + gap;
+        let news = self.updates.news.is_some() || self.updates.since.is_some() && !self.updates.seen;
+        let foot = (4 + i32::from(news)) * (self.px(30.0) + self.px(4.0)) + gap;
         let list = Rect::new(area.x, 0, area.w, area.h - foot);
         let mut entries: Vec<Entry> =
             vec![(Place::Favs, "★".into(), None, 0, None), (Place::Dms, "@".into(), None, 0, None)];
@@ -649,6 +650,11 @@ impl App {
         cv.clip = old;
         let b = self.px(30.0);
         let mut r = Rect::new(area.x + self.px(6.0), area.bottom() - foot + gap / 2, area.w - self.px(13.0), b);
+        if news {
+            self.button(cv, r, "", Act::News(false), false);
+            self.sign(cv, Sign::News, r, Face::Ui, c.accent);
+            r.y += b + self.px(4.0);
+        }
         self.sign_button(cv, r, Sign::Add, Act::Servers(crate::join::Do::Open));
         r.y += b + self.px(4.0);
         self.sign_button(cv, r, Sign::Inbox, Act::Inbox(crate::inbox::Do::Open));
@@ -1521,7 +1527,7 @@ impl App {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn block_view(
+    pub(crate) fn block_view(
         &mut self,
         cv: &mut Canvas,
         b: &TextBlock,
@@ -1539,6 +1545,7 @@ impl App {
         let rects = text::span_rects(b, r.x, r.y);
         for (i, sr) in &rects {
             let act = match &b.spans[*i] {
+                Span::External(u) => Some(Act::Out(crate::links::Way { url: u.clone(), play: false })),
                 Span::Link(u) => Some(self.leads(!b.veiled.contains(i), u)),
                 Span::Jump(u) => Some(Act::Url(u.clone())),
                 Span::Channel(c) if self.d.channels.contains_key(c) || guild_threads => Some(Act::Open(*c)),
@@ -1555,7 +1562,7 @@ impl App {
                     cv.fill(*sr, c.mention_bg)
                 }
                 Span::Spoiler => cv.fill(*sr, if shown { c.raised } else { c.faint }),
-                Span::Link(_) | Span::Tap(_) if self.hot(sr) => {
+                Span::Link(_) | Span::External(_) | Span::Tap(_) if self.hot(sr) => {
                     cv.fill(Rect::new(sr.x, sr.bottom() - self.px(3.0), sr.w, self.px(1.0)), c.link)
                 }
                 _ => {}
@@ -2658,6 +2665,7 @@ impl App {
             Popup::Threads(t) => self.threads_view(cv, t),
             Popup::Friends { circle, scroll } => *scroll = self.friends_view(cv, *circle, *scroll),
             Popup::Inbox(i) => self.inbox_view(cv, i),
+            Popup::News { all, scroll } => *scroll = self.news_view(cv, *all, *scroll),
             Popup::Places(p) => self.join_view(cv, p),
             Popup::Group(p) => self.group_view(cv, p),
             Popup::Polls(panel) => self.poll_panel(cv, panel),

@@ -9,7 +9,7 @@ Messages with special text trigger things: "!drop" closes the gateway,
 friend request, "!callme" makes the other person of a direct message call you,
 "!film" brings a film from another site, and a page with one.
 """
-import argparse, base64, colorsys, functools, hashlib, hmac, io, json, math, random, re, socketserver, struct, sys, threading, time
+import argparse, base64, colorsys, functools, gzip, hashlib, hmac, io, json, math, random, re, socketserver, struct, sys, threading, time
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qs, unquote, urlparse
 from PIL import Image, ImageDraw
@@ -622,6 +622,20 @@ class H(BaseHTTPRequestHandler):
         if not path.startswith("/api/v1"):
             if self.headers.get("Authorization"):
                 LOG.append("TOKEN LEAKED TO MEDIA " + path)
+            if path.startswith("/releases/"):
+                if self.headers.get("User-Agent") != "nyxr" or "X-Fluxer-Features" in self.headers or u.query:
+                    LOG.append("unexpected update headers or query")
+                LOG.append(["GET", path, {}])
+                if path == "/releases/latest":
+                    # The automatic check fails quietly. The manual one succeeds.
+                    if LOG.count(["GET", path, {}]) == 1:
+                        return self.out({}, 503)
+                    return self.out({"tag_name": "v1.10.0", "draft": False, "prerelease": False,
+                                     "body": "**Chat**\r\n\r\n- Keep your place when you open a thread.\r\n- Read the [guide](https://example.org/guide) or visit https://example.org/news"})
+                data = gzip.compress(b"Only for the tour", mtime=0)
+                if path.endswith(".sha256"):
+                    data = (hashlib.sha256(data).hexdigest() + "  " + path.split("/")[-1][:-7] + "\n").encode()
+                return self.out(data, kind="application/octet-stream")
             if path == "/log":
                 return self.out(LOG)
             if "a0" in path or path == "/files/broken":

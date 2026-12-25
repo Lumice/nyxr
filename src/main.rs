@@ -57,6 +57,7 @@ mod theme;
 mod threads;
 mod tint;
 mod tips;
+mod updates;
 mod view;
 mod voice;
 mod webhooks;

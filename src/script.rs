@@ -46,6 +46,11 @@ pub fn run(path: &str) {
         let mut wait = 60;
         let mut playing = 0;
         match cmd {
+            #[cfg(debug_assertions)]
+            "updates" => {
+                let port = a.cfg.instance.strip_prefix("http://127.0.0.1:").unwrap().parse().unwrap();
+                a.updates.pretend(port, a.cfg.auto_update);
+            }
             "size" => a.resize(n[0], n[1], n.get(2).map_or(1.0, |s| *s as f32 / 100.0)),
             "wait" => wait = n[0] as u64,
             "move" => drop(a.pointer(n[0], n[1])),

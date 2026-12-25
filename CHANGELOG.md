@@ -6,6 +6,8 @@
 - Drag people to another voice channel, or yourself to join it.
 - Pinned messages open below their button and no longer replace the list of
   people. A second click closes them.
+- Official builds can update themselves. Open What's new to read the changes
+  and restart when you're ready.
 
 ## 0.1.0
 
