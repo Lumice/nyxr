@@ -7,6 +7,7 @@ type gen
 key enter
 wait 500
 check broken-history
+shot network-history.png
 press RetryHistory
 wait 700
 type !outage
@@ -45,6 +46,7 @@ type retry upload
 key enter
 wait 450
 check interrupted
+shot network-upload.png
 press Resend(
 wait 700
 network uploaded

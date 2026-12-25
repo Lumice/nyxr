@@ -1,6 +1,6 @@
 //! Fluxer keeps a session for one minute. Replay skips live-only events,
 //! and RESUMED repeats the last sequence instead of taking a new one.
-use super::{dispatch, End, Ev, Frame, Session, Tx};
+use super::{dispatch, End, Frame, Session, Tx};
 use std::time::{Duration, Instant, SystemTime};
 
 const WINDOW: Duration = Duration::from_secs(60);
@@ -79,6 +79,7 @@ impl Budget {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::net::Ev;
     use std::sync::{mpsc, Arc};
 
     #[test]
