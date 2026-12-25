@@ -31,6 +31,7 @@ mod keys;
 mod links;
 mod log;
 mod maker;
+mod mark;
 mod me;
 mod mention;
 mod model;

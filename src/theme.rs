@@ -80,6 +80,8 @@ colors!(
     code_comment,
     danger,
     on_danger,
+    online,
+    idle,
     avatar_text,
 );
 
@@ -199,6 +201,8 @@ fn newer(full: &mut toml::Table) {
         if let Some(v) = c.get("on_accent").cloned() {
             c.entry("on_danger").or_insert(v);
         }
+        c.entry("online").or_insert("#4aa86a".into());
+        c.entry("idle").or_insert("#d9983a".into());
         c.entry("avatar_text").or_insert("#ffffff".into());
         let six = ["#4641d9", "#f0b100", "#00bba7", "#2b7fff", "#ad46ff", "#6a7282"];
         c.entry("avatars").or_insert(six.map(toml::Value::from).to_vec().into());

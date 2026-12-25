@@ -119,6 +119,7 @@ impl Win {
             return;
         }
         let Ok(mut buf) = surf.buffer_mut() else { return };
+        self.app.motion.kept = buf.age() != 0;
         let full = Rect::new(0, 0, w, h);
         let dirty = std::mem::take(&mut self.app.dirty).intersect(&full);
         let clip = match buf.age() {
@@ -150,7 +151,8 @@ impl Win {
             return el.exit();
         }
         if let Some((win, _)) = &self.win {
-            if !self.app.dirty.empty() {
+            let m = &self.app.motion;
+            if !self.app.dirty.empty() || m.paced && m.at.is_some() {
                 win.request_redraw();
             }
             let dark = self.app.theme.dark();
@@ -186,6 +188,14 @@ impl ApplicationHandler<Ev> for Win {
         #[cfg(target_os = "linux")]
         {
             self.dnd = listen_for_drops(el, &win, self.app.net.tx.clone());
+        }
+        // Only Wayland says when it wants the next picture. Elsewhere a clock runs as fast as the screen.
+        #[cfg(target_os = "linux")]
+        {
+            self.app.motion.paced = matches!(win.window_handle().map(|h| h.as_raw()), Ok(RawWindowHandle::Wayland(_)));
+        }
+        if let Some(hz) = win.current_monitor().and_then(|m| m.refresh_rate_millihertz()).filter(|hz| *hz >= 30_000) {
+            self.app.motion.step = std::time::Duration::from_secs_f64(1000.0 / f64::from(hz));
         }
         self.win = Some((win, surf));
         self.settle(el);
@@ -232,6 +242,11 @@ impl ApplicationHandler<Ev> for Win {
         match e {
             WindowEvent::CloseRequested => el.exit(),
             WindowEvent::RedrawRequested => {
+                if a.motion.paced && a.motion.at.is_some() {
+                    a.motion_step(Instant::now());
+                    // Without a new picture the screen would not ask for the next one.
+                    a.dirty = a.dirty.union(&Rect::new(0, 0, 1, 1));
+                }
                 if a.dirty.empty() {
                     a.all();
                 }

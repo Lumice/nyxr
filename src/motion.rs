@@ -7,17 +7,25 @@ use crate::model::Id;
 use std::mem::{discriminant, Discriminant};
 use std::time::{Duration, Instant};
 
-/// Between two steps. The screen decides how many of them are shown.
-const STEP: Duration = Duration::from_millis(8);
 /// How long a popup or another channel takes to appear.
-const APPEAR: f32 = 0.12;
+const APPEAR: f32 = 0.18;
+/// How long a popup or notice takes to go.
+const LEAVE: f32 = 0.14;
+/// How long the rest of a profile takes to come in.
+const FILL: f32 = 0.26;
 /// What moves towards a place gets two thirds nearer in this time.
-const PULL: f32 = 0.045;
+const PULL: f32 = 0.055;
 
-#[derive(Default)]
 pub struct Motion {
     /// For scripts, where nothing moves unless asked to.
     pub test: bool,
+    /// The screen asks for every picture, so each one it shows is a step. Without
+    /// that a clock makes the steps.
+    pub paced: bool,
+    /// Between two steps of the clock.
+    pub step: Duration,
+    /// Whether the picture about to be painted over is one of the last two.
+    pub kept: bool,
     /// When the next step is due. None while nothing moves.
     pub at: Option<Instant>,
     last: Option<Instant>,
@@ -36,14 +44,44 @@ pub struct Motion {
     /// Where the popup is, and what it covers while it appears.
     covered: Option<(Rect, Vec<u32>)>,
     panel: Rect,
+    /// A popup that was closed, how it looked and since when it goes.
+    going: Option<(Rect, Vec<u32>, Instant)>,
+    /// When the rest of a profile came, and the part of the window it changes.
+    filled: Option<Instant>,
+    pub card: Rect,
     /// The markers beside the servers: how tall they are and will be.
     bars: Vec<(Place, f32, f32)>,
 }
 
-/// How far along something is that began then, fast at first.
-fn along(since: Instant) -> f32 {
-    let left = (1.0 - since.elapsed().as_secs_f32() / APPEAR).max(0.0);
-    1.0 - left * left
+impl Default for Motion {
+    fn default() -> Motion {
+        Motion {
+            test: false,
+            paced: false,
+            step: Duration::from_millis(8),
+            kept: true,
+            at: None,
+            last: None,
+            wheel: 0.0,
+            spot: (0, 0),
+            rise: 0.0,
+            seen: (0, 0, 0),
+            chan: None,
+            popup: None,
+            kinds: [None; 2],
+            covered: None,
+            panel: Rect::default(),
+            going: None,
+            filled: None,
+            card: Rect::default(),
+            bars: Vec::new(),
+        }
+    }
+}
+
+/// How far along something is that began then: fast at first, and it comes to rest gently.
+fn along(since: Instant, takes: f32) -> f32 {
+    1.0 - (1.0 - since.elapsed().as_secs_f32() / takes).max(0.0).powi(3)
 }
 
 /// The part of the way to go in some time.
@@ -56,7 +94,7 @@ fn part(way: f32, secs: f32) -> f32 {
 }
 
 /// Mixes two pixels, `a` from 0 to 256.
-fn mix(from: u32, to: u32, a: u32) -> u32 {
+pub fn mix(from: u32, to: u32, a: u32) -> u32 {
     let rb = ((from & 0xff00ff) * (256 - a) + (to & 0xff00ff) * a) >> 8 & 0xff00ff;
     let g = ((from & 0xff00) * (256 - a) + (to & 0xff00) * a) >> 8 & 0xff00;
     rb | g
@@ -70,7 +108,7 @@ impl App {
     fn move_on(&mut self) {
         if self.motion.at.is_none() {
             let now = Instant::now();
-            (self.motion.at, self.motion.last) = (Some(now + STEP), Some(now));
+            (self.motion.at, self.motion.last) = (Some(now + self.motion.step), Some(now));
         }
     }
 
@@ -96,7 +134,7 @@ impl App {
     pub fn motion_step(&mut self, now: Instant) {
         let m = &mut self.motion;
         let secs = m.last.map_or(0.0, |l| (now - l).as_secs_f32()).min(0.05);
-        (m.last, m.at) = (Some(now), Some(now + STEP));
+        (m.last, m.at) = (Some(now), Some(now + m.step));
         let mut busy = false;
         let d = part(m.wheel, secs);
         if d != 0.0 {
@@ -133,9 +171,23 @@ impl App {
             m.popup = Some(t).filter(|t| !over(*t));
             busy |= m.popup.is_some();
         }
+        if let Some((r, _, t)) = &m.going {
+            self.dirty = self.dirty.union(r);
+            if t.elapsed().as_secs_f32() >= LEAVE {
+                m.going = None;
+            } else {
+                busy = true;
+            }
+        }
+        if let Some(t) = m.filled {
+            self.dirty = self.dirty.union(&m.card);
+            m.filled = Some(t).filter(|t| t.elapsed().as_secs_f32() < FILL);
+            busy |= m.filled.is_some();
+        }
         if let Some((_, until)) = &self.toast {
-            let shown = crate::app::TOAST.saturating_sub(until.saturating_duration_since(now));
-            if shown.as_secs_f32() < APPEAR + 0.05 {
+            let left = until.saturating_duration_since(now);
+            let shown = crate::app::TOAST.saturating_sub(left);
+            if shown.as_secs_f32() < APPEAR + 0.05 || left.as_secs_f32() <= LEAVE {
                 self.dirty = self.dirty.union(&Rect::new(0, 0, self.size.0, self.px(100.0)));
                 busy = true;
             }
@@ -151,12 +203,21 @@ impl App {
             self.move_on();
         }
     }
-    /// How far a notice is from its place, from 1 to 0.
+    /// When a notice has to start to leave.
+    pub fn toast_wake(&self) -> Option<Instant> {
+        let until = self.toast.as_ref()?.1;
+        let still = self.motion.at.is_none() && self.moves();
+        until.checked_sub(Duration::from_secs_f32(LEAVE)).filter(|_| still)
+    }
+    /// How far a notice is from its place, from 1 to 0 and back.
     pub fn toast_off(&self) -> f32 {
         match &self.toast {
             Some((_, until)) if self.moves() => {
                 let left = until.saturating_duration_since(Instant::now());
-                1.0 - along(Instant::now() - crate::app::TOAST.saturating_sub(left))
+                if left.as_secs_f32() < LEAVE {
+                    return (1.0 - left.as_secs_f32() / LEAVE).powi(2);
+                }
+                1.0 - along(Instant::now() - crate::app::TOAST.saturating_sub(left), APPEAR)
             }
             _ => 0.0,
         }
@@ -202,7 +263,7 @@ impl App {
     /// Another channel comes out of the background.
     pub fn chat_fade(&mut self, cv: &mut Canvas, area: Rect) {
         if let Some(t) = self.motion.chan {
-            let a = (1.0 - along(t)) * 170.0;
+            let a = (1.0 - along(t, APPEAR)) * 170.0;
             cv.fill(area, with_alpha(self.theme.colors.bg, a as u8));
         }
     }
@@ -226,14 +287,44 @@ impl App {
         now as i32
     }
 
+    fn popup_kinds(&self) -> [Option<Discriminant<Popup>>; 2] {
+        [self.popup.as_ref().map(discriminant), self.under.as_ref().map(|u| discriminant(&**u))]
+    }
+
+    /// Before anything is painted: keeps how a popup looked that was just closed.
+    pub fn popup_goes(&mut self, cv: &Canvas) {
+        let (now, was) = (self.popup_kinds()[0], self.motion.kinds);
+        if now == was[0] {
+            return;
+        }
+        let r = std::mem::take(&mut self.motion.panel);
+        let closed = was[0].is_some() && (now.is_none() || now == was[1]);
+        let seen = self.motion.kept && !r.empty() && r.intersect(&cv.clip) == r;
+        self.motion.going = (closed && seen && self.moves()).then(|| (r, cv.copy(r), Instant::now()));
+        if self.motion.going.is_some() {
+            self.move_on();
+        }
+    }
+
+    /// Lets it fade over what was below it.
+    pub fn popup_gone(&mut self, cv: &mut Canvas) {
+        let Some((r, was, t)) = &self.motion.going else { return };
+        let (a, part) = ((along(*t, LEAVE) * 256.0) as u32, r.intersect(&cv.clip));
+        for y in part.y..part.bottom() {
+            let (to, from) = ((y * cv.w + part.x) as usize, ((y - r.y) * r.w + part.x - r.x) as usize);
+            let n = part.w as usize;
+            cv.buf[to..to + n].iter_mut().zip(&was[from..from + n]).for_each(|(p, w)| *p = mix(*w, *p, a));
+        }
+    }
+
     /// Before a popup is drawn: whether it is a new one.
     pub fn popup_moves(&mut self) {
-        let kinds = [self.popup.as_ref().map(discriminant), self.under.as_ref().map(|u| discriminant(&**u))];
+        let kinds = self.popup_kinds();
         let was = std::mem::replace(&mut self.motion.kinds, kinds);
         if kinds[0] == was[0] {
             return;
         }
-        self.motion.popup = None;
+        (self.motion.popup, self.motion.filled) = (None, None);
         self.stop_wheel();
         // What was below another popup was there already.
         if kinds[0].is_some() && kinds[0] != was[1] && self.moves() {
@@ -242,27 +333,40 @@ impl App {
         }
     }
 
+    /// The rest of the profile on show has come.
+    pub fn card_fills(&mut self) {
+        if self.moves() {
+            self.motion.filled = Some(Instant::now());
+            self.move_on();
+        }
+    }
+    /// How far it has come in, while it does.
+    pub fn card_filled(&self) -> Option<f32> {
+        self.motion.filled.map(|t| along(t, FILL)).filter(|a| *a < 1.0)
+    }
+
     /// The popup is about to cover this part.
     pub fn popup_covers(&mut self, cv: &Canvas, r: Rect) {
         let r = r.intersect(&Rect::new(0, 0, self.size.0, self.size.1));
+        if self.motion.panel.empty() {
+            self.motion.panel = r;
+        }
         if self.motion.popup.is_none() || self.motion.covered.is_some() || r.intersect(&cv.clip) != r {
             return;
         }
-        let rows = (r.y..r.bottom()).map(|y| (y * cv.w + r.x) as usize);
-        let old = rows.flat_map(|at| &cv.buf[at..at + r.w as usize]).copied().collect();
         self.motion.panel = r;
-        self.motion.covered = Some((r, old));
+        self.motion.covered = Some((r, cv.copy(r)));
     }
 
     /// Only the popup on top moves, not the one below it.
     pub fn popup_uncover(&mut self) {
-        self.motion.covered = None;
+        (self.motion.covered, self.motion.panel) = (None, Rect::default());
     }
 
     /// The popup is drawn: lets it shine through and lowers it a little.
     pub fn popup_fade(&mut self, cv: &mut Canvas) {
         let (Some((r, old)), Some(t)) = (self.motion.covered.take(), self.motion.popup) else { return };
-        let done = along(t);
+        let done = along(t, APPEAR);
         let (a, low) = ((done * 256.0) as u32, ((1.0 - done) * self.px(10.0) as f32) as i32);
         // From the bottom, because every row takes from one above it.
         for y in (0..r.h).rev() {

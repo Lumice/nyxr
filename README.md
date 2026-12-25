@@ -39,7 +39,7 @@ Unofficial. Not made or endorsed by Fluxer.
 - Threads and forums: posts with tags, search, archived ones, and who follows
 - Polls: vote, change or remove your vote, see who voted where Fluxer shows it,
   write your own and end it early
-- Friends, friend requests and blocking
+- Friends, friend requests and blocking, and who is online, away or busy
 - An inbox: recent mentions, which you can filter, mark read or remove, and
   channels with something new
 - Join a server with an invite link or code, after seeing its name, picture and
@@ -94,13 +94,19 @@ niri, for one, offers programs no keys beyond that.
 
 ## Install
 
-Download the latest release, unpack it and run `./install.sh`. Or build it with
-Rust:
+    curl -fsSL https://raw.githubusercontent.com/Lumice/nyxr/main/get.sh | sh
+
+This downloads the latest release for Linux on x86-64, checks that it arrived whole
+and installs it. Run it again to update. It needs glibc 2.35 or newer, which came
+with Ubuntu 22.04 and Debian 12.
+
+You can also [download the release](https://github.com/Lumice/nyxr/releases/latest)
+yourself, unpack it and run `./install.sh`. Or build it with Rust:
 
     cargo build --release
     ./install.sh
 
-Both install to `~/.local`. Set `PREFIX` for another place.
+All of them install to `~/.local`. Set `PREFIX` for another place.
 
 Optional programs it uses when present: `wl-clipboard` (paste and copy),
 `notify-send` (notifications), `mpv` (videos), `kdialog` or `zenity` (attach and

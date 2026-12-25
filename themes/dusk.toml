@@ -25,6 +25,8 @@ code_string = "#a5c48d"
 code_number = "#e0a878"
 code_comment = "#7d7490"
 danger = "#cf705e"
+online = "#a5c48d"
+idle = "#e0a878"
 
 [fonts]
 ui = "Noto Sans"

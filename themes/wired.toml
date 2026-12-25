@@ -25,6 +25,8 @@ code_string = "#a3cc98"
 code_number = "#e8b176"
 code_comment = "#7f70b0"
 danger = "#e0907c"
+online = "#a3cc98"
+idle = "#e8b176"
 
 [fonts]
 ui = "IBM Plex Mono"
