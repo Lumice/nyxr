@@ -46,7 +46,7 @@ class Peer:
 
         @self.lk.on("track_subscribed")
         def _(track, pub, who):
-            if pub.source == rtc.TrackSource.SOURCE_SCREENSHARE:
+            if pub.source in (rtc.TrackSource.SOURCE_SCREENSHARE, rtc.TrackSource.SOURCE_CAMERA):
                 self.readers[pub.sid] = asyncio.ensure_future(self.watch(track, pub))
             elif track.kind == rtc.TrackKind.KIND_AUDIO:
                 asyncio.ensure_future(self.listen(track))
@@ -91,7 +91,7 @@ class Peer:
                 if f.height <= 16:
                     continue
                 colour = [f.get_plane(i)[0] for i in range(3)]
-                row = np.frombuffer(f.get_plane(0), np.uint8).reshape(f.height, f.width)[350]
+                row = np.frombuffer(f.get_plane(0), np.uint8).reshape(f.height, f.width)[min(350, f.height - 1)]
                 self.pictures.append((pub.sid, pub.name, f.width, f.height, colour, int(row.argmax())))
         finally:
             await stream.aclose()
@@ -261,6 +261,108 @@ async def talk(exe, url, secret):
         print(out)
     check(f"{name}: says who talks", "Talking([77]" in out)
     await peer.stop()
+
+
+async def cameras(exe, url):
+    """Use only the test binary's generated YUYV source and software VP8."""
+    room, secret = "cameras", "camera-key"
+    peer = Sharer(url, room, "user_77_a", secret, 700)
+    await peer.start()
+    n = Nyxr(exe, url, room, "user_55_b", secret, 440, seconds=100)
+    await asyncio.sleep(3)
+    baseline = Cost(n.p.pid)
+
+    async def paint(seconds):
+        until = time.time() + seconds
+        while time.time() < until:
+            n.say("draw")
+            await asyncio.sleep(1 / 30)
+
+    async def measure(name):
+        await paint(2)
+        a = Cost(n.p.pid)
+        await paint(3)
+        b = Cost(n.p.pid)
+        print(f"     {name}: {b.mb:.1f} MiB private dirty ({b.mb-baseline.mb:+.1f}), {b.rss:.1f} MiB RSS, {b.since(a)}")
+        count = open(n.out).read().count("sizes ")
+        n.say("sizes")
+        for _ in range(100):
+            await asyncio.sleep(.05)
+            lines = [l[6:] for l in open(n.out).read().splitlines() if l.startswith("sizes ")]
+            if len(lines) > count:
+                return json.loads(lines[-1])
+        return []
+
+    n.say("camera")
+    preview = await measure("sending camera including preview")
+    check("camera: preview available", preview == [[1280, 720, 100]], str(preview))
+    photos = [p for p in peer.pictures if p[1] == ""]
+    check("camera: encrypted moving 720p", len({p[-1] for p in photos}) > 10 and
+          all(p[2:4] == (1280, 720) and abs(p[4][0] - 100) < 6 for p in photos), str(photos[-1:]))
+    n.say("share")
+    await asyncio.sleep(3)
+    tracks = lambda: [t.source for p in peer.lk.remote_participants.values() for t in p.track_publications.values()]
+    check("camera: sends both", rtc.TrackSource.SOURCE_CAMERA in tracks() and rtc.TrackSource.SOURCE_SCREENSHARE in tracks()
+          and {p[1] for p in peer.pictures[-20:]} == {"", "screen"})
+    n.say("off")
+    await asyncio.sleep(1)
+    first = len(peer.pictures)
+    await asyncio.sleep(1)
+    check("camera: off leaves the screen alone", rtc.TrackSource.SOURCE_CAMERA not in tracks() and
+          len(peer.pictures) > first and all(p[1] == "screen" for p in peer.pictures[first:]))
+    n.say("stop")
+    await asyncio.sleep(1)
+
+    async def send(who, i):
+        source = rtc.VideoSource(1280, 720)
+        track = rtc.LocalVideoTrack.create_video_track("", source)
+        opt = rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_CAMERA, video_codec=VP8, simulcast=True)
+        if hasattr(rtc, "VideoEncoderBackend"):
+            opt.video_encoder = rtc.VideoEncoderBackend.ENCODER_BACKEND_SOFTWARE
+        await who.lk.local_participant.publish_track(track, opt)
+        data = np.full((1080, 1280), 128, np.uint8)
+        x = 0
+        while True:
+            data[:720] = 50 + 40 * i
+            data[320:410, x:x + 64] = 235
+            x = (x + 16) % 1200
+            source.capture_frame(rtc.VideoFrame(1280, 720, rtc.VideoBufferType.I420, data.tobytes()))
+            await asyncio.sleep(1 / 30)
+
+    others = [Peer(url, room, f"user_{78+i}_{conn}", secret, 500) for i, conn in enumerate("cde")]
+    jobs = [asyncio.create_task(send(peer, 0))]
+    n.say("tiles a")
+    one = await measure("watching one camera")
+    check("camera: watches an encrypted large layer", one and one[0][:2] == [1280, 720] and abs(one[0][2] - 50) < 6, str(one))
+    for i, other in enumerate(others):
+        await other.start()
+        jobs.append(asyncio.create_task(send(other, i + 1)))
+    n.say("tiles a c d e")
+    four = await measure("watching four cameras")
+    check("camera: four different small layers", len(four) == 4 and all(0 < h <= 180 and abs(y - 50 - 40*i) < 6
+          for i, (_, h, y) in enumerate(four)), str(four))
+    await peer.share(VP8)
+    n.say("tiles a c screen")
+    both = await measure("two cameras with a screen")
+    check("camera: watches both sources from one person", len(both) == 3 and all(t[0] for t in both)
+          and both[-1][:2] == [1280, 720] and abs(both[0][2] - 50) < 6, str(both))
+    n.say("unwatch")
+    await asyncio.sleep(1)
+    check("camera: closed decoders exit", "screen" not in Cost(n.p.pid).cpu)
+    n.say("camera")
+    await asyncio.sleep(2)
+    permit(url, room, "user_55_b", False)
+    await asyncio.sleep(1)
+    out = n.stop()
+    check("camera: permission loss stops capture", out.count("Camera(2, true)") == 2 and out.count("Camera(2, false)") == 2
+          and "Again" not in out and "Failed" not in out)
+    if BAD or "-v" in sys.argv:
+        print([l for l in out.splitlines() if "Picture" not in l][-30:])
+    for job in jobs:
+        job.cancel()
+    await asyncio.gather(*jobs, return_exceptions=True)
+    for other in [peer, *others]:
+        await other.stop()
 
 
 async def sending(exe, url, secret):
@@ -471,6 +573,7 @@ async def restart(exe, port, server):
     n = Nyxr(exe, url, "again", "user_55_b", "s", 440)
     await asyncio.sleep(2)
     n.say("share")
+    n.say("camera")
     await asyncio.sleep(2)
     server.kill()
     server.wait()
@@ -486,6 +589,7 @@ async def restart(exe, port, server):
     if BAD:
         print(out)
     check("and it said so", "Again" in out)
+    check("the camera stops and stays off", out.count("Camera(2, true)") == 1 and "Camera(2, false)" in out and not peer.pictures)
     check("the screen stops and stays off", out.count("Sharing(1, true)") == 1 and "Sharing(1, false)" in out)
     await peer.stop()
 
@@ -661,12 +765,12 @@ async def main():
              case(stage, exe, url), case(key, exe, url), case(restart, exe, 17890, other),
              case(film, exe, url, "h264", H264, None), case(film, exe, url, "h264 locked", H264, "s"),
              case(film, exe, url, "vp8 locked", VP8, "s"), case(film, exe, url, "h264 with losses", H264, "s", NYXR_LOSE="4"),
-             case(eyes, url), case(sending, exe, url, None), case(sending, exe, url, "s")]
+             case(eyes, url), case(sending, exe, url, None), case(sending, exe, url, "s"), case(cameras, exe, url)]
     # -o NAME runs one of them.
     one = sys.argv[sys.argv.index("-o") + 1] if "-o" in sys.argv else None
     try:
         # Not all at once: a computer that is too busy sounds bad.
-        for some in (cases[:4], cases[4:9], cases[9:13], cases[13:14], cases[14:15], cases[15:]):
+        for some in (cases[:4], cases[4:9], cases[9:13], cases[13:14], cases[14:15], cases[15:16], cases[16:]):
             await asyncio.gather(*[c() for c in some if one in (None, c.func.__name__)])
     finally:
         for p in SERVERS:

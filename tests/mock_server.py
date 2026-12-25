@@ -773,6 +773,9 @@ class H(BaseHTTPRequestHandler):
                     emit("VOICE_STATE_UPDATE", in_voice(u, m[1], live(m[1])["guild_id"]))
                 part(USERS[2], m[1], True, "2026-01-01T00:00:00Z")
                 part(USERS[3], m[1], False)
+            if text == "!cameras":
+                for i in [1, 2, 3, 5]:
+                    emit("VOICE_STATE_UPDATE", in_voice(USERS[i], LOUNGE["id"], G0["id"], self_video=True, self_stream=i == 3))
             if text == "!bustle":
                 # Two people come to the Lounge at once, and leave again.
                 for i, (u, chan) in enumerate([(4, LOUNGE["id"]), (5, LOUNGE["id"]), (4, None), (5, None)]):
@@ -1439,7 +1442,7 @@ class H(BaseHTTPRequestHandler):
             return self.frame({"op": 12, "d": {"code": "VOICE_CHANNEL_FULL", "message": "Voice channel is full"}})
         if moved and FULL.pop(chan, None):
             return self.event("VOICE_JOIN_QUEUED", {"guild_id": gid, "channel_id": chan, "retry_after_ms": 700})
-        emit("VOICE_STATE_UPDATE", in_voice(ME, chan, gid, conn, self_mute=d["self_mute"], self_deaf=d["self_deaf"], self_stream=d["self_stream"]))
+        emit("VOICE_STATE_UPDATE", in_voice(ME, chan, gid, conn, self_mute=d["self_mute"], self_deaf=d["self_deaf"], self_stream=d["self_stream"], self_video=d["self_video"]))
         if moved:
             url = opt.voice[0] if opt.voice else BASE.replace("http", "ws")
             t = token(f"user_1000_{conn}", chan) if opt.voice else "t"

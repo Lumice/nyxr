@@ -24,6 +24,7 @@ use crate::os::{poll, raw, watch, Wake};
 use detour::Detour;
 use lib::Opus;
 use line::Line;
+use share::Feed;
 use sound::{Frame, Shared, Voice};
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr, UdpSocket};
@@ -81,14 +82,15 @@ pub enum News {
     Picture,
     /// A share started sending, or ended (including a cancelled picker).
     Sharing(u64, bool),
+    Camera(u64, bool),
 }
 
 enum Order {
     Muted(bool),
     Volume(u64, f32),
     Grant(Grant),
-    Watch(Option<Arc<Screen>>),
-    Share(Option<share::Request>),
+    Watch(Vec<(Arc<Screen>, u8)>),
+    Share(Feed, Option<share::Request>),
 }
 
 /// A call, until it is dropped.
@@ -153,7 +155,7 @@ impl Call {
                 volumes,
                 talking,
                 blocked: false,
-                watching: None,
+                watching: vec![],
             };
             if let Some(why) = run.keep(grant) {
                 (run.tell)(News::Failed(why));
@@ -200,17 +202,29 @@ impl Call {
     pub fn volume(&self, user: u64, v: f32) {
         self.order(Order::Volume(user, v));
     }
-    /// Shows someone's screen from now on, or none.
-    pub fn watch(&self, s: Option<Arc<Screen>>) {
+    /// Only the visible remote pictures and their requested layers.
+    pub fn watch(&self, s: Vec<(Arc<Screen>, u8)>) {
         self.order(Order::Watch(s));
     }
     pub fn share(&self, no: Option<u64>) {
         let request = no.map(|no| share::Request {
+            camera: None,
             no,
             #[cfg(windows)]
             picker: if cfg!(test) { Ok(None) } else { crate::os::Picker::choose().map(Some) },
         });
-        self.order(Order::Share(request));
+        self.order(Order::Share(Feed::Screen, request));
+    }
+    pub fn camera(&self, choice: Option<(u64, String, Arc<Screen>)>) {
+        self.order(Order::Share(
+            Feed::Camera,
+            choice.map(|(no, device, pic)| share::Request {
+                no,
+                camera: Some((device, pic)),
+                #[cfg(windows)]
+                picker: Ok(None),
+            }),
+        ));
     }
     /// The screen is seen again after it was not.
     pub fn seen(&self) {
@@ -251,7 +265,7 @@ struct Run {
     /// UDP didn't get through before, so there is no point in waiting for it again.
     blocked: bool,
     /// The screen on show.
-    watching: Option<Arc<Screen>>,
+    watching: Vec<(Arc<Screen>, u8)>,
 }
 
 /// One of the two WebRTC connections.
@@ -518,8 +532,8 @@ impl Run {
                                 Order::Grant(g) => (grant, tries) = (g, 0),
                                 Order::Volume(u, v) => drop(self.volumes.insert(u, v)),
                                 Order::Watch(w) => self.watching = w,
-                                Order::Share(Some(request)) => (self.tell)(News::Sharing(request.no, false)),
-                                Order::Share(None) => {}
+                                Order::Share(feed, Some(request)) => (self.tell)(feed.news(request.no, false)),
+                                Order::Share(_, None) => {}
                                 Order::Muted(_) => {}
                             }
                         }
@@ -559,10 +573,9 @@ impl Run {
             offers: 0,
             me: String::new(),
             mic: None,
-            can_share: false,
-            share: None,
-            video: None,
-            retired: None,
+            allowed: [false; 2],
+            shares: [None, None],
+            retired: vec![],
             track: String::new(),
             cid: String::new(),
             sent: String::new(),
@@ -579,9 +592,7 @@ impl Run {
             hello: None,
             begged: false,
             subs: vec![],
-            film: None,
-            reel: None,
-            asleep: false,
+            films: HashMap::new(),
         };
         let (found, ways) = mpsc::channel();
         let began = Instant::now();
@@ -650,8 +661,8 @@ impl Run {
                         let _ = ws.flush();
                         return End::Moved(g);
                     }
-                    Order::Share(no) => {
-                        if let Err(e) = self.share(&mut s, no) {
+                    Order::Share(feed, no) => {
+                        if let Err(e) = self.share(&mut s, feed, no) {
                             return End::Again(e);
                         }
                     }
@@ -689,8 +700,10 @@ impl Run {
             if let Err(e) = self.events(&mut s) {
                 return End::Again(e);
             }
-            if let Err(e) = self.publish(&mut s) {
-                return End::Again(e);
+            for feed in [Feed::Screen, Feed::Camera] {
+                if let Err(e) = self.publish(&mut s, feed) {
+                    return End::Again(e);
+                }
             }
             if let Err(e) = self.film(&mut s) {
                 return End::Again(e);
@@ -810,7 +823,7 @@ impl Run {
         match sig {
             Signal::Join { me, others, trailer, relays, .. } => {
                 s.me = me.sid;
-                s.can_share = me.share.unwrap_or(false);
+                s.allowed = [me.share.unwrap_or(false), me.camera.unwrap_or(false)];
                 s.trailer = trailer;
                 s.relays = relays;
                 self.may(s, me.speak.unwrap_or(true));
@@ -828,16 +841,20 @@ impl Run {
                 self.offer(s)?;
             }
             Signal::Published { cid, sid } => {
-                if let Some(share) = s.share.as_mut().filter(|v| v.cid == cid) {
+                if let Some(share) = s.shares.iter_mut().flatten().find(|v| v.cid == cid) {
                     share.sid = sid;
                     self.offer(s)?;
                 }
             }
-            Signal::Unpublished(sid) | Signal::Mute(sid, true)
-                if s.share.as_ref().is_some_and(|v| !sid.is_empty() && v.sid == sid) =>
-            {
-                self.share(s, None)?;
-                (self.tell)(News::Trouble("The voice server stopped the screen share.".into()));
+            Signal::Mute(sid, true) if sid == s.track => {
+                (self.tell)(News::Trouble("someone muted you".into()));
+            }
+            Signal::Unpublished(sid) | Signal::Mute(sid, true) => {
+                if let Some(feed) = s.shares.iter().flatten().find(|v| !sid.is_empty() && v.sid == sid).map(|v| v.feed)
+                {
+                    self.share(s, feed, None)?;
+                    (self.tell)(News::Trouble(format!("The voice server stopped the {}.", feed.name())));
+                }
             }
             Signal::Answer(sdp) => {
                 let Some(p) = s.pending.take() else { return Ok(()) };
@@ -867,9 +884,6 @@ impl Run {
                     s.reach(side, c)?;
                 }
             }
-            Signal::Mute(sid, muted) if sid == s.track && muted => {
-                (self.tell)(News::Trouble("someone muted you".into()));
-            }
             _ => {}
         }
         Ok(())
@@ -880,7 +894,10 @@ impl Run {
         for p in people {
             if p.sid == s.me {
                 if let Some(may) = p.share {
-                    s.can_share = may;
+                    s.allowed[0] = may;
+                }
+                if let Some(may) = p.camera {
+                    s.allowed[1] = may;
                 }
                 if let Some(speak) = p.speak {
                     self.may(s, speak);
@@ -910,43 +927,62 @@ impl Run {
             }
             let one = |source| p.tracks.iter().find(|t| t.source == source).cloned();
             let (screen, sound) = (one(3).filter(|t| !t.audio), one(4).map(|t| t.sid));
-            s.people.insert(p.sid, Someone { user, identity: p.identity, answered, mics, screen, sound });
+            let camera = one(1).filter(|t| !t.audio && !t.muted);
+            s.people.insert(p.sid, Someone { user, identity: p.identity, answered, mics, screen, camera, sound });
         }
         self.tune(s);
     }
 
-    /// Asks for the screen that is being watched and its sound, and for no other.
+    /// Reconcile visible tiles with publications. Keep unaffected decoders running.
     fn tune(&self, s: &mut Session) {
-        let from = self.watching.as_ref().and_then(|w| {
-            // On a stage, the audience is told only which user it is.
-            let is = |p: &&Someone| match conn_of(&p.identity) {
+        let mut want = vec![];
+        let mut films = HashMap::new();
+        for (w, quality) in self.watching.iter().take(4) {
+            let Some(from) = s.people.values().find(|p| match conn_of(&p.identity) {
                 "" => p.user == w.user,
                 conn => conn == w.conn,
+            }) else {
+                continue;
             };
-            s.people.values().find(is)
-        });
-        let screen = from.and_then(|p| p.screen.clone());
-        let can = |t: &Track| {
+            let track = if w.camera {
+                &from.camera
+            } else {
+                want.extend(from.sound.clone());
+                &from.screen
+            };
+            let Some(t) = track else {
+                if w.set(State::Waiting) {
+                    (self.tell)(News::Picture);
+                }
+                continue;
+            };
             let mut known = t.mimes.iter().filter(|m| !m.is_empty()).peekable();
-            known.peek().is_none() || known.any(|m| video::Codec::of_mime(m).is_some_and(|c| formats().contains(&c)))
-        };
-        let sound = from.and_then(|p| p.sound.clone());
-        if let (Some(w), Some(t)) = (&self.watching, &screen) {
-            let new = match (can(t), w.state()) {
-                (false, _) => w.set(State::Foreign),
-                (true, State::Foreign) => w.set(State::Waiting),
-                _ => false,
-            };
-            if new {
-                (self.tell)(News::Picture);
+            if known.peek().is_some()
+                && !known.any(|m| video::Codec::of_mime(m).is_some_and(|c| formats().contains(&c)))
+            {
+                if w.set(State::Foreign) {
+                    (self.tell)(News::Picture);
+                }
+                if !w.camera && !std::mem::replace(&mut s.begged, true) {
+                    s.greet(Duration::from_secs(1));
+                }
+                continue;
             }
-            // Whoever shares it looks again at who watches when they hear from us.
-            if !can(t) && !std::mem::replace(&mut s.begged, true) {
-                s.greet(Duration::from_secs(1));
+            if w.state() == State::Foreign {
+                w.set(State::Waiting);
             }
+            want.push(t.sid.clone());
+            let mut film = s.films.remove(&t.sid).filter(|f| Arc::ptr_eq(w, &f.screen)).unwrap_or_else(|| Film {
+                screen: w.clone(),
+                quality: *quality,
+                reel: None,
+            });
+            if film.quality != *quality && film.reel.is_some() {
+                s.out.push(wire::picture(&t.sid, true, *quality));
+            }
+            film.quality = *quality;
+            films.insert(t.sid.clone(), film);
         }
-        let film = screen.filter(can).map(|t| t.sid);
-        let want: Vec<String> = film.iter().cloned().chain(sound).collect();
         let (over, new) = (without(&s.subs, &want), without(&want, &s.subs));
         if !over.is_empty() {
             s.out.push(wire::subscribe(&over, false));
@@ -957,38 +993,32 @@ impl Run {
             s.out.push(wire::subscribe(&new, true));
         }
         s.subs = want;
-        if film == s.film {
-            return;
-        }
-        s.film = film;
-        s.asleep = false;
-        s.reel = None;
-        if let (Some(w), Some(sid)) = (&self.watching, &s.film) {
-            s.out.push(wire::picture(sid, true));
-            let (tell, nudge) = (self.tell.clone(), self.nudge.again());
-            let ring = move || nudge.iter().for_each(Wake::ring);
-            s.reel = Some(Reel::start(w.clone(), s.secret.clone(), move || tell(News::Picture), ring));
-        }
+        s.films = films;
     }
 
-    /// What the screen on show needs from the server.
     fn film(&self, s: &mut Session) -> Result<(), String> {
-        let (Some(w), Some(sid)) = (&self.watching, &s.film) else { return Ok(()) };
-        let asleep = w.asleep.load(Relaxed);
-        if asleep != s.asleep {
-            s.asleep = asleep;
-            s.out.push(wire::picture(sid, !asleep));
-            if let Some(r) = &mut s.reel {
-                r.cut();
+        for (sid, f) in &mut s.films {
+            let w = &f.screen;
+            if w.asleep.load(Relaxed) {
+                if f.reel.take().is_some() {
+                    s.out.push(wire::picture(sid, false, f.quality));
+                }
+                continue;
             }
-        }
-        if w.lost.swap(false, Relaxed) && !asleep {
-            let mid = s.mids.iter().find(|m| m.1 .1 == *sid).map(|m| *m.0);
-            if let Some(mut to) = mid.and_then(|m| s.down.rtc.writer(m)) {
-                // Before the first packet there is nobody to ask, and no need to.
-                let _ = to.request_keyframe(None, KeyframeRequestKind::Pli);
+            if f.reel.is_none() {
+                s.out.push(wire::picture(sid, true, f.quality));
+                let (tell, nudge) = (self.tell.clone(), self.nudge.again());
+                let ring = move || nudge.iter().for_each(Wake::ring);
+                f.reel = Some(Reel::start(w.clone(), s.secret.clone(), move || tell(News::Picture), ring));
+                w.lost.store(true, Relaxed);
             }
-            s.down.pump()?;
+            if w.lost.swap(false, Relaxed) {
+                let mid = s.mids.iter().find(|m| m.1 .1 == *sid).map(|m| *m.0);
+                if let Some(mut to) = mid.and_then(|m| s.down.rtc.writer(m)) {
+                    let _ = to.request_keyframe(None, KeyframeRequestKind::Pli);
+                }
+                s.down.pump()?;
+            }
         }
         Ok(())
     }
@@ -1013,14 +1043,14 @@ impl Run {
             let (kind, way) = (MediaKind::Audio, Direction::SendOnly);
             s.mic = Some(change.add_media(kind, way, Some("nyxr".into()), Some(s.cid.clone()), None));
         }
-        if let Some(old) = s.retired.take() {
+        for old in s.retired.drain(..) {
             change.stop_media(old);
         }
-        if let Some(v) = s.share.as_ref().filter(|v| s.video.is_none() && !v.sid.is_empty()) {
-            s.video = Some(change.add_media(
+        for v in s.shares.iter_mut().flatten().filter(|v| v.mid.is_none() && !v.sid.is_empty()) {
+            v.mid = Some(change.add_media(
                 MediaKind::Video,
                 Direction::SendOnly,
-                Some("screen_share".into()),
+                Some(if v.feed == Feed::Camera { "nyxr" } else { "screen_share" }.into()),
                 Some(v.cid.clone()),
                 None,
             ));
@@ -1036,14 +1066,14 @@ impl Run {
 
     fn events(&self, s: &mut Session) -> Result<(), String> {
         if std::mem::take(&mut s.down.torn) {
-            s.reel.iter_mut().for_each(Reel::cut);
+            s.films.values_mut().filter_map(|f| f.reel.as_mut()).for_each(Reel::cut);
         }
         for leg in [&mut s.up, &mut s.down] {
             for e in std::mem::take(&mut leg.events) {
                 match e {
                     Event::Connected => leg.up = true,
-                    Event::KeyframeRequest(k) if leg.side == Side::Up && s.video == Some(k.mid) => {
-                        if let Some(v) = &s.share {
+                    Event::KeyframeRequest(k) if leg.side == Side::Up => {
+                        if let Some(v) = s.shares.iter().flatten().find(|v| v.mid == Some(k.mid)) {
                             v.whole();
                         }
                     }
@@ -1077,7 +1107,7 @@ impl Run {
                             _ => None,
                         };
                         if let Some(codec) = codec {
-                            if let Some(r) = s.reel.as_mut().filter(|_| s.film.as_ref() == Some(track)) {
+                            if let Some(r) = s.films.get_mut(track).and_then(|f| f.reel.as_mut()) {
                                 r.push(Piece { codec, key: d.is_keyframe(), gap: !d.contiguous, data: d.data });
                             }
                             continue;
@@ -1134,7 +1164,14 @@ struct Someone {
     answered: bool,
     mics: Vec<String>,
     screen: Option<Track>,
+    camera: Option<Track>,
     sound: Option<String>,
+}
+
+struct Film {
+    screen: Arc<Screen>,
+    quality: u8,
+    reel: Option<Reel>,
 }
 
 struct Session {
@@ -1147,11 +1184,9 @@ struct Session {
     /// The server's name for us.
     me: String,
     mic: Option<Mid>,
-    can_share: bool,
-    share: Option<share::Share>,
-    video: Option<Mid>,
-    /// A screen stopped while the previous offer was still being answered.
-    retired: Option<Mid>,
+    allowed: [bool; 2],
+    shares: [Option<share::Share>; 2],
+    retired: Vec<Mid>,
     /// Our track, as we call it and as the server does.
     cid: String,
     track: String,
@@ -1176,9 +1211,7 @@ struct Session {
     begged: bool,
     /// What we get of the screen on show, and its picture.
     subs: Vec<String>,
-    film: Option<String>,
-    reel: Option<Reel>,
-    asleep: bool,
+    films: HashMap<String, Film>,
 }
 
 impl Session {
@@ -1214,7 +1247,8 @@ impl Session {
         let Some(id) = self.channel.filter(|_| self.open) else { return Ok(()) };
         self.hello = None;
         if let Some(mut c) = self.up.rtc.channel(id) {
-            c.write(true, &data::hello(formats(), "", self.share.is_some())).map_err(|e| e.to_string())?;
+            c.write(true, &data::hello(formats(), "", self.shares.iter().any(Option::is_some)))
+                .map_err(|e| e.to_string())?;
         }
         self.up.pump()
     }
@@ -1260,6 +1294,9 @@ mod tests {
         let call = call.unwrap();
         let mut said = String::new();
         let mut screen: Option<Arc<Screen>> = None;
+        let local = Screen::local(55);
+        let mut tiles = vec![];
+        let mut canvas = vec![0; 640 * 360];
         while began.elapsed() < Duration::from_secs(v[4].parse().unwrap()) {
             // Each line is an order, so that the script decides when.
             said.clear();
@@ -1273,9 +1310,52 @@ mod tests {
                 "hold" => call.hold(true),
                 "let go" => call.hold(false),
                 "sound" => cues.add(Cue::Lost),
+                "camera" => call.camera(Some((2, "generated".into(), local.clone()))),
+                "off" => call.camera(None),
+                w if w.starts_with("tiles ") => {
+                    tiles =
+                        w[6..]
+                            .split_whitespace()
+                            .map(|conn| {
+                                if conn == "screen" {
+                                    Arc::new(Screen::new("a", 77))
+                                } else {
+                                    Screen::camera(conn, 77)
+                                }
+                            })
+                            .collect();
+                    call.watch(
+                        tiles.iter().map(|t| (t.clone(), if tiles.len() == 1 || !t.camera { 2 } else { 0 })).collect(),
+                    );
+                }
+                "draw" | "sizes" => {
+                    use crate::canvas::{Canvas, Rect};
+                    let mut sizes = vec![];
+                    let clip = Rect::new(0, 0, 640, 360);
+                    let mut cv = Canvas { buf: &mut canvas, w: 640, clip };
+                    let pictures = if tiles.is_empty() { std::slice::from_ref(&local) } else { &tiles[..] };
+                    for (i, t) in pictures.iter().enumerate() {
+                        let p = t.pic.lock().unwrap();
+                        let r = if pictures.len() == 1 {
+                            clip
+                        } else {
+                            Rect::new(i as i32 % 2 * 320, i as i32 / 2 * 180, 320, 180)
+                        };
+                        if t.fresh() {
+                            cv.video(r, &p);
+                        }
+                        if t.drawn() {
+                            call.seen();
+                        }
+                        sizes.push((p.w, p.h, p.planes[0].first().copied().unwrap_or_default()));
+                    }
+                    if said.trim() == "sizes" {
+                        println!("sizes {}", serde_json::to_string(&sizes).unwrap());
+                    }
+                }
                 "share" => call.share(Some(1)),
                 "stop" => call.share(None),
-                "unwatch" => call.watch(None),
+                "unwatch" => call.watch(vec![]),
                 // What a window would show, and that it does.
                 "look" => {
                     let s = screen.as_ref().unwrap();
@@ -1295,7 +1375,7 @@ mod tests {
                 }
                 w if w.starts_with("watch ") => {
                     screen = Some(Arc::new(Screen::new(&w[6..], 77)));
-                    call.watch(screen.clone());
+                    call.watch(vec![(screen.clone().unwrap(), 2)]);
                 }
                 _ => std::thread::sleep(Duration::from_millis(50)),
             }

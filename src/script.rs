@@ -13,6 +13,7 @@
 //! motion 1 (things glide, which they don't otherwise), notch N (a wheel that glides), middle 1|0 (the middle button), shift 1|0,
 //! cues NAME (the sounds that would have been heard since the last time), talk-key NAME 0|1 (a key goes up or down),
 //! voice-settings NAME (as they are saved, and how loud the microphone is that is being tried),
+//! tiles NAME (fill the grid with test pictures), hidden 0|1 (show or hide the window), feeds NAME (requested layers),
 //! screen W H (a picture of the screen being watched), screen waiting|foreign|broken (none), watching NAME (what is on show), lists NAME (how wide the lists are),
 //! talking ID ID (these people are heard in our call, which works from then on), tally (the open channel's polls).
 
@@ -313,6 +314,38 @@ pub fn run(path: &str) {
                 );
             }
             "where" => println!("log where {arg}: {}", a.d.chan_name(a.chan)),
+            "hidden" => a.video_hidden(n[0] != 0),
+            "feeds" => {
+                let wanted = a.watch.as_ref().unwrap().wanted();
+                println!("log feeds {arg}: {:?}", wanted.iter().map(|(_, q)| *q).collect::<Vec<_>>());
+            }
+            "tiles" => {
+                let w = a.watch.as_ref().expect("watching");
+                println!("log tiles {arg}: {}", w.tiles.len());
+                for (i, tile) in w.tiles.iter().enumerate() {
+                    let i = i % 6;
+                    let mut p = crate::voice::Picture::sample(320, 180);
+                    if tile.camera {
+                        // A different test card for each camera.
+                        for (n, row) in p.planes[0].as_chunks_mut::<320>().0.iter_mut().enumerate() {
+                            let x = if tile.local { 50 } else { 100 + i * 20 };
+                            for (j, pixel) in row.iter_mut().enumerate() {
+                                *pixel = if (j as i32 - x as i32).pow(2) + (n as i32 - 73).pow(2) < 34 * 34
+                                    || (j as i32 - x as i32).pow(2) + (n as i32 - 190).pow(2) < 77 * 77
+                                {
+                                    200
+                                } else {
+                                    55 + (j / 5) as u8
+                                };
+                            }
+                        }
+                        p.planes[1].fill(85 + (i * 29 % 100) as u8);
+                        p.planes[2].fill(92 + (i * 43 % 80) as u8);
+                    }
+                    tile.show(p);
+                }
+                a.all();
+            }
             // Stands in for a picture of the screen being watched.
             "screen" => {
                 use crate::voice::State;

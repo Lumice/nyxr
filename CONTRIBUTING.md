@@ -39,6 +39,24 @@ Add `-o sending` to check just screen sharing. The test binary generates a
 moving picture and a second client decodes it. The sharing tour checks the
 buttons and gateway messages. Neither opens the desktop picker.
 
+On Linux, use `-o cameras` for the encrypted camera tests. Generated frames
+go both ways, including four small simulcast layers, a screen alongside a
+camera, and stopping only the camera. The test paints into a 640 by 360
+buffer. Its CPU readings depend on the build profile. The `cameras` tour
+uses test cards and a fake picker even on machines with real devices.
+It checks the requested layers when the window is hidden and shown again.
+The unit tests convert padded YUYV and NV12 and a generated JPEG, and
+check the preview against the picture that goes out.
+
+Linux uses V4L2 because sysfs lists devices without opening them and the
+driver can deliver compressed MJPEG directly. The ScreenCast portal gives
+only a selected screen or window. Reuse the system FFmpeg libraries and
+the single VP8 encoder per source. Only the visible tiles need decoders.
+To check a device by hand, try a call with a second client, hold up some
+writing and check that only your own view reverses it. Share a window,
+turn the camera off and check its light and the other client's view.
+Unplug the device during a call and check that sound and sharing continue.
+
 Windows sends VP8 too, so both versions can watch each other. The two
 Windows-only VP8 crates share code and need no build tools. Media Foundation
 decodes H.264 on demand. Windows Graphics Capture uses Direct3D only while
@@ -96,6 +114,8 @@ licence texts for a release, and says if one is missing.
 | `src/tips.rs` | Who reacted |
 | `src/icons.rs` | Icons and their names |
 | `src/motion.rs` | Scrolling and popups that glide |
+| `src/watch.rs` | Screen and camera tiles, size, zoom and floating |
+| `src/os/camera.rs` | Linux camera names, format choice and capture |
 | `src/calls.rs` | Joining, ringing, and who is in which call |
 | `src/stage.rs` | Stage channels |
 | `src/talk.rs` | Push to talk, the own loudness, trying the microphone |

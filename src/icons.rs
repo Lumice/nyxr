@@ -38,6 +38,9 @@ pub enum Sign {
     Float,
     Dock,
     Stop,
+    Camera,
+    CameraOff,
+    Cameras,
     ShareScreen,
     StopSharing,
     Mute,
@@ -195,6 +198,16 @@ const INWARD: &[S] = &[
     Line(&[(9.5, 20.0), (9.5, 14.5), (4.0, 14.5)]),
     Line(&[(14.5, 20.0), (14.5, 14.5), (20.0, 14.5)]),
 ];
+const LENS_VIDEO: &[(f32, f32)] = &[(15., 10.), (21., 6.5), (21., 17.5), (15., 14.)];
+const BODY: &[(f32, f32)] = &[(3., 6.), (15., 6.), (15., 18.), (3., 18.), (3., 6.)];
+const CAMERA: &[S] = &[Line(BODY), Line(LENS_VIDEO)];
+const OFF: &[S] = &[Line(BODY), Line(LENS_VIDEO), Line(&[(4., 3.), (20., 21.)])];
+const GRID: &[S] = &[
+    Line(&[(4., 4.), (10., 4.), (10., 10.), (4., 10.), (4., 4.)]),
+    Line(&[(14., 4.), (20., 4.), (20., 10.), (14., 10.), (14., 4.)]),
+    Line(&[(4., 14.), (10., 14.), (10., 20.), (4., 20.), (4., 14.)]),
+    Line(&[(14., 14.), (20., 14.), (20., 20.), (14., 20.), (14., 14.)]),
+];
 const MONITOR: &[(f32, f32)] = &[(3., 4.), (21., 4.), (21., 17.), (3., 17.), (3., 4.)];
 const FOOT: &[(f32, f32)] = &[(8., 20.), (16., 20.)];
 const SHARE: &[S] =
@@ -324,6 +337,9 @@ impl Sign {
             Sign::Smaller => ("small", "Smaller", None, INWARD),
             Sign::Float => ("float", "Let it float", None, FLOAT),
             Sign::Dock => ("dock", "Put it above the chat", None, DOCK),
+            Sign::Camera => ("cam", "Turn on camera", None, CAMERA),
+            Sign::CameraOff => ("off", "Turn off camera", None, OFF),
+            Sign::Cameras => ("grid", "Watch cameras", None, GRID),
             Sign::ShareScreen => ("share", "Share screen", None, SHARE),
             Sign::StopSharing => ("stop", "Stop sharing", None, END_SHARE),
             Sign::Stop => ("stop", "Stop watching", None, CROSS),
@@ -526,7 +542,7 @@ impl App {
 mod tests {
     use super::*;
 
-    const ALL: [Sign; 48] = [
+    const ALL: [Sign; 51] = [
         Sign::Favourites,
         Sign::Messages,
         Sign::Add,
@@ -553,6 +569,9 @@ mod tests {
         Sign::Float,
         Sign::Dock,
         Sign::Stop,
+        Sign::Camera,
+        Sign::CameraOff,
+        Sign::Cameras,
         Sign::ShareScreen,
         Sign::StopSharing,
         Sign::Mute,

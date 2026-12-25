@@ -13,6 +13,7 @@ use crate::view::Face;
 use crate::voice::{self, Choice, Cue, Grant, News, Ports};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const CONNECT: u8 = 20;
@@ -72,6 +73,9 @@ pub struct InCall {
     /// Includes the picker. Only the current request may turn self_stream on.
     share: Option<u64>,
     sending: bool,
+    camera: Option<u64>,
+    pub preview: Option<Arc<voice::Screen>>,
+    video: bool,
     /// Since when we have been told that we are in it.
     pub greeted: Option<Instant>,
     /// When to stop waiting for Fluxer's answer.
@@ -90,6 +94,22 @@ impl InCall {
         self.sending = false;
     }
 
+    fn stop_camera(&mut self) {
+        if self.camera.take().is_some() {
+            if let Some(call) = &self.sound {
+                call.camera(None)
+            }
+        }
+        self.preview = None;
+        self.video = false;
+    }
+    pub fn camera_item(&self) -> (String, Act) {
+        if self.camera.is_some() {
+            ("Turn off camera".into(), Act::CameraOff)
+        } else {
+            ("Turn on camera".into(), Act::Camera)
+        }
+    }
     pub fn share_item(&self) -> (String, Act) {
         if self.share.is_some() {
             ("Stop sharing".into(), Act::StopSharing)
@@ -113,6 +133,7 @@ pub struct Voices {
     pub call: Option<InCall>,
     pub muted: bool,
     pub deaf: bool,
+    pub hidden: bool,
     /// Who is talking in our call.
     pub talking: Vec<Id>,
     /// A call that rings here, until when, and its sound.
@@ -202,7 +223,7 @@ impl App {
         let guild = (c.guild != 0).then(|| c.guild.to_string());
         let mut d = json!({
             "guild_id": guild, "channel_id": c.chan.to_string(), "self_mute": self.voice.muted || self.voice.deaf,
-            "self_deaf": self.voice.deaf, "self_video": false, "self_stream": c.sending, "is_mobile": false,
+            "self_deaf": self.voice.deaf, "self_video": c.video, "self_stream": c.sending, "is_mobile": false,
             "viewer_stream_keys": self.watch_keys(),
         });
         if !c.conn.is_empty() {
@@ -211,9 +232,88 @@ impl App {
         self.net.gateway(4, d);
     }
 
-    fn may_share(&self) -> bool {
+    pub fn may_share(&self) -> bool {
         self.voice.call.as_ref().is_some_and(|c| self.d.can_in(c.chan, STREAM))
             && self.my_part().is_none_or(|p| p == crate::stage::Part::Speaks)
+    }
+
+    pub fn has_cameras(&self) -> bool {
+        self.voice.call.as_ref().is_some_and(|c| {
+            c.preview.is_some()
+                || self.d.voices.values().any(|v| v.channel_id == c.chan && v.self_video && v.connection_id != c.conn)
+        })
+    }
+
+    pub fn choose_camera(&mut self) {
+        if !self.may_share() {
+            return self.say("You can't use a camera here.");
+        }
+        let Some(c) = &self.voice.call else { return };
+        if !c.live || self.offline.is_some() {
+            return self.say("Wait for the call to connect.");
+        }
+        let list = if self.headless {
+            vec![("test".into(), "Built-in camera".into()), ("test2".into(), "USB camera".into())]
+        } else {
+            match crate::os::cameras() {
+                Ok(list) => list,
+                Err(why) => return self.say(why),
+            }
+        };
+        let items = list.into_iter().map(|(id, name)| (name, Act::UseCamera(c.chan, c.no, id))).collect();
+        self.popup = Some(crate::app::Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
+    }
+
+    pub fn start_camera(&mut self, chan: Id, no: u64, device: String) {
+        // A moderator may have moved us while the menu was open.
+        if self.voice.call.as_ref().is_none_or(|c| c.chan != chan || c.no != no) {
+            return;
+        }
+        if !self.may_share() {
+            return self.say("You can't use a camera here.");
+        }
+        let stage = self.my_part().is_some();
+        let Some(c) = &mut self.voice.call else { return };
+        if !c.live || self.offline.is_some() {
+            return self.say("Wait for the call to connect.");
+        }
+        if c.camera.is_some() {
+            return;
+        }
+        let mut users = std::collections::HashSet::from([self.d.me.id]);
+        let mut count = 0;
+        for v in self.d.voices.values().filter(|v| v.channel_id == c.chan) {
+            count += 1;
+            if v.self_video {
+                users.insert(v.user_id);
+            }
+        }
+        if users.len() > 25 || !stage && count > 25 {
+            return self.say("Fluxer limits calls with cameras to 25 people.");
+        }
+        self.voice.count += 1;
+        let id = self.voice.count;
+        let preview = voice::Screen::local(self.d.me.id);
+        c.camera = Some(id);
+        c.preview = Some(preview.clone());
+        if self.headless {
+            preview.show(voice::Picture::sample(640, 360));
+            self.voice_news(no, News::Camera(id, true));
+        } else if let Some(call) = &c.sound {
+            call.camera(Some((id, device, preview)));
+        }
+        self.all();
+    }
+    pub fn stop_camera(&mut self) {
+        if let Some(c) = self.voice.call.as_mut().filter(|c| c.camera.is_some()) {
+            let sent = c.video;
+            c.stop_camera();
+            self.check_watch();
+            if sent {
+                self.tell_voice();
+            }
+            self.all();
+        }
     }
 
     pub fn share_screen(&mut self) {
@@ -266,11 +366,12 @@ impl App {
             // Within a server, and with an answer to the last request, one can walk over.
             Some(v) if v.guild == guild && guild != 0 && !v.conn.is_empty() => {
                 self.watch = None;
+                v.stop_camera();
                 v.stop_share();
                 (v.chan, v.live, v.until, v.greeted) = (chan, false, until, None);
                 v.queued = None;
                 if let Some(s) = &v.sound {
-                    s.watch(None);
+                    s.watch(vec![]);
                     s.bitrate(rate(bits));
                 }
             }
@@ -287,6 +388,9 @@ impl App {
                     broken: false,
                     share: None,
                     sending: false,
+                    camera: None,
+                    preview: None,
+                    video: false,
                     greeted: None,
                     until,
                     queued: None,
@@ -404,8 +508,9 @@ impl App {
         let (tx, no) = (self.net.tx.clone(), c.no);
         match voice::Call::start(grant, choice, volumes, self.sounds.cues(), move |n| tx(Ev::Voice(no, n))) {
             Ok(s) => {
-                // Someone was quick.
-                s.watch(self.watch.as_ref().map(|w| w.screen.clone()));
+                if let Some(w) = &self.watch {
+                    s.watch(w.wanted());
+                }
                 c.sound = Some(s);
             }
             Err(e) => self.hung_up(&format!("The call can't start: {e}.")),
@@ -424,6 +529,17 @@ impl App {
                     self.cue(Cue::Join);
                 }
             }
+            News::Camera(id, on) => {
+                if c.camera != Some(id) {
+                    return;
+                }
+                if on {
+                    c.video = true;
+                    self.show_cameras();
+                } else {
+                    self.stop_camera();
+                }
+            }
             News::Sharing(id, on) => {
                 if c.share != Some(id) {
                     return;
@@ -437,11 +553,13 @@ impl App {
                 }
             }
             News::Again => {
+                c.stop_camera();
                 c.stop_share();
                 (c.live, c.broken) = (false, true);
                 if c.greeted.take().is_some() {
                     self.cue(Cue::Lost);
                 }
+                self.check_watch();
             }
             News::Failed(why) => return self.hung_up(&format!("The call ended: {why}.")),
             News::Trouble(why) => return self.say(why),
@@ -477,10 +595,14 @@ impl App {
     pub fn voice_state(&mut self, v: VoiceState) {
         let ours = self.voice.call.as_ref().is_some_and(|c| !c.conn.is_empty() && c.conn == v.connection_id);
         let (chan, muted) = (v.channel_id, v.mute);
+        let disabled = ours && !v.self_video && self.d.voices.get(&v.connection_id).is_some_and(|old| old.self_video);
         let was = self.d.voices.get(&v.connection_id).is_some_and(|o| o.mute);
         let before = self.company().filter(|_| !ours);
         let part = self.my_part().filter(|_| ours && chan != 0);
         if self.d.heard_of(v) {
+            if disabled {
+                self.stop_camera();
+            }
             self.all();
             self.compare(before);
             self.check_watch();
@@ -500,6 +622,7 @@ impl App {
         }
         if let Some(c) = self.voice.call.as_mut().filter(|c| c.chan != chan) {
             (c.chan, c.greeted) = (chan, None);
+            self.stop_camera();
             self.stop_sharing();
             self.check_watch();
         }
@@ -549,6 +672,14 @@ impl App {
     }
 
     pub fn refused(&mut self, code: &str) {
+        if code == "VOICE_PERMISSION_DENIED" && self.voice.call.as_ref().is_some_and(|c| c.camera.is_some()) {
+            self.stop_camera();
+            return self.say("Fluxer refused the voice update. Your camera is off.");
+        }
+        if code == "VOICE_CAMERA_USER_LIMIT" {
+            self.stop_camera();
+            return self.say("Fluxer allows up to 25 cameras.");
+        }
         let waiting = self.voice.call.as_ref().is_some_and(|c| c.until.is_some());
         if let Some(why) = refusal(code).filter(|_| waiting) {
             self.hung_up(why);
@@ -558,9 +689,11 @@ impl App {
     /// After the connection to Fluxer was lost for long, it has forgotten the call.
     pub fn rejoin(&mut self) {
         let Some(c) = &mut self.voice.call else { return };
+        c.stop_camera();
         c.stop_share();
         c.conn.clear();
         c.until = Some(Instant::now() + ANSWER);
+        self.check_watch();
         self.tell_voice();
     }
 
@@ -571,6 +704,10 @@ impl App {
         a.into_iter().chain(b).chain(c).min()
     }
     pub fn voice_tick(&mut self, now: Instant) {
+        if self.voice.call.as_ref().is_some_and(|c| c.camera.is_some()) && !self.may_share() {
+            self.stop_camera();
+            self.say("You can no longer use a camera here.");
+        }
         if self.voice.call.as_ref().is_some_and(|c| c.share.is_some()) && !self.may_share() {
             self.stop_sharing();
             self.say("You can no longer share a screen here.");
@@ -887,6 +1024,14 @@ impl App {
         let mut acts =
             if part.is_some() { stage } else { vec![(if m { Sign::Unmute } else { Sign::Mute }, Act::Mute, m)] };
         acts.push((if d { Sign::Undeafen } else { Sign::Deafen }, Act::Deafen, d));
+        if self.has_cameras() {
+            acts.push((Sign::Cameras, Act::Cameras, false));
+        }
+        if c.camera.is_some() {
+            acts.push((Sign::CameraOff, Act::CameraOff, true));
+        } else if self.may_share() {
+            acts.push((Sign::Camera, Act::Camera, false));
+        }
         if c.share.is_some() {
             acts.push((Sign::StopSharing, Act::StopSharing, true));
         } else if part.is_none() {
@@ -912,8 +1057,9 @@ impl App {
         self.hits.push(Hit { r: top, act: Act::Open(id), alt: Some(Act::ChanMenu(id)) });
         // What shows of the first icon is below the name.
         let mut x = r.x + self.px(8.0);
+        let max_width = (r.w - self.px(16.)) / acts.len().max(1) as i32;
         for (s, act, on) in acts {
-            let b = Rect::new(x, r.y + self.px(30.0), self.sign_w(s), self.px(28.0));
+            let b = Rect::new(x, r.y + self.px(30.0), self.sign_w(s).min(max_width), self.px(28.0));
             let hot = self.hot(&b);
             if hot {
                 cv.rrect(b, self.px(t.shape.radius as f32), c.hover);

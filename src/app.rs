@@ -285,6 +285,12 @@ pub enum Act {
     Deafen,
     /// Declines the call that rings.
     Ignore,
+    Camera,
+    UseCamera(Id, u64, String),
+    CameraOff,
+    Cameras,
+    Tile(usize),
+    PageOfCameras(usize),
     ShareScreen,
     StopSharing,
     /// Shows the screen that a connection shares.
@@ -2070,12 +2076,14 @@ impl App {
             }
             Ev::Offline(why) => {
                 if why.is_some() {
+                    self.stop_camera();
                     self.stop_sharing();
                 }
                 self.offline = why;
                 self.all();
             }
             Ev::LoggedOut => {
+                self.stop_camera();
                 self.stop_sharing();
                 let _ = std::fs::remove_file(token_path());
                 self.screen =
@@ -2971,6 +2979,12 @@ impl App {
             Act::Mute => self.hush_self(false),
             Act::Deafen => self.hush_self(true),
             Act::Ignore => self.ignore(),
+            Act::Camera => self.choose_camera(),
+            Act::UseCamera(chan, no, device) => self.start_camera(chan, no, device),
+            Act::CameraOff => self.stop_camera(),
+            Act::Cameras => self.show_cameras(),
+            Act::Tile(i) => self.select_tile(i),
+            Act::PageOfCameras(page) => self.camera_page(page),
             Act::ShareScreen => self.share_screen(),
             Act::StopSharing => self.stop_sharing(),
             Act::Watch(conn) => self.watch(&conn),
@@ -3132,6 +3146,12 @@ impl App {
                 }
                 if let Some(c) = self.voice.call.as_ref().filter(|c| c.chan == id) {
                     items.insert(0, c.share_item());
+                    if self.may_share() {
+                        items.insert(0, c.camera_item());
+                    }
+                    if self.has_cameras() {
+                        items.insert(0, ("Watch cameras".into(), Act::Cameras));
+                    }
                 }
                 items.extend(self.stage_menu(id));
                 items.extend(self.thread_items(id));

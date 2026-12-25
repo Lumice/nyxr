@@ -58,6 +58,7 @@ Unofficial. Not made or endorsed by Fluxer.
 - Favourite channels, emoji, stickers and saved media, in sync with your account
 - Voice channels and calls, with noise and echo removal that run on your
   computer, and a volume for each person. Drag people to another channel
+- Watch cameras in voice channels and direct calls. Send your own on Linux
 - Share one screen or window, up to 1080p and 30 frames a second
 - Watch the screen that someone shares in a call, in the chat or in the whole
   window, or floating where you like, with zoom and its own volume
@@ -91,7 +92,7 @@ Unofficial. Not made or endorsed by Fluxer.
 - Eight themes, light and dark, your own from three colours, and separate sizes
   for text, emoji and reactions
 
-Not yet: cameras and the list of who listens to a stage. Filtering public servers
+Not yet: sending a camera on Windows and the list of who listens to a stage. Filtering public servers
 by category. Adding a comment to a forwarded message. Files over 100 MB can't be
 attached. Signing another device out (Fluxer asks for your password, which nyxr
 never does). The key for push to talk works while the nyxr window has focus: niri,
@@ -122,8 +123,20 @@ Optional programs it uses when present: `notify-send`
 `wl-clipboard` (keeps what you copied after nyxr is closed).
 Calls need `libopus` and the PulseAudio client library, which most desktops
 already have, and PipeWire or PulseAudio. The list of microphones and speakers
-needs `pactl`. Watching a shared screen needs FFmpeg's `libavcodec`, version 61, 62
+needs `pactl`. Watching cameras or a shared screen needs FFmpeg's `libavcodec`, version 61, 62
 or 63, with H.264 or VP8.
+
+When someone has a camera on, choose **Watch cameras** on the call bar.
+Click a picture to enlarge it, then the grid to see everyone again. The page
+button cycles through groups of four. A screen you watch can join the grid.
+Use the same buttons to float the picture or fill the window.
+
+On Linux, choose **Turn on camera** and pick a device. Your own picture is
+mirrored only for you. Closing the grid leaves your camera on. Use **Turn
+off camera** to stop sending, then pick again to switch devices. A lost
+connection turns it off. This needs a V4L2 camera with YUYV, NV12 or MJPEG
+and the same FFmpeg libraries as screen sharing. Video goes out at up to
+720p and 30 frames a second.
 
 In a call, choose **Share screen** on the call bar or in its menu. Pick one
 screen or window in the desktop dialog. Use **Stop sharing** to end it.
@@ -155,6 +168,7 @@ What is different from Linux:
   choose a monitor or window in the Windows picker. Windows marks what you
   share. Closing that window stops the share. To watch, click **live** next
   to a person's name.
+- You can watch cameras. Sending your own needs Linux for now.
 - nyxr sends VP8 and can show VP8 and H.264. On Windows N, install the Media
   Feature Pack under Optional features and restart Windows to watch H.264.
 - It needs none of the programs above. Only `mpv` is still used for videos when it
@@ -217,6 +231,7 @@ pasting, Up, Shift+Enter and Esc stay as they are.
 | Esc | Close, or cancel a reply or edit |
 | Ctrl+Q | Quit |
 
+Camera controls are on the call bar and in its menu. Esc leaves full-window video.
 Streamer mode has no key until you give it one.
 
 Changed keys are kept in `~/.config/nyxr/config.toml`, where they can also be

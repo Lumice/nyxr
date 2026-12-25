@@ -123,6 +123,7 @@ pub struct Person {
     /// Whether they may publish a microphone, where the server says so.
     pub speak: Option<bool>,
     pub share: Option<bool>,
+    pub camera: Option<bool>,
 }
 
 /// A server that passes sound on for those who can't reach the voice server.
@@ -180,6 +181,7 @@ impl Person {
                             _ => {}
                         }
                     }
+                    p.camera = Some(may && (only.is_empty() || only.contains(&1)));
                     p.share = Some(may && (only.is_empty() || only.contains(&3)));
                     p.speak = Some(may && (only.is_empty() || only.contains(&2)));
                 }
@@ -340,19 +342,19 @@ pub fn add_microphone(cid: &str, muted: bool, encrypted: bool) -> Vec<u8> {
     Out::default().msg(4, t.num(13, 1).num(14, encrypted as u64)).0
 }
 
-/// One VP8 layer, the screen alone.
-pub fn add_screen(cid: &str, (w, h): (i32, i32), encrypted: bool) -> Vec<u8> {
-    let layer = Out::default().num(1, 2).num(2, w as u64).num(3, h as u64).num(4, 4_500_000);
+/// One VP8 layer. Fluxer leaves the name and stream empty for cameras.
+pub fn add_video(camera: bool, cid: &str, (w, h): (i32, i32), encrypted: bool) -> Vec<u8> {
+    let layer =
+        Out::default().num(1, 2).num(2, w as u64).num(3, h as u64).num(4, if camera { 1_700_000 } else { 4_500_000 });
     let t = Out::default()
         .str(1, cid)
-        .str(2, "screen")
         .num(3, 1)
         .num(4, w as u64)
         .num(5, h as u64)
-        .num(8, 3)
+        .num(8, if camera { 1 } else { 3 })
         .msg(9, layer)
-        .num(14, encrypted as u64)
-        .str(15, "screen_share");
+        .num(14, encrypted as u64);
+    let t = if camera { t } else { t.str(2, "screen").str(15, "screen_share") };
     Out::default().msg(4, t).0
 }
 
@@ -366,10 +368,10 @@ pub fn subscribe(sids: &[String], on: bool) -> Vec<u8> {
     Out::default().msg(6, m.num(2, on as u64)).0
 }
 
-/// Whether to send a picture at all. It should be as large as there is.
-pub fn picture(sid: &str, on: bool) -> Vec<u8> {
-    let m = Out::default().str(1, sid).num(3, !on as u64).num(4, 2);
-    Out::default().msg(7, m.num(5, 1920).num(6, 1080)).0
+/// Whether to send a picture at all. For cameras, request a simulcast layer.
+pub fn picture(sid: &str, on: bool, quality: u8) -> Vec<u8> {
+    let m = Out::default().str(1, sid).num(3, !on as u64).num(4, quality.into());
+    Out::default().msg(7, m).0
 }
 
 pub fn leave() -> Vec<u8> {
@@ -418,9 +420,10 @@ mod tests {
 
     #[test]
     fn screen_permission_is_separate_from_sound() {
-        for (only, mic, share) in [(2, true, false), (3, false, true), (4, false, false)] {
+        for (only, mic, share) in [(1, false, false), (2, true, false), (3, false, true), (4, false, false)] {
             let may = Out::default().num(2, 1).bytes(9, &[only]);
             let p = Person::read(In(&Out::default().msg(11, may).0));
+            assert_eq!(p.camera, Some(only == 1));
             assert_eq!((p.speak, p.share), (Some(mic), Some(share)));
         }
     }

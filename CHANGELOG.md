@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Watch up to four cameras at once in calls and voice channels. Click a
+  picture for a larger view, or float the grid over the chat.
+- On Linux, choose a camera and send video while sharing a screen. Only
+  your own preview is mirrored.
+
 - Settings, server settings and moderation windows line up like the rest.
 
 ## 0.3.0

@@ -31,6 +31,17 @@ pub use {
 };
 
 #[cfg(target_os = "linux")]
+mod camera;
+#[cfg(target_os = "linux")]
+pub use camera::{camera, cameras, CameraFrame, Pixels};
+#[cfg(not(target_os = "linux"))]
+pub const NO_CAMERA: &str = "You can watch cameras here. Sending a camera is only available on Linux.";
+#[cfg(not(target_os = "linux"))]
+pub fn cameras() -> Result<Vec<(String, String)>, String> {
+    Err(NO_CAMERA.into())
+}
+
+#[cfg(target_os = "linux")]
 mod capture;
 #[cfg(target_os = "linux")]
 pub use capture::capture;

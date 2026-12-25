@@ -50,7 +50,7 @@ pub struct Motion {
     kinds: [Option<Discriminant<Popup>>; 2],
     /// Where the popup is, and what it covers while it appears.
     covered: Option<(Rect, Vec<u32>)>,
-    panel: Rect,
+    pub(crate) panel: Rect,
     /// A popup that was closed, how it looked and since when it goes.
     going: Option<(Rect, Vec<u32>, Instant)>,
     /// When the rest of a profile came, and the part of the window it changes.
@@ -89,7 +89,7 @@ impl Default for Motion {
 }
 
 /// How far along something is that began then: fast at first, and it comes to rest gently.
-fn along(since: Instant, takes: f32) -> f32 {
+pub(crate) fn along(since: Instant, takes: f32) -> f32 {
     1.0 - (1.0 - since.elapsed().as_secs_f32() / takes).max(0.0).powi(3)
 }
 
@@ -135,7 +135,7 @@ impl App {
         self.cfg.smooth && (!self.headless || self.motion.test)
     }
 
-    fn move_on(&mut self) {
+    pub(crate) fn move_on(&mut self) {
         if self.motion.at.is_none() {
             let now = Instant::now();
             (self.motion.at, self.motion.last) = (Some(now + self.motion.step), Some(now));
@@ -294,6 +294,13 @@ impl App {
             if shown.as_secs_f32() < APPEAR + 0.05 || left.as_secs_f32() <= LEAVE {
                 self.dirty = self.dirty.union(&Rect::new(0, 0, self.size.0, self.px(100.0)));
                 busy = true;
+            }
+        }
+        if let Some(w) = &mut self.watch {
+            if let Some(t) = w.changed {
+                w.changed = Some(t).filter(|t| t.elapsed().as_secs_f32() < 0.14);
+                busy |= w.changed.is_some();
+                self.all();
             }
         }
         if !busy {
