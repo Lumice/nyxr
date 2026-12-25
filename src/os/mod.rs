@@ -17,6 +17,10 @@ pub use {linux::*, pulse::Sound};
 mod coreaudio;
 #[cfg(target_os = "macos")]
 mod mac;
+#[cfg(target_os = "macos")]
+mod mac_h264;
+#[cfg(target_os = "macos")]
+pub use mac_h264::H264;
 #[cfg(any(target_os = "macos", test))]
 mod rate;
 #[cfg(target_os = "macos")]

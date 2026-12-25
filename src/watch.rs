@@ -688,7 +688,6 @@ impl App {
                 State::Foreign if voice::formats().len() == 1 => {
                     "For H.264 on Windows N, install the Media Feature Pack."
                 }
-                State::Foreign if cfg!(target_os = "macos") => "Ask them to send video in VP8.",
                 State::Foreign if w.screen.camera => "Unsupported camera format",
                 State::Broken if w.screen.camera => "This camera can’t be shown.",
                 State::Foreign => "Asking for a format that nyxr can show",

@@ -2,7 +2,7 @@
 use super::{Codec, Picture, Res, MOST, TINY};
 
 enum Unpack {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     H264(crate::os::H264),
     Vp8(Box<vp8_decoder::Decoder>),
 }
@@ -16,7 +16,9 @@ pub(super) struct Decoder {
 impl Decoder {
     pub fn new(codec: Codec) -> Res<Self> {
         let unpack = match codec {
-            #[cfg(not(windows))]
+            #[cfg(target_os = "macos")]
+            Codec::H264 => Unpack::H264(crate::os::H264::new(MOST)),
+            #[cfg(not(any(windows, target_os = "macos")))]
             Codec::H264 => return Err("Only VP8 can be shown here.".into()),
             #[cfg(windows)]
             Codec::H264 => Unpack::H264(crate::os::H264::new(MOST).map_err(|e| {
@@ -37,6 +39,8 @@ impl Decoder {
             Unpack::H264(d) => {
                 return d.decode(data, &mut self.next).map_err(|e| format!("Windows could not decode H.264 ({e:#x})."))
             }
+            #[cfg(target_os = "macos")]
+            Unpack::H264(d) => return d.decode(data, &mut self.next),
             Unpack::Vp8(d) => d.decode(data).map_err(|e| e.to_string())?,
         };
         let Some(p) = frame else { return Ok(false) };
@@ -153,14 +157,16 @@ mod tests {
         assert!(d.decode(&bad.unwrap()).is_err());
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn livekit_h264_changes_size() {
+        #[cfg(windows)]
         if !crate::os::has_h264() {
             eprintln!("No Media Foundation H.264 decoder here.");
             assert!(!super::super::formats().contains(&Codec::H264));
             return;
         }
+        assert!(super::super::formats().contains(&Codec::H264));
         let mut d = Decoder::new(Codec::H264).unwrap();
         let key = Secret::new("the key");
         let mut p = Picture::default();
@@ -170,6 +176,8 @@ mod tests {
             if d.decode(&plain).unwrap() {
                 d.give(&mut p).unwrap();
                 sizes.push((p.w, p.h));
+                let pixels = p.w * p.h;
+                assert_eq!(p.planes.each_ref().map(Vec::len), [pixels, pixels / 4, pixels / 4]);
                 let value = if p.w == 66 { 76 } else { 92 };
                 assert!(p.planes[0][(p.h - 3) * p.w + 5].abs_diff(value) < 12);
             }

@@ -77,7 +77,7 @@ pub fn formats() -> &'static [Codec] {
 
 #[cfg(target_os = "macos")]
 pub fn formats() -> &'static [Codec] {
-    &[Codec::Vp8]
+    &Codec::ALL
 }
 
 #[cfg(any(windows, target_os = "macos"))]
