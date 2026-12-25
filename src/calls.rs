@@ -73,6 +73,7 @@ pub struct InCall {
     /// Includes the picker. Only the current request may turn self_stream on.
     share: Option<u64>,
     sending: bool,
+    pub screen_sound: bool,
     camera: Option<u64>,
     pub preview: Option<Arc<voice::Screen>>,
     video: bool,
@@ -88,10 +89,11 @@ impl InCall {
     fn stop_share(&mut self) {
         if self.share.take().is_some() {
             if let Some(call) = &self.sound {
-                call.share(None)
+                call.share(None, false)
             }
         }
         self.sending = false;
+        self.screen_sound = false;
     }
 
     fn stop_camera(&mut self) {
@@ -316,7 +318,35 @@ impl App {
         }
     }
 
-    pub fn share_screen(&mut self) {
+    pub fn choose_share(&mut self) {
+        let Some(c) = &self.voice.call else { return };
+        if !cfg!(target_os = "linux") && !self.headless {
+            return self.share_screen(false, c.chan, c.no);
+        }
+        if !self.may_share() {
+            return self.say("You can't share a screen here.");
+        }
+        let items = vec![
+            ("Screen only".into(), Act::StartShare(false, c.chan, c.no)),
+            ("Include sound from other apps".into(), Act::StartShare(true, c.chan, c.no)),
+        ];
+        self.popup = Some(crate::app::Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
+    }
+
+    pub fn stop_screen_sound(&mut self) {
+        if let Some(c) = self.voice.call.as_mut().filter(|c| c.screen_sound) {
+            c.screen_sound = false;
+            if let Some(call) = &c.sound {
+                call.stop_screen_sound();
+            }
+            self.all();
+        }
+    }
+
+    pub fn share_screen(&mut self, sound: bool, chan: Id, no: u64) {
+        if self.voice.call.as_ref().is_none_or(|c| c.chan != chan || c.no != no) {
+            return;
+        }
         if !self.may_share() {
             return self.say("You can't share a screen here.");
         }
@@ -330,11 +360,12 @@ impl App {
         self.voice.count += 1;
         let id = self.voice.count;
         c.share = Some(id);
+        c.screen_sound = sound;
         if self.headless {
             let no = c.no;
             self.voice_news(no, News::Sharing(id, true));
         } else if let Some(call) = &c.sound {
-            call.share(Some(id));
+            call.share(Some(id), sound);
         }
         self.all();
     }
@@ -388,6 +419,7 @@ impl App {
                     broken: false,
                     share: None,
                     sending: false,
+                    screen_sound: false,
                     camera: None,
                     preview: None,
                     video: false,
@@ -540,12 +572,18 @@ impl App {
                     self.stop_camera();
                 }
             }
+            News::ScreenSound(id, on) => {
+                if c.share == Some(id) && !on {
+                    c.screen_sound = false;
+                }
+            }
             News::Sharing(id, on) => {
                 if c.share != Some(id) {
                     return;
                 }
                 if !on {
                     c.share = None;
+                    c.screen_sound = false;
                 }
                 if c.sending != on {
                     c.sending = on;
@@ -1033,6 +1071,9 @@ impl App {
             acts.push((Sign::Camera, Act::Camera, false));
         }
         if c.share.is_some() {
+            if c.screen_sound {
+                acts.push((Sign::ScreenSound, Act::StopScreenSound, true));
+            }
             acts.push((Sign::StopSharing, Act::StopSharing, true));
         } else if part.is_none() {
             acts.push((Sign::ShareScreen, Act::ShareScreen, false));

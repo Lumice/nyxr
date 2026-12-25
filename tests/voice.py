@@ -40,6 +40,7 @@ class Peer:
         self.url, self.room, self.who, self.secret, self.pitch = url, room, who, secret, pitch
         self.heard, self.speaking, self.muted = [], set(), []
         self.pictures, self.readers = [], {}
+        self.desktop = []
 
     async def start(self):
         self.lk = rtc.Room()
@@ -48,6 +49,8 @@ class Peer:
         def _(track, pub, who):
             if pub.source in (rtc.TrackSource.SOURCE_SCREENSHARE, rtc.TrackSource.SOURCE_CAMERA):
                 self.readers[pub.sid] = asyncio.ensure_future(self.watch(track, pub))
+            elif pub.source == rtc.TrackSource.SOURCE_SCREENSHARE_AUDIO:
+                self.readers[pub.sid] = asyncio.ensure_future(self.listen_screen(track))
             elif track.kind == rtc.TrackKind.KIND_AUDIO:
                 asyncio.ensure_future(self.listen(track))
 
@@ -104,6 +107,14 @@ class Peer:
             wave = np.sin(2 * math.pi * self.pitch * t) if self.pitch else np.random.uniform(-1, 1, 480)
             s = (wave * 9000).astype(np.int16)
             await self.src.capture_frame(rtc.AudioFrame(s.tobytes(), 48000, 1, 480))
+
+    async def listen_screen(self, track):
+        stream = rtc.AudioStream(track, sample_rate=48000, num_channels=2)
+        try:
+            async for e in stream:
+                self.desktop.append(np.frombuffer(e.frame.data, np.int16).reshape(-1, 2).copy())
+        finally:
+            await stream.aclose()
 
     async def listen(self, track):
         # A track that was replaced goes on in silence.
@@ -302,6 +313,7 @@ async def cameras(exe, url):
     n.say("share")
     await asyncio.sleep(3)
     tracks = lambda: [t.source for p in peer.lk.remote_participants.values() for t in p.track_publications.values()]
+    check("camera: the screen is silent by default", rtc.TrackSource.SOURCE_SCREENSHARE_AUDIO not in tracks())
     check("camera: sends both", rtc.TrackSource.SOURCE_CAMERA in tracks() and rtc.TrackSource.SOURCE_SCREENSHARE in tracks()
           and {p[1] for p in peer.pictures[-20:]} == {"", "screen"})
     n.say("off")
@@ -369,7 +381,15 @@ async def sending(exe, url, secret):
     name = "sending locked" if secret else "sending"
     peer, n = await pair(exe, url, name, secret, secret)
     before = Cost(n.p.pid)
-    n.say("share")
+
+    def tracks():
+        return {t.source: t for p in peer.lk.remote_participants.values() for t in p.track_publications.values()}
+
+    sound = rtc.TrackSource.SOURCE_SCREENSHARE_AUDIO
+    video = rtc.TrackSource.SOURCE_SCREENSHARE
+    mic = rtc.TrackSource.SOURCE_MICROPHONE
+    original = tracks().get(mic)
+    n.say("share sound")
     await asyncio.sleep(2)
     a = Cost(n.p.pid)
     first = len(peer.pictures)
@@ -380,21 +400,38 @@ async def sending(exe, url, secret):
           f"{b.files:.1f} MiB private clean, {b.rss:.1f} MiB RSS, {b.since(a)}")
     check(f"{name}: moving 1080p screen", len({p[-1] for p in pics}) > 10 and
           all(p[1:4] == ("screen", 1920, 1080) and near(p[4], (200, 40, 40)) for p in pics), str(pics[-1:]))
+    sharing = tracks()
+    check(f"{name}: separate screen sound", sound in sharing and sharing[sound].name == "", str(sharing))
+    samples = np.concatenate(peer.desktop or [np.zeros((0, 2))])[-48000:]
+    left, right = share(samples[:, 0], 900), share(samples[:, 1], 1300)
+    check(f"{name}: stereo, no voice in the screen", min(left, right) > 0.9, f"{left:.3f}, {right:.3f}")
+    check(f"{name}: microphone stays separate", share(peer.since(time.time() - 1), 440) > 0.95)
     n.say("stop")
     await asyncio.sleep(2)
     after = Cost(n.p.pid)
     print(f"     {name} stopped: {after.mb:.1f} MiB private dirty, {after.rss:.1f} MiB RSS")
     check(f"{name}: capture thread ended", "sharing" not in after.cpu)
-    tracks = [t for p in peer.lk.remote_participants.values() for t in p.track_publications.values()]
-    check(f"{name}: only the microphone remains", [t.source for t in tracks] == [rtc.TrackSource.SOURCE_MICROPHONE],
-          str([(t.name, t.muted) for t in tracks]))
+    check(f"{name}: only the original microphone remains", original and list(tracks()) == [mic]
+          and tracks()[mic].sid == original.sid, str(tracks()))
     check(f"{name}: voice goes on", share(peer.since(time.time() - 1), 440) > 0.95)
     first = len(peer.pictures)
-    n.say("share")
+    n.say("share sound")
     await asyncio.sleep(3)
     again = peer.pictures[first:]
     check(f"{name}: can share again", bool(again and pics) and all(p[0] != pics[-1][0] and near(p[4], (200, 40, 40)) for p in again),
           f"{len(again)} pictures, last {again[-1:]}")
+    check(f"{name}: audio restarts", sound in tracks())
+    n.say("mute")
+    await asyncio.sleep(.5)
+    peer.desktop.clear()
+    await asyncio.sleep(1)
+    samples = np.concatenate(peer.desktop or [np.zeros((0, 2))])
+    check(f"{name}: muting the microphone leaves screen sound on", share(samples[:, 0], 900) > 0.9)
+    n.say("open")
+    n.say("silence")
+    await asyncio.sleep(1.5)
+    check(f"{name}: can turn off only screen sound", set(tracks()) == {mic, video}
+          and share(peer.since(time.time() - 1), 440) > 0.95, str(tracks()))
     permit(url, name, "user_55_b", False)
     await asyncio.sleep(1.5)
     out = n.stop()

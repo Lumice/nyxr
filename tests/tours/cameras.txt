@@ -34,6 +34,7 @@ press WatchFloat(false
 press Cameras
 tiles returned
 press ShareScreen
+press StartShare(false
 press Camera
 shot camera-picker.png
 press UseCamera(

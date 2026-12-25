@@ -123,6 +123,7 @@ pub struct Person {
     /// Whether they may publish a microphone, where the server says so.
     pub speak: Option<bool>,
     pub share: Option<bool>,
+    pub screen_sound: Option<bool>,
     pub camera: Option<bool>,
 }
 
@@ -183,6 +184,7 @@ impl Person {
                     }
                     p.camera = Some(may && (only.is_empty() || only.contains(&1)));
                     p.share = Some(may && (only.is_empty() || only.contains(&3)));
+                    p.screen_sound = Some(may && (only.is_empty() || only.contains(&4)));
                     p.speak = Some(may && (only.is_empty() || only.contains(&2)));
                 }
                 _ => {}
@@ -342,6 +344,21 @@ pub fn add_microphone(cid: &str, muted: bool, encrypted: bool) -> Vec<u8> {
     Out::default().msg(4, t.num(13, 1).num(14, encrypted as u64)).0
 }
 
+/// Fluxer leaves the name empty and groups both tracks under screen_share.
+/// Announce stereo and no DTX to old and new servers. We send Opus without RED.
+pub fn add_screen_sound(cid: &str, encrypted: bool) -> Vec<u8> {
+    let t = Out::default()
+        .str(1, cid)
+        .num(7, 1)
+        .num(8, 4)
+        .num(12, 1)
+        .num(13, 1)
+        .num(14, encrypted as u64)
+        .str(15, "screen_share")
+        .bytes(17, &[0, 1]);
+    Out::default().msg(4, t).0
+}
+
 /// One VP8 layer. Fluxer leaves the name and stream empty for cameras.
 pub fn add_video(camera: bool, cid: &str, (w, h): (i32, i32), encrypted: bool) -> Vec<u8> {
     let layer =
@@ -419,11 +436,26 @@ mod tests {
     }
 
     #[test]
+    fn screen_sound_has_its_own_source_and_features() {
+        for locked in [false, true] {
+            let request = add_screen_sound("sound", locked);
+            let (4, t) = In(&request).next().unwrap() else { panic!() };
+            let field = |key| t.msg().find(|f| f.0 == key).map(|f| f.1).unwrap_or(Val::Num(0));
+            assert_eq!(field(2).str(), "");
+            assert_eq!((field(7).num(), field(8).num(), field(12).num()), (1, 4, 1));
+            assert_eq!(field(14).num(), locked as u64);
+            assert_eq!(field(15).str(), "screen_share");
+            assert_eq!(field(17).bytes(), &[0, 1]);
+        }
+    }
+
+    #[test]
     fn screen_permission_is_separate_from_sound() {
         for (only, mic, share) in [(1, false, false), (2, true, false), (3, false, true), (4, false, false)] {
             let may = Out::default().num(2, 1).bytes(9, &[only]);
             let p = Person::read(In(&Out::default().msg(11, may).0));
             assert_eq!(p.camera, Some(only == 1));
+            assert_eq!(p.screen_sound, Some(only == 4));
             assert_eq!((p.speak, p.share), (Some(mic), Some(share)));
         }
     }
