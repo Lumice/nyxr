@@ -2983,6 +2983,7 @@ impl App {
             Popup::News { all, scroll } => *scroll = self.news_view(cv, *all, *scroll),
             Popup::Places(p) => self.join_view(cv, p),
             Popup::Group(p) => self.group_view(cv, p),
+            Popup::Invite(f) => self.invite_view(cv, f),
             Popup::Polls(panel) => self.poll_panel(cv, panel),
             Popup::Pins(s) => self.pins_view(cv, s),
         }

@@ -37,6 +37,8 @@ EXPECT = {
     "updates": [r'GET /releases/latest ', r'GET /releases/download/v1.10.0/nyxr-v1.10.0-x86_64-(linux|windows|macos).bin.gz.sha256 ',
                 r'GET /releases/download/v1.10.0/nyxr-v1.10.0-x86_64-(linux|windows|macos).bin.gz ', r'log session restart: there, pictures there, ends',
                 r'log composer restored: "A draft before restarting"'],
+    "inviting": [r'POST /channels/\d+/invites .*"max_age": 1800, "max_uses": 5, "temporary": true',
+                 r'POST /users/@me/channels .*"recipient_id": "1500"', r'POST /channels/\d+/messages .*"content": "https://fluxer\.example/relay0"'],
     "admin": [r'DELETE /guilds/\d+/members/1004/roles/8000 ', r'PUT /guilds/\d+/members/1004/roles/8001 ', r'POST /guilds/\d+/roles .*"Night watch"', r'PATCH /guilds/\d+/roles/80\d+ .*"mentionable": true',
               r'PATCH /guilds/\d+/roles/80\d+ .*"color": 16746496', r'POST /guilds/\d+/channels .*"field-notes", "type": 0', r'DELETE /channels/\d+ ',
               r'copied "https://fluxer\.example/relay0"', r'DELETE /invites/relay0', r'PATCH /guilds/\d+/members/1003 .*"communication_disabled_until": "20',

@@ -254,6 +254,7 @@ pub enum Act {
     Admin(Id, Page),
     PersonMenu(Id),
     Invite(Id),
+    Invitation(crate::admin::invite::Do),
     PickEmoji,
     MoreFound,
     /// Opens a channel at one message.
@@ -374,6 +375,7 @@ pub enum Popup {
     News { all: bool, scroll: f32 },
     Places(crate::join::Panel),
     Group(crate::group::Pick),
+    Invite(crate::admin::invite::Form),
     Polls(crate::polls::Panel),
     Pins(Search),
 }
@@ -2475,7 +2477,7 @@ impl App {
             }
             Ev::Invited(link) => {
                 self.copy(&link);
-                self.done(Ok("Copied an invite link that lasts a week."));
+                self.done(Ok("Invite link copied."));
             }
             Ev::NewEmoji(name, data) => self.add_emoji(name, data),
             Ev::NewPicture("sticker", name, data) => self.add_sticker(&name, &data),
@@ -3321,6 +3323,7 @@ impl App {
                 self.over(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
             }
             Act::Invite(c) => self.create_invite(c),
+            Act::Invitation(action) => self.invitation(action),
             Act::PickEmoji => self.pick(true, Ev::NewEmoji),
             Act::PickSticker => self.pick(false, |n, d| Ev::NewPicture("sticker", n, d)),
             Act::HookCopy(id) => self.hook_copy(id),
@@ -3445,7 +3448,7 @@ impl App {
                 items.extend(self.move_items(crate::folders::What::Server(g)));
                 items.push(("Copy server ID".into(), Act::CopyText(g.to_string())));
                 items.push(crate::admin::gap());
-                items.extend(self.first_channel(g).into_iter().flat_map(|c| self.invite_items(c)));
+                items.extend(self.invite_channel(g).into_iter().flat_map(|c| self.invite_items(c)));
                 items.extend(self.guild_items(g));
                 self.popup = Some(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
             }
@@ -4012,6 +4015,7 @@ impl App {
                 | Popup::Topic { scroll }
                 | Popup::Places(crate::join::Panel { scroll, .. })
                 | Popup::Group(crate::group::Pick { scroll, .. })
+                | Popup::Invite(crate::admin::invite::Form { scroll, .. })
                 | Popup::Admin(Admin { scroll, .. }),
             ) => {
                 *scroll = (*scroll - dy).max(0.0);

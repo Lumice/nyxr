@@ -473,11 +473,12 @@ def search_members(g, b):
     return {"guild_id": g["id"], "members": v[at:at + b["limit"]], "total_result_count": len(v), "page_result_count": len(v), "indexing": False}
 
 
+VISITOR = user(500, "Robin")
 BONDS = {"1002": {"id": "1002", "type": 1, "nickname": "Teddy", "user": USERS[2]}, "1001": {"id": "1001", "type": 1, "nickname": None, "user": USERS[1]}}
 
 
 def bond(uid, kind):
-    BONDS[uid] = {"id": uid, "type": kind, "nickname": None, "user": next(u for u in USERS + CROWD if u["id"] == uid)}
+    BONDS[uid] = {"id": uid, "type": kind, "nickname": None, "user": next(u for u in USERS + CROWD + [VISITOR] if u["id"] == uid)}
     emit("RELATIONSHIP_ADD", BONDS[uid])
     return BONDS[uid]
 
@@ -940,7 +941,7 @@ class H(BaseHTTPRequestHandler):
                 "mutual_guilds": [{"id": g["id"], "nick": "Relay keeper" if g is G0 else None} for g in GUILDS],
                 "connected_accounts": [{"id": "1", "type": "domain", "name": "example.org", "verified": True, "url": "https://example.org"}, {"id": "2", "type": "bluesky", "name": "relay.example", "verified": True, "url": None}], "timezone_offset": 540})
         if path == "/users/@me/channels":
-            u = next(u for u in USERS if u["id"] == b["recipient_id"])
+            u = next(u for u in USERS + [VISITOR] if u["id"] == b["recipient_id"])
             c = {"id": snow(), "type": 1, "recipients": [u], "last_message_id": None}
             DMS.append(c)
             MSGS[c["id"]] = []
@@ -1368,6 +1369,8 @@ class H(BaseHTTPRequestHandler):
         if m["content"] == "reset soon" and m["author"] is ME:
             SETTINGS.update(status_resets_at=iso(-1), status_resets_to="idle")
             emit("USER_SETTINGS_UPDATE", SETTINGS)
+        if m["content"] == "new friend" and m["author"] is ME:
+            bond(VISITOR["id"], 1)
         if m["content"] == "any answer" and m["author"] is ME:
             for i, t in enumerate(["The first answer", "And one more"]):
                 threading.Timer(.6 + .2 * i, lambda t=t: self.post(message(m["channel_id"], USERS[2], t, 0))).start()
