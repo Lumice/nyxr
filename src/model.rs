@@ -56,6 +56,7 @@ pub struct User {
     pub mention_flags: Option<u8>,
     /// Only for yourself: whether you can sign in again.
     pub claimed: Option<bool>,
+    pub nsfw_allowed: Option<bool>,
     /// The digits after the name, or 0 where there are none.
     #[serde(rename = "discriminator", deserialize_with = "oid")]
     pub tag: Id,
@@ -132,6 +133,7 @@ pub struct Channel {
     pub name: String,
     #[serde(deserialize_with = "nul")]
     pub topic: String,
+    pub nsfw_override: Option<bool>,
     #[serde(deserialize_with = "nul")]
     pub icon: String,
     pub position: i32,
@@ -298,6 +300,7 @@ impl PartialEq for Emoji {
 #[derive(Deserialize, Clone, Default)]
 #[serde(default)]
 pub struct GuildProps {
+    pub nsfw: Option<bool>,
     #[serde(deserialize_with = "nul")]
     pub name: String,
     #[serde(deserialize_with = "nul")]
@@ -1057,6 +1060,7 @@ pub struct ThreadPerson {
 
 #[derive(Default)]
 pub struct Guild {
+    pub nsfw: bool,
     pub id: Id,
     pub owner: Id,
     pub name: String,

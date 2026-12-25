@@ -313,7 +313,7 @@ impl Data {
 
     /// What this account may do in one channel, which can differ from the rest
     /// of its server. None where that isn't known, or in a direct message.
-    fn powers_in(&self, chan: Id) -> Option<u64> {
+    pub(crate) fn powers_in(&self, chan: Id) -> Option<u64> {
         let c = self.channels.get(&chan).filter(|c| c.guild_id != 0)?;
         if c.is_thread() {
             // Threads go by their channel, with a permission of their own for writing.
@@ -464,8 +464,10 @@ impl App {
     }
 
     pub fn channel_items(&self, id: Id) -> Vec<(String, Act)> {
-        let mine = |c: &&Channel| !c.is_thread() && self.d.can(c.guild_id, CHANNELS);
-        let Some(c) = self.d.channels.get(&id).filter(mine) else { return vec![] };
+        let Some(c) = self.d.channels.get(&id) else { return vec![] };
+        if c.is_thread() || !self.d.can(c.guild_id, CHANNELS) {
+            return self.d.age_items(c);
+        }
         let edit = || req("PATCH", format!("/channels/{id}"), json!({}), "");
         let mut v: Vec<(String, Act)> = Vec::new();
         if c.kind == 4 {
@@ -490,6 +492,7 @@ impl App {
                 ask(format!("Topic of {}", c.name), &c.topic, "Empty for none", "topic", edit()),
             ));
         }
+        v.extend(self.d.age_items(c));
         v.extend(self.calm_items(c));
         let r = req("DELETE", format!("/channels/{id}"), json!({}), "");
         v.push((

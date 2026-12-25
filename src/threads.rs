@@ -232,9 +232,10 @@ impl App {
         if !self.d.channels.contains_key(&id) {
             return self.say("That conversation isn't there, or you can't see it.");
         }
-        self.open(id);
         if msg != 0 {
-            self.jump(msg);
+            self.act(Act::Goto(id, msg));
+        } else {
+            self.open(id);
         }
     }
 
@@ -425,7 +426,7 @@ impl App {
         if self.can_follow(c) {
             acts.push(("Follow", self.follow(id)));
         }
-        let col = self.d.unread(id).then_some(self.theme.colors.bright);
+        let col = self.d.lit(id).then_some(self.theme.colors.bright);
         Some(Line { text: c.name.clone(), sub, col, main: Some(Act::Open(id)), acts, ..Default::default() })
     }
 

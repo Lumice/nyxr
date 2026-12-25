@@ -402,6 +402,9 @@ impl App {
 
     /// Joins a voice channel, or the call of a direct message.
     pub fn join(&mut self, chan: Id) {
+        if self.ask_entry(chan, Act::Join(chan)) {
+            return;
+        }
         let Some(c) = self.d.channels.get(&chan) else { return };
         let guild = c.guild_id;
         if self.voice.call.as_ref().is_some_and(|v| v.chan == chan) {
@@ -664,6 +667,11 @@ impl App {
         let part = self.my_part().filter(|_| ours && chan != 0);
         let changed = self.d.heard_of(v);
         if changed && ours && chan != 0 {
+            if self.d.gate(chan).is_some() {
+                self.leave();
+                self.ask_entry(chan, Act::Join(chan));
+                return;
+            }
             if let Some(c) = self.voice.call.as_mut().filter(|c| c.chan != chan && c.until.is_none()) {
                 self.voice.count += 1;
                 c.wait_for_room(chan, self.voice.count);

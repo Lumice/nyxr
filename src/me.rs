@@ -294,6 +294,7 @@ impl App {
     pub fn user_up(&mut self, u: User) {
         if u.id == self.d.me.id {
             self.d.me = u.clone();
+            self.check_entry();
         }
         // Names and pictures in messages are looked up by person.
         for m in self.logs.values_mut().flat_map(|l| &mut l.msgs).filter(|m| m.author.id == u.id && m.webhook_id == 0) {

@@ -69,7 +69,11 @@ impl Data {
 
     pub fn badge_mentions(&self, id: Id) -> u32 {
         let n = self.mentions(id);
-        if n > 0 && self.badge_allows(id, n) { n } else { 0 }
+        if n > 0 && self.badge_allows(id, n) {
+            n
+        } else {
+            0
+        }
     }
 
     pub fn badge_allows(&self, id: Id, mentions: u32) -> bool {
@@ -192,7 +196,7 @@ impl App {
             Ok(v) => {
                 full = Some(v.len() >= PAGE);
                 for mut m in v {
-                    if !self.d.blocked(m.author.id) {
+                    if !self.d.blocked(m.author.id) && self.d.gate(m.channel_id).is_none() {
                         self.meet_mention(&mut m);
                         hits.push(m);
                     }
@@ -229,7 +233,12 @@ impl App {
         let named = m.mentions.iter().any(|u| u.id == self.d.me.id)
             || off & EVERYONE == 0 && (m.mention_everyone || m.mention_here)
             || off & ROLES == 0 && !m.mention_roles.is_empty();
-        if elsewhere || !named || self.d.blocked(m.author.id) || self.inbox().is_none() {
+        if elsewhere
+            || !named
+            || self.d.blocked(m.author.id)
+            || self.d.gate(m.channel_id).is_some()
+            || self.inbox().is_none()
+        {
             return;
         }
         let mut m = m.clone();

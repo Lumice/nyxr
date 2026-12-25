@@ -288,6 +288,8 @@ pub enum Act {
     Join(Id),
     Audience(Id),
     Topic,
+    AcceptEntry,
+    AgeMenu(Id),
     /// Calls the people of a direct message.
     Call(Id),
     Leave,
@@ -360,6 +362,7 @@ pub enum Popup {
     Forward(Box<crate::forward::Forward>),
     Audience { scroll: f32 },
     Topic { scroll: f32 },
+    Gate(Id, crate::age::Gate, Box<Act>),
     Ask(Ask),
     Way(crate::links::Way),
     Admin(Admin),
@@ -518,6 +521,7 @@ pub struct Data {
     pub stages: HashMap<Id, crate::stage::Stage>,
     pub audience: Option<Box<crate::audience::List>>,
     pub prefs: Prefs,
+    pub accepted: Vec<crate::age::Gate>,
     pub prefs_raw: String,
     pub set: Settings,
     /// Private notes about people.
@@ -1625,6 +1629,9 @@ impl App {
     }
 
     pub fn open(&mut self, id: Id) {
+        if self.ask_entry(id, Act::Open(id)) {
+            return;
+        }
         let Some(c) = self.d.channels.get(&id) else { return self.fetch_thread(id, 0, false) };
         if !c.has_text() && !c.is_forum() {
             return;
@@ -2261,6 +2268,7 @@ impl App {
                     self.d.users.entry(u.id).or_insert_with(|| u.clone());
                 }
                 self.put_channel(*c);
+                self.check_entry();
                 self.arrived();
                 self.all();
             }
@@ -2313,6 +2321,7 @@ impl App {
             Ev::GuildUp(g) => {
                 let id = g.id;
                 self.put_guild(*g);
+                self.check_entry();
                 self.order_guilds();
                 self.arrived();
                 self.lay.clear();
@@ -2335,7 +2344,9 @@ impl App {
                     }
                     g.level = props.default_message_notifications.unwrap_or(g.level);
                     g.large |= large;
+                    g.nsfw = props.nsfw.unwrap_or(g.nsfw);
                 }
+                self.check_entry();
                 self.all();
             }
             Ev::GuildDel(id) => {
@@ -2411,6 +2422,7 @@ impl App {
                 let shown = |s: &Settings| (s.status.clone(), s.custom_status.clone());
                 let old = shown(&self.d.set);
                 self.settings(*s);
+                self.check_entry();
                 if old != shown(&self.d.set) {
                     // Other people see what this connection says, not the setting.
                     let (status, doing) = (&self.d.set.status, self.d.set.custom_status.wire());
@@ -2507,7 +2519,11 @@ impl App {
                     Ok(f) => {
                         s.total = f.total;
                         let have: HashSet<Id> = s.hits.iter().map(|m| m.id).collect();
-                        s.hits.extend(f.messages.into_iter().filter(|m| !have.contains(&m.id)));
+                        s.hits.extend(
+                            f.messages
+                                .into_iter()
+                                .filter(|m| !have.contains(&m.id) && self.d.gate(m.channel_id).is_none()),
+                        );
                         s.hits.iter_mut().for_each(|m| m.thread = None);
                         threads = f.threads;
                     }
@@ -2639,6 +2655,7 @@ impl App {
         let g = Guild {
             id: g.id,
             owner: g.properties.owner_id,
+            nsfw: g.properties.nsfw.unwrap_or_default(),
             name: g.properties.name,
             icon: g.properties.icon,
             roles: g.roles.into_iter().map(|r| (r.id, r)).collect(),
@@ -2662,6 +2679,8 @@ impl App {
 
     fn settings(&mut self, mut s: Settings) {
         if let Some(p) = Prefs::parse(&s.synced_preferences) {
+            // Once saved, a later revocation from another client must take effect.
+            self.d.accepted.retain(|g| !p.agreed.contains(g));
             self.d.prefs = p;
         }
         self.d.prefs_raw = std::mem::take(&mut s.synced_preferences);
@@ -2688,6 +2707,7 @@ impl App {
             old = Data::default();
         }
         // After a lost connection nobody turns into a stranger.
+        self.d.accepted = old.accepted;
         self.d.users = old.users;
         for u in r.users.into_iter().chain([r.user]) {
             self.d.users.insert(u.id, u);
@@ -2738,6 +2758,7 @@ impl App {
             // Perhaps a thread that isn't followed.
             self.fetch_thread(want, 0, true);
         }
+        self.check_entry();
         self.rejoin();
         self.all();
         crate::give_back_memory();
@@ -2888,7 +2909,9 @@ impl App {
                     _ => false,
                 };
         if !mine && !looking && !muted && loud && !blocked && m.flags & (1 << 12) == 0 && self.d.set.status != "dnd" {
-            self.notify(&m, &c);
+            if self.d.gate(chan).is_none() {
+                self.notify(&m, &c);
+            }
             if self.cfg.notify && !self.cfg.streamer {
                 self.cue(crate::voice::Cue::Message);
             }
@@ -3002,6 +3025,9 @@ impl App {
         let full = matches!(a, Act::FullProfile(_));
         match a {
             Act::Block | Act::Row | Act::Volume(_) => {}
+            Act::AgeMenu(id) => self.age_menu(id),
+            Act::AcceptEntry => self.accept_entry(),
+            Act::Voice(id) if self.ask_entry(id, Act::Voice(id)) => {}
             Act::Voice(id) => {
                 self.open(id);
                 if self.d.can_in(id, 20) {
@@ -3255,7 +3281,9 @@ impl App {
             Act::UnFav(id) => self.unkeep(id),
             Act::Poll(a) => self.poll_act(a),
             Act::StatusTime(id) => self.status_time(id),
-            Act::StatusEmoji => self.over(Popup::Picker { tab: Tab::Emoji, q: String::new(), react: None, scroll: 0.0 }),
+            Act::StatusEmoji => {
+                self.over(Popup::Picker { tab: Tab::Emoji, q: String::new(), react: None, scroll: 0.0 })
+            }
             Act::Emoji(e) if self.choosing_status() => self.choose_status(e),
             Act::Emoji(e) if self.poll_emoji(&e) => {}
             Act::Emoji(e) => {
@@ -3383,6 +3411,7 @@ impl App {
                 self.log().told = true;
                 self.jump(id);
             }
+            Act::Goto(c, id) if self.ask_entry(c, Act::Goto(c, id)) => {}
             Act::Goto(c, id) => {
                 if matches!(self.popup, Some(Popup::Pins(_))) {
                     self.popup = None;
@@ -3587,7 +3616,7 @@ impl App {
     }
 
     /// Changes what the account keeps for every client.
-    fn change_prefs(&self, change: impl FnOnce(&str) -> Option<String> + Send + 'static) {
+    pub(crate) fn change_prefs(&self, change: impl FnOnce(&str) -> Option<String> + Send + 'static) {
         // Two changes at once would undo each other.
         static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
         self.net.job(move |h| {

@@ -54,6 +54,7 @@ USERS[4]["bot"] = True
 # A picture that moves.
 USERS[3]["avatar"] = "a_3"
 ME = USERS[0]
+ME["nsfw_allowed"] = True
 MINE = {"bio": "Night shift at the relay.", "pronouns": None, "accent_color": 0x9cbfae, "banner": None, "traits": ["premium"]}
 # The own profile in single servers.
 THERE = {}

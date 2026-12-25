@@ -172,8 +172,9 @@ pub fn guild_rows(d: &Data, g: Id, collapsed: &HashSet<Id>, open: Id) -> Vec<Id>
         out.push(cat.id);
         // What is new stays in sight when the rest is folded away.
         let quiet = d.hushed(cat.id);
-        let kept =
-            |c: &Channel| !collapsed.contains(&cat.id) || c.id == open || d.badge_mentions(c.id) > 0 || !quiet && d.lit(c.id);
+        let kept = |c: &Channel| {
+            !collapsed.contains(&cat.id) || c.id == open || d.badge_mentions(c.id) > 0 || !quiet && d.lit(c.id)
+        };
         out.extend(all.iter().filter(|c| c.kind != 4 && c.parent_id == cat.id && kept(c)).map(|c| c.id));
     }
     let threads = d.followed(g, open);
@@ -2966,6 +2967,7 @@ impl App {
             Popup::Switcher { q, sel } => self.switcher_view(cv, q, *sel),
             Popup::Forward(f) => self.forward_view(cv, f),
             Popup::Audience { scroll } => self.audience_view(cv, scroll),
+            Popup::Gate(id, scope, _) => self.gate_view(cv, *id, *scope),
             Popup::Topic { scroll } => self.topic_view(cv, scroll),
             Popup::Zoom(z) => self.zoom_view(cv, z),
             Popup::Ask(a) => self.ask_view(cv, a),

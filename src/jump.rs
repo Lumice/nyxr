@@ -161,10 +161,10 @@ impl App {
             Some(Target::Guild(_)) => self.say(NONE),
             Some(Target::Chan { guild, chan, msg }) => {
                 if self.d.sees(chan) {
-                    self.open(chan);
-                    // A forum shows posts, not messages.
                     if msg != 0 && self.d.channels.get(&chan).is_some_and(|c| c.has_text()) {
-                        self.jump(msg);
+                        self.act(Act::Goto(chan, msg));
+                    } else {
+                        self.open(chan);
                     }
                 } else if !self.d.channels.contains_key(&chan) && self.d.guild(guild).is_some_and(|g| g.threads) {
                     // Perhaps a thread that isn't followed.
