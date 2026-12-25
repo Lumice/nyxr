@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Send your camera on Windows 10 and 11, up to 720p and 30 frames a second. Only
+  your own preview is mirrored. On Windows N, install the Media Feature Pack.
+- Add a comment when you forward a message, except where slow mode prevents it.
+- Filter public servers by category.
+- Click the number of listeners on a stage you are in to see who they are.
+- Send files over 100 MB, with progress and a way to cancel, where the instance
+  allows it.
+
 ## 0.4.0
 
 - Runs on macOS, on Apple silicon and Intel: an app with its own notifications, file

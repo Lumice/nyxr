@@ -121,6 +121,11 @@ impl Read for Stream<'_, '_> {
 
 const INVALID: &str = "Invalid upload plan. Try sending again.";
 
+/// A file never goes out in the open when the instance itself is reached over HTTPS.
+fn allowed(api: &str, to: &str) -> bool {
+    to.starts_with("https://") || (to.starts_with("http://") && !api.starts_with("https://"))
+}
+
 impl Transfer<'_> {
     fn send(&mut self, h: &Http, source: &Source, plan: &Plan) -> Result<(), String> {
         source.check()?;
@@ -155,7 +160,7 @@ impl Transfer<'_> {
         let mut left = size;
         for (i, part) in parts.iter().enumerate() {
             self.cancel.check()?;
-            if part.part_number != i as u64 + 1 || !crate::web(&part.upload_url) {
+            if part.part_number != i as u64 + 1 || !allowed(&h.api, &part.upload_url) {
                 return Err(INVALID.into());
             }
             let n = left.min(part_size);
@@ -250,6 +255,14 @@ pub fn send(
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn files_stay_encrypted_when_the_instance_is() {
+        assert!(allowed("https://api.example", "https://files.example/a"));
+        assert!(!allowed("https://api.example", "http://files.example/a"));
+        assert!(allowed("http://127.0.0.1:1", "http://127.0.0.1:1/a"));
+        assert!(!allowed("http://127.0.0.1:1", "file:///etc/passwd"));
+    }
 
     #[test]
     fn cancellation_stops_reading_at_the_next_buffer() {

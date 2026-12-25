@@ -31,7 +31,7 @@ Unofficial. Not made or endorsed by Fluxer.
 - Pictures, files, GIFs, stickers and emoji, including animated ones
 - Attach by dialog, paste or drag and drop, several files at once, with a
   preview, a description and a spoiler cover for each. Save received files
-- Forward messages to other channels and people
+- Forward messages to other channels and people, with a comment if you like
 - Unsent text is kept for each channel, also over a restart. A message that
   could not be sent stays, to be sent again, changed or removed
 - Links to Fluxer channels and messages open inside nyxr
@@ -59,6 +59,7 @@ Unofficial. Not made or endorsed by Fluxer.
 - Voice channels and calls, with noise and echo removal that run on your
   computer, and a volume for each person. Drag people to another channel
 - Watch cameras in voice channels and direct calls. Send your own on Linux
+  and Windows
 - Share one screen or window, up to 1080p and 30 frames a second
 - Watch the screen that someone shares in a call, in the chat or in the whole
   window, or floating where you like, with zoom and its own volume
@@ -92,12 +93,10 @@ Unofficial. Not made or endorsed by Fluxer.
 - Eight themes, light and dark, your own from three colours, and separate sizes
   for text, emoji and reactions
 
-Not yet: sending a camera on Windows, and screens or cameras on macOS. The list of
-who listens to a stage. Filtering public servers by category. Adding a comment to
-a forwarded message. Files over 100 MB can't be attached. Signing another device
-out (Fluxer asks for your password, which nyxr never does). The key for push to
-talk works while the nyxr window has focus: niri, for one, offers programs no keys
-beyond that.
+Not yet: screens or cameras on macOS. Files over 100 MB in the first message of a
+forum post. Signing another device out (Fluxer asks for your password, which nyxr
+never does). The key for push to talk works while the nyxr window has focus: niri,
+for one, offers programs no keys beyond that.
 
 | | |
 | --- | --- |
@@ -169,7 +168,8 @@ What is different from Linux:
   choose a monitor or window in the Windows picker. Windows marks what you
   share. Closing that window stops the share. To watch, click **live** next
   to a person's name.
-- You can watch cameras. Sending your own needs Linux for now.
+- **Turn on camera** sends your own, up to 720p and 30 frames a second. Windows N
+  needs the Media Feature Pack for it.
 - nyxr sends VP8 and can show VP8 and H.264. On Windows N, install the Media
   Feature Pack under Optional features and restart Windows to watch H.264.
 - It needs none of the programs above. Only `mpv` is still used for videos when it
