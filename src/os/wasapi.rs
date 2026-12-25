@@ -11,6 +11,13 @@ use windows_sys::core::{GUID, HRESULT};
 use windows_sys::Win32::Foundation::{CloseHandle, E_ACCESSDENIED, HANDLE, WAIT_OBJECT_0};
 use windows_sys::Win32::System::Threading::*;
 
+#[path = "win_sound.rs"]
+mod win_sound;
+pub use win_sound::{can_share_sound, screen_sound};
+
+const I_CLIENT: GUID = GUID::from_u128(0x1cb9ad4c_dbfa_4c32_b178_c2f568a703b2);
+const I_CAPTURE: GUID = GUID::from_u128(0xc8adbd64_e71e_48a0_a4de_185c395cd317);
+
 type Res<T> = Result<T, HRESULT>;
 
 // Places in mmdeviceapi.h, propsys.h and audioclient.h. The object comes first.
@@ -34,6 +41,21 @@ struct Format {
     frame: u16,
     bits: u16,
     more: u16,
+}
+
+impl Format {
+    fn floats(channels: u16) -> Self {
+        const FLOATS: u16 = 3;
+        Self {
+            tag: FLOATS,
+            channels,
+            rate: 48000,
+            bytes: 48000 * 4 * u32::from(channels),
+            frame: 4 * channels,
+            bits: 32,
+            more: 0,
+        }
+    }
 }
 
 /// PROPERTYKEY
@@ -164,27 +186,16 @@ impl Sound {
     }
 
     fn make(mic: bool, want: &str) -> Res<Sound> {
-        const I_CLIENT: GUID = GUID::from_u128(0x1cb9ad4c_dbfa_4c32_b178_c2f568a703b2);
-        const I_MIC: GUID = GUID::from_u128(0xc8adbd64_e71e_48a0_a4de_185c395cd317);
         const I_OUT: GUID = GUID::from_u128(0xf294acfc_3146_4483_a7bf_addca7c260e2);
         const IN_PROCESS: u32 = 1;
         // Ring the bell; convert from and to what the device does, and do it well.
         const HOW: u32 = 0x0004_0000 | 0x8000_0000 | 0x0800_0000;
-        const FLOATS: u16 = 3;
         const MS: i64 = 10_000;
 
         let _com = Com::free();
         let all = all()?;
         let channels = if mic { 1 } else { 2 };
-        let format = Format {
-            tag: FLOATS,
-            channels,
-            rate: 48000,
-            bytes: 48000 * 4 * u32::from(channels),
-            frame: 4 * channels,
-            bits: 32,
-            more: 0,
-        };
+        let format = Format::floats(channels);
         // SAFETY: IMMDeviceEnumerator::GetDevice, IMMDevice::Activate, and of IAudioClient
         // Initialize, SetEventHandle, GetService and Start. Everything passed outlives its call,
         // and the event outlives the client.
@@ -198,7 +209,7 @@ impl Sound {
             ok(client.at::<Initialize>(3)(client.ptr(), 0, HOW, long, 0, &format, null()))?;
             let bell = Bell(CreateEventW(null(), 0, 0, null()));
             ok(client.at::<Set<HANDLE>>(13)(client.ptr(), bell.0))?;
-            let kind = if mic { &I_MIC } else { &I_OUT };
+            let kind = if mic { &I_CAPTURE } else { &I_OUT };
             let port = Obj::got(|p| client.at::<With<*const GUID, Any>>(14)(client.ptr(), kind, p))?;
             // The thread that made this is there for sound alone.
             SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);

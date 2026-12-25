@@ -338,11 +338,17 @@ impl App {
 
     pub fn choose_share(&mut self) {
         let Some(c) = &self.voice.call else { return };
-        if !cfg!(target_os = "linux") && !self.headless {
+        if !cfg!(any(windows, target_os = "linux")) && !self.headless {
             return self.share_screen(false, c.chan, c.no);
         }
         if !self.may_share() {
             return self.say("You can't share a screen here.");
+        }
+        #[cfg(windows)]
+        if !self.headless && !crate::os::can_share_sound() {
+            let (chan, no) = (c.chan, c.no);
+            self.say("Sound is off because Windows can't leave the call out.");
+            return self.share_screen(false, chan, no);
         }
         let items = vec![
             ("Screen only".into(), Act::StartShare(false, c.chan, c.no)),
