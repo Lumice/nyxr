@@ -183,7 +183,7 @@ def run(tour, binary, out):
             bad.append("the session was not saved")
     if p.returncode:
         bad.append(f"exit {p.returncode}: {p.stderr.strip()[-600:]}")
-    bad += [x for x in p.stderr.splitlines() if "skipped an event" in x]
+    bad += [x for x in p.stderr.splitlines() if "skipped an event" in x or x.startswith("stale at")]
     if "s3cr3t" in p.stdout + p.stderr:
         bad.append("a webhook token was printed")
     checks = re.findall(r"check (.*): (\d+) stale pixels", p.stdout)

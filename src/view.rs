@@ -344,6 +344,7 @@ impl App {
         self.glows.get_mut().clear();
         self.texts.clear();
         self.dots.clear();
+        self.minute = None;
         self.polls_unseen();
         let whole = cv.clip == Rect::new(0, 0, self.size.0, self.size.1);
         let (day, hour, min, ..) = crate::local(crate::now());
@@ -2861,6 +2862,9 @@ impl App {
         if let Some(o) = pr.timezone_offset {
             let there = crate::utc_clock(crate::now() + o as i64 * 60);
             head(&mut out, &mut y, &format!("Local time {there}"));
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+            let left = 60_000 - now.as_millis() as u64 % 60_000;
+            self.minute = Some(Instant::now() + Duration::from_millis(left));
         }
         head(&mut out, &mut y, &format!("On Fluxer since {}", crate::date(unix_secs(user))));
         if let Some(j) = pr.guild_member.as_ref().and_then(|m| iso_secs(&m.joined_at)) {

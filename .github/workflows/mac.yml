@@ -11,7 +11,7 @@ jobs:
       matrix:
         include:
           - { os: macos-26-intel, arch: x86_64 }
-          - { os: macos-26, arch: arm64 }
+          - { os: macos-15, arch: arm64 }
     runs-on: ${{ matrix.os }}
     env: { MACOSX_DEPLOYMENT_TARGET: "11.0" }
     steps:
@@ -68,7 +68,11 @@ jobs:
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
           cargo build --locked
-          "$RUNNER_TEMP/py/bin/python" tests/tour.py --only updates
+          # Calls need the opus inside the app.
+          ditto unpacked/nyxr.app debug.app
+          cp target/debug/nyxr debug.app/Contents/MacOS/nyxr
+          codesign --force --sign - debug.app
+          "$RUNNER_TEMP/py/bin/python" tests/tour.py --only updates --bin debug.app/Contents/MacOS/nyxr
       - name: Sound and notifications
         if: ${{ !cancelled() }}
         run: |

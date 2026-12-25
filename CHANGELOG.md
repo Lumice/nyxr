@@ -4,6 +4,7 @@
 
 - Runs on macOS, on Apple silicon and Intel: an app with its own notifications, file
   dialogs, shortcuts with Command, and calls through CoreAudio.
+- Fixed: the local time on an open profile stood still.
 
 ## 0.2.0
 

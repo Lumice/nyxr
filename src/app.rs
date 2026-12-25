@@ -926,6 +926,8 @@ pub struct App {
     tidy_at: Option<Instant>,
     /// When "today" turns into "yesterday".
     pub midnight: Option<Instant>,
+    /// When a clock on the screen shows the next minute.
+    pub minute: Option<Instant>,
     search_at: Option<Instant>,
     pub tip: Option<crate::tips::Tip>,
     /// Where icons are, their drawings by size, and the one whose name shows.
@@ -1045,6 +1047,7 @@ impl App {
             ack_at: None,
             tidy_at: None,
             midnight: None,
+            minute: None,
             search_at: None,
             tip: None,
             signs: vec![],
@@ -4070,6 +4073,7 @@ impl App {
             self.search_at,
             self.tidy_at,
             self.midnight,
+            self.minute,
             self.pull_at,
             self.hush,
             self.slow_wake(),
@@ -4172,6 +4176,10 @@ impl App {
         }
         if self.midnight.is_some_and(|t| t <= now) {
             self.midnight = None;
+            self.all();
+        }
+        if self.minute.is_some_and(|t| t <= now) {
+            self.minute = None;
             self.all();
         }
         let n = self.typing.len();

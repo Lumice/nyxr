@@ -202,8 +202,13 @@ pub fn run(path: &str) {
                 let part = buf.clone();
                 a.all();
                 paint(&mut a, &mut buf);
-                let bad = part.iter().zip(&buf).filter(|(a, b)| a != b).count();
-                println!("check {arg}: {bad} stale pixels");
+                let bad = part.iter().zip(&buf).enumerate().filter(|(_, (a, b))| a != b);
+                let at: Vec<Rect> =
+                    bad.map(|(i, _)| Rect::new(i as i32 % a.size.0, i as i32 / a.size.0, 1, 1)).collect();
+                println!("check {arg}: {} stale pixels", at.len());
+                if let Some(r) = at.iter().copied().reduce(|a, b| a.union(&b)) {
+                    eprintln!("stale at {} {}, {} by {}", r.x, r.y, r.w, r.h);
+                }
             }
             "paste" => {
                 // `\\n` stands for a new line, and @NAME for the text that copying this theme gives.

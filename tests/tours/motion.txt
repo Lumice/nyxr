@@ -49,7 +49,7 @@ move 600 400
 wheel -2000
 wait 100
 press Flip(Smooth
-wait 100
+wait 300
 moving off
 key esc
 wait 100
