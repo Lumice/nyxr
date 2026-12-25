@@ -1401,6 +1401,12 @@ impl App {
         let c = self.ed.cursor();
         let line = self.ed.with_buffer(|b| b.lines.get(c.line).map(|l| l.text().to_string()).unwrap_or_default());
         let Some(before) = line.get(..c.index) else { return };
+        if c.line == 0 && before.trim_start().starts_with('/') {
+            self.comp = self.slash_complete(before);
+            if self.comp.is_some() {
+                return;
+            }
+        }
         let Some(start) = before.rfind([':', '@', '#']) else { return };
         let word = before[start + 1..].to_lowercase();
         let glued = before[..start].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == ':');
@@ -1552,7 +1558,12 @@ impl App {
         if content.is_empty() && self.files.is_empty() || self.slow_left(self.chan) > 0 {
             return;
         }
-        let mut body = json!({"content": content});
+        let mut body = if content.starts_with('/') {
+            let Some(body) = self.slash_body(&content) else { return };
+            body
+        } else {
+            json!({"content":content})
+        };
         if !self.files.is_empty() {
             body["attachments"] = crate::attach::listed(&self.files).into();
         }
@@ -2559,6 +2570,11 @@ impl App {
                     }
                 }
                 self.all();
+            }
+            Ev::CommandDm(from, c, text) => {
+                let id = c.id;
+                self.on_ev(Ev::ChannelUp(c));
+                self.send_direct(from, id, text);
             }
             Ev::Direct(c) => {
                 let id = c.id;

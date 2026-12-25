@@ -53,6 +53,7 @@ mod report;
 mod save;
 mod script;
 mod server;
+mod slash;
 mod sounds;
 mod stage;
 mod streamer;

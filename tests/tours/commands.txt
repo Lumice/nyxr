@@ -1,0 +1,46 @@
+size 1100 740
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 900
+type /m
+check choices
+shot choices.png
+key tab
+type opens the gate
+key enter
+wait 500
+type /spoiler the answer
+key enter
+wait 500
+type /tts the gate is open
+key enter
+wait 500
+type /nick Night watch
+key enter
+wait 700
+type /ban <@1003> 0 test
+key enter
+wait 500
+check before ban
+shot review.png
+press Close
+type /msg @jun
+key tab
+type bring the key
+key enter
+wait 1000
+where private
+type /gif relay
+key enter
+wait 500
+check picker
+press Picker(Favs
+key esc
+type /msg @not-a-person a private note
+key enter
+wait 500
+text invalid

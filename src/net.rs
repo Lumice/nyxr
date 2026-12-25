@@ -239,6 +239,7 @@ pub enum Ev {
     Posted(Id, Res<Box<Channel>>),
     /// A direct message channel that was asked for by name.
     Direct(Box<Channel>),
+    CommandDm(Id, Box<Channel>, String),
     Image(u64, Option<Decoded>),
     Clipboard(Clip),
     /// Fluxer didn't take a new order, and how it was before.
@@ -272,6 +273,7 @@ pub enum Clip {
 pub struct Http {
     pub(crate) agent: ureq::Agent,
     pub presigned: bool,
+    pub dms_disabled: bool,
     pub api: String,
     pub media: String,
     pub gateway: String,
@@ -346,6 +348,7 @@ impl Http {
             per_server: crate::here::gate(&v["limits"]),
             hosts: crate::jump::hosts(&v, instance),
             limits: v["limits"].clone(),
+            dms_disabled: v["community"]["direct_messages_disabled"] == true,
             presigned: v["features"]["presigned_attachment_uploads"] == true,
             token: Mutex::new(String::new()),
             agent,
@@ -1159,6 +1162,7 @@ pub fn fake(api: String) -> (Net, mpsc::Receiver<Ev>, mpsc::Receiver<Value>) {
         hosts: vec![],
         limits: Value::Null,
         presigned: false,
+        dms_disabled: false,
         token: Mutex::default(),
         agent: agent(),
     };
@@ -1233,6 +1237,7 @@ mod tests {
             hosts: vec![],
             limits: Value::Null,
             presigned: false,
+            dms_disabled: false,
             token: Mutex::default(),
         };
         Net::start(http, Arc::new(|_| {}))
