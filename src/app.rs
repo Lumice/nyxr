@@ -216,6 +216,7 @@ pub enum Act {
     Rework(String),
     /// Gives it up.
     Unsend(String),
+    RetryHistory,
     CancelCtx,
     Login,
     Logout,
@@ -411,9 +412,9 @@ pub struct Log {
     missed: Id,
     pub loading: bool,
     /// The last request; answers to older ones are dropped.
-    want: Option<At>,
+    want: Option<u64>,
     pub loaded: bool,
-    pub error: Option<String>,
+    pub error: Option<At>,
     pub scroll: f32,
     /// Arrived while scrolled up; their height is added to `scroll` next frame.
     pub grew: Vec<Id>,
@@ -1217,11 +1218,18 @@ impl App {
         }
         a.theme = Rc::new(a.dress((*a.theme).clone()));
         a.restyle();
-        match std::fs::read_to_string(token_path()) {
-            Ok(t) if !t.trim().is_empty() => a.net.connect(t.trim().to_string()),
-            _ => a.screen = Screen::Login { code: None, error: None, busy: false },
+        if !a.net.http.api.is_empty() {
+            a.sign_in();
         }
         a
+    }
+
+    fn sign_in(&mut self) {
+        self.offline = None;
+        match std::fs::read_to_string(token_path()) {
+            Ok(t) if !t.trim().is_empty() => self.net.connect(t.trim().to_string()),
+            _ => self.screen = Screen::Login { code: None, error: None, busy: false },
+        }
     }
 
     pub fn px(&self, n: f32) -> i32 {
@@ -1457,7 +1465,7 @@ impl App {
     /// Asks a server once for people whose names begin like this.
     pub fn ask_for_names(&mut self, guild: Id, word: &str) {
         let new = guild != 0 && !word.is_empty() && !self.asked.contains(&(guild, text_key(word)));
-        if new && self.ask.spare(Instant::now()) {
+        if new && self.offline.is_none() && self.ask.spare(Instant::now()) {
             self.asked.insert((guild, text_key(word)));
             self.net.gateway(8, json!({"guild_id": guild.to_string(), "query": word, "limit": 8}));
         }
@@ -1739,20 +1747,22 @@ impl App {
     /// Asks again for history that failed to load.
     fn heal(&mut self) {
         let Some(log) = self.logs.get_mut(&self.chan) else { return };
-        if log.error.take().is_some() && !log.loaded {
-            self.load(At::Newest);
+        if let Some(at) = log.error.take() {
+            self.load(at);
         }
     }
 
     pub fn load(&mut self, at: At) {
         let channel = self.chan;
+        self.nonce += 1;
+        let request = self.nonce;
         let log = self.log();
         // Jumping somewhere else replaces whatever was on its way.
         if channel == 0 || log.loading && !matches!(at, At::Around(_)) {
             return;
         }
         log.loading = true;
-        log.want = Some(at);
+        log.want = Some(request);
         log.error = None;
         let mut path = format!("/channels/{channel}/messages?limit={PAGE}");
         match at {
@@ -1761,7 +1771,7 @@ impl App {
             At::After(id) => path += &format!("&after={id}"),
             At::Around(id) => path += &format!("&around={id}"),
         }
-        self.net.side(move |h| Some(Ev::Messages { channel, at, res: h.get(&path) }));
+        self.net.side(move |h| Some(Ev::Messages { request, channel, at, res: h.get(&path) }));
     }
 
     /// Shows one message of the open channel, fetching its surroundings if needed.
@@ -1979,7 +1989,7 @@ impl App {
 
     fn ack(&mut self, chan: Id) {
         let Some(last) = self.d.channels.get(&chan).map(|c| c.last_message_id).filter(|l| *l != 0) else { return };
-        self.d.reads.insert(chan, (last, 0));
+        self.save_read(chan, (last, 0), false);
         // Reading the only new post of a forum leaves nothing new there.
         let d = &self.d;
         let forum = d.channels.get(&chan).map_or(0, |c| c.parent_id);
@@ -1989,8 +1999,20 @@ impl App {
                 self.ack(forum);
             }
         }
-        self.net.fire("POST", format!("/channels/{chan}/messages/{last}/ack"), Some(json!({"mention_count": 0})));
         self.all();
+    }
+
+    fn save_read(&mut self, channel: Id, to: (Id, u32), manual: bool) {
+        let was = self.d.reads.insert(channel, to);
+        let path = format!("/channels/{channel}/messages/{}/ack", to.0);
+        let mut body = json!({"mention_count": to.1});
+        if manual {
+            body["manual"] = true.into();
+        }
+        self.net.job(move |h| {
+            h.call("POST", &path, Some(body)).err()?;
+            Some(Ev::ReadFailed { channel, to, was, manual })
+        });
     }
 
     fn mark_unread(&mut self, id: Id) {
@@ -2001,10 +2023,8 @@ impl App {
         let last = log.msgs.iter().take_while(|m| m.id < id).last().map_or(id - 1, |m| m.id);
         (log.mark, log.told) = (last, true);
         let pings = log.msgs.iter().filter(|m| m.id > last && m.mentions.iter().any(|u| u.id == me)).count();
-        self.d.reads.insert(chan, (last, pings as u32));
+        self.save_read(chan, (last, pings as u32), true);
         (self.kept, self.ack_at) = (chan, None);
-        let body = json!({"mention_count": pings, "manual": true});
-        self.net.fire("POST", format!("/channels/{chan}/messages/{last}/ack"), Some(body));
         self.all();
     }
 
@@ -2069,6 +2089,11 @@ impl App {
     pub fn on_ev(&mut self, ev: Ev) {
         match ev {
             Ev::Checked(r) => self.checked(r),
+            Ev::Discovered(h) => {
+                self.net = Net::start(*h, self.net.tx.clone());
+                self.sign_in();
+                self.all();
+            }
             Ev::Ready(r) => self.ready(*r),
             Ev::Resumed => {
                 self.ask.cut(Instant::now());
@@ -2092,6 +2117,9 @@ impl App {
                 self.all();
             }
             Ev::LoggedOut => {
+                self.net.disconnected();
+                self.offline = None;
+                self.typing.clear();
                 self.stop_camera();
                 self.stop_sharing();
                 let _ = std::fs::remove_file(token_path());
@@ -2134,6 +2162,9 @@ impl App {
                 self.all();
             }
             Ev::Update(mut p) => {
+                if let Some(text) = &p.content {
+                    self.pending.retain(|q| q.edit != Some(p.id) || q.body["content"].as_str() != Some(text.as_str()));
+                }
                 if let Some(mut t) = p.thread.take() {
                     t.guild_id = self.guild_of(p.channel_id);
                     self.put_channel(*t);
@@ -2214,6 +2245,23 @@ impl App {
                     self.lay.forget(message);
                     self.all();
                 }
+            }
+            Ev::ReadFailed { channel, to, was, manual } => {
+                if self.d.reads.get(&channel) != Some(&to) {
+                    return;
+                }
+                self.d.reads.remove(&channel);
+                if let Some(old) = was {
+                    self.d.reads.insert(channel, old);
+                }
+                if manual && self.kept == channel {
+                    self.kept = 0;
+                    let mark = self.d.read_to(channel);
+                    if let Some(log) = self.logs.get_mut(&channel) {
+                        log.mark = mark;
+                    }
+                }
+                self.say("Couldn't save the read mark. Try again.");
             }
             Ev::Ack(r) => {
                 // The answer to an older one may come after more was read.
@@ -2435,7 +2483,7 @@ impl App {
                     self.fetch_grid(false);
                 }
             }
-            Ev::Messages { channel, at, res } => self.messages(channel, at, res),
+            Ev::Messages { request, channel, at, res } => self.messages(request, channel, at, res),
             Ev::MemberList(e) => self.people_came(*e),
             Ev::Done(r) => self.done(r),
             Ev::SignedIn(r) => {
@@ -2660,6 +2708,15 @@ impl App {
         let mut old =
             std::mem::replace(&mut self.d, Data { me: r.user.clone(), max_file, global_emoji, ..Default::default() });
         if old.me.id != self.d.me.id {
+            if old.me.id != 0 {
+                // A different account signed in after the session ended.
+                self.stash(0);
+                self.drafts.clear();
+                self.drafts_read = false;
+                self.pending.clear();
+                self.search = None;
+                self.chan = 0;
+            }
             old = Data::default();
         }
         // After a lost connection nobody turns into a stranger.
@@ -2718,13 +2775,18 @@ impl App {
         crate::give_back_memory();
     }
 
-    fn messages(&mut self, channel: Id, at: At, res: Result<Vec<Message>, String>) {
-        let Some(log) = self.logs.get_mut(&channel).filter(|l| l.want == Some(at)) else { return };
+    fn messages(&mut self, request: u64, channel: Id, at: At, res: Result<Vec<Message>, String>) {
+        let Some(log) = self.logs.get_mut(&channel).filter(|l| l.want == Some(request)) else { return };
         log.loading = false;
         log.want = None;
         match res {
             Ok(mut v) => {
                 v.sort_by_key(|m| m.id);
+                v.dedup_by_key(|m| m.id);
+                if v.iter().any(|m| m.id == 0 || m.channel_id != channel || m.author.id == 0) {
+                    log.error = Some(at);
+                    return self.all();
+                }
                 let mut log = std::mem::take(log);
                 self.take_threads(channel, v.iter_mut());
                 let full = v.len() >= PAGE;
@@ -2747,10 +2809,11 @@ impl App {
                             c.last_message_id = c.last_message_id.max(l.id);
                         }
                     }
-                    At::Before(_) => {
+                    At::Before(id) => {
+                        v.retain(|m| m.id < id);
+                        log.more = full && !v.is_empty();
                         v.append(&mut log.msgs);
                         log.msgs = v;
-                        log.more = full;
                     }
                     At::After(id) => {
                         v.retain(|m| m.id > id);
@@ -2800,7 +2863,7 @@ impl App {
                 }
                 self.poll_loaded(channel);
             }
-            Err(e) => log.error = Some(e),
+            Err(_) => log.error = Some(at),
         }
         self.ask_members(channel);
         self.want_ack();
@@ -2823,6 +2886,10 @@ impl App {
         if let Some(n) = m.nonce.as_str().filter(|_| mine) {
             self.pending.retain(|p| p.nonce != n);
         }
+        // The send reply and its gateway echo can arrive in either order.
+        if mine && self.logs.get(&chan).is_some_and(|l| l.msgs.iter().any(|old| old.id == id)) {
+            return;
+        }
         if mine && matches!(m.kind, 0 | 19) {
             self.cool_from(chan, 0);
         }
@@ -2834,7 +2901,7 @@ impl App {
         let Some(c) = self.d.channels.get_mut(&chan) else { return };
         let before = c.last_message_id;
         c.last_message_id = before.max(id);
-        if c.is_thread() && id != chan {
+        if c.is_thread() && id != chan && (!mine || id > before) {
             c.message_count += 1;
             self.lay.forget(chan);
         }
@@ -2843,8 +2910,10 @@ impl App {
         let caught_up = before <= self.d.read_to(chan);
         let read = self.d.reads.entry(chan).or_insert((0, 0));
         if mine {
-            *read = (id, 0);
-        } else if ping || c.is_dm() && !blocked {
+            if id > read.0 {
+                *read = (id, 0);
+            }
+        } else if id > read.0 && (ping || c.is_dm() && !blocked) {
             read.1 += 1;
         }
         // What blocked people write is as good as read, unless more is new.
@@ -2869,7 +2938,7 @@ impl App {
             }
         }
         let mut back = false;
-        if let Some(log) = self.logs.get_mut(&chan).filter(|l| l.loaded || l.loading) {
+        if let Some(log) = self.logs.get_mut(&chan).filter(|l| l.loaded || l.loading || mine) {
             // Read up to here: what comes while nobody looks is new.
             if !mine && !blocked && caught_up && (!looking || log.scroll > 0.0) {
                 (log.mark, log.told) = (before, false);
@@ -2898,7 +2967,8 @@ impl App {
                         log.more = true;
                     }
                 }
-                log.msgs.push(m);
+                let i = log.msgs.partition_point(|old| old.id < id);
+                log.msgs.insert(i, m);
             }
         }
         if back {
@@ -3316,6 +3386,7 @@ impl App {
             Act::Resend(n) => self.retry(&n),
             Act::Rework(n) => self.rework(&n),
             Act::Unsend(n) => self.unsend(&n),
+            Act::RetryHistory => self.heal(),
             Act::Login => {
                 self.screen = Screen::Login { code: None, error: None, busy: true };
                 self.net.login();
@@ -4367,8 +4438,10 @@ impl App {
         .into_iter()
         .flatten()
         .min();
-        if let Some(t) = self.ask.wake(Instant::now()) {
-            v = Some(v.map_or(t, |v| v.min(t)));
+        if self.offline.is_none() {
+            if let Some(t) = self.ask.wake(Instant::now()) {
+                v = Some(v.map_or(t, |v| v.min(t)));
+            }
         }
         for t in &self.typing {
             v = Some(v.map_or(t.2, |v| v.min(t.2)));
@@ -4392,7 +4465,9 @@ impl App {
 
     pub fn tick(&mut self) {
         let now = Instant::now();
-        self.send_asks();
+        if self.offline.is_none() {
+            self.send_asks();
+        }
         self.voice_tick(now);
         if self.toast_wake().is_some_and(|t| t <= now) {
             self.toast_moves();

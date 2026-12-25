@@ -5,7 +5,7 @@
 use crate::app::{Act, App};
 use crate::attach::Waiting;
 use crate::canvas::{Canvas, Rect};
-use crate::model::Id;
+use crate::model::{Id, Message, MessagePatch};
 use crate::net::Ev;
 use crate::view::Face;
 use serde::{Deserialize, Serialize};
@@ -114,6 +114,15 @@ fn write_private(text: &str) -> std::io::Result<()> {
     let _ = std::fs::remove_file(&tmp);
     crate::os::private_file(&tmp)?.write_all(text.as_bytes())?;
     std::fs::rename(tmp, path())
+}
+
+/// Both POST and PATCH return the saved message. A broken response proves
+/// nothing about delivery. Keep the nonce in case the person tries again.
+fn receipt(data: Vec<u8>) -> Result<Box<Message>, String> {
+    serde_json::from_slice::<Box<Message>>(&data)
+        .ok()
+        .filter(|m| m.id != 0 && m.channel_id != 0 && m.author.id != 0)
+        .ok_or_else(|| "No confirmation. Check the chat before retrying.".into())
 }
 
 impl App {
@@ -285,13 +294,13 @@ impl App {
         };
         let (body, files, nonce) = (p.body.clone(), p.files.clone(), p.nonce.clone());
         if files.is_empty() {
-            self.net.post(move |h| Some(Ev::Sent { nonce, res: h.call(method, &path, Some(body)).map(|_| ()) }));
+            self.net.post(move |h| Some(Ev::Sent { nonce, res: h.call(method, &path, Some(body)).and_then(receipt) }));
         } else {
             // An upload takes a while and must not hold up anything else.
             let tx = self.net.tx.clone();
             self.net.side(move |h| {
                 let tell = |pct| tx(Ev::Progress { nonce: nonce.clone(), pct });
-                let res = h.upload(&path, body, &files, &tell).map(|_| ());
+                let res = h.upload(&path, body, &files, &tell).and_then(receipt);
                 Some(Ev::Sent { nonce, res })
             });
         }
@@ -304,10 +313,32 @@ impl App {
         }
     }
 
-    pub fn sent(&mut self, nonce: &str, res: Result<(), String>) {
+    pub fn sent(&mut self, nonce: &str, res: Result<Box<Message>, String>) {
         let Some(i) = self.pending.iter().position(|p| p.nonce == nonce) else { return };
+        let p = &self.pending[i];
+        let res = res.and_then(|m| {
+            if m.channel_id != p.channel || m.author.id != self.d.me.id || p.edit.is_some_and(|id| id != m.id) {
+                return Err("Unexpected reply. Check the chat before retrying.".into());
+            }
+            Ok(m)
+        });
         match res {
-            Ok(()) => drop(self.pending.remove(i)),
+            Ok(m) => {
+                // HTTP can succeed long before the gateway comes back.
+                if self.pending.remove(i).edit.is_some() {
+                    self.on_ev(Ev::Update(Box::new(MessagePatch {
+                        id: m.id,
+                        channel_id: m.channel_id,
+                        content: Some(m.content),
+                        edited_timestamp: m.edited_timestamp,
+                        embeds: Some(m.embeds),
+                        mentions: Some(m.mentions),
+                        ..Default::default()
+                    })));
+                } else {
+                    self.on_ev(Ev::Create(m));
+                }
+            }
             Err(e) => {
                 let chan = self.pending[i].channel;
                 self.pending[i].error = Some(e.clone());
@@ -324,8 +355,9 @@ impl App {
     }
 
     pub fn retry(&mut self, nonce: &str) {
-        if let Some(p) = self.pending.iter_mut().find(|p| p.nonce == nonce) {
+        if let Some(p) = self.pending.iter_mut().find(|p| p.nonce == nonce && p.error.is_some()) {
             p.error = None;
+            p.gone = 0;
             self.dispatch(nonce);
         }
         self.all();
@@ -435,7 +467,14 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::wait_text;
+    use super::{receipt, wait_text};
+
+    #[test]
+    fn a_success_status_alone_does_not_confirm_a_send() {
+        for bad in ["", "false", "{}", r#"{"id":"4","channel_id":"3"}"#] {
+            assert!(receipt(bad.into()).is_err());
+        }
+    }
 
     #[test]
     fn a_wait_is_said_shortly() {

@@ -23,6 +23,7 @@ pub enum Ev {
     ReportFlow(Instant, Result<Value, String>),
     Reported(Instant, Result<(), (String, String)>),
     Checked(Result<Option<crate::updates::News>, ()>),
+    Discovered(Box<Http>),
     Ready(Box<Ready>),
     Resumed,
     /// Connection problem to show, or None when it is over.
@@ -65,6 +66,12 @@ pub enum Ev {
         emoji: Option<Emoji>,
     },
     Ack(ReadState),
+    ReadFailed {
+        channel: Id,
+        to: (Id, u32),
+        was: Option<(Id, u32)>,
+        manual: bool,
+    },
     /// A page of recent mentions, for the question asked.
     Mentions {
         path: String,
@@ -142,13 +149,14 @@ pub enum Ev {
     /// Removing something failed, so what is saved has to be asked again.
     KeptLost(String),
     Messages {
+        request: u64,
         channel: Id,
         at: At,
         res: Res<Vec<Message>>,
     },
     Sent {
         nonce: String,
-        res: Res<()>,
+        res: Res<Box<Message>>,
     },
     /// How much of a message's files has gone out, in percent.
     Progress {
@@ -282,6 +290,7 @@ pub struct Http {
     /// The instance's rules on how much an account may do.
     pub limits: Value,
     token: Mutex<String>,
+    expired: Option<Tx>,
     /// Who may style their profile per server: see `here::gate`.
     pub per_server: Option<Vec<Vec<String>>>,
 }
@@ -327,11 +336,35 @@ fn own_traits(ready: &str) -> Vec<String> {
 const KNOW: (&str, &str) = ("X-Fluxer-Features", "channel_threads,polls,stage_channels");
 
 impl Http {
+    fn empty() -> Self {
+        Self {
+            agent: agent(),
+            api: String::new(),
+            media: String::new(),
+            gateway: String::new(),
+            web: String::new(),
+            invite: String::new(),
+            hosts: vec![],
+            limits: Value::Null,
+            token: Mutex::default(),
+            expired: None,
+            per_server: None,
+        }
+    }
+
     /// Reads the instance's discovery document to find its endpoints.
     pub fn discover(instance: &str) -> Res<Http> {
         let agent = agent();
-        let mut r = agent.get(format!("{instance}/.well-known/fluxer")).call().map_err(|e| e.to_string())?;
-        let v: Value = r.body_mut().read_json().map_err(|e| e.to_string())?;
+        let request = agent.get(format!("{instance}/.well-known/fluxer")).config();
+        let mut r = request
+            .timeout_global(Some(Duration::from_secs(15)))
+            .build()
+            .call()
+            .map_err(|_| "check your connection".to_string())?;
+        if !r.status().is_success() {
+            return Err(format!("HTTP {}", r.status().as_u16()));
+        }
+        let v: Value = r.body_mut().read_json().map_err(|_| "incomplete reply".to_string())?;
         let ep = |k: &str| v["endpoints"][k].as_str().unwrap_or_default().trim_end_matches('/').to_string();
         let api = ep("api_public");
         if api.is_empty() || ep("gateway").is_empty() {
@@ -347,12 +380,25 @@ impl Http {
             hosts: crate::jump::hosts(&v, instance),
             limits: v["limits"].clone(),
             token: Mutex::new(String::new()),
+            expired: None,
             agent,
         })
     }
 
     pub fn set_token(&self, t: &str) {
         *self.token.lock().unwrap() = t.into();
+    }
+
+    /// Several requests may find out together that a session ended.
+    fn rejected(&self, token: &str) {
+        let mut current = self.token.lock().unwrap();
+        if *current == token {
+            current.clear();
+            drop(current);
+            if let Some(tell) = &self.expired {
+                tell(Ev::LoggedOut);
+            }
+        }
     }
 
     /// `code` is set to Fluxer's name for what went wrong.
@@ -362,12 +408,15 @@ impl Http {
     /// `why` goes into the audit log of the server.
     fn run_for(&self, method: &str, path: &str, body: Body<'_>, code: &mut String, why: &str) -> Res<Vec<u8>> {
         let url = format!("{}/v1{path}", self.api);
+        let token = self.token.lock().unwrap().clone();
         for attempt in 0..3 {
+            if attempt != 0 && *self.token.lock().unwrap() != token {
+                return Err("The session ended.".into());
+            }
             let (know, what) = KNOW;
             let mut b = ureq::http::Request::builder().method(method).uri(&url).header(know, what);
-            let token = self.token.lock().unwrap().clone();
             if !token.is_empty() {
-                b = b.header("Authorization", token);
+                b = b.header("Authorization", token.as_str());
             }
             if !why.is_empty() {
                 b = b.header("X-Audit-Log-Reason", encoded(why));
@@ -391,7 +440,7 @@ impl Http {
                     let rq = rq.timeout_send_body(Some(upload_limit(bytes)));
                     let rq = rq.timeout_recv_response(Some(Duration::from_secs(120)));
                     let mut rq = rq.timeout_recv_body(Some(Duration::from_secs(60))).build().header(know, what);
-                    rq = rq.header("Authorization", self.token.lock().unwrap().clone());
+                    rq = rq.header("Authorization", token.as_str());
                     // Read through a counter, for the progress line. With the
                     // length given, it goes out as it would have otherwise.
                     let total = form.content_length().unwrap_or(0);
@@ -401,18 +450,32 @@ impl Http {
                     rq.send(ureq::SendBody::from_reader(&mut counted))
                 }
             };
-            let mut r = sent.map_err(|e| e.to_string())?;
+            let mut r = sent.map_err(|_| "Check your connection.".to_string())?;
             let status = r.status().as_u16();
+            let data = r
+                .body_mut()
+                .with_config()
+                .limit(32 << 20)
+                .read_to_vec()
+                .map_err(|_| "Incomplete reply. Check your connection.".to_string())?;
             if status == 429 && attempt < 2 {
-                std::thread::sleep(pause(r.headers().get("retry-after").and_then(|v| v.to_str().ok())));
-                continue;
+                let header = r.headers().get("retry-after").and_then(|v| v.to_str().ok());
+                if let Some(wait) = retry_in(header, &data) {
+                    std::thread::sleep(wait);
+                    continue;
+                }
             }
-            let data = r.body_mut().with_config().limit(32 << 20).read_to_vec().map_err(|e| e.to_string())?;
             if (200..300).contains(&status) {
                 return Ok(data);
             }
             let v: Value = serde_json::from_slice(&data).unwrap_or_default();
             *code = v["code"].as_str().unwrap_or_default().into();
+            if status == 429 {
+                return Err("Too many requests. Try again later.".into());
+            }
+            if status == 401 && code.as_str() == "UNAUTHORIZED" && !token.is_empty() {
+                self.rejected(&token);
+            }
             // A wrong field says more about itself than the whole answer does.
             let v = if v["errors"][0]["message"].is_string() { &v["errors"][0] } else { &v };
             return Err(v["message"].as_str().map_or(format!("Fluxer returned HTTP {status}"), |m| m.to_string()));
@@ -517,10 +580,13 @@ impl std::io::Read for Counted<'_> {
     }
 }
 
-/// How long to wait before asking again, from what Fluxer says about it.
-fn pause(says: Option<&str>) -> Duration {
-    let secs = says.and_then(|v| v.parse::<f64>().ok()).filter(|v| !v.is_nan()).unwrap_or(2.0);
-    Duration::from_secs_f64(secs.clamp(0.2, 30.0))
+/// Fluxer rounds the header up to whole seconds. A long wait belongs
+/// to the person trying again, not the queue of unrelated requests.
+fn retry_in(header: Option<&str>, body: &[u8]) -> Option<Duration> {
+    let body = serde_json::from_slice::<Value>(body).ok();
+    let seconds = body.as_ref().and_then(|v| v["retry_after"].as_f64()).filter(|s| *s >= 0.0);
+    let secs = seconds.or_else(|| header?.parse().ok()).filter(|s| !s.is_nan()).unwrap_or(2.0);
+    (secs <= 30.0).then(|| Duration::from_secs_f64(secs.max(0.2)))
 }
 
 pub fn enc(s: &str) -> String {
@@ -563,7 +629,28 @@ pub fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
 }
 
 impl Net {
-    pub fn start(http: Http, tx: Tx) -> Net {
+    /// Open the window even if the instance is unreachable. The login and
+    /// request workers start only once discovery has supplied the addresses.
+    pub fn opening(instance: String, tx: Tx) -> Net {
+        let http = Arc::new(Http::empty());
+        let waiting = Arc::downgrade(&http);
+        let tell = tx.clone();
+        spawn("discovery", move || {
+            let mut delay = 1;
+            while waiting.strong_count() != 0 {
+                match Http::discover(&instance) {
+                    Ok(h) => return tell(Ev::Discovered(Box::new(h))),
+                    Err(e) => tell(Ev::Offline(Some(e))),
+                }
+                std::thread::sleep(Duration::from_secs(delay));
+                delay = (delay * 2).min(60);
+            }
+        });
+        Net { http, api: mpsc::channel().0, post: mpsc::channel().0, img: mpsc::channel().0, cmd: None, tx }
+    }
+
+    pub fn start(mut http: Http, tx: Tx) -> Net {
+        http.expired = Some(tx.clone());
         let http = Arc::new(http);
         let (api, post) = (queue("api", &http, &tx), queue("post", &http, &tx));
         let (img, rx) = mpsc::channel::<ImgReq>();
@@ -619,6 +706,11 @@ impl Net {
         self.cmd = Some((tx, a));
         let (url, ev) = (self.http.gateway.clone(), self.tx.clone());
         spawn("gateway", move || gateway(url, token, rx, b, ev));
+    }
+
+    pub fn disconnected(&mut self) {
+        self.cmd = None;
+        self.http.set_token("");
     }
 
     /// Leaves the gateway and ends the session.
@@ -1171,19 +1263,7 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
 /// gateway comes out at the end.
 #[cfg(test)]
 pub fn fake(api: String) -> (Net, mpsc::Receiver<Ev>, mpsc::Receiver<Value>) {
-    let s = String::new;
-    let http = Http {
-        api,
-        media: s(),
-        gateway: s(),
-        web: s(),
-        invite: s(),
-        per_server: None,
-        hosts: vec![],
-        limits: Value::Null,
-        token: Mutex::default(),
-        agent: agent(),
-    };
+    let http = Http { api, ..Http::empty() };
     let (tx, rx) = mpsc::channel();
     let tx = Mutex::new(tx);
     let mut net = Net::start(http, Arc::new(move |e| drop(tx.lock().unwrap().send(e))));
@@ -1201,6 +1281,18 @@ fn encoded(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_current_session_can_be_revoked_once() {
+        let (net, rx, _) = fake(String::new());
+        net.http.set_token("current");
+        net.http.rejected("old");
+        assert!(rx.try_recv().is_err());
+        net.http.rejected("current");
+        net.http.rejected("current");
+        assert!(matches!(rx.try_recv(), Ok(Ev::LoggedOut)));
+        assert!(rx.try_recv().is_err());
+    }
 
     #[test]
     fn reasons_fit_into_a_header() {
@@ -1244,18 +1336,7 @@ mod tests {
     }
 
     fn offline() -> Net {
-        let http = Http {
-            agent: agent(),
-            api: String::new(),
-            media: String::new(),
-            gateway: "ws://127.0.0.1:1".into(),
-            web: String::new(),
-            invite: String::new(),
-            per_server: None,
-            hosts: vec![],
-            limits: Value::Null,
-            token: Mutex::default(),
-        };
+        let http = Http { gateway: "ws://127.0.0.1:1".into(), ..Http::empty() };
         Net::start(http, Arc::new(|_| {}))
     }
 
@@ -1280,12 +1361,22 @@ mod tests {
 
     #[test]
     fn the_pause_before_asking_again_is_always_a_length_of_time() {
-        for (says, secs) in
-            [("1.5", 1.5), ("0", 0.2), ("-1", 0.2), ("nan", 2.0), ("inf", 30.0), ("1e99", 30.0), ("soon", 2.0)]
-        {
-            assert_eq!(pause(Some(says)), Duration::from_secs_f64(secs), "{says}");
+        for (says, secs) in [("1.5", 1.5), ("0", 0.2), ("-1", 0.2), ("nan", 2.0), ("soon", 2.0)] {
+            assert_eq!(retry_in(Some(says), b""), Some(Duration::from_secs_f64(secs)), "{says}");
         }
-        assert_eq!(pause(None), Duration::from_secs(2));
+        for long in ["inf", "1e99"] {
+            assert_eq!(retry_in(Some(long), b""), None);
+        }
+    }
+
+    #[test]
+    fn retry_after_uses_fractional_seconds_and_never_retries_early() {
+        let body = br#"{"retry_after":0.45}"#;
+        assert_eq!(retry_in(None, body), Some(Duration::from_millis(450)));
+        assert_eq!(retry_in(Some("1"), body), Some(Duration::from_millis(450)));
+        assert_eq!(retry_in(Some("3"), b"busy"), Some(Duration::from_secs(3)));
+        assert_eq!(retry_in(None, b""), Some(Duration::from_secs(2)));
+        assert_eq!(retry_in(Some("90"), b""), None);
     }
 
     #[test]

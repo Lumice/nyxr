@@ -18,6 +18,7 @@ import mock_places
 ap = argparse.ArgumentParser()
 ap.add_argument("--port", type=int, default=8471)
 ap.add_argument("--guilds", type=int, default=4)
+ap.add_argument("--faults", action="store_true", help="drop connections and interrupt requests")
 ap.add_argument("--lose", action="store_true", help="drop the first question about members, as Fluxer does under load")
 ap.add_argument("--voice", metavar="URL KEY SECRET", nargs=3, help="a real LiveKit server for calls")
 opt = ap.parse_args()
@@ -1492,6 +1493,10 @@ class S(socketserver.ThreadingTCPServer):
         if not isinstance(sys.exc_info()[1], OSError):
             super().handle_error(request, client_address)
 
+
+if opt.faults:
+    import mock_network
+    H = mock_network.handler(sys.modules[__name__])
 
 AUDIT = audit()
 print("ready", flush=True)

@@ -1531,13 +1531,20 @@ impl App {
         let need = top_seen && log.more && !log.loading && log.error.is_none();
         let oldest = log.msgs.first().map_or(0, |m| m.id);
         let fresh = log.newer && !log.loading && log.error.is_none() && log.scroll < area.h as f32;
-        if log.msgs.is_empty() {
-            let s = match &log.error {
-                Some(e) => format!("Couldn't load messages: {e}"),
-                None if log.loading => "Loading".into(),
-                None => "No messages yet.".into(),
+        if let Some(at) = log.error {
+            let w = self.px(210.0).min(area.w);
+            let h = self.px(32.0);
+            let y = match at {
+                At::Before(_) => area.y + self.px(8.0),
+                At::After(_) => area.bottom() - h - self.px(8.0),
+                _ => area.y + (area.h - h) / 2,
             };
-            self.centre(cv, &s, area, Face::Ui, c.muted);
+            let r = Rect::new(area.x + (area.w - w) / 2, y, w, h);
+            cv.boxed(r, self.px(t.shape.radius as f32), self.px(1.0), c.border, c.raised);
+            self.button(cv, r, "Retry loading messages", Act::RetryHistory, false);
+        } else if log.msgs.is_empty() {
+            let s = if log.loading { "Loading" } else { "No messages yet." };
+            self.centre(cv, s, area, Face::Ui, c.muted);
         }
         if log.scroll > area.h as f32 || log.newer {
             let w = self.px(150.0);

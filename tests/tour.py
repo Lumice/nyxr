@@ -231,7 +231,7 @@ def run(tour, binary, out, verbose=False):
                "APPDATA": d, "LOCALAPPDATA": str(pathlib.Path(d, "cache"))}
         if tour.stem in ("drafts", "files"):
             sample_files(pathlib.Path(out or d))
-        server = subprocess.Popen([sys.executable, HERE / "mock_server.py", "--port", str(port), *(["--lose"] if tour.stem == "returning" else [])], stdout=subprocess.PIPE, text=True)
+        server = subprocess.Popen([sys.executable, HERE / "mock_server.py", "--port", str(port), *{"returning": ["--lose"], "network": ["--faults"]}.get(tour.stem, [])], stdout=subprocess.PIPE, text=True)
         try:
             server.stdout.readline()
             time.sleep(.2)
@@ -249,8 +249,10 @@ def run(tour, binary, out, verbose=False):
                 bad.append("automatic updates were not turned off")
             if log.count(["GET", "/releases/latest", {}]) != 2:
                 bad.append("expected one automatic and one manual check")
-        # One tour signs out at its end.
-        if tour.stem != "leaving" and not (conf / "session").exists():
+        if tour.stem == "network":
+            import mock_network
+            bad += mock_network.check(log, p.stdout)
+        elif tour.stem != "leaving" and not (conf / "session").exists():
             bad.append("the session was not saved")
     if p.returncode:
         bad.append(f"exit {p.returncode}: {p.stderr.strip()[-600:]}")
