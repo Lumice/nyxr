@@ -209,6 +209,7 @@ pub enum Act {
     /// Opens the list of places to forward a message to.
     Forward(Id),
     ForwardPick(crate::forward::Dest),
+    ForwardFocus(bool),
     ForwardSend,
     /// Tries a message that did not go out again.
     Resend(String),
@@ -488,6 +489,7 @@ pub struct Data {
     pub users: HashMap<Id, User>,
     /// The largest file this account may send here, or 0 while not known.
     pub max_file: u64,
+    pub max_message: u64,
     /// Whether emoji work outside the server they belong to.
     pub global_emoji: bool,
     pub reads: HashMap<Id, (Id, u32)>,
@@ -2647,11 +2649,14 @@ impl App {
         self.polls.session = r.session_id;
         let limits = &self.net.http.limits;
         let max_file = crate::attach::max_size(limits, &r.traits);
+        let max_message = crate::attach::limit(limits, &r.traits, "max_message_length", 2000);
         // An instance that names no limits is taken to have none.
         let global_emoji =
             limits.is_null() || crate::attach::limit(limits, &r.traits, "feature_global_expressions", 0) > 0;
-        let mut old =
-            std::mem::replace(&mut self.d, Data { me: r.user.clone(), max_file, global_emoji, ..Default::default() });
+        let mut old = std::mem::replace(
+            &mut self.d,
+            Data { me: r.user.clone(), max_file, max_message, global_emoji, ..Default::default() },
+        );
         if old.me.id != self.d.me.id {
             old = Data::default();
         }
@@ -3293,6 +3298,7 @@ impl App {
             Act::FileAbout(id) => self.file_about(id),
             Act::Forward(id) => self.start_forward(id),
             Act::ForwardPick(d) => self.forward_pick(d),
+            Act::ForwardFocus(comment) => self.forward_focus(comment),
             Act::ForwardSend => self.forward_send(),
             Act::Unattach(i) => {
                 if i < self.files.len() {
@@ -4171,10 +4177,7 @@ impl App {
                 *q += &line;
                 *sel = 0;
             }
-            Some(Popup::Forward(f)) => {
-                f.q += &line;
-                f.sel = 0;
-            }
+            Some(Popup::Forward(f)) => f.paste(&t),
             Some(Popup::Picker { q, .. }) => {
                 *q += &line;
                 self.search_at = soon;

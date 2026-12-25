@@ -1,11 +1,12 @@
 //! Forwarding a message to other channels and people. Fluxer copies what the
-//! message holds, so only its address is sent.
+//! message holds. An optional comment follows as a separate message.
 
 use crate::app::{Act, App, KeyIn, Popup, K};
 use crate::canvas::{Canvas, Rect};
 use crate::model::Id;
 use crate::net::Ev;
 use crate::view::Face;
+use cosmic_text::{Edit, Editor, Metrics};
 use serde_json::json;
 use std::cmp::Reverse;
 
@@ -22,14 +23,41 @@ pub enum Dest {
 pub struct Forward {
     msg: Id,
     from: Id,
-    pub q: String,
-    pub sel: usize,
+    q: String,
+    sel: usize,
+    comment: Editor<'static>,
+    writing: bool,
+    at: Rect,
     picked: Vec<Dest>,
+}
+
+impl Forward {
+    pub fn paste(&mut self, text: &str) {
+        if self.writing {
+            self.comment.insert_string(text, None);
+        } else {
+            self.q += &text.replace('\n', " ");
+            self.sel = 0;
+        }
+    }
+
+    fn text(&self) -> String {
+        self.comment.with_buffer(|b| b.lines.iter().map(|l| l.text()).collect::<Vec<_>>().join("\n"))
+    }
 }
 
 impl App {
     pub fn start_forward(&mut self, msg: Id) {
-        let f = Forward { msg, from: self.chan, q: String::new(), sel: 0, picked: Vec::new() };
+        let f = Forward {
+            msg,
+            from: self.chan,
+            q: String::new(),
+            sel: 0,
+            picked: Vec::new(),
+            comment: self.text_editor(),
+            writing: false,
+            at: Rect::default(),
+        };
         self.popup = Some(Popup::Forward(Box::new(f)));
         self.all();
     }
@@ -81,36 +109,76 @@ impl App {
         self.all();
     }
 
+    pub fn forward_focus(&mut self, comment: bool) {
+        let n = self.presses();
+        let Some(Popup::Forward(f)) = &mut self.popup else { return };
+        f.writing = comment;
+        if comment {
+            let at = (self.mouse.0 - f.at.x, self.mouse.1 - f.at.y);
+            crate::app::press_text(&mut f.comment, &mut self.fonts.fs, at, n);
+        }
+        self.all();
+    }
+
+    fn slow_target(&self, f: &Forward) -> bool {
+        f.picked.iter().any(|d| {
+            let Dest::Channel(c) = *d else { return false };
+            self.d.channels.get(&c).is_some_and(|c| (1..=21600).contains(&c.rate_limit_per_user))
+                && !self.d.can_in(c, crate::admin::HURRY)
+        })
+    }
+
     pub fn forward_key(&mut self, e: KeyIn) {
         let Some(Popup::Forward(f)) = &self.popup else { return };
-        let places = self.places(&f.q, &f.picked);
-        let chosen = places.get(f.sel).copied();
+        if e.k == K::Enter && e.ctrl {
+            return self.forward_send();
+        }
+        let slow = self.slow_target(f);
+        let places = if f.writing { vec![] } else { self.places(&f.q, &f.picked) };
         let Some(Popup::Forward(f)) = &mut self.popup else { return };
         match e.k {
+            K::Tab => f.writing = !f.writing && !slow,
+            _ if f.writing => {
+                use crate::app::Edited;
+                match crate::app::edit_key(&mut f.comment, &mut self.fonts, &e, true) {
+                    Edited::Copied(t) | Edited::Changed(Some(t)) => self.copy(&t),
+                    _ => {}
+                }
+            }
             K::Up => f.sel = f.sel.saturating_sub(1),
             K::Down => f.sel = (f.sel + 1).min(places.len().saturating_sub(1)),
-            K::Enter if e.ctrl => return self.forward_send(),
             K::Enter => {
-                if let Some(d) = chosen {
+                if let Some(&d) = places.get(f.sel) {
                     self.forward_pick(d);
                 }
             }
-            K::Back => {
-                f.q.pop();
-                f.sel = 0;
+            _ => {
+                if crate::app::edit_line(&mut f.q, &e) {
+                    f.sel = 0;
+                }
             }
-            K::Char if !e.ctrl && !e.alt => {
-                f.q += &e.text;
-                f.sel = 0;
-            }
-            _ => {}
         }
         self.all();
     }
 
     pub fn forward_send(&mut self) {
-        if !matches!(&self.popup, Some(Popup::Forward(f)) if !f.picked.is_empty()) {
+        let Some(Popup::Forward(f)) = &self.popup else { return };
+        if f.picked.is_empty() {
             return;
+        }
+        if f.picked.iter().any(|d| matches!(d, Dest::Channel(c) if self.slow_left(*c) > 0)) {
+            return self.say("Wait for slow mode to end before forwarding.");
+        }
+        let text = if self.slow_target(f) { String::new() } else { f.text() };
+        if text.encode_utf16().count() as u64 > self.d.max_message {
+            return self.say("Shorten the comment before forwarding.");
+        }
+        let mut text = text.trim();
+        let mut flags = 0;
+        if let Some(rest) = text.strip_prefix("@silent").filter(|s| s.is_empty() || s.starts_with(char::is_whitespace))
+        {
+            flags = 1 << 12;
+            text = rest.trim_start();
         }
         let Some(Popup::Forward(f)) = self.popup.take() else { return };
         let guild = self.guild_of(f.from);
@@ -120,7 +188,11 @@ impl App {
             if guild != 0 {
                 reference["guild_id"] = guild.to_string().into();
             }
-            let body = json!({"message_reference": reference, "nonce": self.nonce.to_string()});
+            let body = json!({"message_reference": reference, "nonce": self.nonce.to_string(), "flags": flags});
+            let comment = (!text.is_empty()).then(|| {
+                self.nonce += 1;
+                json!({"content": text, "nonce": self.nonce.to_string(), "flags": flags})
+            });
             let name = self.dest_name(d);
             self.net.job(move |h| {
                 let channel = match d {
@@ -130,34 +202,56 @@ impl App {
                         .and_then(|b| serde_json::from_slice::<crate::model::Channel>(&b).map_err(|e| e.to_string()))
                         .map(|c| c.id),
                 };
-                let sent = channel.and_then(|c| h.call("POST", &format!("/channels/{c}/messages"), Some(body)));
-                Some(Ev::Failed(match sent {
-                    Ok(_) => format!("Forwarded to {name}"),
-                    Err(e) => format!("Not forwarded to {name}: {e}"),
-                }))
+                let sent = channel.and_then(|c| {
+                    let path = format!("/channels/{c}/messages");
+                    h.call("POST", &path, Some(body))?;
+                    Ok(path)
+                });
+                let path = match sent {
+                    Ok(path) => path,
+                    Err(e) => return Some(Ev::Failed(format!("Not forwarded to {name}: {e}"))),
+                };
+                if let Some(comment) = comment {
+                    if let Err(e) = h.call("POST", &path, Some(comment)) {
+                        return Some(Ev::Failed(format!("Forwarded to {name}, but the comment failed: {e}")));
+                    }
+                }
+                Some(Ev::Failed(format!("Forwarded to {name}")))
             });
         }
         self.all();
     }
 
-    pub fn forward_view(&mut self, cv: &mut Canvas, f: &Forward) {
+    pub fn forward_view(&mut self, cv: &mut Canvas, f: &mut Forward) {
         let t = self.theme.clone();
         let c = &t.colors;
         let places = self.places(&f.q, &f.picked);
         let (rh, p, field) = (self.px(32.0), self.px(12.0), self.px(36.0));
         let w = self.px(460.0).min(self.size.0 - 2 * p);
-        let h = 2 * field + 4 * p + places.len().max(1) as i32 * rh;
+        let slow = self.slow_target(f);
+        if slow {
+            f.writing = false;
+        }
+        let size = t.fonts.size * self.scale;
+        let lh = (size * 1.45).round() as i32;
+        let height = if slow { field } else { lh * 2 + p };
+        let fixed = 2 * field + 5 * p + height;
+        let rows = ((self.size.1 - fixed) / rh).clamp(1, places.len().max(1) as i32);
+        let h = fixed + rows * rh;
         let r = Rect::new((self.size.0 - w) / 2, (self.size.1 / 6).min(self.size.1 - h).max(0), w, h);
         self.panel(cv, r);
-        self.field(cv, Rect::new(r.x + p, r.y + p, w - 2 * p, field), &f.q, "Forward to a channel or person");
+        let search = Rect::new(r.x + p, r.y + p, w - 2 * p, field);
+        self.line_field(cv, search, &f.q, "Forward to a channel or person", !f.writing);
+        self.on(search, Act::ForwardFocus(false));
         let mut y = r.y + 2 * p + field;
         if places.is_empty() {
             self.txt(cv, "Nothing matches.", r.x + 2 * p, y + rh / 2, w, Face::Ui, c.muted);
             y += rh;
         }
-        for (i, d) in places.into_iter().enumerate() {
+        let skip = (f.sel + 1).saturating_sub(rows as usize);
+        for (i, d) in places.into_iter().enumerate().skip(skip).take(rows as usize) {
             let row = Rect::new(r.x + p, y, w - 2 * p, rh);
-            let (picked, on) = (f.picked.contains(&d), i == f.sel);
+            let (picked, on) = (f.picked.contains(&d), i == f.sel && !f.writing);
             if on || self.hot(&row) {
                 cv.rrect(row, self.px(t.shape.radius as f32), if on { c.selected } else { c.hover });
             }
@@ -186,6 +280,50 @@ impl App {
             y += rh;
         }
         y += p;
+        let area = Rect::new(search.x, y, search.w, height);
+        if slow {
+            self.txt(
+                cv,
+                "Forward without a comment due to slow mode.",
+                area.x,
+                y + height / 2,
+                area.w,
+                Face::Ui,
+                c.muted,
+            );
+        } else {
+            let border = if f.writing { c.accent } else { c.border };
+            cv.boxed(area, self.px(t.shape.radius as f32), self.px(1.0), border, c.input);
+            f.at = area.inset(p / 2);
+            f.comment.with_buffer_mut(|b| {
+                b.set_metrics(Metrics::new(size, lh as f32));
+                b.set_size(Some(f.at.w as f32), Some(f.at.h as f32));
+            });
+            f.comment.shape_as_needed(&mut self.fonts.fs, false);
+            let used = f.text().encode_utf16().count() as u64;
+            if used == 0 {
+                self.txt(
+                    cv,
+                    "Add a comment (optional)",
+                    f.at.x + self.px(4.0),
+                    f.at.y + lh / 2,
+                    f.at.w,
+                    Face::Ui,
+                    c.faint,
+                );
+            }
+            let old = cv.push_clip(f.at);
+            self.draw_editor(cv, &f.comment, (f.at.x, f.at.y), f.writing && self.focused);
+            cv.clip = old;
+            self.on(area, Act::ForwardFocus(true));
+            let (hint, col) = if used > self.d.max_message.saturating_mul(4) / 5 {
+                (format!("{used}/{}", self.d.max_message), if used > self.d.max_message { c.danger } else { c.muted })
+            } else {
+                ("Ctrl+Enter to forward".into(), c.muted)
+            };
+            self.txt(cv, &hint, area.x, area.bottom() + p + field / 2, area.w / 2, Face::Small, col);
+        }
+        y = area.bottom() + p;
         let label = match f.picked.len() {
             0 => "Choose where to".into(),
             1 => "Forward".to_string(),

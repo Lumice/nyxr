@@ -267,6 +267,16 @@ def run(tour, binary, out, verbose=False):
     sent += re.findall("^(?:copied |opened |log ).*", p.stdout, re.M)
     bad += [f"no request like {e}" for e in EXPECT.get(tour.stem, []) if not any(re.search(e, s) for s in sent)]
     bad += [f"must not be sent: {s}" for s in sent if any(re.search(n, s) for n in NEVER)]
+    if tour.stem == "forward":
+        posts = [(x[1], x[2]) for x in log if isinstance(x, list) and x[0] == "POST" and x[1].endswith("/messages")]
+        forwards = [(path, body) for path, body in posts if "message_reference" in body]
+        if len(set(path for path, _ in forwards)) != 2:
+            bad.append("expected two forward destinations")
+        for path, body in forwards:
+            pair = [b for dest, b in posts if dest == path]
+            if (len(pair) != 2 or pair[0] != body or pair[1].get("content") != "Look at this"
+                    or pair[1]["nonce"] == body["nonce"] or any(b.get("flags") != 4096 for b in pair)):
+                bad.append(f"expected a silent forward followed by its comment in {path}")
     if tour.stem == "reporting":
         for target in ("message", "user", "guild"):
             if sum(s.startswith(f"POST /reports/flows/{target}/submissions ") for s in sent) != 1:

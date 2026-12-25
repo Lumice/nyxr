@@ -932,7 +932,7 @@ impl App {
     }
 
     /// A one-line field that may or may not have the cursor.
-    fn line_field(&mut self, cv: &mut Canvas, r: Rect, q: &str, hint: &str, on: bool) {
+    pub fn line_field(&mut self, cv: &mut Canvas, r: Rect, q: &str, hint: &str, on: bool) {
         if on {
             return self.field(cv, r, q, hint);
         }
