@@ -679,8 +679,7 @@ fn direct_messages_open_the_last_one() {
 fn a_role_of_mine_calls_me() {
     let mut d = desk();
     let g = d.a.d.guilds.iter_mut().find(|g| g.id == TEA).unwrap();
-    g.members
-        .insert(ME, Mem { nick: String::new(), roles: vec![7], avatar: String::new(), no_avatar: false, quiet: 0 });
+    g.members.insert(ME, Mem { roles: vec![7], ..Default::default() });
     let mut m = msg(990, GENERAL, MIRA);
     m.guild_id = 0;
     assert!(!d.a.d.calls_me(&m));
@@ -688,4 +687,37 @@ fn a_role_of_mine_calls_me() {
     assert!(!d.a.d.calls_me(&m));
     m.mention_roles = vec![8, 7];
     assert!(d.a.d.calls_me(&m));
+}
+
+#[test]
+fn reply_mentions_follow_the_recipient_and_stay_with_the_draft() {
+    use crate::reply::Reply;
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let a = &mut d.a;
+    assert!(a.reply_to(990).mentions());
+    a.shift = true;
+    assert!(!a.reply_to(990).mentions());
+    let u: User = from(json!({"id": MIRA, "mention_reply_flags": "5", "mention_flags": 1}));
+    a.d.users.insert(MIRA, u);
+    assert!(a.reply_to(990).mentions());
+    let m: Member = from(json!({"mention_reply_flags": null, "mention_flags": "2"}));
+    a.d.guilds[0].members.insert(MIRA, m.into());
+    a.act(Act::Reply(990));
+    a.act(Act::ReplyMention(false));
+    assert!(matches!(a.popup, Some(Popup::Menu { .. })));
+    assert!(!a.reply.unwrap().mentions());
+    a.act(Act::ReplyMention(true));
+    a.begin_edit(991, "edit", vec![]);
+    a.stash(GENERAL);
+    a.unstash(GENERAL);
+    a.end_edit();
+    assert!(a.reply.unwrap().mentions());
+    a.act(Act::ReplyMention(false));
+    assert!(a.popup.is_none() && !a.reply.unwrap().mentions());
+    a.log().msgs[0].author.id = ME;
+    assert!(matches!(a.reply_to(990), Reply::Plain(990)));
+    a.log().msgs[1].webhook_id = 12;
+    assert!(matches!(a.reply_to(991), Reply::Plain(991)));
+    assert!(matches!(from::<Reply>(json!(990)), Reply::Plain(990)));
 }

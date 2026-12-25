@@ -1201,8 +1201,14 @@ impl App {
         let mut y = outer.y;
         let tx = outer.x + inner + self.px(4.0);
         if has_ctx {
-            let (mut x, cy, end) = (tx, y + ctx_h / 2, outer.right() - self.px(40.0));
-            let of = self.reply.and_then(|id| self.log().msgs.iter().find(|m| m.id == id).cloned());
+            let (mut x, cy, mut end) = (tx, y + ctx_h / 2, outer.right() - self.px(40.0));
+            if let Some(crate::reply::Reply::Mention { on, .. }) = self.reply {
+                let w = self.tw("@ Off", Face::Ui).max(self.tw("@ On", Face::Ui)) + self.px(12.0);
+                let r = Rect::new(end - w, y + self.px(3.0), w, ctx_h - self.px(6.0));
+                self.button(cv, r, if on { "@ On" } else { "@ Off" }, Act::ReplyMention(false), on);
+                end = r.x - self.px(6.0);
+            }
+            let of = self.reply.and_then(|r| self.log().msgs.iter().find(|m| m.id == r.id()).cloned());
             let what = if self.reply.is_some() { "Replying to" } else { "Editing your message" };
             x += self.txt(cv, what, x, cy, end - x, Face::Small, c.muted) + self.px(8.0);
             if let Some(m) = of {
@@ -1618,7 +1624,7 @@ impl App {
         if self.flash.is_some_and(|f| f.0 == m.id) {
             cv.fill(r, with_alpha(c.accent, 50));
         }
-        if self.reply == Some(m.id) {
+        if self.reply.is_some_and(|r| r.id() == m.id) {
             cv.fill(r, with_alpha(c.accent, 24));
             cv.fill(Rect::new(r.x, r.y, self.px(2.0), r.h), c.accent);
         }

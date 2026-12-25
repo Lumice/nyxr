@@ -50,6 +50,10 @@ pub struct User {
     #[serde(deserialize_with = "nul")]
     pub avatar: String,
     pub bot: bool,
+    #[serde(deserialize_with = "crate::reply::flags")]
+    pub mention_reply_flags: Option<u8>,
+    #[serde(deserialize_with = "crate::reply::flags")]
+    pub mention_flags: Option<u8>,
     /// Only for yourself: whether you can sign in again.
     pub claimed: Option<bool>,
     /// The digits after the name, or 0 where there are none.
@@ -77,6 +81,10 @@ impl User {
 #[derive(Deserialize, Clone, Default, Debug, PartialEq)]
 #[serde(default)]
 pub struct Member {
+    #[serde(deserialize_with = "crate::reply::flags")]
+    pub mention_reply_flags: Option<u8>,
+    #[serde(deserialize_with = "crate::reply::flags")]
+    pub mention_flags: Option<u8>,
     pub user: User,
     #[serde(deserialize_with = "nul")]
     pub nick: String,
@@ -843,19 +851,32 @@ pub struct Favorite {
 }
 
 /// What is kept of a guild member; the rest of them is in the user list.
-#[derive(PartialEq)]
+#[derive(Default, PartialEq)]
 pub struct Mem {
     pub nick: String,
     pub roles: Vec<Id>,
     pub avatar: String,
     pub no_avatar: bool,
+    pub reply_flags: u8,
     /// When a timeout ends, in Unix seconds.
     pub quiet: i64,
+}
+impl Member {
+    pub fn reply_flags(&self) -> u8 {
+        self.mention_reply_flags.or(self.mention_flags).unwrap_or_default()
+    }
 }
 impl From<Member> for Mem {
     fn from(m: Member) -> Mem {
         let quiet = iso_secs(&m.communication_disabled_until).unwrap_or(0);
-        Mem { nick: m.nick, roles: m.roles, avatar: m.avatar, no_avatar: m.profile_flags & 1 != 0, quiet }
+        Mem {
+            reply_flags: m.reply_flags(),
+            nick: m.nick,
+            roles: m.roles,
+            avatar: m.avatar,
+            no_avatar: m.profile_flags & 1 != 0,
+            quiet,
+        }
     }
 }
 

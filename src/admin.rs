@@ -1185,6 +1185,7 @@ mod tests {
             roles: r.to_vec(),
             avatar: String::new(),
             no_avatar: false,
+            reply_flags: 0,
             quiet: 0,
         };
         d.guilds.push(Guild {
@@ -1250,6 +1251,7 @@ mod tests {
                 roles: vec![],
                 avatar: String::new(),
                 no_avatar: false,
+                reply_flags: 0,
                 quiet: crate::now() + 60,
             },
         );
