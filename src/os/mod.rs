@@ -30,6 +30,10 @@ mod clip;
 #[cfg(windows)]
 mod com;
 #[cfg(windows)]
+mod h264;
+#[cfg(windows)]
+mod screencast;
+#[cfg(windows)]
 mod wasapi;
 #[cfg(windows)]
 mod windows;
@@ -37,6 +41,8 @@ mod windows;
 pub use {
     clip::{copy, paste},
     com::pick,
+    h264::{has_h264, H264},
+    screencast::{capture, Picker},
     wasapi::{devices, Sound},
     windows::*,
 };
@@ -56,6 +62,35 @@ fn replace(db: &mut cosmic_text::fontdb::Database, list: &[(&str, &[&str])]) {
             db.push_face_info(f);
         }
     }
+}
+
+#[cfg(target_os = "linux")]
+mod capture;
+#[cfg(target_os = "linux")]
+pub use capture::capture;
+
+/// SAFETY: `T` must be the function pointer type of `name` in the library.
+pub unsafe fn find<T: Copy>(lib: *mut std::ffi::c_void, name: &str) -> Result<T, String> {
+    let p = symbol(lib, name);
+    if p.is_null() {
+        return Err(format!("{name} is missing"));
+    }
+    Ok(std::mem::transmute_copy(&p))
+}
+
+/// A packed BGRA or RGBA picture borrowed from the desktop.
+pub struct Desktop<'a> {
+    pub source: (i32, i32, bool),
+    pub stride: i32,
+    pub data: &'a [u8],
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+pub fn capture(
+    _: &std::sync::atomic::AtomicBool,
+    _: impl FnMut(Option<Desktop>) -> Result<(), String>,
+) -> Result<(), String> {
+    Err("nyxr can't share a screen on this system yet.".into())
 }
 
 #[cfg(test)]

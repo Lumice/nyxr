@@ -1,6 +1,6 @@
 [package]
 name = "nyxr"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "A small native client for Fluxer"
 license = "AGPL-3.0-or-later"
@@ -34,6 +34,9 @@ libc = "0.2"
 image = { version = "0.25", default-features = false, features = ["bmp"] }
 # Opus from its own source, linked in. Needs CMake to build.
 opusic-sys = "0.7"
+# Linux shares in VP8. Media Foundation does not include it.
+vp8-decoder = "0.1.3"
+vp8-encoder = "0.1.3"
 windows-sys = { version = "0.61", features = [
     "Win32_Networking_WinSock",
     "Win32_Security_Authorization",

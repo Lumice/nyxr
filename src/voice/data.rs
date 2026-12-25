@@ -10,14 +10,14 @@ const TOPIC: &str = "fluxer.rtc.codec-negotiation.v1";
 pub const CHANNEL: &str = "_reliable";
 
 /// "This is what I can show", as Fluxer's own client writes it.
-pub fn hello(can: &[Codec], conn: &str) -> Vec<u8> {
+pub fn hello(can: &[Codec], conn: &str, sharing: bool) -> Vec<u8> {
     let opus =
         json!({"name": "opus", "type": "audio", "payload_type": 120, "priority": 1000, "encode": true, "decode": true});
     let all = [("AV1", 101, 5000), ("H265", 105, 4000), ("H264", 103, 3000), ("VP9", 109, 2000), ("VP8", 107, 1000)];
     let video = all.iter().map(|(name, no, priority)| {
         let decode = can.iter().any(|c| c.name().eq_ignore_ascii_case(name));
         json!({"name": name, "type": "video", "payload_type": no, "rtx_payload_type": no + 1, "priority": priority,
-               "encode": false, "decode": decode})
+               "encode": sharing && *name=="VP8", "decode": decode})
     });
     let codecs: Vec<Value> = [opus].into_iter().chain(video).collect();
     let conn = Some(conn).filter(|c| !c.is_empty());
@@ -54,7 +54,7 @@ mod tests {
 
     #[test]
     fn a_hello_is_understood() {
-        let mut m = hello(&[Codec::Vp8], "abc");
+        let mut m = hello(&[Codec::Vp8], "abc", false);
         // The server adds who sent it.
         m.extend(Out::default().str(4, "user_5_x").0);
         assert_eq!(greeting(&m).as_deref(), Some("user_5_x"));
@@ -76,7 +76,7 @@ mod tests {
         {
             assert_eq!(greeting(&wrap(text)), None, "{text:.40}");
         }
-        let hello = hello(&Codec::ALL, "");
+        let hello = hello(&Codec::ALL, "", false);
         for n in 0..3000 {
             greeting(&noise(n, n as usize % 200));
             let mut bad = hello.clone();

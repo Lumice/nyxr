@@ -1,7 +1,7 @@
 //! Polls: what a poll message holds, how its votes are counted and drawn, who
 //! voted, and the form that makes one.
 
-use crate::app::{edit_key, edit_line, Act, App, Edited, KeyIn, Popup, Sz, K};
+use crate::app::{edit_key, edit_line, press_text, Act, App, Edited, KeyIn, Popup, Sz, K};
 use crate::canvas::{with_alpha, Canvas, Rect};
 use crate::model::*;
 use crate::net::{enc, Ev};
@@ -1024,14 +1024,14 @@ impl App {
             about.push(if p.multi { "choose any" } else { "choose one" });
         }
         if p.anonymous {
-            about.push(if p.mods_see { "anonymous, but moderators see votes" } else { "anonymous" });
+            about.push(if p.mods_see { "anonymous except to moderators" } else { "anonymous" });
         } else if open {
             about.push("votes are public");
         }
         if open && p.shows == 1 {
             about.push("results after you vote");
         } else if !ended && p.shows == 2 {
-            about.push("results when it ends");
+            about.push("results at the end");
         }
         let about = about.join(" · ");
         if let Some(first) = about.chars().next() {
@@ -1191,16 +1191,23 @@ impl App {
         let k = self.cfg.size(Sz::Text);
         let mut out = Vec::new();
         let mut y = y + self.px(2.0);
+        // Written like the other lines Fluxer writes itself.
         let whose = if m.author.id == self.d.me.id {
             "Your".into()
         } else {
             format!("{}'s", self.d.user_name(m.author.id, guild))
         };
-        let when = crate::clock(unix_secs(m.id));
-        let s = format!("{whose} poll {} has closed.  {when}", result_field(m, "poll_question_text"));
-        let h = self.px(22.0 * k);
-        out.push(Part { r: Rect::new(x, y, w, h), k: Pk::Label(s, Face::Ui, c.muted), act: None });
-        y += h + self.px(2.0);
+        let run = |text: String, st| Run { text, st, span: None };
+        let runs = [
+            run(whose, BOLD),
+            run(" poll ".into(), 0),
+            run(result_field(m, "poll_question_text").into(), BOLD),
+            run(format!(" has closed.  {}", crate::clock(unix_secs(m.id))), 0),
+        ];
+        let text = self.rich(&runs, t.fonts.size * 0.95, c.muted, w, guild, false);
+        let (tw, h) = (text.w, text.h);
+        out.push(Part { r: Rect::new(x, y, tw, h), k: Pk::Text(text, c.muted), act: None });
+        y += h + self.px(4.0);
 
         let (pad, line) = (self.px(10.0), self.px(20.0 * k));
         let w = w.min(self.px(420.0 * k));
@@ -1397,11 +1404,12 @@ impl App {
             PollAct::Field(i) => {
                 let (x, y) = self.mouse;
                 let Some(Popup::Polls(Panel::Form(c))) = self.popup else { return };
-                let Some(d) = self.polls.drafts.get_mut(&c) else { return };
-                if i < d.fields.len() {
+                let at = self.polls.drafts.get(&c).filter(|d| i < d.fields.len()).map(|d| d.at[i]);
+                let Some(r) = at else { return };
+                let n = self.presses();
+                if let Some(d) = self.polls.drafts.get_mut(&c) {
                     d.on = i;
-                    let r = d.at[i];
-                    d.fields[i].action(&mut self.fonts.fs, Action::Click { x: x - r.x, y: y - r.y });
+                    press_text(&mut d.fields[i], &mut self.fonts.fs, (x - r.x, y - r.y), n);
                 }
             }
             PollAct::Add => {
@@ -1751,7 +1759,7 @@ impl App {
                 self.on(er, Act::Poll(PollAct::Emoji(i - 1)));
                 if d.emoji.len() > 1 {
                     let xr = Rect::new(bx.right() + self.px(4.0), y, side, side);
-                    self.button(cv, xr, "×", Act::Poll(PollAct::Remove(i - 1)), false);
+                    self.cross(cv, xr, Act::Poll(PollAct::Remove(i - 1)));
                 }
             }
             y += bh + self.px(6.0);

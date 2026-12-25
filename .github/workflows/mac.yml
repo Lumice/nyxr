@@ -13,7 +13,10 @@ jobs:
           - { os: macos-26-intel, arch: x86_64 }
           - { os: macos-15, arch: arm64 }
     runs-on: ${{ matrix.os }}
-    env: { MACOSX_DEPLOYMENT_TARGET: "11.0" }
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+      # The tests need no debug information.
+      CARGO_PROFILE_DEV_DEBUG: 0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with: { persist-credentials: false }
@@ -21,6 +24,7 @@ jobs:
       # A release is built from nothing but the source.
       - uses: Swatinem/rust-cache@v2
         if: ${{ github.ref_type != 'tag' }}
+        with: { cache-on-failure: true }
       # Homebrew's opus only promises to run on the macOS it was built on.
       - name: Build opus
         run: |

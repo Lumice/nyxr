@@ -23,6 +23,8 @@ pub enum Do {
     Toggle(i64),
     Menu(i64),
     Move(What, bool),
+    /// Takes a folder apart.
+    Apart(i64),
 }
 
 /// One entry of the server list.
@@ -77,12 +79,23 @@ enum Top {
     Folder(Folder),
 }
 
-/// Moves a server or folder one step up or down, among its neighbours on the
-/// same level. Returns the new list, or nothing where there is no step to take.
-pub fn shift(servers: &[Id], folders: &[Folder], what: What, up: bool) -> Option<Vec<Folder>> {
+impl Top {
+    fn is(&self, what: What) -> bool {
+        match (self, what) {
+            (Top::Server(a), What::Server(b)) => *a == b,
+            (Top::Folder(f), What::Folder(k)) => key(f) == k,
+            _ => false,
+        }
+    }
+}
+
+type Rest = serde_json::Map<String, Value>;
+
+/// The list by what stands at the top level, and how a stand-alone list looks,
+/// taken from one that is there.
+fn split(servers: &[Id], folders: &[Folder]) -> (Vec<Top>, Rest) {
     let listed = |g: &Id| folders.iter().any(|f| f.guild_ids.contains(g));
     let mut top: Vec<Top> = servers.iter().filter(|g| !listed(g)).map(|g| Top::Server(*g)).collect();
-    // How a stand-alone list looks, taken from one that is there.
     let loose = folders.iter().find(|f| key(f) == -1).map(|f| f.rest.clone());
     for f in folders {
         if key(f) == -1 {
@@ -91,6 +104,43 @@ pub fn shift(servers: &[Id], folders: &[Folder], what: What, up: bool) -> Option
             top.push(Top::Folder(f.clone()));
         }
     }
+    (top, loose.unwrap_or_else(|| blank(-1)))
+}
+
+/// What a new folder holds besides its servers.
+fn blank(id: i64) -> Rest {
+    let v = json!({"id": id, "name": null, "color": 0, "flags": 0, "icon": "folder"});
+    v.as_object().cloned().unwrap_or_default()
+}
+
+fn join((top, loose): (Vec<Top>, Rest)) -> Vec<Folder> {
+    let mut out: Vec<Folder> = Vec::new();
+    // Whether the last entry written is a list of stand-alone servers.
+    let mut open = false;
+    for t in top {
+        match t {
+            Top::Folder(f) => {
+                out.push(f);
+                open = false;
+            }
+            Top::Server(g) => {
+                if !open {
+                    out.push(Folder { guild_ids: Vec::new(), rest: loose.clone() });
+                    open = true;
+                }
+                if let Some(f) = out.last_mut() {
+                    f.guild_ids.push(g);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Moves a server or folder one step up or down, among its neighbours on the
+/// same level. Returns the new list, or nothing where there is no step to take.
+pub fn shift(servers: &[Id], folders: &[Folder], what: What, up: bool) -> Option<Vec<Folder>> {
+    let (mut top, loose) = split(servers, folders);
     let shown = |t: &Top| match t {
         Top::Server(g) => servers.contains(g),
         Top::Folder(f) => f.guild_ids.iter().any(|g| servers.contains(g)),
@@ -112,39 +162,77 @@ pub fn shift(servers: &[Id], folders: &[Folder], what: What, up: bool) -> Option
         let to = step(&f.guild_ids, from, up, |x| servers.contains(x))?;
         f.guild_ids.swap(from, to);
     } else {
-        let from = top.iter().position(|t| match (t, what) {
-            (Top::Server(a), What::Server(b)) => *a == b,
-            (Top::Folder(f), What::Folder(k)) => key(f) == k,
-            _ => false,
-        })?;
+        let from = top.iter().position(|t| t.is(what))?;
         let to = step(&top, from, up, shown)?;
         top.swap(from, to);
     }
-    let mut out: Vec<Folder> = Vec::new();
-    // Whether the last entry written is a list of stand-alone servers.
-    let mut open = false;
-    for t in top {
-        match t {
-            Top::Folder(f) => {
-                out.push(f);
-                open = false;
-            }
-            Top::Server(g) => {
-                if !open {
-                    let rest = loose.clone().unwrap_or_else(|| {
-                        let v = json!({"id": -1, "name": null, "color": 0, "flags": 0, "icon": "folder"});
-                        v.as_object().cloned().unwrap_or_default()
-                    });
-                    out.push(Folder { guild_ids: Vec::new(), rest });
-                    open = true;
-                }
-                if let Some(f) = out.last_mut() {
-                    f.guild_ids.push(g);
-                }
-            }
-        }
+    Some(join((top, loose)))
+}
+
+/// Where something from the server list is put down.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum To {
+    /// Before something, or after it.
+    Beside(What, bool),
+    /// Into a folder. A server becomes a folder with both.
+    Into(What),
+}
+
+/// Puts a server or folder somewhere else. Nothing where that changes nothing.
+pub fn put(servers: &[Id], folders: &[Folder], what: What, to: To) -> Option<Vec<Folder>> {
+    let target = match to {
+        To::Beside(w, _) | To::Into(w) => w,
+    };
+    let (mut top, loose) = split(servers, folders);
+    let was = wire(&join(split(servers, folders)));
+    let has = |t: &Top, g: Id| matches!(t, Top::Folder(f) if f.guild_ids.contains(&g));
+    let home = match what {
+        What::Server(g) => top.iter().position(|t| has(t, g)),
+        What::Folder(_) => None,
+    };
+    if target == what || matches!((to, home), (To::Into(w), Some(i)) if top[i].is(w)) {
+        return None;
     }
-    Some(out)
+    let mut left = None;
+    let item = match (home, what) {
+        (Some(i), What::Server(g)) => {
+            if let Top::Folder(f) = &mut top[i] {
+                f.guild_ids.retain(|x| *x != g);
+                left = f.guild_ids.is_empty().then(|| key(f));
+            }
+            Top::Server(g)
+        }
+        _ => top.remove(top.iter().position(|t| t.is(what))?),
+    };
+    let at = top.iter().position(|t| t.is(target) || matches!(target, What::Server(g) if has(t, g)))?;
+    let next = top.iter().filter_map(|t| if let Top::Folder(f) = t { Some(key(f)) } else { None }).max();
+    let after = !matches!(to, To::Beside(_, false));
+    match (&mut top[at], item) {
+        // Beside a server in a folder, or on it: into that folder.
+        (Top::Folder(f), Top::Server(g)) if matches!(target, What::Server(_)) => {
+            let i = f.guild_ids.iter().position(|x| What::Server(*x) == target)?;
+            f.guild_ids.insert(i + usize::from(after), g);
+        }
+        (Top::Folder(f), Top::Server(g)) if matches!(to, To::Into(_)) => f.guild_ids.push(g),
+        (t, Top::Server(g)) if matches!(to, To::Into(_)) => {
+            let Top::Server(first) = *t else { return None };
+            *t = Top::Folder(Folder { guild_ids: vec![first, g], rest: blank(next.unwrap_or(0).max(0) + 1) });
+        }
+        (_, _) if matches!(to, To::Into(_)) => return None,
+        (_, item) => top.insert(at + usize::from(after), item),
+    }
+    top.retain(|t| left.is_none_or(|k| !t.is(What::Folder(k))));
+    let new = join((top, loose));
+    (wire(&new) != was).then_some(new)
+}
+
+/// Puts the servers of a folder where the folder was.
+fn apart(servers: &[Id], folders: &[Folder], k: i64) -> Option<Vec<Folder>> {
+    let (mut top, loose) = split(servers, folders);
+    let i = top.iter().position(|t| t.is(What::Folder(k)))?;
+    let Top::Folder(f) = top.remove(i) else { return None };
+    top.splice(i..i, f.guild_ids.into_iter().map(Top::Server));
+    Some(join((top, loose)))
 }
 
 /// The list as Fluxer takes it.
@@ -199,27 +287,61 @@ impl App {
                 self.cfg.save();
             }
             Do::Menu(k) => {
-                let items = self.move_items(What::Folder(k));
-                if !items.is_empty() {
-                    self.popup = Some(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
-                }
+                let name = self.folder_name(k);
+                let r = crate::admin::req("", k.to_string(), Value::Null, "");
+                let name = crate::admin::ask("Name of the folder".into(), &name, "Folder name", "folder", r);
+                let mut items = vec![("Rename folder".into(), name)];
+                items.extend(self.move_items(What::Folder(k)));
+                items.push(("Take the folder apart".into(), Act::Folders(Do::Apart(k))));
+                self.popup = Some(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
             }
-            Do::Move(what, up) => {
-                let ids = self.server_ids();
-                self.net.job(move |h| {
-                    // Always change the newest copy; another client may have written.
-                    let r = h.get::<Settings>("/users/@me/settings").and_then(|s| {
-                        let v = shift(&ids, &s.guild_folders, what, up).ok_or("The order has changed. Try again.")?;
-                        h.call("PATCH", "/users/@me/settings", Some(json!({"guild_folders": wire(&v)})))
-                    });
-                    match r.and_then(|b| serde_json::from_slice::<Settings>(&b).map_err(|e| e.to_string())) {
-                        Ok(s) => Some(Ev::Settings(Box::new(s))),
-                        Err(e) => Some(Ev::Failed(e)),
-                    }
-                });
-            }
+            Do::Move(what, up) => self.edit_folders(move |ids, f| shift(ids, f, what, up)),
+            Do::Apart(k) => self.edit_folders(move |ids, f| apart(ids, f, k)),
         }
         self.all();
+    }
+
+    pub fn folder_name(&self, k: i64) -> String {
+        let f = self.d.set.guild_folders.iter().find(|f| key(f) == k);
+        f.and_then(|f| f.rest.get("name")?.as_str()).unwrap_or_default().to_string()
+    }
+
+    pub fn rename_folder(&mut self, k: i64, name: String) {
+        self.edit_folders(move |_, f| {
+            let mut v = f.to_vec();
+            v.iter_mut().find(|f| key(f) == k)?.rest.insert("name".into(), name.as_str().into());
+            Some(v)
+        });
+    }
+
+    /// The folder a server is in.
+    pub fn folder_with(&self, g: Id) -> Option<i64> {
+        let f = self.d.set.guild_folders.iter().find(|f| f.guild_ids.contains(&g));
+        f.map(key).filter(|k| *k != -1)
+    }
+
+    /// Whether putting something there would change anything.
+    pub fn may_put(&self, what: What, to: To) -> bool {
+        put(&self.server_ids(), &self.d.set.guild_folders, what, to).is_some()
+    }
+
+    /// Changes the list of servers here at once, and then on Fluxer.
+    pub fn edit_folders(&mut self, f: impl Fn(&[Id], &[Folder]) -> Option<Vec<Folder>> + Send + 'static) {
+        let ids = self.server_ids();
+        let Some(new) = f(&ids, &self.d.set.guild_folders) else { return };
+        let old = std::mem::replace(&mut self.d.set.guild_folders, new);
+        self.order_guilds();
+        self.net.job(move |h| {
+            // Always change the newest copy; another client may have written.
+            let r = h.get::<Settings>("/users/@me/settings").and_then(|s| {
+                let v = f(&ids, &s.guild_folders).ok_or("The order has changed. Try again.")?;
+                h.call("PATCH", "/users/@me/settings", Some(json!({"guild_folders": wire(&v)})))
+            });
+            match r.and_then(|b| serde_json::from_slice::<Settings>(&b).map_err(|e| e.to_string())) {
+                Ok(s) => Some(Ev::Settings(Box::new(s))),
+                Err(e) => Some(Ev::Misplaced(crate::haul::Old::Servers(old), e)),
+            }
+        });
     }
 
     /// The square for a folder: its servers in small while closed, and its
@@ -298,6 +420,40 @@ mod tests {
         assert_eq!(w[1]["later"], json!([1]));
         assert_eq!((&w[1]["icon"], &w[1]["flags"], &w[1]["name"]), (&json!("star"), &json!(1), &json!("Work")));
         assert_eq!(w[1]["guild_ids"], json!(["3", "7", "2"]));
+    }
+
+    #[test]
+    fn dropping_servers_makes_and_ends_folders() {
+        use What::*;
+        let v = [folder(-1, &[1, 6]), folder(5, &[2, 3]), folder(-1, &[4])];
+        let here = [1, 6, 2, 3, 4];
+        let to = |w, t| put(&here, &v, w, t).map(|v| lists(&v));
+        assert_eq!(to(Server(4), To::Beside(Server(1), false)), Some(vec![(-1, vec![4, 1, 6]), (5, vec![2, 3])]));
+        assert_eq!(
+            to(Server(1), To::Beside(Server(2), true)),
+            Some(vec![(-1, vec![6]), (5, vec![2, 1, 3]), (-1, vec![4])])
+        );
+        assert_eq!(to(Server(1), To::Into(Folder(5))), Some(vec![(-1, vec![6]), (5, vec![2, 3, 1]), (-1, vec![4])]));
+        assert_eq!(
+            to(Server(2), To::Beside(Folder(5), true)),
+            Some(vec![(-1, vec![1, 6]), (5, vec![3]), (-1, vec![2, 4])])
+        );
+        // One server on another makes a folder.
+        assert_eq!(to(Server(4), To::Into(Server(1))), Some(vec![(6, vec![1, 4]), (-1, vec![6]), (5, vec![2, 3])]));
+        assert_eq!(to(Folder(5), To::Beside(Server(1), false)), Some(vec![(5, vec![2, 3]), (-1, vec![1, 6, 4])]));
+        // Where nothing changes.
+        assert_eq!(to(Server(1), To::Beside(Server(6), false)), None);
+        assert_eq!(to(Server(2), To::Into(Folder(5))), None);
+        assert_eq!(to(Folder(5), To::Into(Server(1))), None);
+        assert_eq!(to(Folder(5), To::Beside(Server(3), true)), None);
+        // A folder ends with its last server.
+        let v = [folder(5, &[2]), folder(-1, &[1])];
+        let out = put(&[2, 1], &v, Server(2), To::Beside(Folder(5), true)).unwrap();
+        assert_eq!(lists(&out), [(-1, vec![2, 1])]);
+        assert_eq!(
+            lists(&apart(&[1, 2, 3], &[folder(-1, &[1]), folder(5, &[2, 3])], 5).unwrap()),
+            [(-1, vec![1, 2, 3])]
+        );
     }
 
     #[test]

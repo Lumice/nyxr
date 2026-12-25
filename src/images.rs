@@ -3,7 +3,7 @@
 //!
 //! Anyone can send a file, so what decoding it takes is worked out before it starts.
 
-use crate::canvas::Img;
+use crate::canvas::{Img, Rect};
 use crate::net::Http;
 use image::{
     codecs, imageops, AnimationDecoder, DynamicImage, Frames, GenericImageView, ImageDecoder, ImageFormat, Rgba,
@@ -334,7 +334,9 @@ impl Anim {
     pub fn step(&mut self, now: Instant) {
         for _ in 0..2 {
             if let Some(Ok(f)) = self.frames.as_mut().and_then(|f| f.next()) {
-                self.next = now + delay(&f);
+                // Being a little late must not add up.
+                let due = if (self.next..self.next + LATE).contains(&now) { self.next } else { now };
+                self.next = due + delay(&f);
                 self.cur = fit(f.buffer(), self.w, self.h);
                 return;
             }
@@ -382,6 +384,8 @@ const BUDGET: usize = 20 << 20;
 /// The part of it that one step of an animation may take for a moment, and the part for
 /// the canvases of all that run. The others stand still.
 const STEP: usize = 12 << 20;
+/// By how much a frame may be late without moving the ones after it.
+const LATE: Duration = Duration::from_millis(30);
 const RUNNING: usize = BUDGET - STEP;
 
 impl Store {
@@ -425,6 +429,18 @@ impl Store {
         })
     }
 
+    /// Stops all animations but these, which are on the screen. One that was scrolled
+    /// away would still take room and time from them.
+    pub fn only(&mut self, shown: &[(u64, Rect)]) {
+        for (k, e) in &mut self.map {
+            if let Pic::Anim(a) = &mut e.pic {
+                if a.frames.is_some() && !shown.iter().any(|s| s.0 == *k) {
+                    a.rest();
+                }
+            }
+        }
+    }
+
     /// Shows the next frame of an animation, unless too many run already.
     pub fn step(&mut self, key: u64, now: Instant) {
         let Some(own) = self.anim(key).map(|a| a.canvas - a.running()) else { return };
@@ -445,8 +461,8 @@ impl Store {
         }
         let began = Instant::now();
         a.step(now);
-        // All of them together leave most of the time to the rest of the window.
-        a.next = a.next.max(now + began.elapsed() * 4 * n);
+        // All of them together leave half of the time to the rest of the window.
+        a.next = a.next.max(now + began.elapsed() * 2 * n);
     }
 
     pub fn evict(&mut self) {
@@ -595,6 +611,22 @@ mod tests {
         a.step(now);
         a.step(now);
         assert_eq!((a.cur.px[0], a.cur.w, a.cur.h), (first, 4, 2));
+    }
+
+    #[test]
+    fn only_what_is_shown_keeps_running() {
+        let (mut s, now) = (Store::default(), Instant::now());
+        let keys = ["a", "b"].map(|u| {
+            let r = ImgReq { url: u.into(), ..req(4, 2, true) };
+            let key = s.get(&r).0;
+            s.insert(key, open(&gif(3), &r));
+            s.step(key, now);
+            key
+        });
+        assert_eq!(s.running().count(), 2);
+        s.only(&[(keys[1], Rect::default())]);
+        assert_eq!(s.running().count(), 1);
+        assert!(s.anim(keys[1]).unwrap().frames.is_some());
     }
 
     #[test]

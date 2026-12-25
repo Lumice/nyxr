@@ -1,0 +1,47 @@
+size 1000 700
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 900
+move 500 5
+type !dms
+key enter
+wait 1200
+shot direct-waiting.png
+check waiting
+playing still
+move 30 126
+wait 700
+playing one of them
+shot direct-hover.png
+check hover
+move 500 5
+wait 100
+playing left alone
+click 30 126
+wait 900
+where opened
+move 500 5
+wait 100
+shot direct-read.png
+check read
+press View(Guild(
+wait 700
+where server
+press View(Dms
+wait 700
+where direct
+check direct
+key ctrl+k
+type gen
+key enter
+wait 600
+press Profile(1003
+wait 900
+playing profile
+key esc
+wait 100
+playing closed

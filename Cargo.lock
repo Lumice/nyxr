@@ -1572,7 +1572,7 @@ dependencies = [
 
 [[package]]
 name = "nyxr"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "aes",
  "block2 0.6.2",
@@ -1602,6 +1602,8 @@ dependencies = [
  "tungstenite",
  "unicode-script",
  "ureq",
+ "vp8-decoder",
+ "vp8-encoder",
  "wayland-backend",
  "wayland-client",
  "webpki-roots 1.0.12",
@@ -3243,6 +3245,21 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "vp8-decoder"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7011d3a4631e53d8384affbae3a64d40434740d546ec618e31080eb433ebe3e0"
+
+[[package]]
+name = "vp8-encoder"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f3a93dc20d039e03e74d62120ecd3783a47882bb930c1481498b7d4843ed0dc4"
+dependencies = [
+ "vp8-decoder",
+]
 
 [[package]]
 name = "wasi"

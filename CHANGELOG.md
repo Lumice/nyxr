@@ -6,6 +6,58 @@
   dialogs, shortcuts with Command, and calls through CoreAudio.
 - Fixed: the local time on an open profile stood still.
 
+## 0.3.0
+
+**Moderation and servers**
+
+- Time out, kick or ban from one window, with a reason, a length and what else is
+  known about the person. A timeout or ban can be undone right away.
+- Server settings are sorted into groups. Roles, permissions and channels take
+  fewer clicks.
+- Report a message, person or server to Fluxer.
+
+**Drag things around**
+
+- Channels, categories and roles, if your roles allow it.
+- Servers, to put them in order. Drop one on another to make a folder.
+- The edges of the channel list and the list of people. A double click sets the
+  width back.
+- A screen you watch: float it, move and resize it, zoom with the wheel.
+
+**Chat**
+
+- Whoever writes to you directly shows up below the messages button until you
+  have read it. That button now opens your last conversation.
+- Animated profile pictures move while you point at the person, and on profiles.
+- Replies show more clearly who and what they answer.
+- A double click in a text field takes the word, a third the line, and shift
+  extends the selection.
+- A message that mentions you, one of your roles or everyone is highlighted as a
+  whole. Roles were missing before.
+- GIFs keep their speed. Those scrolled out of view used to slow down the others.
+- Removing a favourite GIF asks first.
+- Muted channels are dimmer.
+- Favourite emoji and stickers, shared with your Fluxer account: right-click one in
+  the picker.
+- Hold shift over a message for a button that deletes it at once.
+- The buttons over a message stay while the pointer is on them. Before, the message
+  above took over halfway.
+- Profile pictures can be round or square, whatever the theme says.
+- `:heart:` and other emoji names from messages turn into emoji.
+- Text, pictures and buttons line up better all over the window.
+- Messages fade in the same way when you go back to a server.
+
+**Calls**
+
+- Share a screen or window, without its sound, on Linux and Windows.
+- Watching a shared screen also works on Windows. Both need Windows 10 version 1903
+  or later there. They are new and nobody has tried them on a real Windows computer
+  yet, so please open an issue if something is wrong.
+
+**Linux**
+
+- Copy and paste work on Wayland without `wl-clipboard`.
+
 ## 0.2.0
 
 - Watch the screen that someone shares in a call: press "live" next to their name.

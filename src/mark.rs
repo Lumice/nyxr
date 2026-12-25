@@ -66,7 +66,7 @@ impl App {
         let s = (r.w * if r.w > self.px(60.0) { 20 } else { 32 } / 100).max(self.px(9.0));
         let gap = (s / 6).max(1);
         // Square pictures get square marks.
-        let round = |s: i32| if self.theme.shape.avatar_radius < 20 { 0 } else { s / 2 };
+        let round = |s: i32| if self.round() < 20 { 0 } else { s / 2 };
         let at = Rect::new(r.right() - s + gap, r.bottom() - s + gap, s, s);
         cv.rrect(at.inset(-gap), round(s + 2 * gap), under);
         cv.rrect(at, round(s), col);

@@ -385,10 +385,11 @@ impl App {
 
     pub fn press_field(&mut self, i: usize) {
         let (x, y) = self.mouse;
+        let Some(r) = self.edits.as_ref().map(|f| f.at[i]) else { return };
+        let n = self.presses();
         if let Some(f) = self.edits.as_mut() {
             f.on = i;
-            let r = f.at[i];
-            f.eds[i].action(&mut self.fonts.fs, Action::Click { x: x - r.x, y: y - r.y });
+            press_text(&mut f.eds[i], &mut self.fonts.fs, (x - r.x, y - r.y), n);
         }
     }
 
@@ -489,6 +490,12 @@ impl App {
                 v.extend(self.theme_lines());
                 v.push(head("Buttons"));
                 v.push(switch("Icons instead of words", self.cfg.icons, Act::Flip(Flip::Icons)));
+                v.push(head("Profile pictures"));
+                for (name, f) in
+                    [("As the theme has them", Faces::Theme), ("Round", Faces::Round), ("Square", Faces::Square)]
+                {
+                    v.push(switch(name, self.cfg.faces == f, Act::Faces(f)));
+                }
                 v.push(head("Size"));
                 for (what, _) in SIZES {
                     let text = match what {
@@ -529,26 +536,27 @@ impl App {
                 for g in &self.d.guilds {
                     let set = self.d.gset.get(&g.id);
                     let muted = set.is_some_and(|s| s.muted && !s.mute_config.over());
-                    let sub = match set.map_or(3, |s| s.message_notifications) {
-                        _ if muted => "muted",
-                        0 => "all messages",
-                        2 => "nothing",
-                        _ => "only mentions",
+                    let level = match set.map_or(3, |s| s.message_notifications) {
+                        0 => 0,
+                        2 => 2,
+                        _ => 1,
                     };
                     let to = |n| Act::Notify(g.id, 0, Change::Level(n));
                     v.push(Line {
                         text: g.name.clone(),
-                        sub: sub.into(),
+                        sub: if muted { "muted" } else { "" }.into(),
+                        // "Mute" is first, so that the others stay in line.
                         acts: vec![
-                            ("All", to(0)),
-                            ("Mentions", to(1)),
-                            ("Nothing", to(2)),
                             if muted {
                                 ("Unmute", Act::Notify(g.id, 0, Change::Unmute))
                             } else {
                                 ("Mute", Act::Silence(g.id, 0))
                             },
+                            ("All", to(0)),
+                            ("Mentions", to(1)),
+                            ("Nothing", to(2)),
                         ],
+                        chosen: Some(level + 1),
                         ..Default::default()
                     });
                 }
@@ -740,7 +748,7 @@ impl App {
             let h = self.px(30.0);
             self.txt(cv, name, view.x, y + h / 2, fw / 3, Face::Ui, c.text);
             let (cw, rw) = (self.px(84.0), self.px(84.0));
-            let b = Rect::new(view.x + fw - cw - rw, y, cw, h);
+            let b = Rect::new(view.x + fw - cw - if has { rw } else { 0 }, y, cw, h);
             self.button_in(cv, view, b, "Change", Act::Picture(which));
             if has {
                 let act = Act::NoPicture(which, false);

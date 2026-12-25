@@ -122,6 +122,7 @@ pub struct Person {
     pub tracks: Vec<Track>,
     /// Whether they may publish a microphone, where the server says so.
     pub speak: Option<bool>,
+    pub share: Option<bool>,
 }
 
 /// A server that passes sound on for those who can't reach the voice server.
@@ -179,6 +180,7 @@ impl Person {
                             _ => {}
                         }
                     }
+                    p.share = Some(may && (only.is_empty() || only.contains(&3)));
                     p.speak = Some(may && (only.is_empty() || only.contains(&2)));
                 }
                 _ => {}
@@ -217,13 +219,14 @@ pub enum Signal {
     Leave(Leave, u64),
     /// The server muted or unmuted one of our tracks.
     Mute(String, bool),
+    Unpublished(String),
     Token(String),
     Pong,
 }
 
 pub fn read(data: &[u8]) -> Option<Signal> {
     let (kind, v) = In(data).next()?;
-    let m = v.msg();
+    let mut m = v.msg();
     Some(match kind {
         1 => {
             let (mut me, mut others) = (Person::default(), vec![]);
@@ -313,6 +316,7 @@ pub fn read(data: &[u8]) -> Option<Signal> {
             Signal::Mute(sid, muted)
         }
         16 => Signal::Token(v.str()),
+        17 => Signal::Unpublished(m.find_map(|(n, v)| (n == 1).then(|| v.str()))?),
         18 | 20 => Signal::Pong,
         _ => return None,
     })
@@ -334,6 +338,22 @@ pub fn candidate(side: Side, line: &str) -> Vec<u8> {
 pub fn add_microphone(cid: &str, muted: bool, encrypted: bool) -> Vec<u8> {
     let t = Out::default().str(1, cid).str(2, "microphone").num(6, muted as u64).num(8, 2);
     Out::default().msg(4, t.num(13, 1).num(14, encrypted as u64)).0
+}
+
+/// One VP8 layer, the screen alone.
+pub fn add_screen(cid: &str, (w, h): (i32, i32), encrypted: bool) -> Vec<u8> {
+    let layer = Out::default().num(1, 2).num(2, w as u64).num(3, h as u64).num(4, 4_500_000);
+    let t = Out::default()
+        .str(1, cid)
+        .str(2, "screen")
+        .num(3, 1)
+        .num(4, w as u64)
+        .num(5, h as u64)
+        .num(8, 3)
+        .msg(9, layer)
+        .num(14, encrypted as u64)
+        .str(15, "screen_share");
+    Out::default().msg(4, t).0
 }
 
 pub fn mute(sid: &str, muted: bool) -> Vec<u8> {
@@ -394,6 +414,15 @@ mod tests {
         assert_eq!(person(Out::default().num(2, 1).bytes(9, &[1])), Some(false));
         assert_eq!(person(Out::default().num(2, 1).bytes(9, &[1, 2])), Some(true));
         assert_eq!(Person::read(In(&[])).speak, None);
+    }
+
+    #[test]
+    fn screen_permission_is_separate_from_sound() {
+        for (only, mic, share) in [(2, true, false), (3, false, true), (4, false, false)] {
+            let may = Out::default().num(2, 1).bytes(9, &[only]);
+            let p = Person::read(In(&Out::default().msg(11, may).0));
+            assert_eq!((p.speak, p.share), (Some(mic), Some(share)));
+        }
     }
 
     #[test]

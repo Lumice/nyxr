@@ -9,10 +9,11 @@
 //! until-playing N (waits for that many moving pictures), playing NAME (says how many there are),
 //! paste TEXT, theme-file NAME (what is in it, and which theme is used), theme-write NAME TEXT,
 //! slide ACTION PERCENT (holds a row, drags to that part of its width and stays there until `release`),
-//! motion 1 (things glide, which they don't otherwise), notch N (a wheel that glides), middle 1|0 (the middle button),
+//! over NAME (whose buttons are shown), faces NAME (the shape of pictures, favourite emoji and stickers),
+//! motion 1 (things glide, which they don't otherwise), notch N (a wheel that glides), middle 1|0 (the middle button), shift 1|0,
 //! cues NAME (the sounds that would have been heard since the last time), talk-key NAME 0|1 (a key goes up or down),
 //! voice-settings NAME (as they are saved, and how loud the microphone is that is being tried),
-//! screen W H (a picture of the screen being watched), screen waiting|foreign|broken (none), watching NAME (what is on show),
+//! screen W H (a picture of the screen being watched), screen waiting|foreign|broken (none), watching NAME (what is on show), lists NAME (how wide the lists are),
 //! talking ID ID (these people are heard in our call, which works from then on), tally (the open channel's polls).
 
 use crate::app::{App, Config, KeyIn, Screen, K};
@@ -38,6 +39,7 @@ pub fn run(path: &str) {
     let (mut a, mut rx) = start();
     let mut buf: Vec<u32> = Vec::new();
     let mut cpu = 0.0;
+    let mut writing = false;
     for line in std::fs::read_to_string(path).expect("script").lines() {
         let mut it = line.splitn(2, ' ');
         let (cmd, arg) = (it.next().unwrap_or(""), it.next().unwrap_or(""));
@@ -90,6 +92,14 @@ pub fn run(path: &str) {
                 paint(&mut a, &mut buf);
                 a.pointer(r.x + r.w * part / 100, r.y + r.h / 2);
                 a.pull();
+            }
+            "over" => {
+                let id = a.bar.map_or(0, |b| b.0);
+                let said = a.log().msgs.iter().find(|m| m.id == id).map(|m| m.content.clone());
+                println!("log over {arg}: {} at {:?}", said.unwrap_or("nothing".into()), a.bar.map(|b| b.2));
+            }
+            "faces" => {
+                println!("log faces {arg}: {} emoji {:?} stickers {:?}", a.round(), a.d.prefs.emoji, a.d.prefs.stickers)
             }
             "moving" => {
                 let l = a.log().scroll;
@@ -151,13 +161,22 @@ pub fn run(path: &str) {
             "talking" => a.pretend(arg.split(' ').filter_map(|s| s.parse().ok()).collect()),
             "hold" => {
                 a.pointer(n[0], n[1]);
+                writing = a.on_text();
                 a.down();
             }
             "pull" => {
                 a.pointer(n[0], n[1]);
+                if writing {
+                    a.drag(n[0], n[1]);
+                }
                 a.pull();
             }
-            "release" => a.up(),
+            "release" => {
+                writing = false;
+                a.up();
+            }
+            "marked" => println!("log marked {arg}: {:?}", cosmic_text::Edit::copy_selection(&a.ed)),
+            "shift" => a.shift_to(arg == "1"),
             "middle" if arg == "1" => a.steer(),
             "middle" => a.unsteer(),
             "wheel" => a.wheel(n[0] as f32),
@@ -172,6 +191,7 @@ pub fn run(path: &str) {
                     "enter" => K::Enter,
                     "esc" => K::Esc,
                     "back" => K::Back,
+                    "delete" => K::Del,
                     "up" => K::Up,
                     "down" => K::Down,
                     "tab" => K::Tab,
@@ -202,12 +222,15 @@ pub fn run(path: &str) {
                 let part = buf.clone();
                 a.all();
                 paint(&mut a, &mut buf);
-                let bad = part.iter().zip(&buf).enumerate().filter(|(_, (a, b))| a != b);
-                let at: Vec<Rect> =
-                    bad.map(|(i, _)| Rect::new(i as i32 % a.size.0, i as i32 / a.size.0, 1, 1)).collect();
-                println!("check {arg}: {} stale pixels", at.len());
-                if let Some(r) = at.iter().copied().reduce(|a, b| a.union(&b)) {
-                    eprintln!("stale at {} {}, {} by {}", r.x, r.y, r.w, r.h);
+                let bad = part.iter().zip(&buf).filter(|(a, b)| a != b).count();
+                println!("check {arg}: {bad} stale pixels");
+                if bad > 0 {
+                    let w = a.size.0 as usize;
+                    let at =
+                        part.iter().zip(&buf).enumerate().filter(|(_, (a, b))| a != b).map(|(i, _)| (i % w, i / w));
+                    let (x, y): (Vec<_>, Vec<_>) = at.unzip();
+                    let ends = |v: &[usize]| (v.iter().min().copied(), v.iter().max().copied());
+                    println!("log stale at x {:?}, y {:?}", ends(&x), ends(&y));
                 }
             }
             "paste" => {
@@ -293,6 +316,7 @@ pub fn run(path: &str) {
                 }
                 a.watch_news();
             }
+            "lists" => println!("log lists {arg}: {:?}", Config::load().lists),
             "watching" => {
                 let what = a.watch.as_ref().map(|w| {
                     let p = w.screen.pic.lock().unwrap();

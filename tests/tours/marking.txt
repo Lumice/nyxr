@@ -1,0 +1,47 @@
+size 1100 740
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 1000
+type the quick brown fox
+hold 420 701
+release
+hold 420 701
+release
+marked word
+hold 420 701
+release
+marked line
+wait 500
+hold 420 701
+release
+hold 420 701
+release
+shot marking.png
+check marking
+wait 500
+hold 352 701
+release
+wait 500
+shift 1
+hold 420 701
+shift 0
+release
+marked reach
+wait 500
+hold 352 701
+pull 390 701
+pull 700 701
+release
+marked pulled
+wait 500
+hold 420 701
+release
+hold 420 701
+release
+type slow
+marked typed over
+shot marked.png

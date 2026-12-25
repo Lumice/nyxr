@@ -1,10 +1,23 @@
-//! Pictures of a call. The system's libavcodec unpacks them: it is loaded when
-//! someone starts to watch, and a thread of its own runs as long as they do. Without
-//! the library, nyxr can't show screens, and everything else works.
+//! Pictures of a call. The system codecs and, on Windows, built-in VP8.
+//! Each job has a thread of its own while sharing or watching.
+
+#[cfg(not(windows))]
+pub mod encode;
+#[cfg(windows)]
+#[path = "video/pack.rs"]
+pub mod encode;
+#[cfg(windows)]
+mod win;
+#[cfg(windows)]
+use win::Decoder;
 
 use super::crypto::Secret;
-use super::lib::find;
-use std::ffi::{c_char, c_int, c_void};
+#[cfg(not(windows))]
+use crate::os::find;
+use std::ffi::c_int;
+#[cfg(not(windows))]
+use std::ffi::{c_char, c_void};
+#[cfg(not(windows))]
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering::Relaxed};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
@@ -49,8 +62,24 @@ impl Codec {
     }
 }
 
+#[cfg(windows)]
+pub fn formats() -> &'static [Codec] {
+    static H264: OnceLock<bool> = OnceLock::new();
+    if *H264.get_or_init(crate::os::has_h264) {
+        &Codec::ALL
+    } else {
+        &[Codec::Vp8]
+    }
+}
+
+#[cfg(windows)]
+pub fn look() -> Vec<Codec> {
+    formats().to_vec()
+}
+
 /// What this computer can unpack. Loading the library to find out would keep a few
 /// megabytes for the rest of the time, so a short run of nyxr itself looks.
+#[cfg(not(windows))]
 pub fn formats() -> &'static [Codec] {
     static FOUND: OnceLock<Vec<Codec>> = OnceLock::new();
     FOUND.get_or_init(|| {
@@ -70,6 +99,7 @@ pub fn formats() -> &'static [Codec] {
 }
 
 /// The same, by loading the library.
+#[cfg(not(windows))]
 pub fn look() -> Vec<Codec> {
     let Ok(av) = Av::load() else { return vec![] };
     Codec::ALL.into_iter().filter(|c| Decoder::new(av, *c).is_ok()).collect()
@@ -77,8 +107,10 @@ pub fn look() -> Vec<Codec> {
 
 // ---- libavcodec ----
 
+#[cfg(not(windows))]
 type Free = unsafe extern "C" fn(*mut *mut c_void);
 
+#[cfg(not(windows))]
 /// The first fields of the library's own, which are all that is used here.
 #[repr(C)]
 struct Packet {
@@ -89,6 +121,7 @@ struct Packet {
     size: c_int,
 }
 
+#[cfg(not(windows))]
 #[repr(C)]
 struct Frame {
     data: [*mut u8; 8],
@@ -100,8 +133,10 @@ struct Frame {
     format: c_int,
 }
 
+#[cfg(not(windows))]
 #[derive(Clone, Copy)]
 struct Av {
+    version: u32,
     find: unsafe extern "C" fn(*const c_char) -> *mut c_void,
     new: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
     open: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> c_int,
@@ -117,6 +152,7 @@ struct Av {
     receive: unsafe extern "C" fn(*mut c_void, *mut Frame) -> c_int,
 }
 
+#[cfg(not(windows))]
 impl Av {
     fn load() -> Res<Av> {
         // The fields above are where these versions have them. A newer one has to be
@@ -134,7 +170,7 @@ impl Av {
     }
 
     unsafe fn version(v: u32) -> Res<Av> {
-        let what = "libavcodec, which unpacks shared screens,";
+        let what = "libavcodec";
         let l = crate::os::library(&[&format!("libavcodec.so.{v}")], what)?;
         let u = crate::os::library(&[&format!("libavutil.so.{}", v - 2)], what)?;
         let version: unsafe extern "C" fn() -> u32 = find(l, "avcodec_version")?;
@@ -144,6 +180,7 @@ impl Av {
         let quiet: unsafe extern "C" fn(c_int) = find(u, "av_log_set_level")?;
         quiet(-8);
         Ok(Av {
+            version: v,
             find: find(l, "avcodec_find_decoder_by_name")?,
             new: find(l, "avcodec_alloc_context3")?,
             open: find(l, "avcodec_open2")?,
@@ -161,6 +198,7 @@ impl Av {
     }
 }
 
+#[cfg(not(windows))]
 struct Decoder {
     av: Av,
     codec: Codec,
@@ -171,6 +209,7 @@ struct Decoder {
     next: *mut Frame,
 }
 
+#[cfg(not(windows))]
 impl Decoder {
     fn new(av: Av, codec: Codec) -> Res<Decoder> {
         let name = std::ffi::CString::new(codec.name()).map_err(|e| e.to_string())?;
@@ -253,6 +292,7 @@ impl Decoder {
     }
 }
 
+#[cfg(not(windows))]
 impl Drop for Decoder {
     fn drop(&mut self) {
         // SAFETY: each was made by the library, is freed once, and may be null.
@@ -294,6 +334,8 @@ pub struct Screen {
     pub conn: String,
     pub user: u64,
     pub pic: Mutex<Picture>,
+    #[cfg(windows)]
+    pub problem: Mutex<String>,
     state: AtomicU8,
     /// There is a picture that the window has not drawn yet.
     fresh: AtomicBool,
@@ -309,6 +351,8 @@ impl Screen {
             conn: conn.into(),
             user,
             pic: Mutex::default(),
+            #[cfg(windows)]
+            problem: Mutex::default(),
             state: AtomicU8::new(0),
             fresh: AtomicBool::new(false),
             asleep: AtomicBool::new(false),
@@ -448,7 +492,11 @@ impl<T: Fn(), N: Fn()> Player<T, N> {
         };
         if self.dec.as_ref().is_none_or(|d| d.codec != p.codec) {
             self.dec = None;
-            self.dec = Some(Decoder::new(Av::load()?, p.codec)?);
+            #[cfg(not(windows))]
+            let d = Decoder::new(Av::load()?, p.codec)?;
+            #[cfg(windows)]
+            let d = Decoder::new(p.codec)?;
+            self.dec = Some(d);
         }
         let new = self.dec.as_mut().map_or(Ok(false), |d| d.decode(&open))?;
         self.need = false;
@@ -456,7 +504,7 @@ impl<T: Fn(), N: Fn()> Player<T, N> {
     }
 
     fn publish(&mut self) {
-        let Some(d) = &self.dec else { return };
+        let Some(d) = &mut self.dec else { return };
         let given = d.give(&mut self.screen.pic.lock().unwrap());
         if let Err(e) = given {
             return self.stuck(&e, true);
@@ -491,6 +539,10 @@ impl<T: Fn(), N: Fn()> Player<T, N> {
         }
         self.need = true;
         self.bad += key as u32;
+        #[cfg(windows)]
+        if self.bad > 2 {
+            *self.screen.problem.lock().unwrap() = why.to_owned();
+        }
         if self.bad > 2 && self.screen.set(State::Broken) {
             (self.tell)();
         }
@@ -498,7 +550,7 @@ impl<T: Fn(), N: Fn()> Player<T, N> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(windows)))]
 mod tests {
     use super::super::crypto::tests::{frames, noise};
     use super::*;
@@ -644,7 +696,11 @@ mod tests {
         assert_eq!(play(whole(), Some("another")), (State::Broken, 0, true));
         assert_ne!(play(whole(), None).0, State::Waiting);
     }
+}
 
+#[cfg(test)]
+mod queue {
+    use super::*;
     #[test]
     fn what_waits_has_a_limit() {
         let (tx, rx) = mpsc::channel();

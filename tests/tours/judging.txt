@@ -1,0 +1,138 @@
+size 1180 760
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 900
+press-right Profile(1003
+wait 100
+shot judge-menu.png
+press Judge(Open(*Quiet
+wait 600
+shot judge-quiet.png
+check quiet
+key tab
+wait 100
+shot judge-kick.png
+key tab
+wait 100
+press Judge(For(604800
+press Judge(Wipe(86400
+press Judge(Why("Spam
+type , again
+wait 100
+shot judge-ban.png
+check ban
+key enter
+wait 500
+shot judge-undo.png
+check undo
+press Judge(Undo
+wait 500
+toast
+press-right Profile(1003
+wait 100
+press Judge(Open(*Quiet
+wait 400
+press Judge(Why("Spam, again
+key enter
+wait 500
+press-right Profile(1003
+wait 100
+press Do(*communication
+wait 400
+toast
+press-right Row
+wait 100
+press Judge(Pick(
+wait 100
+shot judge-pick.png
+move 600 420
+shift 1
+click 600 420
+shift 0
+wait 100
+shot judge-picks.png
+check picks
+press Judge(PickAll
+wait 100
+shot judge-all.png
+key delete
+wait 100
+shot judge-sure.png
+press Judge(Erase
+wait 600
+toast
+check erased
+right 30 182
+wait 100
+press Admin(
+wait 200
+press Admin(*Members
+wait 600
+shot judge-members.png
+check members
+type sash
+wait 700
+shot judge-found.png
+key ctrl+back
+wait 600
+press Judge(Young
+wait 600
+shot judge-young.png
+press Judge(MarkAll
+wait 100
+shot judge-raid.png
+press Judge(Open(*Ban
+wait 400
+shot judge-many.png
+press Judge(Why("Spam
+key enter
+wait 900
+toast
+press Admin(*Bans
+wait 500
+shot judge-bans.png
+type gifts_3
+wait 100
+shot judge-bans-found.png
+check bans
+key ctrl+back
+press Ask(*Ban someone
+type 123456789012345678
+key enter
+wait 600
+shot judge-id.png
+key enter
+wait 500
+press Admin(*Log(0, 0
+wait 500
+press Judge(Kinds(
+wait 100
+shot judge-kinds.png
+press Admin(*Log(22
+wait 500
+shot judge-log.png
+check log
+key esc
+right 150 151
+wait 100
+shot judge-channel.png
+press Judge(Slow(
+wait 100
+shot judge-slow.png
+press Do(*rate_limit_per_user": Number(30
+wait 400
+right 150 151
+wait 100
+press Sure("Close
+wait 100
+press Do(*PUT
+wait 500
+right 150 151
+wait 100
+press Do(*PUT
+wait 500
+toast

@@ -311,8 +311,7 @@ impl App {
         if old && !quiet && (boss || !locked && (mine || c.member.is_some())) {
             v.push((format!("Reopen {what}"), self.patch(id, json!({"archived": false}))));
         }
-        let link = format!("{}/channels/{}/{id}", self.net.http.web, c.guild_id);
-        v.push(("Copy link".into(), Act::CopyText(link)));
+
         if boss {
             let del = req("DELETE", format!("/channels/{id}"), Value::Null, "");
             v.push((format!("Delete {what}"), sure(format!("Delete {} for everyone", c.name), del)));
@@ -901,7 +900,7 @@ impl App {
         let Some(mut f) = self.forum.take() else { return bottom };
         let t = self.theme.clone();
         let c = &t.colors;
-        let pad = self.px(14.0);
+        let pad = self.px(crate::view::EDGE);
         let forum = self.d.channels.get(&f.id).cloned().unwrap_or_default();
         let ok = |tag: &Tag| self.d.tag_ok(f.id, tag) && (f.picked.len() < MOST_TAGS || f.picked.contains(&tag.id));
         let tags: Vec<_> = forum.available_tags.iter().map(|t| (t.clone(), f.picked.contains(&t.id), ok(t))).collect();
@@ -920,8 +919,9 @@ impl App {
         self.rule(cv, area.x, top, area.w);
         let what = if f.sending { "Posting" } else { "New post" };
         self.txt(cv, what, inner.x, top + self.px(4.0) + head / 2, inner.w, Face::Small, c.muted);
-        let x = Rect::new(inner.right() - head, top + self.px(4.0), head, head - self.px(4.0));
-        self.button(cv, x, "x", Act::WritePost(false), false);
+        let k = self.px(24.0);
+        let x = Rect::new(inner.right() - k, top + self.px(4.0) + (head - k) / 2, k, k);
+        self.cross(cv, x, Act::WritePost(false));
         let r = Rect::new(inner.x, top + head + self.px(4.0), inner.w, fh);
         f.in_title &= f.writing;
         self.line_field(cv, r, &f.title, "Title", f.in_title);
@@ -939,8 +939,8 @@ impl App {
         let t = self.theme.clone();
         let c = &t.colors;
         cv.boxed(r, self.px(t.shape.radius as f32), self.px(1.0), c.border, c.input);
-        let (s, col) = if q.is_empty() { (hint, c.faint) } else { (q, c.text) };
-        self.txt(cv, s, r.x + self.px(10.0), r.y + r.h / 2, r.w - self.px(24.0), Face::Ui, col);
+        let (s, col, gap) = if q.is_empty() { (hint, c.faint, self.px(4.0)) } else { (q, c.text, 0) };
+        self.txt(cv, s, r.x + self.px(10.0) + gap, r.y + r.h / 2, r.w - self.px(24.0), Face::Ui, col);
     }
 
     pub fn forum_view(&mut self, cv: &mut Canvas, area: Rect) {
@@ -948,10 +948,10 @@ impl App {
         let t = self.theme.clone();
         let c = &t.colors;
         let forum = self.d.channels.get(&f.id).cloned().unwrap_or_default();
-        let (pad, fh, gap) = (self.px(14.0), self.px(34.0), self.px(8.0));
+        let (pad, fh, gap) = (self.px(crate::view::EDGE), self.px(36.0), self.px(8.0));
         let old = cv.push_clip(area);
         let mut right = area.right() - pad;
-        let y = area.y + self.px(10.0);
+        let y = area.y + self.px(12.0);
         if self.d.silenced(f.id).is_none() && !f.writing {
             let w = self.tw("New post", Face::Ui) + self.px(24.0);
             right -= w;
@@ -1035,8 +1035,7 @@ impl App {
             self.pic(cv, pr, &req, rad);
             right = pr.x - self.px(12.0);
         }
-        let row = r.h / 3;
-        let mid = [0, 1, 2].map(|i| r.y + self.px(2.0) + i * (row - self.px(1.0)) + row / 2);
+        let mid = [17.0, 41.0, 65.0].map(|v| r.y + self.px(v));
         let state: Vec<&str> = [(p.pinned(), "pinned"), (p.locked(), "locked"), (p.archived(), "archived")]
             .into_iter()
             .filter_map(|(on, s)| on.then_some(s))

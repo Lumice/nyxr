@@ -4,8 +4,8 @@
 
 ![The Wired theme](docs/wired.png)
 
-nyxr draws on the CPU, so it uses no graphics memory of its own, and it sleeps
-when nothing happens. It is a single 21 MB program with no browser
+nyxr draws on the CPU and sleeps when nothing happens. Only sharing a screen
+on Windows needs graphics memory. It is a single 21 MB program with no browser
 inside.
 
 | | nyxr | Official desktop app |
@@ -42,6 +42,9 @@ Unofficial. Not made or endorsed by Fluxer.
 - Polls: vote, change or remove your vote, see who voted where Fluxer shows it,
   write your own and end it early
 - Friends, friend requests and blocking, and who is online, away or busy
+- Unread direct messages stand above your servers, with the person's picture
+- Report a message, person or server to Fluxer. Check the answers before sending
+  and block the person afterwards if you want to
 - An inbox: recent mentions, which you can filter, mark read or remove, and
   channels with something new
 - Join a server with an invite link or code, after seeing its name, picture and
@@ -49,13 +52,15 @@ Unofficial. Not made or endorsed by Fluxer.
 - Create a server, leave one, or find a public one
 - Group chats: start one, add people, remove them from your own, rename it,
   change its picture, leave
-- Server folders and the order of your servers, as your account has them. Move a
-  server or folder up and down from its right-click menu
-- Favourite channels and saved media, in sync with your account
+- Server folders and the order of your servers, as your account has them. Drag a
+  server to move it, or onto another to make a folder
+- Drag channels, categories and roles into order, and the lists to another width
+- Favourite channels, emoji, stickers and saved media, in sync with your account
 - Voice channels and calls, with noise and echo removal that run on your
   computer, and a volume for each person. Drag people to another channel
+- Share one screen or window, up to 1080p and 30 frames a second
 - Watch the screen that someone shares in a call, in the chat or in the whole
-  window, with its sound at a volume of its own (Linux only)
+  window, or floating where you like, with zoom and its own volume
 - Push to talk, your own loudness, and a way to try the microphone
 - Calls also work where a network blocks UDP, over TCP or through a relay with TLS,
   if the voice server offers that
@@ -86,12 +91,11 @@ Unofficial. Not made or endorsed by Fluxer.
 - Eight themes, light and dark, your own from three colours, and separate sizes
   for text, emoji and reactions
 
-Not yet: cameras, sharing your own screen, watching screens on Windows and
-macOS, and the list of who listens to a stage. Making folders, or moving a server
-into or out of one. Filtering public servers by category. Adding a comment to a forwarded
-message. Files over 100 MB can't be attached. Signing another device out (Fluxer
-asks for your password, which nyxr never does). The key for push to talk works
-while the nyxr window has focus: niri, for one, offers programs no keys beyond
+Not yet: cameras and the list of who listens to a stage. Sharing or watching a
+screen on macOS. Filtering public servers by category. Adding a comment to a
+forwarded message. Files over 100 MB can't be attached. Signing another device out
+(Fluxer asks for your password, which nyxr never does). The key for push to talk
+works while the nyxr window has focus: niri, for one, offers programs no keys beyond
 that.
 
 | | |
@@ -114,13 +118,25 @@ yourself, unpack it and run `./install.sh`. Or build it with Rust:
 
 All of them install to `~/.local`. Set `PREFIX` for another place.
 
-Optional programs it uses when present: `wl-clipboard` (paste and copy),
-`notify-send` (notifications), `mpv` (videos), `kdialog` or `zenity` (attach and
-save).
+Optional programs it uses when present: `notify-send`
+(notifications), `mpv` (videos), `kdialog` or `zenity` (attach and save), and
+`wl-clipboard` (keeps what you copied after nyxr is closed).
 Calls need `libopus` and the PulseAudio client library, which most desktops
 already have, and PipeWire or PulseAudio. The list of microphones and speakers
 needs `pactl`. Watching a shared screen needs FFmpeg's `libavcodec`, version 61, 62
 or 63, with H.264 or VP8.
+
+In a call, choose **Share screen** on the call bar or in its menu. Pick one
+screen or window in the desktop dialog. Use **Stop sharing** to end it.
+The microphone stays separate. Sound from the screen isn't sent. If the call
+reconnects, choose again to resume sharing.
+
+On Linux, sharing uses the ScreenCast portal (xdg-desktop-portal and a backend for your
+desktop), libsystemd for the session bus and PipeWire for the picture. It needs
+a PipeWire library with `pw_loop_iterate`, and a source that offers shared
+memory. FFmpeg's `libswscale` resizes the picture and `libavcodec` (61, 62 or
+63 with libvpx) encodes it in VP8 on the CPU. nyxr loads these libraries at
+run time.
 
 ### Windows
 
@@ -136,7 +152,12 @@ What is different from Linux:
 
 - Settings, themes and the session are in `%APPDATA%\nyxr`, pictures in
   `%LOCALAPPDATA%\nyxr`. Where this page says `~/.config/nyxr`, read the first.
-- Shared screens can't be watched yet.
+- On Windows 10 version 1903 or later and Windows 11, use **Share screen** and
+  choose a monitor or window in the Windows picker. Windows marks what you
+  share. Closing that window stops the share. To watch, click **live** next
+  to a person's name.
+- nyxr sends VP8 and can show VP8 and H.264. On Windows N, install the Media
+  Feature Pack under Optional features and restart Windows to watch H.264.
 - It needs none of the programs above. Only `mpv` is still used for videos when it
   is in your `PATH`.
 - The themes use fonts that come with Windows, Segoe UI and Consolas, unless you
@@ -168,7 +189,7 @@ What is different from Linux:
   the first.
 - It needs none of the programs above. Only `mpv` is still used for videos when it
   is installed. Opus is inside the app.
-- Shared screens can't be watched yet.
+- Screens can't be shared or watched yet.
 - nyxr tells you about a new version but doesn't install it: download it and replace
   the app.
 - Use Command instead of Ctrl. Back and forward are Cmd+[ and Cmd+]. Option moves by
@@ -296,5 +317,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Changes are listed in
 [DPDFNet](https://github.com/ceva-ip/DPDFNet) by Ceva under
 [Apache-2.0](assets/voice.LICENSE). The programs for Windows and macOS
 contain [Opus](https://opus-codec.org) under a [BSD licence](assets/opus.LICENSE).
+The one for Windows also contains the
+[VP8 encoder and decoder](https://github.com/AlakazamLabs/vp8).
 A release lists the libraries inside it, with their licences, in
 `THIRD-PARTY.txt` and `THIRD-PARTY-rust.html`.

@@ -36,6 +36,9 @@ key esc
 hover Zoom(*spin
 wait 200
 press Star(*embed
+wait 100
+shot sure.png
+press UnFav(
 wait 500
 shot gone.png
 check gone

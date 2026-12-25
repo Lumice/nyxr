@@ -24,6 +24,8 @@ pub enum Sign {
     Threads,
     Pins,
     People,
+    Friends,
+    Group,
     Follow,
     Call,
     Join,
@@ -33,7 +35,11 @@ pub enum Sign {
     Ignore,
     Larger,
     Smaller,
+    Float,
+    Dock,
     Stop,
+    ShareScreen,
+    StopSharing,
     Mute,
     Unmute,
     Deafen,
@@ -51,6 +57,7 @@ pub enum Sign {
     Save,
     Unsave,
     React,
+    Delete,
     Reply,
     More,
 }
@@ -86,7 +93,7 @@ const STAR_LINE: &[(f32, f32)] = &[
 ];
 const STAR: &[S] = &[Line(STAR_LINE)];
 const FULL_STAR: &[S] = &[Full(STAR_LINE), Line(STAR_LINE)];
-const BUBBLE: &[S] = &[Line(&[
+const BUBBLE_LINE: &[(f32, f32)] = &[
     (8.0, 17.0),
     (5.0, 17.0),
     (3.5, 15.5),
@@ -99,7 +106,25 @@ const BUBBLE: &[S] = &[Line(&[
     (12.5, 17.0),
     (8.0, 21.0),
     (8.0, 17.0),
-])];
+];
+const BUBBLE: &[S] = &[Line(BUBBLE_LINE)];
+/// Someone with a heart.
+const FRIEND: &[S] = &[
+    Arc(9.5, 8.0, 3.7, 0.0, 360.0),
+    Arc(9.5, 20.5, 6.5, 180.0, 360.0),
+    Line(&[
+        (18.0, 10.0),
+        (15.4, 7.2),
+        (15.4, 5.4),
+        (16.8, 4.4),
+        (18.0, 5.6),
+        (19.2, 4.4),
+        (20.6, 5.4),
+        (20.6, 7.2),
+        (18.0, 10.0),
+    ]),
+];
+const GROUP: &[S] = &[Line(BUBBLE_LINE), Line(&[(12.0, 7.5), (12.0, 14.0)]), Line(&[(8.75, 10.75), (15.25, 10.75)])];
 const FIND: &[S] = &[
     Line(&[(3.0, 5.5), (20.0, 5.5)]),
     Line(&[(3.0, 12.0), (7.5, 12.0)]),
@@ -170,7 +195,19 @@ const INWARD: &[S] = &[
     Line(&[(9.5, 20.0), (9.5, 14.5), (4.0, 14.5)]),
     Line(&[(14.5, 20.0), (14.5, 14.5), (20.0, 14.5)]),
 ];
+const MONITOR: &[(f32, f32)] = &[(3., 4.), (21., 4.), (21., 17.), (3., 17.), (3., 4.)];
+const FOOT: &[(f32, f32)] = &[(8., 20.), (16., 20.)];
+const SHARE: &[S] =
+    &[Line(MONITOR), Line(FOOT), Line(&[(8., 11.), (12., 7.), (16., 11.)]), Line(&[(12., 7.), (12., 14.)])];
+const END_SHARE: &[S] =
+    &[Line(MONITOR), Line(FOOT), Full(&[(9., 7.5), (15., 7.5), (15., 13.5), (9., 13.5), (9., 7.5)])];
 const CROSS: &[S] = &[Line(&[(5.5, 5.5), (18.5, 18.5)]), Line(&[(18.5, 5.5), (5.5, 18.5)])];
+const FLOAT: &[S] = &[
+    Line(&[(20.5, 10.5), (20.5, 5.0), (3.5, 5.0), (3.5, 19.0), (9.5, 19.0)]),
+    Line(&[(12.5, 13.5), (20.5, 13.5), (20.5, 19.0), (12.5, 19.0), (12.5, 13.5)]),
+];
+const DOCK: &[S] =
+    &[Line(&[(3.5, 5.0), (20.5, 5.0), (20.5, 19.0), (3.5, 19.0), (3.5, 5.0)]), Line(&[(3.5, 13.0), (20.5, 13.0)])];
 const INBOX: &[S] = &[
     Line(&[(3.5, 13.5), (6.5, 5.0), (17.5, 5.0), (20.5, 13.5), (20.5, 19.0), (3.5, 19.0), (3.5, 13.5)]),
     Line(&[(3.5, 13.5), (8.5, 13.5)]),
@@ -235,6 +272,13 @@ const REPLY: &[S] = &[
     Arc(14.0, 17.0, 6.5, 270.0, 360.0),
     Line(&[(20.5, 17.0), (20.5, 19.0)]),
 ];
+const BIN: &[S] = &[
+    Line(&[(4.0, 6.5), (20.0, 6.5)]),
+    Line(&[(9.0, 6.5), (9.5, 3.5), (14.5, 3.5), (15.0, 6.5)]),
+    Line(&[(6.0, 6.5), (7.0, 20.5), (17.0, 20.5), (18.0, 6.5)]),
+    Line(&[(10.0, 10.5), (10.3, 16.5)]),
+    Line(&[(14.0, 10.5), (13.7, 16.5)]),
+];
 const DOTS: &[S] = &[
     Bold((5.0, 12.0), (5.0, 12.0), 3.4),
     Bold((12.0, 12.0), (12.0, 12.0), 3.4),
@@ -267,6 +311,8 @@ impl Sign {
             Sign::Threads => ("threads", "Threads", None, TREE),
             Sign::Pins => ("pins", "Pinned messages", None, PIN),
             Sign::People => ("people", "Members", Some(Cmd::People), PEOPLE),
+            Sign::Friends => ("friends", "Friends", None, FRIEND),
+            Sign::Group => ("new group", "New group", None, GROUP),
             Sign::Follow => ("follow", "Follow", None, BELL),
             Sign::Call => ("call", "Call", None, PHONE),
             Sign::Join => ("join", "Join", None, PHONE),
@@ -276,6 +322,10 @@ impl Sign {
             Sign::Ignore => ("ignore", "Ignore", None, CROSS),
             Sign::Larger => ("full", "Fill the window", None, OUTWARD),
             Sign::Smaller => ("small", "Smaller", None, INWARD),
+            Sign::Float => ("float", "Let it float", None, FLOAT),
+            Sign::Dock => ("dock", "Put it above the chat", None, DOCK),
+            Sign::ShareScreen => ("share", "Share screen", None, SHARE),
+            Sign::StopSharing => ("stop", "Stop sharing", None, END_SHARE),
             Sign::Stop => ("stop", "Stop watching", None, CROSS),
             Sign::Mute => ("mute", "Mute", Some(Cmd::Mute), MIC),
             Sign::Unmute => ("unmute", "Unmute", Some(Cmd::Mute), NO_MIC),
@@ -294,6 +344,7 @@ impl Sign {
             Sign::Save => ("☆", "Add to favourites", None, STAR),
             Sign::Unsave => ("★", "Remove from favourites", None, FULL_STAR),
             Sign::React => (":)", "React", None, SMILE),
+            Sign::Delete => ("delete", "Delete without asking", None, BIN),
             Sign::Reply => ("reply", "Reply", None, REPLY),
             Sign::More => ("more", "More", None, DOTS),
         }
@@ -392,8 +443,25 @@ impl App {
     pub fn sign_button(&mut self, cv: &mut Canvas, r: Rect, s: Sign, act: crate::app::Act) {
         self.button(cv, r, "", act, false);
         let c = self.theme.colors.clone();
-        let col = if self.hot(&r) { c.bright } else { c.muted };
+        let col = match (s, self.hot(&r)) {
+            (Sign::Delete, _) => c.danger,
+            (_, true) => c.bright,
+            _ => c.muted,
+        };
         self.sign(cv, s, r, Face::Ui, col);
+    }
+
+    /// A small button that closes or takes away. It needs no name.
+    pub fn cross(&mut self, cv: &mut Canvas, r: Rect, act: crate::app::Act) {
+        self.button(cv, r, "", act, false);
+        let c = self.theme.colors.clone();
+        let col = if self.hot(&r) { c.bright } else { c.muted };
+        if !self.cfg.icons {
+            return self.centre(cv, "x", r, Face::Ui, col);
+        }
+        let n = self.signs.len();
+        self.sign(cv, Sign::Stop, r, Face::Ui, col);
+        self.signs.truncate(n);
     }
 
     /// Follows the pointer: starts, keeps or drops the name of an icon.
@@ -458,7 +526,7 @@ impl App {
 mod tests {
     use super::*;
 
-    const ALL: [Sign; 41] = [
+    const ALL: [Sign; 48] = [
         Sign::Favourites,
         Sign::Messages,
         Sign::Add,
@@ -471,6 +539,8 @@ mod tests {
         Sign::Threads,
         Sign::Pins,
         Sign::People,
+        Sign::Friends,
+        Sign::Group,
         Sign::Follow,
         Sign::Call,
         Sign::Join,
@@ -480,7 +550,11 @@ mod tests {
         Sign::Ignore,
         Sign::Larger,
         Sign::Smaller,
+        Sign::Float,
+        Sign::Dock,
         Sign::Stop,
+        Sign::ShareScreen,
+        Sign::StopSharing,
         Sign::Mute,
         Sign::Unmute,
         Sign::Deafen,
@@ -498,6 +572,7 @@ mod tests {
         Sign::Save,
         Sign::Unsave,
         Sign::React,
+        Sign::Delete,
         Sign::Reply,
         Sign::More,
     ];

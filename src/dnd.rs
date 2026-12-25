@@ -1,11 +1,12 @@
-//! Files dragged onto the window under Wayland. winit does not do that there, so
-//! this listens beside it: an event queue of its own on winit's connection, on a
-//! thread that sleeps until the compositor sends something.
+//! Files dragged onto the window under Wayland, and the clipboard. winit does neither
+//! there, so this listens beside it: an event queue of its own on winit's connection,
+//! on a thread that sleeps until the compositor sends something.
 
 use crate::attach::{uri_paths, Drag, HUGE};
 use crate::net::{Ev, Tx};
 use std::ffi::c_void;
-use std::io::Read;
+use std::fs::File;
+use std::io::{Read, Write};
 use std::os::fd::{AsFd, AsRawFd};
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,13 +17,93 @@ use wayland_client::protocol::wl_callback::WlCallback;
 use wayland_client::protocol::wl_data_device::{self, WlDataDevice};
 use wayland_client::protocol::wl_data_device_manager::{DndAction, WlDataDeviceManager};
 use wayland_client::protocol::wl_data_offer::{self, WlDataOffer};
+use wayland_client::protocol::wl_data_source::{self, WlDataSource};
+use wayland_client::protocol::wl_keyboard::{self, WlKeyboard};
+use wayland_client::protocol::wl_pointer::{self, WlPointer};
 use wayland_client::protocol::wl_registry::{self, WlRegistry};
-use wayland_client::protocol::wl_seat::WlSeat;
+use wayland_client::protocol::wl_seat::{self, WlSeat};
 use wayland_client::{delegate_noop, event_created_child, Connection, Dispatch, Proxy, QueueHandle, WEnum};
 
 const URIS: &str = "text/uri-list";
 const PICTURES: [(&str, &str); 4] =
     [("image/png", "png"), ("image/jpeg", "jpg"), ("image/gif", "gif"), ("image/webp", "webp")];
+
+/// The names that programs know text by, the best first.
+const TEXTS: [&str; 5] = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "TEXT", "STRING"];
+
+/// The clipboard, while there is a Wayland window.
+static CLIP: Mutex<Option<Board>> = Mutex::new(None);
+
+struct Board {
+    conn: Connection,
+    qh: QueueHandle<State>,
+    manager: WlDataDeviceManager,
+    device: WlDataDevice,
+    /// The last key or click. Only who was just used may set the clipboard.
+    serial: u32,
+    /// What another program has copied.
+    offer: Option<WlDataOffer>,
+    /// What we have copied, until another program copies something.
+    ours: Option<(WlDataSource, Arc<str>)>,
+}
+
+/// Does something with the clipboard, if there is one.
+fn board<T>(f: impl FnOnce(&mut Board) -> T) -> Option<T> {
+    CLIP.lock().unwrap_or_else(|e| e.into_inner()).as_mut().map(f)
+}
+
+/// Copies text. False when the window isn't a Wayland one.
+pub fn copy(s: &str) -> bool {
+    board(|b| {
+        let text: Arc<str> = s.into();
+        let source = b.manager.create_data_source(&b.qh, text.clone());
+        for t in TEXTS {
+            source.offer(t.into());
+        }
+        b.device.set_selection(Some(&source), b.serial);
+        // The old one is cancelled by the compositor, and goes then.
+        b.ours = Some((source, text));
+        b.conn.flush().is_ok()
+    })
+    .unwrap_or(false)
+}
+
+/// What can be pasted.
+pub enum Held {
+    Ours(Arc<str>),
+    /// Something of another program, in these kinds.
+    Theirs(Vec<String>),
+}
+
+/// None when the window isn't a Wayland one.
+pub fn held() -> Option<Held> {
+    board(|b| match (&b.ours, &b.offer) {
+        (Some((_, text)), _) => Held::Ours(text.clone()),
+        (None, Some(o)) => {
+            Held::Theirs(o.data::<Types>().and_then(|t| t.0.lock().ok().map(|v| v.clone())).unwrap_or_default())
+        }
+        (None, None) => Held::Theirs(Vec::new()),
+    })
+}
+
+/// Reads what another program has copied.
+pub fn read(mime: &str) -> Option<Vec<u8>> {
+    // Only asks while the clipboard is locked, and waits for the answer after that.
+    let r = board(|b| ask(&b.conn, b.offer.as_ref()?, mime))??;
+    drain(r, HUGE)
+}
+
+/// Hands our text to a program that wants it, giving up if it stops reading.
+fn give(mut to: File, text: &str) {
+    for part in text.as_bytes().chunks(4096) {
+        let mut p = libc::pollfd { fd: to.as_raw_fd(), events: libc::POLLOUT, revents: 0 };
+        // A pipe that is ready has room for this much.
+        // SAFETY: one valid pollfd.
+        if unsafe { libc::poll(&mut p, 1, 5000) } <= 0 || to.write_all(part).is_err() {
+            return;
+        }
+    }
+}
 
 pub struct Dnd {
     conn: Connection,
@@ -52,6 +133,8 @@ struct State {
     seat: Option<WlSeat>,
     manager: Option<WlDataDeviceManager>,
     device: Option<WlDataDevice>,
+    keys: Option<WlKeyboard>,
+    pointer: Option<WlPointer>,
     /// What is being dragged over the window, if it is something we take.
     over: Option<WlDataOffer>,
     /// The compositor agreed to a copy, so the drag may be reported finished.
@@ -74,6 +157,8 @@ impl Dnd {
             seat: None,
             manager: None,
             device: None,
+            keys: None,
+            pointer: None,
             over: None,
             copy: false,
         };
@@ -91,12 +176,15 @@ impl Dnd {
         Some(Dnd { conn, qh, stop, done })
     }
 
-    pub fn stop(self) {
+    /// Says what we had on the clipboard, which goes with us.
+    pub fn stop(self) -> Option<Arc<str>> {
+        let board = CLIP.lock().unwrap_or_else(|e| e.into_inner()).take();
         self.stop.store(true, Ordering::Relaxed);
         // The answer to this wakes the thread.
         self.conn.display().sync(&self.qh, ());
         let _ = self.conn.flush();
         let _ = self.done.recv_timeout(Duration::from_millis(500));
+        board?.ours.map(|o| o.1)
     }
 }
 
@@ -118,12 +206,15 @@ fn drain(mut r: std::io::PipeReader, most: u64) -> Option<Vec<u8>> {
     }
 }
 
-fn receive(conn: &Connection, offer: &WlDataOffer, mime: &str, most: u64) -> Option<Vec<u8>> {
+fn ask(conn: &Connection, offer: &WlDataOffer, mime: &str) -> Option<std::io::PipeReader> {
     let (r, w) = std::io::pipe().ok()?;
     offer.receive(mime.into(), w.as_fd());
     conn.flush().ok()?;
-    drop(w);
-    drain(r, most)
+    Some(r)
+}
+
+fn receive(conn: &Connection, offer: &WlDataOffer, mime: &str, most: u64) -> Option<Vec<u8>> {
+    drain(ask(conn, offer, mime)?, most)
 }
 
 impl State {
@@ -158,7 +249,7 @@ impl State {
 }
 
 impl Dispatch<WlRegistry, ()> for State {
-    fn event(s: &mut Self, reg: &WlRegistry, e: wl_registry::Event, _: &(), _: &Connection, qh: &QueueHandle<Self>) {
+    fn event(s: &mut Self, reg: &WlRegistry, e: wl_registry::Event, _: &(), conn: &Connection, qh: &QueueHandle<Self>) {
         let wl_registry::Event::Global { name, interface, version } = e else { return };
         match interface.as_str() {
             "wl_seat" if s.seat.is_none() => s.seat = Some(reg.bind(name, version.min(5), qh, ())),
@@ -166,7 +257,74 @@ impl Dispatch<WlRegistry, ()> for State {
             _ => return,
         }
         if let (None, Some(m), Some(seat)) = (&s.device, &s.manager, &s.seat) {
-            s.device = Some(m.get_data_device(seat, qh, ()));
+            let device = m.get_data_device(seat, qh, ());
+            *CLIP.lock().unwrap_or_else(|e| e.into_inner()) = Some(Board {
+                conn: conn.clone(),
+                qh: qh.clone(),
+                manager: m.clone(),
+                device: device.clone(),
+                serial: 0,
+                offer: None,
+                ours: None,
+            });
+            s.device = Some(device);
+        }
+    }
+}
+
+impl Dispatch<WlSeat, ()> for State {
+    fn event(s: &mut Self, seat: &WlSeat, e: wl_seat::Event, _: &(), _: &Connection, qh: &QueueHandle<Self>) {
+        let wl_seat::Event::Capabilities { capabilities: WEnum::Value(can) } = e else { return };
+        // Both only tell when something was pressed.
+        match (can.contains(wl_seat::Capability::Keyboard), s.keys.take()) {
+            (true, None) => s.keys = Some(seat.get_keyboard(qh, ())),
+            (false, Some(k)) if k.version() >= 3 => k.release(),
+            (_, k) => s.keys = k,
+        }
+        match (can.contains(wl_seat::Capability::Pointer), s.pointer.take()) {
+            (true, None) => s.pointer = Some(seat.get_pointer(qh, ())),
+            (false, Some(p)) if p.version() >= 3 => p.release(),
+            (_, p) => s.pointer = p,
+        }
+    }
+}
+
+impl Dispatch<WlKeyboard, ()> for State {
+    fn event(_: &mut Self, _: &WlKeyboard, e: wl_keyboard::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        if let wl_keyboard::Event::Enter { serial, .. } | wl_keyboard::Event::Key { serial, .. } = e {
+            board(|b| b.serial = serial);
+        }
+    }
+}
+
+impl Dispatch<WlPointer, ()> for State {
+    fn event(_: &mut Self, _: &WlPointer, e: wl_pointer::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        if let wl_pointer::Event::Button { serial, .. } = e {
+            board(|b| b.serial = serial);
+        }
+    }
+}
+
+impl Dispatch<WlDataSource, Arc<str>> for State {
+    fn event(
+        _: &mut Self,
+        source: &WlDataSource,
+        e: wl_data_source::Event,
+        text: &Arc<str>,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match e {
+            // On a thread of its own, because the reader may be slow.
+            wl_data_source::Event::Send { fd, .. } => {
+                let text = text.clone();
+                crate::net::spawn("copied", move || give(fd.into(), &text));
+            }
+            wl_data_source::Event::Cancelled => {
+                board(|b| b.ours.take_if(|o| o.0 == *source));
+                source.destroy();
+            }
+            _ => {}
         }
     }
 }
@@ -206,8 +364,12 @@ impl Dispatch<WlDataDevice, ()> for State {
                 }
             }
             wl_data_device::Event::Drop => s.dropped(conn),
-            // The clipboard is not read here.
-            wl_data_device::Event::Selection { id: Some(offer) } => offer.destroy(),
+            // Only remembered. It is read when something is pasted.
+            wl_data_device::Event::Selection { id } => {
+                if let Some(old) = board(|b| std::mem::replace(&mut b.offer, id)).flatten() {
+                    old.destroy();
+                }
+            }
             _ => {}
         }
     }
@@ -238,6 +400,5 @@ impl Dispatch<WlDataOffer, Types> for State {
     }
 }
 
-delegate_noop!(State: ignore WlSeat);
 delegate_noop!(State: ignore WlCallback);
 delegate_noop!(State: WlDataDeviceManager);

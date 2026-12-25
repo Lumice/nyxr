@@ -18,6 +18,8 @@ pub type Tx = Arc<dyn Fn(Ev) + Send + Sync>;
 type Res<T> = Result<T, String>;
 
 pub enum Ev {
+    ReportFlow(Instant, Result<Value, String>),
+    Reported(Instant, Result<(), (String, String)>),
     Checked(Result<Option<crate::updates::News>, ()>),
     Ready(Box<Ready>),
     Resumed,
@@ -173,6 +175,23 @@ pub enum Ev {
     },
     /// A change that was asked for went through, with something to say, or not.
     Done(Res<&'static str>),
+    /// What is known about someone a moderator looks at.
+    Case {
+        guild: Id,
+        user: Id,
+        joined: Option<Option<i64>>,
+        past: Option<Vec<crate::log::Past>>,
+    },
+    /// How moderating went, and what would take it back.
+    Judged {
+        text: String,
+        undo: Vec<crate::admin::Req>,
+    },
+    People {
+        guild: Id,
+        have: usize,
+        rows: Result<crate::admin::Rows, String>,
+    },
     AdminRows {
         guild: Id,
         page: crate::admin::Page,
@@ -220,6 +239,8 @@ pub enum Ev {
     Direct(Box<Channel>),
     Image(u64, Option<Decoded>),
     Clipboard(Clip),
+    /// Fluxer didn't take a new order, and how it was before.
+    Misplaced(crate::haul::Old, String),
     /// Something dragged onto the window.
     Drag(crate::attach::Drag),
     /// A small or large picture of a file waiting to be sent, and its own size.
@@ -333,6 +354,10 @@ impl Http {
 
     /// `code` is set to Fluxer's name for what went wrong.
     fn run(&self, method: &str, path: &str, body: Body<'_>, code: &mut String) -> Res<Vec<u8>> {
+        self.run_for(method, path, body, code, "")
+    }
+    /// `why` goes into the audit log of the server.
+    fn run_for(&self, method: &str, path: &str, body: Body<'_>, code: &mut String, why: &str) -> Res<Vec<u8>> {
         let url = format!("{}/v1{path}", self.api);
         for attempt in 0..3 {
             let (know, what) = KNOW;
@@ -340,6 +365,9 @@ impl Http {
             let token = self.token.lock().unwrap().clone();
             if !token.is_empty() {
                 b = b.header("Authorization", token);
+            }
+            if !why.is_empty() {
+                b = b.header("X-Audit-Log-Reason", encoded(why));
             }
             let sent = match &body {
                 Body::None => self.agent.run(b.body(()).map_err(|e| e.to_string())?),
@@ -395,6 +423,16 @@ impl Http {
     }
     pub fn call(&self, method: &str, path: &str, body: Option<Value>) -> Res<Vec<u8>> {
         self.run(method, path, body.map_or(Body::None, Body::Json), &mut String::new())
+    }
+    /// Like `call`, with a reason for the audit log.
+    pub fn because(&self, method: &str, path: &str, body: Option<Value>, why: &str) -> Res<Vec<u8>> {
+        self.run_for(method, path, body.map_or(Body::None, Body::Json), &mut String::new(), why)
+    }
+    /// Like `get`, but a failure says which one it was.
+    pub fn ask<T: DeserializeOwned>(&self, path: &str) -> Result<T, (String, String)> {
+        let mut code = String::new();
+        let data = self.run("GET", path, Body::None, &mut code).map_err(|e| (code, e))?;
+        serde_json::from_slice(&data).map_err(|e| (String::new(), e.to_string()))
     }
     /// Like `call`, but a failure says which one it was.
     pub fn coded(&self, method: &str, path: &str, body: Value) -> Result<(), (String, String)> {
@@ -1109,9 +1147,21 @@ pub fn fake(api: String) -> (Net, mpsc::Receiver<Ev>, mpsc::Receiver<Value>) {
     (net, rx, sent)
 }
 
+/// Text for a header, where only plain characters may stand.
+fn encoded(s: &str) -> String {
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b" -_.,!?/:".contains(&b);
+    s.trim().bytes().map(|b| if plain(b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reasons_fit_into_a_header() {
+        assert_eq!(encoded(" Spam, again: 100% \n"), "Spam, again: 100%25");
+        assert_eq!(encoded("a\r\nb é"), "a%0D%0Ab %C3%A9");
+    }
 
     /// Longer than the 16 MB the library takes by default.
     #[test]

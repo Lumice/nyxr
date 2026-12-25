@@ -1,21 +1,12 @@
 //! The microphone and the speakers on Linux: PulseAudio's simple interface, which
 //! PipeWire speaks too. It is loaded when a call starts.
 
-use super::{library, symbol};
+use super::{find, library};
 use std::ffi::{c_char, c_int, c_void, CString};
 use std::ptr::{null, null_mut};
 
 type Res<T> = Result<T, String>;
 type Free = unsafe extern "C" fn(*mut c_void);
-
-/// SAFETY: `T` must be the function pointer type of `name` in the library.
-unsafe fn find<T: Copy>(lib: *mut c_void, name: &str) -> Res<T> {
-    let p = symbol(lib, name);
-    if p.is_null() {
-        return Err(format!("{name} is missing"));
-    }
-    Ok(std::mem::transmute_copy(&p))
-}
 
 #[repr(C)]
 struct Spec {
