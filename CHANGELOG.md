@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
 **Moderation and servers**
 
@@ -45,7 +45,8 @@
 
 - Share a screen or window, without its sound, on Linux and Windows.
 - Watching a shared screen also works on Windows. Both need Windows 10 version 1903
-  or later there.
+  or later there. They are new and nobody has tried them on a real Windows computer
+  yet, so please open an issue if something is wrong.
 
 **Linux**
 
