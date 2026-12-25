@@ -283,6 +283,7 @@ pub enum Act {
     /// Joins a voice channel or a call that is going on.
     Join(Id),
     Audience(Id),
+    Topic,
     /// Calls the people of a direct message.
     Call(Id),
     Leave,
@@ -354,6 +355,7 @@ pub enum Popup {
     Switcher { q: String, sel: usize },
     Forward(Box<crate::forward::Forward>),
     Audience { scroll: f32 },
+    Topic { scroll: f32 },
     Ask(Ask),
     Way(crate::links::Way),
     Admin(Admin),
@@ -3000,6 +3002,7 @@ impl App {
             }
             Act::Join(id) => self.join(id),
             Act::Audience(id) => self.audience_open(id),
+            Act::Topic => self.popup = Some(Popup::Topic { scroll: 0.0 }),
             Act::Call(id) => self.call(id),
             Act::Leave => self.leave(),
             Act::Mute => self.hush_self(false),
@@ -3998,6 +4001,7 @@ impl App {
                 | Popup::Pins(Search { scroll, .. })
                 | Popup::News { scroll, .. }
                 | Popup::Audience { scroll }
+                | Popup::Topic { scroll }
                 | Popup::Places(crate::join::Panel { scroll, .. })
                 | Popup::Group(crate::group::Pick { scroll, .. })
                 | Popup::Admin(Admin { scroll, .. }),

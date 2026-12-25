@@ -141,7 +141,7 @@ for g in range(opt.guilds):
     stk = [{"id": str(7000 + g * 100 + i), "name": f"sticker {i}", "animated": i == 0} for i in range(5)]
     cat, cat2 = channel(gid, "Text Channels", 4, None, 1), channel(gid, "Projects", 4, None, 2)
     chans = [channel(gid, "welcome", 0, None, 0), cat,
-             channel(gid, "general", 0, cat["id"], 0, "Everything that fits **nowhere else**"), channel(gid, "off-topic", 0, cat["id"], 1),
+             channel(gid, "general", 0, cat["id"], 0, "Everything that fits **nowhere else**. See the channel guide for more details.\nhttps://example.org/guide <:nod:5004>"), channel(gid, "off-topic", 0, cat["id"], 1),
              channel(gid, "news", 5, cat["id"], 2), channel(gid, "Lounge", 2, cat["id"], 3), cat2] + \
             [channel(gid, n, 0, cat2["id"], i) for i, n in enumerate(["relay", "antennas", "a-channel-with-a-really-long-name-here", "logs"])]
     roles = [{"id": str(8000 + g * 10), "name": "Operators", "color": 0x9cbfae, "position": 2, "permissions": "268435462", "hoist": True},

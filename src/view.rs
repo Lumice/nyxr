@@ -22,6 +22,8 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+mod topic;
+
 /// A folder's square in the server list, or the mark beside a server in an
 /// open one (with key -1).
 struct Tile {
@@ -1141,7 +1143,9 @@ impl App {
         }
         let tx = x + nw + self.px(16.0);
         if !topic.is_empty() && right - tx > self.px(40.0) {
-            self.txt(cv, &topic, tx, hh / 2, right - tx, Face::Small, c.muted);
+            let r = Rect::new(tx, 0, right - tx, hh);
+            self.txt(cv, &topic, tx, hh / 2, r.w, Face::Small, if self.hot(&r) { c.bright } else { c.muted });
+            tool_hits.push(Hit { r, act: Act::Topic, alt: Some(Act::ChanMenu(ch.id)) });
         }
         self.rule(cv, area.x, hh, area.w);
         self.hits.push(Hit { r: Rect::new(area.x, 0, area.w, hh), act: Act::Row, alt: Some(Act::ChanMenu(ch.id)) });
@@ -2955,6 +2959,7 @@ impl App {
             Popup::Switcher { q, sel } => self.switcher_view(cv, q, *sel),
             Popup::Forward(f) => self.forward_view(cv, f),
             Popup::Audience { scroll } => self.audience_view(cv, scroll),
+            Popup::Topic { scroll } => self.topic_view(cv, scroll),
             Popup::Zoom(z) => self.zoom_view(cv, z),
             Popup::Ask(a) => self.ask_view(cv, a),
             Popup::Way(w) => self.way_view(cv, w),
