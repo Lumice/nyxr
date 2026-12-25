@@ -794,3 +794,56 @@ fn reply_mentions_follow_the_recipient_and_stay_with_the_draft() {
     assert!(matches!(a.reply_to(991), Reply::Plain(991)));
     assert!(matches!(from::<Reply>(json!(990)), Reply::Plain(990)));
 }
+
+#[test]
+fn formatting_keeps_the_selection_and_paste_uses_its_label() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let a = &mut d.a;
+    let key = |a: &mut App, text: &str, shift| {
+        a.key(KeyIn { k: K::Char, text: text.into(), ctrl: true, shift, alt: false });
+    };
+    for (name, shift, mark) in [
+        ("b", false, "**"),
+        ("i", false, "*"),
+        ("u", false, "__"),
+        ("s", true, "~~"),
+        ("e", true, "`"),
+        ("p", true, "||"),
+    ] {
+        a.set_editor("café");
+        key(a, "a", false);
+        key(a, name, shift);
+        assert_eq!(a.ed_text, format!("{mark}café{mark}"));
+        assert_eq!(a.ed.copy_selection().as_deref(), Some("café"));
+        key(a, name, shift);
+        assert_eq!(a.ed_text, "café");
+        a.set_editor("");
+        key(a, name, shift);
+        a.typed("x");
+        assert_eq!(a.ed_text, format!("{mark}x{mark}"));
+    }
+    a.set_editor("a\nb");
+    key(a, "a", false);
+    key(a, "e", true);
+    assert_eq!(a.ed_text, "```\na\nb\n```");
+    key(a, "e", true);
+    assert_eq!(a.ed_text, "a\nb");
+    a.set_editor("**word**");
+    key(a, "a", false);
+    key(a, "b", false);
+    assert_eq!(a.ed_text, "word");
+    key(a, "b", false);
+    key(a, "i", false);
+    assert_eq!(a.ed_text, "***word***");
+    key(a, "i", false);
+    key(a, "b", false);
+    a.pasted(" https://example.org/a_(b) ");
+    assert_eq!(a.ed_text, "[word](<https://example.org/a_(b)>)");
+    for label in ["x\ny", "a[b]", "https://example.org", " "] {
+        a.set_editor(label);
+        key(a, "a", false);
+        a.pasted("https://example.net");
+        assert_eq!(a.ed_text, "https://example.net");
+    }
+}

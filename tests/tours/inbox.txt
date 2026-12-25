@@ -24,7 +24,7 @@ wait 700
 press Inbox(Visit(
 wait 700
 where mention
-key ctrl+i
+key ctrl+shift+i
 wait 700
 press Inbox(ReadMentions)
 wait 900
@@ -40,7 +40,7 @@ key enter
 wait 900
 type !ping
 key enter
-key ctrl+i
+key ctrl+shift+i
 wait 900
 press Inbox(Visit($chan
 wait 500

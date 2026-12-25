@@ -26,9 +26,15 @@ pub enum Cmd {
     Deafen,
     Streamer,
     Quit,
+    Bold,
+    Italic,
+    Underline,
+    Strike,
+    Code,
+    Spoiler,
 }
 
-const N: usize = 18;
+const N: usize = 24;
 
 /// On a Mac, "ctrl" stands for Command, and Option with an arrow moves by a word.
 const MAC: bool = cfg!(target_os = "macos");
@@ -36,9 +42,9 @@ const MAC: bool = cfg!(target_os = "macos");
 /// Each command: its name in config.toml, what it is called, and its keys as shipped.
 const CMDS: [(Cmd, &str, &str, &str); N] = [
     (Cmd::Find, "find", "Find a channel", "ctrl+k"),
-    (Cmd::Inbox, "inbox", "Inbox", "ctrl+i"),
+    (Cmd::Inbox, "inbox", "Inbox", "ctrl+shift+i"),
     (Cmd::Search, "search", "Search messages", "ctrl+f"),
-    (Cmd::People, "members", "Member list", "ctrl+u"),
+    (Cmd::People, "members", "Member list", "ctrl+shift+u"),
     (Cmd::Back, "back", "Back to where you were", if MAC { "ctrl+[" } else { "alt+left" }),
     (Cmd::Forward, "forward", "Forward again", if MAC { "ctrl+]" } else { "alt+right" }),
     (Cmd::Settings, "settings", "Settings", "ctrl+,"),
@@ -53,6 +59,12 @@ const CMDS: [(Cmd, &str, &str, &str); N] = [
     (Cmd::Deafen, "deafen", "Deafen in a call", "ctrl+shift+d"),
     (Cmd::Streamer, "streamer", "Streamer mode", ""),
     (Cmd::Quit, "quit", "Quit", "ctrl+q"),
+    (Cmd::Bold, "bold", "Bold", "ctrl+b"),
+    (Cmd::Italic, "italic", "Italic", "ctrl+i"),
+    (Cmd::Underline, "underline", "Underline", "ctrl+u"),
+    (Cmd::Strike, "strike", "Strikethrough", "ctrl+shift+s"),
+    (Cmd::Code, "code", "Code", "ctrl+shift+e"),
+    (Cmd::Spoiler, "spoiler", "Spoiler", "ctrl+shift+p"),
 ];
 
 /// Keys with a name of their own.
@@ -287,6 +299,12 @@ impl App {
             Cmd::ZoomReset => self.set_size(Sz::Zoom, 0),
             Cmd::Streamer => self.flip(me::Flip::Streamer),
             Cmd::Quit => self.quit = true,
+            Cmd::Bold => self.wrap_text("**"),
+            Cmd::Italic => self.wrap_text("*"),
+            Cmd::Underline => self.wrap_text("__"),
+            Cmd::Strike => self.wrap_text("~~"),
+            Cmd::Code => self.wrap_text("`"),
+            Cmd::Spoiler => self.wrap_text("||"),
         }
         true
     }

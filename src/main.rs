@@ -18,6 +18,7 @@ mod dnd;
 mod echo;
 mod find;
 mod folders;
+mod format;
 mod forward;
 mod friends;
 mod group;

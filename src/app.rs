@@ -1375,7 +1375,7 @@ impl App {
         self.edited();
     }
 
-    fn edited(&mut self) {
+    pub(crate) fn edited(&mut self) {
         self.ed.shape_as_needed(&mut self.fonts.fs, false);
         self.ed_text = self.ed_string();
         self.complete();
@@ -4246,7 +4246,8 @@ impl App {
                     s.q += &line;
                     self.offer();
                 } else if !self.forum_text(&line) && self.d.silenced(self.chan).is_none() {
-                    self.insert(&t);
+                    let link = crate::format::masked_link(&self.ed, &t);
+                    self.insert(link.as_deref().unwrap_or(&t));
                 }
             }
         }
