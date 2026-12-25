@@ -114,11 +114,7 @@ impl App {
             return;
         }
         if voice::formats().is_empty() && !self.headless {
-            return self.say(if cfg!(target_os = "linux") {
-                "Watching needs libavcodec 61, 62 or 63 on this computer."
-            } else {
-                "nyxr can't show screens on this system yet."
-            });
+            return self.say("Watching needs libavcodec 61, 62 or 63 on this computer.");
         }
         let screen = Arc::new(Screen::new(conn, v.user_id));
         let mut tiles = vec![screen.clone()];
@@ -165,11 +161,7 @@ impl App {
         }
         if !self.headless && voice::formats().is_empty() && self.voice.call.as_ref().is_none_or(|c| c.preview.is_none())
         {
-            return self.say(if cfg!(target_os = "linux") {
-                "Watching cameras needs libavcodec 61, 62 or 63 with VP8 or H.264."
-            } else {
-                "nyxr can't show cameras on this system yet."
-            });
+            return self.say("Watching cameras needs libavcodec 61, 62 or 63 with VP8 or H.264.");
         }
         let tiles = self.camera_tiles();
         if tiles.is_empty() {
@@ -696,6 +688,7 @@ impl App {
                 State::Foreign if voice::formats().len() == 1 => {
                     "For H.264 on Windows N, install the Media Feature Pack."
                 }
+                State::Foreign if cfg!(target_os = "macos") => "Ask them to send video in VP8.",
                 State::Foreign if w.screen.camera => "Unsupported camera format",
                 State::Broken if w.screen.camera => "This camera can’t be shown.",
                 State::Foreign => "Asking for a format that nyxr can show",

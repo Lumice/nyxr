@@ -70,7 +70,11 @@ mod camera;
 #[cfg(any(windows, target_os = "linux"))]
 pub use camera::{camera, cameras, CameraFrame, Pixels};
 #[cfg(not(any(windows, target_os = "linux")))]
-pub const NO_CAMERA: &str = "nyxr can't use a camera on this system yet.";
+pub const NO_CAMERA: &str = if cfg!(target_os = "macos") {
+    "You can watch cameras here. Sending one doesn't work on macOS yet."
+} else {
+    "nyxr can't use a camera on this system yet."
+};
 #[cfg(not(any(windows, target_os = "linux")))]
 pub fn cameras() -> Result<Vec<(String, String)>, String> {
     Err(NO_CAMERA.into())

@@ -284,6 +284,7 @@ impl Drop for Encoder {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(not(target_os = "macos"))]
     use super::super::{Codec, Decoder, Picture};
     use super::*;
 
@@ -341,6 +342,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn vp8_round_trip() {
         for bgr in [true, false] {

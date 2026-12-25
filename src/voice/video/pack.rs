@@ -1,6 +1,7 @@
 //! CPU conversion and VP8. A single reusable I420 picture also lets us
 //! answer a keyframe request when the desktop has not changed.
 use super::Res;
+#[cfg(windows)]
 use crate::os::{CameraFrame, Pixels};
 use vp8_encoder::{EncoderConfig, Picture};
 
@@ -24,6 +25,7 @@ impl Encoder {
         Self::start(source, (x, y), 4_500_000)
     }
 
+    #[cfg(windows)]
     pub fn camera((w, h): (i32, i32)) -> Res<Self> {
         if !(32..=1280).contains(&w) || !(32..=720).contains(&h) || (w | h) & 1 != 0 {
             return Err("Unsupported camera size.".into());
@@ -81,6 +83,7 @@ impl Encoder {
         }
     }
 
+    #[cfg(windows)]
     pub fn convert(&mut self, pic: CameraFrame) -> Res<()> {
         if pic.size != self.size {
             return Err("The camera changed size.".into());
@@ -143,6 +146,7 @@ impl Encoder {
         Ok(())
     }
 
+    #[cfg(windows)]
     pub fn mirror(&self, p: &mut super::Picture) {
         (p.w, p.h, p.full) = (self.size.0 as usize, self.size.1 as usize, false);
         let mut src = &self.pixels[..];
@@ -170,7 +174,7 @@ fn sample(i: i32, from: i32, to: i32) -> i32 {
     (2 * i + 1) * from / (2 * to)
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::super::{Codec, Decoder, Picture};
     use super::{CameraFrame, Encoder, Pixels};

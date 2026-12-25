@@ -29,13 +29,19 @@ winit = { version = "0.30", default-features = false, features = ["rwh_06", "way
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# Run the same generated-picture tests on every system.
+[dev-dependencies]
+vp8-decoder = "0.1.3"
+vp8-encoder = "0.1.3"
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+vp8-decoder = "0.1.3"
+
 [target.'cfg(windows)'.dependencies]
 # Pictures on the clipboard are BMP.
 image = { version = "0.25", default-features = false, features = ["bmp"] }
 # Opus from its own source, linked in. Needs CMake to build.
 opusic-sys = "0.7"
-# Linux shares in VP8. Media Foundation does not include it.
-vp8-decoder = "0.1.3"
 vp8-encoder = "0.1.3"
 windows-sys = { version = "0.61", features = [
     "Win32_Networking_WinSock",
