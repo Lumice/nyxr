@@ -48,6 +48,7 @@ pub struct Choice {
     pub deaf: bool,
     /// Take the noise out of the microphone.
     pub clean: bool,
+    pub echo: bool,
     pub bits: i32,
     pub ports: Ports,
 }
@@ -91,6 +92,7 @@ impl Call {
         shared.muted.store(choice.muted || choice.deaf, Relaxed);
         shared.deaf.store(choice.deaf, Relaxed);
         shared.clean.store(choice.clean, Relaxed);
+        shared.echo.store(choice.echo, Relaxed);
         shared.bits.store(choice.bits, Relaxed);
         let (orders, rx) = mpsc::channel();
         let (frames_tx, frames) = mpsc::channel();
@@ -140,6 +142,9 @@ impl Call {
     }
     pub fn clean(&self, on: bool) {
         self.shared.clean.store(on, Relaxed);
+    }
+    pub fn echo(&self, on: bool) {
+        self.shared.echo.store(on, Relaxed);
     }
     pub fn bitrate(&self, bits: i32) {
         self.shared.bits.store(bits, Relaxed);

@@ -467,7 +467,7 @@ impl Skip {
     }
 }
 
-type Spec = Vec<[f32; 2]>;
+pub type Spec = Vec<[f32; 2]>;
 
 struct Net {
     all0: (Vec<f32>, Vec<f32>),
@@ -708,16 +708,16 @@ impl Net {
 // ---- spectra ----
 
 /// A Fourier transform of 960 samples, done as one of 480 pairs.
-struct Fft {
+pub struct Fft {
     turns: Vec<[f32; 2]>,
 }
 
-fn mul(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
+pub fn mul(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
     [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]]
 }
 
 impl Fft {
-    fn new() -> Fft {
+    pub fn new() -> Fft {
         let at = |i| -2.0 * std::f64::consts::PI * i as f64 / 960.0;
         Fft { turns: (0..960).map(|i| [at(i).cos() as f32, at(i).sin() as f32]).collect() }
     }
@@ -749,7 +749,7 @@ impl Fft {
         }
     }
 
-    fn forth(&self, x: &[f32]) -> Spec {
+    pub fn forth(&self, x: &[f32]) -> Spec {
         let pairs: Spec = x.as_chunks::<2>().0.iter().map(|p| [p[0], p[1]]).collect();
         let mut z = vec![[0.0; 2]; 480];
         self.go(&pairs, 1, &mut z);
@@ -763,7 +763,7 @@ impl Fft {
             .collect()
     }
 
-    fn back(&self, s: &[[f32; 2]]) -> Vec<f32> {
+    pub fn back(&self, s: &[[f32; 2]]) -> Vec<f32> {
         // Swapping the halves of the pairs turns the transform around.
         let pairs: Spec = (0..480)
             .map(|k| {

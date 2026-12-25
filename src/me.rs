@@ -39,6 +39,7 @@ pub enum Flip {
     Notify,
     Preview,
     Clean,
+    Echo,
 }
 
 const STATUS: [(&str, &str); 4] =
@@ -219,6 +220,7 @@ impl App {
             Flip::Notify => self.cfg.notify = !self.cfg.notify,
             Flip::Preview => self.cfg.preview = !self.cfg.preview,
             Flip::Clean => self.set_clean(),
+            Flip::Echo => self.set_echo(),
         }
         self.cfg.save();
     }
@@ -412,6 +414,7 @@ impl App {
             Page::Voice => {
                 v.push(head("Your voice"));
                 v.push(switch("Take the noise out of my microphone", self.cfg.clean, Act::Flip(Flip::Clean)));
+                v.push(switch("Keep the sound of my speakers out of it", self.cfg.echo, Act::Flip(Flip::Echo)));
                 for (title, mic, now) in [("Microphone", true, &self.cfg.mic), ("Speakers", false, &self.cfg.out)] {
                     v.push(head(title));
                     let device = |id: &str, name: &str| {

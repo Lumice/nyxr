@@ -44,6 +44,7 @@ needs the `livekit-server` program and the Python packages `livekit` and `numpy`
 | `src/calls.rs` | Joining, ringing, and who is in which call |
 | `src/voice/` | The call itself: connection, encryption, microphone and speakers |
 | `src/denoise.rs` | Noise removal. `tools/voice_model.py` makes its weights |
+| `src/echo.rs` | Takes the speakers out of the microphone |
 | `src/net.rs` | REST calls and the gateway |
 | `src/images.rs` | Picture cache and animation |
 | `src/model.rs` | What Fluxer sends |

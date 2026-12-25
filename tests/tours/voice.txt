@@ -37,6 +37,8 @@ wait 300
 shot settings.png
 press Flip(Clean
 wait 200
+press Flip(Echo
+wait 200
 key esc
 key ctrl+k
 type mira

@@ -529,6 +529,7 @@ pub struct Config {
     pub out: String,
     /// Whether noise is taken out of the microphone.
     pub clean: bool,
+    pub echo: bool,
     /// How loud people are, in percent, where that isn't 100.
     pub volumes: HashMap<Id, i32>,
 }
@@ -563,6 +564,7 @@ impl Config {
             mic: s("microphone").unwrap_or_default(),
             out: s("speakers").unwrap_or_default(),
             clean: on("noise_removal"),
+            echo: on("echo_removal"),
             volumes: (t.get("volumes").and_then(|v| v.as_table()).into_iter().flatten())
                 .filter_map(|(u, v)| Some((u.parse().ok()?, v.as_integer()?.clamp(0, 200) as i32)))
                 .collect(),
@@ -592,6 +594,7 @@ impl Config {
             t.insert(k.into(), v.clone().into());
         }
         t.insert("noise_removal".into(), self.clean.into());
+        t.insert("echo_removal".into(), self.echo.into());
         let on = [("people", self.people), ("animate", self.animate), ("notify", self.notify)];
         t.extend(on.into_iter().chain([("notify_text", self.preview)]).map(|(k, v)| (k.into(), v.into())));
         let _ = std::fs::create_dir_all(crate::config_dir());

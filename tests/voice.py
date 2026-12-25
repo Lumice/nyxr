@@ -34,7 +34,7 @@ def share(x, pitch):
 
 
 class Peer:
-    """LiveKit's own client, with a tone for a voice."""
+    """LiveKit's own client, with a tone for a voice, or noise without a pitch."""
 
     def __init__(self, url, room, who, secret, pitch):
         self.url, self.room, self.who, self.secret, self.pitch = url, room, who, secret, pitch
@@ -75,7 +75,8 @@ class Peer:
         while True:
             t = np.arange(i, i + 480) / 48000
             i += 480
-            s = (np.sin(2 * math.pi * self.pitch * t) * 9000).astype(np.int16)
+            wave = np.sin(2 * math.pi * self.pitch * t) if self.pitch else np.random.uniform(-1, 1, 480)
+            s = (wave * 9000).astype(np.int16)
             await self.src.capture_frame(rtc.AudioFrame(s.tobytes(), 48000, 1, 480))
 
     async def listen(self, track):
@@ -207,15 +208,16 @@ async def restart(exe, port, server):
 
 
 async def whole(url, port=17899):
-    """The client itself, from joining in the sidebar to sound."""
+    """The client itself, from joining in the sidebar to sound. Its microphone hears
+    the speakers too, and that must not come back to the other side."""
     d = tempfile.mkdtemp()
     os.mkdir(d + "/nyxr")
-    open(d + "/nyxr/config.toml", "w").write(f'instance = "http://127.0.0.1:{port}"\nnoise_removal = false\n')
+    open(d + "/nyxr/config.toml", "w").write(f'instance = "http://127.0.0.1:{port}"\nnoise_removal = false\necho_removal = {ECHO}\n')
     open(d + "/script", "w").write("size 1000 700\nwait 300\npress Login\nwait 4000\nkey ctrl+k\ntype off\nkey enter\nwait 900\npress Voice(\n" + "wait 1000\n" * 11)
     mock = subprocess.Popen([os.environ.get("MOCK_PYTHON", "/usr/bin/python3"), ROOT + "/tests/mock_server.py", "--port", str(port), "--voice", url, KEY, SECRET], stdout=subprocess.PIPE)
     SERVERS.append(mock)
     mock.stdout.readline()
-    env = {**os.environ, "XDG_CONFIG_HOME": d, "XDG_CACHE_HOME": d, "NYXR_TONE": f"440 {d}/heard"}
+    env = {**os.environ, "XDG_CONFIG_HOME": d, "XDG_CACHE_HOME": d, "NYXR_TONE": f"440 {d}/heard echo"}
     app = subprocess.Popen([ROOT + "/target/debug/nyxr", "--script", d + "/script"], env=env)
     room = None
     for _ in range(60):
@@ -225,18 +227,21 @@ async def whole(url, port=17899):
             break
     if not room:
         return check("the whole client: joins", False, str(log[-3:]))
-    peer = Peer(url, room, "user_1001_peer", "the-room-key", 700)
+    peer = Peer(url, room, "user_1001_peer", "the-room-key", None)
     await peer.start()
     await asyncio.sleep(5)
     a = share(peer.since(time.time() - 1.5), 440)
-    b = share(np.frombuffer(open(d + "/heard", "rb").read()[-384000:], np.float32)[::2], 700)
-    check("the whole client: both hear each other", a > 0.95 and b > 0.95, f"{a:.3f} {b:.3f}")
+    b = np.abs(np.frombuffer(open(d + "/heard", "rb").read()[-384000:], np.float32)).mean()
+    check("the whole client: heard without echo", a > 0.95, f"{a:.3f}")
+    check("the whole client: hears the other side", b > 0.05, f"{b:.3f}")
     await asyncio.to_thread(app.wait, 20)
     await peer.stop()
     shutil.rmtree(d)
 
 
 SERVERS = []
+# To see that the test would notice an echo.
+ECHO = "false" if "--with-echo" in sys.argv else "true"
 
 
 def serve(exe, port):

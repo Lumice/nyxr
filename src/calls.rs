@@ -247,6 +247,7 @@ impl App {
             muted: self.voice.muted,
             deaf: self.voice.deaf,
             clean: self.cfg.clean,
+            echo: self.cfg.echo,
             bits: rate(self.d.channels.get(&chan).map_or(0, |c| c.bitrate)),
             // Scripts must never listen in on anyone.
             ports: if self.headless { Ports::test() } else { ports },
@@ -417,6 +418,12 @@ impl App {
         self.cfg.clean = !self.cfg.clean;
         if let Some(s) = self.voice.call.as_ref().and_then(|c| c.sound.as_ref()) {
             s.clean(self.cfg.clean);
+        }
+    }
+    pub fn set_echo(&mut self) {
+        self.cfg.echo = !self.cfg.echo;
+        if let Some(s) = self.voice.call.as_ref().and_then(|c| c.sound.as_ref()) {
+            s.echo(self.cfg.echo);
         }
     }
     /// How loud someone is, in percent. 0 `by` puts it back.

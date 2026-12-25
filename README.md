@@ -18,7 +18,8 @@ inside.
 Measured on one Wayland desktop. nyxr was showing a test server with animated
 emoji and the official app a real account, so read this as a rough picture, not
 a benchmark. Memory is PSS: shared memory is split between the programs using it.
-In a voice call with noise removal nyxr takes about 30 MB and 12% of one core.
+In a voice call nyxr takes about 30 MB and 14% of one core, most of it for
+taking out noise.
 
 Unofficial. Not made or endorsed by Fluxer.
 
@@ -29,8 +30,8 @@ Unofficial. Not made or endorsed by Fluxer.
 - Threads and forums: posts with tags, search, archived ones, and who follows
 - Friends, friend requests and blocking
 - Favourite channels and saved media, in sync with your account
-- Voice channels and calls, with noise removal that runs on your computer, and
-  a volume for each person
+- Voice channels and calls, with noise and echo removal that run on your
+  computer, and a volume for each person
 - Message formatting, spoilers, link previews, mentions, notifications
 - Member list, message search with filters, and pinned messages
 - Select and copy text across messages
@@ -42,8 +43,8 @@ Unofficial. Not made or endorsed by Fluxer.
   roles allow
 - Your own themes, and separate sizes for text, emoji and reactions
 
-Not yet: video, screen sharing, stage channels and echo cancellation, so wear
-headphones in calls. Calls need UDP, which some work and school networks block.
+Not yet: video, screen sharing and stage channels. Calls need UDP, which some
+work and school networks block.
 
 | | |
 | --- | --- |

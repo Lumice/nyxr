@@ -6,6 +6,7 @@ mod ask;
 mod calls;
 mod canvas;
 mod denoise;
+mod echo;
 mod friends;
 mod images;
 mod log;

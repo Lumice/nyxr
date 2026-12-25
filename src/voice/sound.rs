@@ -1,9 +1,11 @@
 //! The two threads that never wait for the network: one listens to the microphone,
-//! cleans it, evens it out and packs it, the other mixes everyone and plays that.
+//! takes out the echo and the noise, evens it out and packs it, the other mixes
+//! everyone and plays that.
 
 use super::lib::{Opus, Pulse};
 use super::line::Line;
 use crate::denoise::{Denoiser, STEP};
+use crate::echo::{Echo, Played};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
@@ -21,6 +23,11 @@ pub struct Shared {
     pub muted: AtomicBool,
     pub deaf: AtomicBool,
     pub clean: AtomicBool,
+    pub echo: AtomicBool,
+    /// What the speakers got, for the microphone to leave out.
+    pub played: Mutex<Played>,
+    /// For tests: the way from the speakers to the microphone.
+    pub air: Mutex<Option<Played>>,
     pub bits: AtomicI32,
     pub ports: Mutex<Ports>,
     /// How much we have recorded, in samples. It goes on when the microphone changes.
@@ -56,14 +63,18 @@ pub struct Ports {
     pub tone: Option<u32>,
     /// For tests: a file for what would be played.
     pub file: String,
+    /// For tests: the microphone hears the speakers.
+    pub echo: bool,
 }
 
 impl Ports {
-    /// No real sound at all. NYXR_TONE can hold a pitch and a file for what is heard.
+    /// No real sound at all. NYXR_TONE can hold a pitch, a file for what is heard,
+    /// and "echo".
     pub fn test() -> Ports {
         let v = std::env::var("NYXR_TONE").unwrap_or_default();
         let (pitch, file) = v.split_once(' ').unwrap_or((&v, ""));
-        Ports { tone: Some(pitch.parse().unwrap_or(440)), file: file.into(), ..Ports::default() }
+        let (file, echo) = file.strip_suffix(" echo").map_or((file, false), |f| (f, true));
+        Ports { tone: Some(pitch.parse().unwrap_or(440)), file: file.into(), echo, ..Ports::default() }
     }
 }
 
@@ -119,6 +130,8 @@ pub fn listen(opus: Opus, sh: &Shared, mut send: impl FnMut(Frame)) -> Result<()
     let mut bits = sh.bits.load(Relaxed);
     let mut enc = opus.encoder(bits)?;
     let mut clean: Option<Denoiser> = None;
+    let mut echo: Option<Echo> = None;
+    *sh.air.lock().unwrap() = ports.echo.then(|| Played::later(9));
     let mut even = Even(1.0);
     let mut step = [0.0; STEP];
     let mut frame = Vec::with_capacity(2 * STEP);
@@ -136,9 +149,19 @@ pub fn listen(opus: Opus, sh: &Shared, mut send: impl FnMut(Frame)) -> Result<()
                     phase = (phase + ports.tone.unwrap_or(0) as f32 / 48000.0).fract();
                     *s = (phase * std::f32::consts::TAU).sin() * 0.3;
                 }
+                if let Some(air) = &mut *sh.air.lock().unwrap() {
+                    step.iter_mut().zip(air.take()).for_each(|(s, e)| *s += e * 0.7);
+                }
             }
         }
         let time = sh.clock.fetch_add(STEP as u64, Relaxed);
+        if sh.echo.load(Relaxed) {
+            // Also while muted: that is a good time to learn how the room sounds.
+            let far = sh.played.lock().unwrap().take();
+            echo.get_or_insert_with(Echo::new).run(&far, &mut step);
+        } else {
+            echo = None;
+        }
         if sh.muted.load(Relaxed) {
             // Forget what the network remembers, and its memory with it.
             clean = None;
@@ -205,6 +228,12 @@ pub fn play(sh: &Shared) -> Result<(), String> {
         }
         for s in &mut mix {
             *s = soft(*s);
+        }
+        if sh.echo.load(Relaxed) {
+            sh.played.lock().unwrap().push(&mix);
+        }
+        if let Some(air) = &mut *sh.air.lock().unwrap() {
+            air.push(&mix);
         }
         match &mut out {
             Some(o) => {
