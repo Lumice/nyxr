@@ -757,6 +757,16 @@ pub fn slice(t: &TextBlock, from: cosmic_text::Cursor, to: cosmic_text::Cursor) 
     out
 }
 
+/// The parts of a line on screen between two places, as left edge and width.
+pub fn marked(run: &cosmic_text::LayoutRun, from: cosmic_text::Cursor, to: cosmic_text::Cursor) -> Vec<(f32, f32)> {
+    // `highlight` takes every other paragraph for selected.
+    if (from.line..=to.line).contains(&run.line_i) {
+        run.highlight(from, to).collect()
+    } else {
+        vec![]
+    }
+}
+
 /// Where each marked span landed, as one rectangle per line it covers.
 pub fn span_rects(t: &TextBlock, x: i32, y: i32) -> Vec<(usize, Rect)> {
     let mut out: Vec<(usize, Rect)> = Vec::new();
@@ -894,6 +904,59 @@ mod font_tests {
         if f.fs.db().faces().any(|x| x.families.iter().any(|(n, _)| n.starts_with("Noto Sans JP"))) {
             f.width("日本語も中文", "IBM Plex Mono", 14.0, false);
             assert!(opened(&f) < 12, "opened {}", opened(&f));
+        }
+    }
+
+    fn block(f: &mut Fonts, s: &str) -> TextBlock {
+        let color = Color::default();
+        let look = Look {
+            family: "IBM Plex Mono",
+            code: "IBM Plex Mono",
+            size: 14.0,
+            line: 20.0,
+            color,
+            link: color,
+            mention: color,
+            code_color: color,
+            emoji: 20.0,
+            uni: 1.0,
+        };
+        f.layout(&[Run { text: s.into(), st: 0, span: None }], &look, 300, &|_| Default::default())
+    }
+
+    #[test]
+    fn selecting_in_one_paragraph_leaves_the_others_alone() {
+        use cosmic_text::Cursor;
+        let long = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen";
+        let b = block(&mut Fonts::new(), &[long; 5].join("\n"));
+        let lines = |from, to| {
+            let mut v: Vec<usize> =
+                b.buf.layout_runs().filter(|r| !marked(r, from, to).is_empty()).map(|r| r.line_i).collect();
+            v.dedup();
+            v
+        };
+        assert!(b.buf.layout_runs().filter(|r| r.line_i == 2).count() > 1, "it has to wrap");
+        assert_eq!(lines(Cursor::new(2, 4), Cursor::new(2, 9)), [2]);
+        assert_eq!(lines(Cursor::new(1, 4), Cursor::new(3, 9)), [1, 2, 3]);
+        assert!(lines(Cursor::new(1, 4), Cursor::new(1, 4)).is_empty());
+    }
+
+    #[test]
+    fn moving_right_never_jumps_in_a_long_text() {
+        let long = "Wind is picking up, so I tied the mast down twice; it holds. ".repeat(12);
+        let b = block(&mut Fonts::new(), &format!("{long}\n{long}"));
+        for r in b.buf.layout_runs() {
+            let (first, last) = (r.glyphs.first().map_or(0, |g| g.start), r.glyphs.last().map_or(0, |g| g.end));
+            let mut was = first;
+            for x in -20..330 {
+                let c = b.buf.hit(x as f32, r.line_top + 5.0).expect("a place");
+                assert_eq!(c.line, r.line_i);
+                assert!(
+                    (first..=last).contains(&c.index) && (was..=was + 2).contains(&c.index) || x > 290,
+                    "{x}: {was} to {c:?}"
+                );
+                was = c.index;
+            }
         }
     }
 }

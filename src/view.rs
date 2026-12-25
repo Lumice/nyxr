@@ -993,7 +993,7 @@ impl App {
         if let Some((a, b)) = ed.selection_bounds() {
             ed.with_buffer(|buf| {
                 for run in buf.layout_runs() {
-                    for (x, w) in run.highlight(a, b) {
+                    for (x, w) in text::marked(&run, a, b) {
                         let r = Rect::new(at.0 + x as i32, at.1 + run.line_top as i32, w.ceil() as i32, lh);
                         cv.fill(r, with_alpha(c.accent, 90));
                     }
@@ -2011,8 +2011,10 @@ impl App {
             let b = self.text_part(m, p)?;
             let (line, i) = b.buf.lines.iter().enumerate().find_map(|(n, l)| Some((n, l.text().find(s)?)))?;
             let (from, to) = (Cursor::new(line, i), Cursor::new(line, i + s.len()));
-            let (top, h, (x, w)) =
-                b.buf.layout_runs().find_map(|r| Some((r.line_top, r.line_height, r.highlight(from, to).next()?)))?;
+            let (top, h, (x, w)) = b
+                .buf
+                .layout_runs()
+                .find_map(|r| Some((r.line_top, r.line_height, text::marked(&r, from, to).first().copied()?)))?;
             let r = Rect::new(at.x + x as i32, at.y + top as i32, w.ceil() as i32, h as i32);
             Some(r.intersect(&at)).filter(|r| r.y >= self.area_msgs.y && r.bottom() <= self.area_msgs.bottom())
         })
@@ -2065,7 +2067,7 @@ impl App {
         let Some((from, to)) = self.selected_in(b, msg, part) else { return vec![] };
         let mut out = Vec::new();
         for run in b.buf.layout_runs() {
-            for (x, w) in run.highlight(from, to) {
+            for (x, w) in text::marked(&run, from, to) {
                 out.push(Rect::new(x as i32, run.line_top as i32, w.ceil() as i32, run.line_height as i32));
             }
         }
