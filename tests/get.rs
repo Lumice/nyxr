@@ -55,12 +55,15 @@ esac"#,
     let old = run("old", "/tag/v1.2.3");
     std::fs::write(dir.join(format!("{NAME}.tar.gz")), "half").unwrap();
     let damaged = run("damaged", "/tag/v1.2.3");
+    let mut c = Command::new("sh");
+    c.arg(concat!(env!("CARGO_MANIFEST_DIR"), "/get.sh")).env_remove("HOME").env_remove("PREFIX");
+    let lost = c.env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap())).output().unwrap();
     let there = ["good", "none", "old", "damaged"].map(|d| dir.join(d).join("bin/nyxr").exists());
     let left = std::fs::read_dir(&tmp).unwrap().count();
     std::fs::remove_dir_all(&dir).unwrap();
 
     assert!(good.status.success(), "{}", said(&good));
-    for (o, why) in [(&none, "found no release"), (&old, "doesn't run"), (&damaged, "is damaged")] {
+    for (o, why) in [(&none, "found no release"), (&old, "doesn't run"), (&damaged, "is damaged"), (&lost, "no HOME")] {
         assert!(!o.status.success() && said(o).contains(why), "{why}: {}", said(o));
     }
     assert_eq!((there, left), ([true, false, false, false], 0));

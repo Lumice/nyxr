@@ -13,9 +13,11 @@ fail() {
 main() {
     site=https://github.com/Lumice/nyxr/releases
     [ "$(uname -sm)" = "Linux x86_64" ] || fail "there are only releases for Linux on x86_64 here. Others are at $site"
-    for tool in curl tar gzip sha256sum install; do
+    for tool in curl tar gzip sha256sum mktemp install; do
         command -v "$tool" >/dev/null || fail "this needs $tool"
     done
+    prefix=${PREFIX:-${HOME:+$HOME/.local}}
+    [ -n "$prefix" ] || fail "there is no HOME. Set PREFIX to where it should go"
     # The address of the newest release leads to the one with its number.
     tag=$(curl -fsSLI --proto '=https' -o /dev/null -w '%{url_effective}' "$site/latest") || fail "can't reach $site"
     tag=${tag##*/}
@@ -32,9 +34,10 @@ main() {
     (cd "$tmp" && sha256sum -c "$name.tar.gz.sha256" >/dev/null 2>&1) || fail "the download is damaged. Try again"
     tar -xzf "$tmp/$name.tar.gz" -C "$tmp"
     "$tmp/$name/nyxr" --version >/dev/null || fail "this release doesn't run on your system. You can build it: https://github.com/Lumice/nyxr#install"
-    sh "$tmp/$name/install.sh"
+    PREFIX=$prefix sh "$tmp/$name/install.sh"
 
-    bin=${PREFIX:-$HOME/.local}/bin
+    case $prefix in /*) ;; *) prefix=$PWD/$prefix ;; esac
+    bin=${prefix%/}/bin
     case :$PATH: in *:"$bin":*) ;; *) echo "$bin is not in your PATH, so start nyxr from the menu of your desktop, or add it" ;; esac
 }
 main
