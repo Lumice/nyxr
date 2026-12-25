@@ -311,6 +311,7 @@ mod core {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
     use std::thread;
+    use std::time::{Duration, Instant};
 
     /// One producer and one consumer trading samples without a lock in CoreAudio's thread.
     struct Ring {
@@ -433,11 +434,14 @@ mod core {
 
         /// Waits until `out` is full.
         pub fn read(&mut self, out: &mut [f32]) -> bool {
+            let deadline = Instant::now() + Duration::from_secs(1);
             let mut at = 0;
             while at < out.len() {
                 at += self.ring.read(&mut out[at..]);
                 if at < out.len() {
-                    thread::park();
+                    // A disconnected device may never call us again. Let the worker retry.
+                    let Some(left) = deadline.checked_duration_since(Instant::now()) else { return false };
+                    thread::park_timeout(left);
                 }
             }
             true
@@ -445,11 +449,14 @@ mod core {
 
         /// Waits until there is room for `sound`.
         pub fn write(&mut self, sound: &[f32]) -> bool {
+            let deadline = Instant::now() + Duration::from_secs(1);
             let mut at = 0;
             while at < sound.len() {
                 at += self.ring.write(&sound[at..]);
                 if at < sound.len() {
-                    thread::park();
+                    // A disconnected device may never call us again. Let the worker retry.
+                    let Some(left) = deadline.checked_duration_since(Instant::now()) else { return false };
+                    thread::park_timeout(left);
                 }
             }
             true
