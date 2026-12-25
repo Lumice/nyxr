@@ -70,12 +70,17 @@ pub struct InCall {
     /// Whether sound goes through.
     pub live: bool,
     broken: bool,
+    /// A moderator moved us. The old connection is gone until Fluxer sends another.
+    moved: bool,
     /// Includes the picker. Only the current request may turn self_stream on.
     share: Option<u64>,
     sending: bool,
     camera: Option<u64>,
     pub preview: Option<Arc<voice::Screen>>,
     video: bool,
+    /// Fluxer has seen the current publication. Earlier off updates can arrive late.
+    camera_seen: bool,
+    share_seen: bool,
     /// Since when we have been told that we are in it.
     pub greeted: Option<Instant>,
     /// When to stop waiting for Fluxer's answer.
@@ -85,6 +90,18 @@ pub struct InCall {
 }
 
 impl InCall {
+    /// Leave the old room now. Its thread may still have news on the way.
+    fn wait_for_room(&mut self, chan: Id, no: u64) {
+        self.sound = None;
+        self.moved = false;
+        self.stop_camera();
+        self.stop_share();
+        (self.chan, self.no, self.live, self.broken) = (chan, no, false, false);
+        self.greeted = None;
+        self.queued = None;
+        self.until = Some(Instant::now() + ANSWER);
+    }
+
     fn stop_share(&mut self) {
         if self.share.take().is_some() {
             if let Some(call) = &self.sound {
@@ -219,7 +236,7 @@ fn refusal(code: &str) -> Option<&'static str> {
 
 impl App {
     pub fn tell_voice(&self) {
-        let Some(c) = &self.voice.call else { return };
+        let Some(c) = self.voice.call.as_ref().filter(|c| !c.moved) else { return };
         let guild = (c.guild != 0).then(|| c.guild.to_string());
         let mut d = json!({
             "guild_id": guild, "channel_id": c.chan.to_string(), "self_mute": self.voice.muted || self.voice.deaf,
@@ -295,6 +312,7 @@ impl App {
         let id = self.voice.count;
         let preview = voice::Screen::local(self.d.me.id);
         c.camera = Some(id);
+        c.camera_seen = false;
         c.preview = Some(preview.clone());
         if self.headless {
             preview.show(voice::Picture::sample(640, 360));
@@ -330,6 +348,7 @@ impl App {
         self.voice.count += 1;
         let id = self.voice.count;
         c.share = Some(id);
+        c.share_seen = false;
         if self.headless {
             let no = c.no;
             self.voice_news(no, News::Sharing(id, true));
@@ -353,7 +372,7 @@ impl App {
     /// Joins a voice channel, or the call of a direct message.
     pub fn join(&mut self, chan: Id) {
         let Some(c) = self.d.channels.get(&chan) else { return };
-        let (guild, bits) = (c.guild_id, c.bitrate);
+        let guild = c.guild_id;
         if self.voice.call.as_ref().is_some_and(|v| v.chan == chan) {
             return;
         }
@@ -366,14 +385,8 @@ impl App {
             // Within a server, and with an answer to the last request, one can walk over.
             Some(v) if v.guild == guild && guild != 0 && !v.conn.is_empty() => {
                 self.watch = None;
-                v.stop_camera();
-                v.stop_share();
-                (v.chan, v.live, v.until, v.greeted) = (chan, false, until, None);
-                v.queued = None;
-                if let Some(s) = &v.sound {
-                    s.watch(vec![]);
-                    s.bitrate(rate(bits));
-                }
+                self.voice.count += 1;
+                v.wait_for_room(chan, self.voice.count);
             }
             _ => {
                 self.quit();
@@ -386,11 +399,14 @@ impl App {
                     sound: None,
                     live: false,
                     broken: false,
+                    moved: false,
                     share: None,
                     sending: false,
                     camera: None,
                     preview: None,
                     video: false,
+                    camera_seen: false,
+                    share_seen: false,
                     greeted: None,
                     until,
                     queued: None,
@@ -502,6 +518,7 @@ impl App {
         if let Some(s) = &c.sound {
             c.live = false;
             s.push(choice.push);
+            s.bitrate(choice.bits);
             s.moved(grant);
             return self.all();
         }
@@ -524,9 +541,13 @@ impl App {
         match n {
             News::Live => {
                 (c.live, c.broken) = (true, false);
+                let moved = std::mem::take(&mut c.moved);
                 if c.greeted.is_none() {
                     c.greeted = Some(Instant::now());
                     self.cue(Cue::Join);
+                }
+                if moved {
+                    self.tell_voice();
                 }
             }
             News::Camera(id, on) => {
@@ -595,13 +616,35 @@ impl App {
     pub fn voice_state(&mut self, v: VoiceState) {
         let ours = self.voice.call.as_ref().is_some_and(|c| !c.conn.is_empty() && c.conn == v.connection_id);
         let (chan, muted) = (v.channel_id, v.mute);
-        let disabled = ours && !v.self_video && self.d.voices.get(&v.connection_id).is_some_and(|old| old.self_video);
-        let was = self.d.voices.get(&v.connection_id).is_some_and(|o| o.mute);
+        let old = self.d.voices.get(&v.connection_id);
+        if chan != 0 && old.is_some_and(|o| o.version > v.version) {
+            return;
+        }
+        let (camera, screen) = (v.self_video, v.self_stream);
+        let was = old.is_some_and(|o| o.mute);
         let before = self.company().filter(|_| !ours);
         let part = self.my_part().filter(|_| ours && chan != 0);
-        if self.d.heard_of(v) {
-            if disabled {
-                self.stop_camera();
+        let changed = self.d.heard_of(v);
+        if changed && ours && chan != 0 {
+            if let Some(c) = self.voice.call.as_mut().filter(|c| c.chan != chan && c.until.is_none()) {
+                self.voice.count += 1;
+                c.wait_for_room(chan, self.voice.count);
+                c.moved = true;
+                self.voice.talking.clear();
+                self.watch = None;
+                return self.all();
+            }
+        }
+        if changed {
+            if let Some(c) = self.voice.call.as_mut().filter(|_| ours && chan != 0) {
+                if c.share_seen && !screen {
+                    c.stop_share();
+                }
+                if c.camera_seen && !camera {
+                    c.stop_camera();
+                }
+                c.share_seen = c.sending && screen;
+                c.camera_seen = c.video && camera;
             }
             self.all();
             self.compare(before);
@@ -619,12 +662,6 @@ impl App {
             }
             self.voice.talking.clear();
             return self.say("You were taken out of the call.");
-        }
-        if let Some(c) = self.voice.call.as_mut().filter(|c| c.chan != chan) {
-            (c.chan, c.greeted) = (chan, None);
-            self.stop_camera();
-            self.stop_sharing();
-            self.check_watch();
         }
         if muted != was {
             self.cue(if muted { Cue::Mute } else { Cue::Unmute });
@@ -689,11 +726,11 @@ impl App {
     /// After the connection to Fluxer was lost for long, it has forgotten the call.
     pub fn rejoin(&mut self) {
         let Some(c) = &mut self.voice.call else { return };
-        c.stop_camera();
-        c.stop_share();
+        self.voice.count += 1;
+        c.wait_for_room(c.chan, self.voice.count);
         c.conn.clear();
-        c.until = Some(Instant::now() + ANSWER);
-        self.check_watch();
+        self.voice.talking.clear();
+        self.watch = None;
         self.tell_voice();
     }
 
@@ -1164,6 +1201,104 @@ mod tests {
 
     fn state(conn: &str, chan: Id, version: u64) -> VoiceState {
         VoiceState { connection_id: conn.into(), channel_id: chan, user_id: 5, version, ..Default::default() }
+    }
+
+    fn sharing() -> (App, std::sync::mpsc::Receiver<Value>) {
+        let (net, _, sent) = crate::net::fake("http://127.0.0.1:1".into());
+        let mut a = App::new(net, crate::app::Config::load(), 1.);
+        a.headless = true;
+        a.offline = None;
+        for id in [1, 2] {
+            a.d.channels.insert(id, Channel { id, guild_id: 3, kind: 2, ..Default::default() });
+        }
+        a.join(1);
+        let c = a.voice.call.as_mut().unwrap();
+        c.conn = "here".into();
+        c.until = None;
+        let no = c.no;
+        a.voice_news(no, News::Live);
+        a.start_camera(1, no, "test".into());
+        a.share_screen();
+        let both = VoiceState { self_video: true, self_stream: true, ..state("here", 1, 4) };
+        a.voice_state(both);
+        let c = a.voice.call.as_ref().unwrap();
+        assert!(c.video && c.sending);
+        sent.try_iter().for_each(drop);
+        (a, sent)
+    }
+
+    #[test]
+    fn old_updates_cannot_move_a_call() {
+        let (mut a, sent) = sharing();
+        a.voice_state(state("here", 2, 3));
+        a.voice_state(state("elsewhere", 2, 6));
+        let c = a.voice.call.as_ref().unwrap();
+        assert_eq!(c.chan, 1);
+        assert!(c.live && c.video && c.sending);
+        assert!(sent.try_recv().is_err());
+    }
+
+    #[test]
+    fn moving_waits_for_a_new_call_before_sharing() {
+        for how in ["moderator", "join", "rejoin"] {
+            let (mut a, sent) = sharing();
+            let old = a.voice.call.as_ref().unwrap().no;
+            match how {
+                "moderator" => a.voice_state(state("here", 2, 5)),
+                "join" => a.join(2),
+                _ => a.rejoin(),
+            }
+            a.voice_news(old, News::Live);
+            a.share_screen();
+            let c = a.voice.call.as_ref().unwrap();
+            assert!(!c.live && c.until.is_some(), "{how}");
+            assert!(c.preview.is_none() && c.share.is_none() && a.watch.is_none());
+            if how == "moderator" {
+                assert!(sent.try_recv().is_err(), "the old connection no longer exists");
+                let no = c.no;
+                a.voice.call.as_mut().unwrap().conn = "new".into();
+                a.voice_news(no, News::Live);
+            }
+            let c = a.voice.call.as_ref().unwrap();
+            let updates: Vec<_> = sent.try_iter().filter(|v| v["op"] == 4).collect();
+            assert_eq!(updates.len(), 1, "{how}");
+            let d = &updates[0]["d"];
+            assert_eq!(d["channel_id"], c.chan.to_string());
+            assert_eq!(d["self_video"], false);
+            assert_eq!(d["self_stream"], false);
+        }
+    }
+
+    #[test]
+    fn losing_stream_permission_stops_both_sources_together() {
+        let (mut a, sent) = sharing();
+        a.voice_state(state("here", 1, 5));
+        let c = a.voice.call.as_ref().unwrap();
+        assert!(!c.video && !c.sending && c.camera.is_none() && c.share.is_none());
+        for v in sent.try_iter().filter(|v| v["op"] == 4) {
+            assert_eq!(v["d"]["self_video"], false);
+            assert_eq!(v["d"]["self_stream"], false);
+        }
+    }
+
+    #[test]
+    fn a_late_off_update_is_for_the_previous_camera_and_screen() {
+        let (mut a, _) = sharing();
+        let c = a.voice.call.as_ref().unwrap();
+        let (no, camera, screen) = (c.no, c.camera.unwrap(), c.share.unwrap());
+        a.stop_camera();
+        a.stop_sharing();
+        a.start_camera(1, no, "test2".into());
+        a.share_screen();
+        a.voice_news(no, News::Camera(camera, false));
+        a.voice_news(no, News::Sharing(screen, false));
+        a.voice_state(state("here", 1, 5));
+        let c = a.voice.call.as_ref().unwrap();
+        assert!(c.video && c.sending);
+        a.voice_state(VoiceState { self_video: true, self_stream: true, ..state("here", 1, 6) });
+        a.voice_state(state("here", 1, 7));
+        let c = a.voice.call.as_ref().unwrap();
+        assert!(!c.video && !c.sending);
     }
 
     #[test]
