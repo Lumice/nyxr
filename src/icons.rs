@@ -24,6 +24,8 @@ pub enum Sign {
     Threads,
     Pins,
     People,
+    Friends,
+    Group,
     Follow,
     Call,
     Join,
@@ -88,7 +90,7 @@ const STAR_LINE: &[(f32, f32)] = &[
 ];
 const STAR: &[S] = &[Line(STAR_LINE)];
 const FULL_STAR: &[S] = &[Full(STAR_LINE), Line(STAR_LINE)];
-const BUBBLE: &[S] = &[Line(&[
+const BUBBLE_LINE: &[(f32, f32)] = &[
     (8.0, 17.0),
     (5.0, 17.0),
     (3.5, 15.5),
@@ -101,7 +103,25 @@ const BUBBLE: &[S] = &[Line(&[
     (12.5, 17.0),
     (8.0, 21.0),
     (8.0, 17.0),
-])];
+];
+const BUBBLE: &[S] = &[Line(BUBBLE_LINE)];
+/// Someone with a heart.
+const FRIEND: &[S] = &[
+    Arc(9.5, 8.0, 3.7, 0.0, 360.0),
+    Arc(9.5, 20.5, 6.5, 180.0, 360.0),
+    Line(&[
+        (18.0, 10.0),
+        (15.4, 7.2),
+        (15.4, 5.4),
+        (16.8, 4.4),
+        (18.0, 5.6),
+        (19.2, 4.4),
+        (20.6, 5.4),
+        (20.6, 7.2),
+        (18.0, 10.0),
+    ]),
+];
+const GROUP: &[S] = &[Line(BUBBLE_LINE), Line(&[(12.0, 7.5), (12.0, 14.0)]), Line(&[(8.75, 10.75), (15.25, 10.75)])];
 const FIND: &[S] = &[
     Line(&[(3.0, 5.5), (20.0, 5.5)]),
     Line(&[(3.0, 12.0), (7.5, 12.0)]),
@@ -275,6 +295,8 @@ impl Sign {
             Sign::Threads => ("threads", "Threads", None, TREE),
             Sign::Pins => ("pins", "Pinned messages", None, PIN),
             Sign::People => ("people", "Members", Some(Cmd::People), PEOPLE),
+            Sign::Friends => ("friends", "Friends", None, FRIEND),
+            Sign::Group => ("new group", "New group", None, GROUP),
             Sign::Follow => ("follow", "Follow", None, BELL),
             Sign::Call => ("call", "Call", None, PHONE),
             Sign::Join => ("join", "Join", None, PHONE),
@@ -406,6 +428,19 @@ impl App {
         self.sign(cv, s, r, Face::Ui, col);
     }
 
+    /// A small button that closes or takes away. It needs no name.
+    pub fn cross(&mut self, cv: &mut Canvas, r: Rect, act: crate::app::Act) {
+        self.button(cv, r, "", act, false);
+        let c = self.theme.colors.clone();
+        let col = if self.hot(&r) { c.bright } else { c.muted };
+        if !self.cfg.icons {
+            return self.centre(cv, "x", r, Face::Ui, col);
+        }
+        let n = self.signs.len();
+        self.sign(cv, Sign::Stop, r, Face::Ui, col);
+        self.signs.truncate(n);
+    }
+
     /// Follows the pointer: starts, keeps or drops the name of an icon.
     pub fn hint_follow(&mut self) {
         let (x, y) = self.mouse;
@@ -468,7 +503,7 @@ impl App {
 mod tests {
     use super::*;
 
-    const ALL: [Sign; 43] = [
+    const ALL: [Sign; 45] = [
         Sign::Favourites,
         Sign::Messages,
         Sign::Add,
@@ -481,6 +516,8 @@ mod tests {
         Sign::Threads,
         Sign::Pins,
         Sign::People,
+        Sign::Friends,
+        Sign::Group,
         Sign::Follow,
         Sign::Call,
         Sign::Join,

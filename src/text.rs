@@ -612,6 +612,8 @@ pub struct Fonts {
     han: Option<&'static str>,
     cache: SwashCache,
     labels: HashMap<(u64, u32, u32), TextBlock>,
+    /// How tall capitals are, for a font and size.
+    caps: HashMap<(u64, u32), i32>,
     advance: HashMap<String, f32>,
 }
 
@@ -632,6 +634,7 @@ impl Fonts {
             han: None,
             cache: SwashCache::new(),
             labels: HashMap::new(),
+            caps: HashMap::new(),
             advance: HashMap::new(),
         }
     }
@@ -726,6 +729,7 @@ impl Fonts {
     pub fn trim(&mut self) {
         self.fs = Self::system(&self.locale, &self.pristine, self.han);
         self.labels = HashMap::new();
+        self.caps = HashMap::new();
         self.cache = SwashCache::new();
     }
 
@@ -874,8 +878,52 @@ impl Fonts {
         self.labels[&k].w
     }
 
-    /// Draws one line, cut with an ellipsis, vertically centred on `cy`.
-    /// Returns its width.
+    /// Pixels that a label covers, from where its box starts.
+    fn ink(&mut self, k: &(u64, u32, u32)) -> Rect {
+        let mut all = Rect::default();
+        for run in self.labels[k].buf.layout_runs() {
+            for g in run.glyphs {
+                let p = g.physical((0.0, run.line_y.round()), 1.0);
+                let Some(im) = self.cache.get_image(&mut self.fs, p.cache_key) else { continue };
+                let (x, y) = (p.x + im.placement.left, p.y - im.placement.top);
+                all = all.union(&Rect::new(x, y, im.placement.width as i32, im.placement.height as i32));
+            }
+        }
+        all
+    }
+
+    /// How tall its capitals are.
+    pub fn cap(&mut self, family: &str, size: f32, bold: bool) -> i32 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut h = DefaultHasher::new();
+        (family, bold).hash(&mut h);
+        let key = (h.finish(), size.to_bits());
+        if let Some(n) = self.caps.get(&key) {
+            return *n;
+        }
+        if self.caps.len() > 60 {
+            self.caps.clear();
+        }
+        let k = self.label("H", family, size, bold, 4000);
+        let n = self.ink(&k).h;
+        self.caps.insert(key, n);
+        n
+    }
+
+    /// Draws a sign such as # with its middle in the middle of `r`, wherever
+    /// the font has it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn mark(&mut self, cv: &mut Canvas, s: &str, r: Rect, family: &str, size: f32, bold: bool, c: Color) {
+        let k = self.label(s, family, size, bold, 4000);
+        let ink = self.ink(&k);
+        let (x, y) = (r.x + (r.w - ink.w) / 2 - ink.x, r.y + (r.h - ink.h) / 2 - ink.y);
+        glyphs(&mut self.fs, &mut self.cache, cv, &self.labels[&k].buf, x, y, c, &|_| true);
+    }
+
+    /// Draws one line, cut with an ellipsis, standing `low` below `cy`: half the
+    /// height of its capitals puts their middle there. Fonts differ in the room
+    /// above and below their letters, so their boxes can't be used for that.
+    /// Emoji have no capitals and are centred. Returns its width.
     #[allow(clippy::too_many_arguments)]
     pub fn text(
         &mut self,
@@ -883,6 +931,7 @@ impl Fonts {
         s: &str,
         x: i32,
         cy: i32,
+        low: i32,
         max_w: i32,
         family: &str,
         size: f32,
@@ -892,8 +941,10 @@ impl Fonts {
         let k = self.label(s, family, size, bold, max_w);
         let t = &self.labels[&k];
         let (w, h) = (t.w, t.h);
-        if cv.visible(&Rect::new(x, cy - h / 2, w.max(1), h)) {
-            glyphs(&mut self.fs, &mut self.cache, cv, &t.buf, x, cy - h / 2, c, &|_| true);
+        let line = t.buf.layout_runs().next().map_or(0, |r| r.line_y.round() as i32);
+        let y = if family == EMOJI_FONT { cy - h / 2 } else { cy + low - line };
+        if cv.visible(&Rect::new(x, y, w.max(1), h)) {
+            glyphs(&mut self.fs, &mut self.cache, cv, &t.buf, x, y, c, &|_| true);
         }
         w
     }
@@ -1034,6 +1085,26 @@ mod tests {
                 format!("{:?}[{}]", b.kind, runs.join("|"))
             })
             .collect()
+    }
+
+    #[test]
+    fn capitals_stand_in_the_middle_in_every_font() {
+        let mut f = Fonts::new();
+        for theme in ["wired", "dusk", "page"] {
+            let t = crate::theme::parse("x", &format!("base = \"{theme}\"")).unwrap();
+            for (family, size, bold) in
+                [(&t.fonts.ui, t.fonts.size, false), (&t.fonts.names, t.fonts.name_size, t.shape.bold_names)]
+            {
+                let (w, h) = (40, 40);
+                let mut buf = vec![0; (w * h) as usize];
+                let low = f.cap(family, size, bold) / 2;
+                let mut cv = Canvas { buf: &mut buf, w, clip: Rect::new(0, 0, w, h) };
+                f.text(&mut cv, "H", 10, 20, low, 30, family, size, bold, 0xffff_ffff);
+                let lit: Vec<i32> = (0..h).filter(|y| (0..w).any(|x| buf[(y * w + x) as usize] & 0xff > 100)).collect();
+                let (top, bottom) = (lit[0], lit[lit.len() - 1] + 1);
+                assert!((top + bottom - 40).abs() <= 2, "{theme}, {family}: from {top} to {bottom}");
+            }
+        }
     }
 
     #[test]
@@ -1268,7 +1339,7 @@ mod font_tests {
         }
         let clip = Rect::new(0, 0, 60, 60);
         let mut buf = vec![0xff00_0000; 60 * 60];
-        f.text(&mut Canvas { buf: &mut buf, w: 60, clip }, "🎉", 4, 30, 50, "Noto Sans", 32.0, false, 0xffff_ffff);
+        f.text(&mut Canvas { buf: &mut buf, w: 60, clip }, "🎉", 4, 30, 0, 50, "Noto Sans", 32.0, false, 0xffff_ffff);
         let coloured = buf.iter().filter(|p| (*p >> 16 & 255).abs_diff(*p & 255) > 40).count();
         assert!(coloured > 50, "{coloured} pixels");
     }
