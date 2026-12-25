@@ -40,6 +40,8 @@ pub enum Flip {
     Preview,
     Clean,
     Echo,
+    Icons,
+    Smooth,
 }
 
 const STATUS: [(&str, &str); 4] =
@@ -221,6 +223,8 @@ impl App {
             Flip::Preview => self.cfg.preview = !self.cfg.preview,
             Flip::Clean => self.set_clean(),
             Flip::Echo => self.set_echo(),
+            Flip::Icons => self.cfg.icons = !self.cfg.icons,
+            Flip::Smooth => self.cfg.smooth = !self.cfg.smooth,
         }
         self.cfg.save();
     }
@@ -358,6 +362,8 @@ impl App {
                     col: Some(self.theme.colors.muted),
                     ..Default::default()
                 });
+                v.push(head("Buttons"));
+                v.push(switch("Icons instead of words", self.cfg.icons, Act::Flip(Flip::Icons)));
                 v.push(head("Size"));
                 for (what, _) in SIZES {
                     let text = match what {
@@ -378,6 +384,7 @@ impl App {
                     });
                 }
                 v.push(head("Movement"));
+                v.push(switch("Glide instead of jumping", self.cfg.smooth, Act::Flip(Flip::Smooth)));
                 v.push(switch("Play GIFs, stickers and moving emoji", self.cfg.animate, Act::Flip(Flip::Animate)));
             }
             Page::Alerts => {

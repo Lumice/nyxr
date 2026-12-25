@@ -41,6 +41,9 @@ Unofficial. Not made or endorsed by Fluxer.
 - Server administration: roles, channels and who can use them, invites, bans,
   emoji, nicknames, timeouts, kicks and the audit log. You only see what your
   roles allow
+- Icons with their name and key when you rest on them, or words if you like
+  those better
+- Short, cheap movements when you scroll or open something. They can be turned off
 - Your own themes, and separate sizes for text, emoji and reactions
 
 Not yet: video, screen sharing and stage channels. Calls need UDP, which some

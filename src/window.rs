@@ -208,6 +208,7 @@ impl ApplicationHandler<Ev> for Win {
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
+                let notches = matches!(delta, MouseScrollDelta::LineDelta(..));
                 let dy = match delta {
                     MouseScrollDelta::LineDelta(_, y) => y * 60.0 * a.scale,
                     MouseScrollDelta::PixelDelta(p) => p.y as f32,
@@ -219,7 +220,10 @@ impl ApplicationHandler<Ev> for Win {
                         a.set_size(Sz::Zoom, self.turn.signum() as i32);
                         self.turn = 0.0;
                     }
+                } else if notches {
+                    a.notch(dy);
                 } else {
+                    a.stop_wheel();
                     a.wheel(dy);
                 }
             }

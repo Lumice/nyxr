@@ -628,13 +628,28 @@ class H(BaseHTTPRequestHandler):
         if path == "/users/@me/favorites":
             if method == "GET":
                 return self.out({"items": FAVS, "next_cursor": None})
-            g = next((g for g in GIFS if g["url"] in json.dumps(b)), GIFS[0])
-            FAVS.insert(0, fav_gif(g))
-            emit("FAVORITE_ITEM_CREATE", FAVS[0])
+            s = b["source"]
+            g = next((g for g in GIFS if g["url"] == s.get("url")), GIFS[0])
+            f = fav_gif(g)
+            if s["type"] in ("embed", "attachment"):
+                m = next(m for m in MSGS[s["channel_id"]] if m["id"] == s["message_id"])
+                if s["type"] == "embed":
+                    e = m["embeds"][s["embed_index"]]
+                    t = e.get("thumbnail") or e["image"]
+                    # The server finds out by itself where a GIF is from.
+                    s = {**s, "provider": "klipy", "slug": e["url"].rsplit("/", 1)[1]} if "klipy.com" in e["url"] else s
+                    f.update(name="posted", url=e["url"], media={})
+                else:
+                    t = next(a for a in m["attachments"] if a["id"] == s["attachment_id"])
+                    f.update(name=t["filename"], kind="image", url=t["url"], media={}, is_gifv=False)
+                f.update(proxy_url=t["proxy_url"], width=t["width"], height=t["height"], content_type=t["content_type"])
+            f["source"] = {"url": None, "provider": None, "slug": None, **s}
+            FAVS.insert(0, f)
+            emit("FAVORITE_ITEM_CREATE", {"item": f, "version": snow()})
             return self.out(FAVS[0])
         if m := re.fullmatch(r"/users/@me/favorites/(\d+)", path):
             FAVS[:] = [f for f in FAVS if f["id"] != m[1]]
-            emit("FAVORITE_ITEM_DELETE", {"id": m[1]})
+            emit("FAVORITE_ITEM_DELETE", {"item_ids": [m[1]], "version": snow()})
             return self.out(b"", 204)
         if path == "/users/@me/settings":
             if method == "PATCH":

@@ -1,0 +1,452 @@
+//! The icons on buttons, drawn from lines and arcs in the colours of the theme,
+//! and the box that says what an icon does. They can be turned into words.
+
+use crate::app::App;
+use crate::canvas::{Canvas, Color, Rect};
+use crate::view::Face;
+use std::time::{Duration, Instant};
+
+/// How long the pointer rests on an icon before its name shows.
+const REST: Duration = Duration::from_millis(400);
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Sign {
+    Favourites,
+    Messages,
+    Find,
+    Look,
+    Settings,
+    Search,
+    Threads,
+    Pins,
+    People,
+    Follow,
+    Call,
+    Join,
+    JoinCall,
+    Answer,
+    Leave,
+    Ignore,
+    Mute,
+    Unmute,
+    Deafen,
+    Undeafen,
+    Muted,
+    Deaf,
+    Attach,
+    Emoji,
+    Saved,
+    Save,
+    Unsave,
+    React,
+    Reply,
+    More,
+}
+
+/// A stroke on a grid of 24 by 24.
+enum S {
+    Line(&'static [(f32, f32)]),
+    /// Middle, radius, and from where to where in degrees, clockwise from the right.
+    Arc(f32, f32, f32, f32, f32),
+    /// A line of its own width, also for dots.
+    Bold((f32, f32), (f32, f32), f32),
+    /// Clears a gap around a line in what came before.
+    Cut((f32, f32), (f32, f32)),
+    /// Everything inside a closed line.
+    Full(&'static [(f32, f32)]),
+}
+use S::*;
+
+const SLASH: ((f32, f32), (f32, f32)) = ((4.0, 3.5), (20.0, 20.5));
+
+const STAR_LINE: &[(f32, f32)] = &[
+    (12.0, 3.0),
+    (14.7, 8.7),
+    (21.0, 9.5),
+    (16.4, 13.8),
+    (17.6, 20.0),
+    (12.0, 17.0),
+    (6.4, 20.0),
+    (7.6, 13.8),
+    (3.0, 9.5),
+    (9.3, 8.7),
+    (12.0, 3.0),
+];
+const STAR: &[S] = &[Line(STAR_LINE)];
+const FULL_STAR: &[S] = &[Full(STAR_LINE), Line(STAR_LINE)];
+const BUBBLE: &[S] = &[Line(&[
+    (8.0, 17.0),
+    (5.0, 17.0),
+    (3.5, 15.5),
+    (3.5, 6.0),
+    (5.0, 4.5),
+    (19.0, 4.5),
+    (20.5, 6.0),
+    (20.5, 15.5),
+    (19.0, 17.0),
+    (12.5, 17.0),
+    (8.0, 21.0),
+    (8.0, 17.0),
+])];
+const FIND: &[S] = &[
+    Line(&[(3.0, 5.5), (20.0, 5.5)]),
+    Line(&[(3.0, 12.0), (7.5, 12.0)]),
+    Line(&[(3.0, 18.5), (7.5, 18.5)]),
+    Arc(14.5, 14.0, 4.0, 0.0, 360.0),
+    Line(&[(17.5, 17.0), (21.0, 20.5)]),
+];
+const LENS: &[S] = &[Arc(10.5, 10.5, 6.5, 0.0, 360.0), Line(&[(15.3, 15.3), (20.5, 20.5)])];
+const PALETTE: &[S] = &[
+    Arc(12.0, 12.0, 9.0, 90.0, 390.0),
+    Line(&[(19.8, 16.5), (16.5, 15.5), (14.0, 17.0), (14.0, 19.5), (12.0, 21.0)]),
+    Bold((7.3, 12.5), (7.3, 12.5), 2.6),
+    Bold((10.0, 7.7), (10.0, 7.7), 2.6),
+    Bold((15.3, 8.3), (15.3, 8.3), 2.6),
+];
+const GEAR: &[S] = &[
+    Arc(12.0, 12.0, 6.3, 0.0, 360.0),
+    Arc(12.0, 12.0, 2.3, 0.0, 360.0),
+    Bold((12.0, 3.5), (12.0, 5.0), 3.2),
+    Bold((12.0, 19.0), (12.0, 20.5), 3.2),
+    Bold((3.5, 12.0), (5.0, 12.0), 3.2),
+    Bold((19.0, 12.0), (20.5, 12.0), 3.2),
+    Bold((6.0, 6.0), (7.0, 7.0), 3.2),
+    Bold((17.0, 17.0), (18.0, 18.0), 3.2),
+    Bold((6.0, 18.0), (7.0, 17.0), 3.2),
+    Bold((17.0, 7.0), (18.0, 6.0), 3.2),
+];
+const TREE: &[S] = &[
+    Line(&[(4.0, 5.0), (20.0, 5.0)]),
+    Line(&[(6.5, 5.0), (6.5, 19.0), (11.0, 19.0)]),
+    Line(&[(6.5, 12.0), (11.0, 12.0)]),
+    Line(&[(14.0, 12.0), (20.0, 12.0)]),
+    Line(&[(14.0, 19.0), (20.0, 19.0)]),
+];
+const PIN: &[S] = &[
+    Line(&[(7.5, 3.5), (16.5, 3.5)]),
+    Line(&[(9.0, 3.5), (9.0, 10.0), (6.0, 14.5), (18.0, 14.5), (15.0, 10.0), (15.0, 3.5)]),
+    Line(&[(12.0, 14.5), (12.0, 21.0)]),
+];
+const PEOPLE: &[S] = &[
+    Arc(9.0, 8.0, 3.7, 0.0, 360.0),
+    Arc(9.0, 20.5, 6.5, 180.0, 360.0),
+    Arc(15.0, 8.0, 3.7, 285.0, 435.0),
+    Arc(14.5, 20.5, 6.5, 295.0, 360.0),
+];
+const BELL: &[S] = &[
+    Arc(12.0, 9.5, 5.5, 180.0, 360.0),
+    Line(&[(6.5, 9.5), (6.5, 13.5), (4.5, 17.0), (19.5, 17.0), (17.5, 13.5), (17.5, 9.5)]),
+    Arc(12.0, 18.0, 2.6, 25.0, 155.0),
+];
+const PHONE: &[S] =
+    &[Arc(20.5, 3.5, 15.0, 100.0, 170.0), Bold((5.6, 5.2), (7.8, 8.6), 4.2), Bold((15.4, 16.2), (18.8, 18.4), 4.2)];
+const HANG_UP: &[S] = &[
+    Arc(12.0, 24.0, 15.0, 235.0, 305.0),
+    Arc(12.0, 24.0, 14.0, 235.0, 305.0),
+    Bold((4.7, 15.0), (6.8, 13.0), 4.4),
+    Bold((17.2, 13.0), (19.3, 15.0), 4.4),
+];
+const CROSS: &[S] = &[Line(&[(5.5, 5.5), (18.5, 18.5)]), Line(&[(18.5, 5.5), (5.5, 18.5)])];
+const PLUS: &[S] = &[Line(&[(12.0, 4.5), (12.0, 19.5)]), Line(&[(4.5, 12.0), (19.5, 12.0)])];
+/// A microphone, a pair of headphones, and both struck through.
+macro_rules! mic {
+    ($($more:expr),*) => {
+        &[
+            Arc(12.0, 6.0, 3.2, 180.0, 360.0),
+            Line(&[(8.8, 6.0), (8.8, 11.0)]),
+            Line(&[(15.2, 6.0), (15.2, 11.0)]),
+            Arc(12.0, 11.0, 3.2, 0.0, 180.0),
+            Arc(12.0, 11.0, 6.7, 0.0, 180.0),
+            Line(&[(12.0, 17.7), (12.0, 21.0)]),
+            $($more),*
+        ]
+    };
+}
+macro_rules! phones {
+    ($($more:expr),*) => {
+        &[
+            Arc(12.0, 12.5, 8.5, 180.0, 360.0),
+            Line(&[(3.5, 12.5), (3.5, 16.0)]),
+            Line(&[(20.5, 12.5), (20.5, 16.0)]),
+            Bold((5.2, 15.8), (5.2, 18.6), 4.2),
+            $($more,)*
+            // The slash runs behind this one, or nothing would be left of it.
+            Bold((18.8, 15.8), (18.8, 18.6), 4.2),
+        ]
+    };
+}
+const MIC: &[S] = mic!();
+const NO_MIC: &[S] = mic!(Cut(SLASH.0, SLASH.1), Line(&[SLASH.0, SLASH.1]));
+const PHONES: &[S] = phones!();
+const NO_PHONES: &[S] = phones!(Cut(SLASH.0, SLASH.1), Line(&[SLASH.0, (21.5, 22.1)]));
+const SMILE: &[S] = &[
+    Arc(12.0, 12.0, 9.0, 0.0, 360.0),
+    Bold((8.8, 9.7), (8.8, 9.7), 2.6),
+    Bold((15.2, 9.7), (15.2, 9.7), 2.6),
+    Arc(12.0, 12.0, 4.8, 25.0, 155.0),
+];
+const REPLY: &[S] = &[
+    Line(&[(9.0, 5.0), (3.5, 10.5), (9.0, 16.0)]),
+    Line(&[(3.5, 10.5), (14.0, 10.5)]),
+    Arc(14.0, 17.0, 6.5, 270.0, 360.0),
+    Line(&[(20.5, 17.0), (20.5, 19.0)]),
+];
+const DOTS: &[S] = &[
+    Bold((5.0, 12.0), (5.0, 12.0), 3.4),
+    Bold((12.0, 12.0), (12.0, 12.0), 3.4),
+    Bold((19.0, 12.0), (19.0, 12.0), 3.4),
+];
+
+impl Sign {
+    /// The word for it, what it does, its key, and the drawing.
+    fn row(self) -> (&'static str, &'static str, &'static str, &'static [S]) {
+        match self {
+            Sign::Favourites => ("★", "Favourites", "", STAR),
+            Sign::Messages => ("@", "Direct messages", "", BUBBLE),
+            Sign::Find => ("find", "Find a channel or person", "Ctrl+K", FIND),
+            Sign::Look => ("look", "Themes and sizes", "Ctrl+T", PALETTE),
+            Sign::Settings => ("settings", "Settings", "Ctrl+,", GEAR),
+            Sign::Search => ("search", "Search messages", "Ctrl+F", LENS),
+            Sign::Threads => ("threads", "Threads", "", TREE),
+            Sign::Pins => ("pins", "Pinned messages", "", PIN),
+            Sign::People => ("people", "Members", "Ctrl+U", PEOPLE),
+            Sign::Follow => ("follow", "Follow", "", BELL),
+            Sign::Call => ("call", "Call", "", PHONE),
+            Sign::Join => ("join", "Join", "", PHONE),
+            Sign::JoinCall => ("join call", "Join the call", "", PHONE),
+            Sign::Answer => ("answer", "Answer", "", PHONE),
+            Sign::Leave => ("leave", "Leave the call", "", HANG_UP),
+            Sign::Ignore => ("ignore", "Ignore", "", CROSS),
+            Sign::Mute => ("mute", "Mute", "Ctrl+Shift+M", MIC),
+            Sign::Unmute => ("unmute", "Unmute", "Ctrl+Shift+M", NO_MIC),
+            Sign::Deafen => ("deafen", "Deafen", "Ctrl+Shift+D", PHONES),
+            Sign::Undeafen => ("undeafen", "Undeafen", "Ctrl+Shift+D", NO_PHONES),
+            Sign::Muted => ("muted", "Muted", "", NO_MIC),
+            Sign::Deaf => ("deaf", "Deafened", "", NO_PHONES),
+            Sign::Attach => ("+", "Attach a file", "", PLUS),
+            Sign::Emoji => (":)", "Emoji", "Ctrl+E", SMILE),
+            Sign::Saved => ("★", "Saved media", "Ctrl+S", STAR),
+            Sign::Save => ("☆", "Add to favourites", "", STAR),
+            Sign::Unsave => ("★", "Remove from favourites", "", FULL_STAR),
+            Sign::React => (":)", "React", "", SMILE),
+            Sign::Reply => ("reply", "Reply", "", REPLY),
+            Sign::More => ("more", "More", "", DOTS),
+        }
+    }
+}
+
+/// How much of each pixel a drawing covers, `size` pixels wide and high.
+fn draw(strokes: &[S], size: i32) -> Vec<u8> {
+    let k = size as f32 / 24.0;
+    // Everything as straight pieces: the ends, half the width, and whether it clears.
+    let mut lines = Vec::new();
+    let mut full: &[(f32, f32)] = &[];
+    // Thin lines get lost on small screens.
+    let thin = (0.9 * k).max(0.65);
+    let at = |p: (f32, f32)| (p.0 * k, p.1 * k);
+    for s in strokes {
+        match *s {
+            Line(p) => lines.extend(p.windows(2).map(|p| (at(p[0]), at(p[1]), thin, false))),
+            Full(p) => full = p,
+            Bold(a, b, w) => lines.push((at(a), at(b), w / 2.0 * k, false)),
+            Cut(a, b) => lines.push((at(a), at(b), thin + 1.6 * k, true)),
+            Arc(x, y, r, from, to) => {
+                let n = ((to - from) / 12.0).ceil().max(1.0);
+                let p = |i: f32| {
+                    let a = (from + (to - from) * i / n).to_radians();
+                    at((x + r * a.cos(), y + r * a.sin()))
+                };
+                lines.extend((0..n as i32).map(|i| (p(i as f32), p(i as f32 + 1.0), thin, false)));
+            }
+        }
+    }
+    let mut out = Vec::with_capacity((size * size) as usize);
+    for i in 0..size * size {
+        let (x, y) = ((i % size) as f32 + 0.5, (i / size) as f32 + 0.5);
+        // Inside when a line to the right crosses the edge an odd number of times.
+        let crossed = full.windows(2).filter(|p| {
+            let (a, b) = (at(p[0]), at(p[1]));
+            (a.1 > y) != (b.1 > y) && x < a.0 + (y - a.1) / (b.1 - a.1) * (b.0 - a.0)
+        });
+        let mut cover = if crossed.count() % 2 == 1 { 1.0f32 } else { 0.0 };
+        for &(a, b, half, clears) in &lines {
+            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+            let len = dx * dx + dy * dy;
+            let t = if len > 0.0 { (((x - a.0) * dx + (y - a.1) * dy) / len).clamp(0.0, 1.0) } else { 0.0 };
+            let off = (x - a.0 - t * dx).hypot(y - a.1 - t * dy);
+            let on = (half - off + 0.5).clamp(0.0, 1.0);
+            cover = if clears { cover.min(1.0 - on) } else { cover.max(on) };
+        }
+        out.push((cover * 255.0) as u8);
+    }
+    out
+}
+
+/// What the pointer rests on, until its name shows and after.
+pub struct Hint {
+    sign: Sign,
+    r: Rect,
+    /// When to show it. None once shown.
+    pub at: Option<Instant>,
+}
+
+impl App {
+    fn icon_size(&self) -> i32 {
+        self.px(18.0)
+    }
+
+    /// How wide a button is: an icon, or its word with some room.
+    pub fn sign_w(&mut self, s: Sign) -> i32 {
+        if self.cfg.icons {
+            self.px(32.0)
+        } else {
+            self.tw(s.row().0, Face::Small) + self.px(16.0)
+        }
+    }
+
+    /// An icon in the middle of a place, or its word.
+    pub fn sign(&mut self, cv: &mut Canvas, s: Sign, r: Rect, face: Face, col: Color) {
+        let (word, _, _, strokes) = s.row();
+        if !self.cfg.icons {
+            return self.centre(cv, word, r, face, col);
+        }
+        self.signs.push((r, s));
+        let n = self.icon_size();
+        let (x, y) = (r.x + (r.w - n) / 2, r.y + (r.h - n) / 2);
+        if cv.visible(&Rect::new(x, y, n, n)) {
+            // Another zoom makes the old sizes useless.
+            if self.drawn.len() > 60 {
+                self.drawn.clear();
+            }
+            let mask = self.drawn.entry((s, n)).or_insert_with(|| draw(strokes, n));
+            cv.mask(x, y, n, n, mask, col);
+        }
+    }
+
+    /// Like `button`, with an icon.
+    pub fn sign_button(&mut self, cv: &mut Canvas, r: Rect, s: Sign, act: crate::app::Act) {
+        self.button(cv, r, "", act, false);
+        let c = self.theme.colors.clone();
+        let col = if self.hot(&r) { c.bright } else { c.muted };
+        self.sign(cv, s, r, Face::Ui, col);
+    }
+
+    /// Follows the pointer: starts, keeps or drops the name of an icon.
+    pub fn hint_follow(&mut self) {
+        let (x, y) = self.mouse;
+        let over = self.signs.iter().rev().find(|s| s.0.contains(x, y)).copied();
+        if over == self.hint.as_ref().map(|h| (h.r, h.sign)) {
+            return;
+        }
+        let shown = self.hint.take().is_some_and(|h| h.at.is_none());
+        if shown {
+            self.all();
+        }
+        // After one name the next comes at once.
+        let wait = if shown { Duration::ZERO } else { REST };
+        self.hint = over.map(|(r, sign)| Hint { sign, r, at: Some(Instant::now() + wait) });
+    }
+
+    pub fn hint_show(&mut self) {
+        if let Some(h) = &mut self.hint {
+            h.at = None;
+            self.all();
+        }
+    }
+
+    /// A press says that the name is no longer needed.
+    pub fn hint_drop(&mut self) {
+        if let Some(h) = &mut self.hint {
+            // Far away, so that it stays gone until the pointer has left.
+            if h.at.replace(Instant::now() + Duration::from_secs(86400)).is_none() {
+                self.all();
+            }
+        }
+    }
+
+    pub fn hint_view(&mut self, cv: &mut Canvas) {
+        let Some(h) = self.hint.as_ref().filter(|h| h.at.is_none()) else { return };
+        // The button may have moved or changed under a resting pointer.
+        let (r, sign) = (h.r, h.sign);
+        let Some(&(_, sign)) = self.signs.iter().rev().find(|s| s.0 == r).filter(|s| s.1 == sign || s.0 == r) else {
+            return;
+        };
+        let t = self.theme.clone();
+        let c = &t.colors;
+        let (_, name, key, _) = sign.row();
+        let (p, gap) = (self.px(9.0), self.px(5.0));
+        let kw = if key.is_empty() { 0 } else { self.tw(key, Face::Small) + p };
+        let nw = self.tw(name, Face::Small);
+        let (w, h) = (nw + kw + 2 * p, self.px(26.0));
+        let x = (r.x + (r.w - w) / 2).clamp(gap, (self.size.0 - w - gap).max(gap));
+        // Below the button, or above where that has no room.
+        let y = if r.bottom() + gap + h <= self.size.1 { r.bottom() + gap } else { r.y - gap - h };
+        let b = Rect::new(x, y, w, h);
+        cv.boxed(b, self.px(t.shape.radius as f32), self.px(1.0), c.border, c.raised);
+        self.txt(cv, name, b.x + p, b.y + h / 2, nw, Face::Small, c.text);
+        self.txt(cv, key, b.x + 2 * p + nw, b.y + h / 2, kw, Face::Small, c.muted);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ALL: [Sign; 30] = [
+        Sign::Favourites,
+        Sign::Messages,
+        Sign::Find,
+        Sign::Look,
+        Sign::Settings,
+        Sign::Search,
+        Sign::Threads,
+        Sign::Pins,
+        Sign::People,
+        Sign::Follow,
+        Sign::Call,
+        Sign::Join,
+        Sign::JoinCall,
+        Sign::Answer,
+        Sign::Leave,
+        Sign::Ignore,
+        Sign::Mute,
+        Sign::Unmute,
+        Sign::Deafen,
+        Sign::Undeafen,
+        Sign::Muted,
+        Sign::Deaf,
+        Sign::Attach,
+        Sign::Emoji,
+        Sign::Saved,
+        Sign::Save,
+        Sign::Unsave,
+        Sign::React,
+        Sign::Reply,
+        Sign::More,
+    ];
+
+    #[test]
+    fn icons_are_visible_whole_and_named() {
+        for s in ALL {
+            let (word, name, _, strokes) = s.row();
+            assert!(!word.is_empty() && !name.is_empty());
+            for n in [12, 18, 27, 54] {
+                let m = draw(strokes, n);
+                assert_eq!(m.len(), (n * n) as usize);
+                let ink = m.iter().map(|v| *v as f32 / 255.0).sum::<f32>() / (n * n) as f32;
+                assert!((0.03..0.5).contains(&ink), "{s:?} at {n}: {ink}");
+                // Nothing is cut off at the edge.
+                let edge = (0..n * n).filter(|i| i % n == 0 || i % n == n - 1 || i / n == 0 || i / n == n - 1);
+                assert!(edge.into_iter().all(|i| m[i as usize] < 200), "{s:?} at {n} leaves its box");
+            }
+        }
+    }
+
+    #[test]
+    fn muted_and_open_look_different() {
+        for (a, b) in [(MIC, NO_MIC), (PHONES, NO_PHONES)] {
+            let (a, b) = (draw(a, 18), draw(b, 18));
+            assert!(a.iter().zip(&b).filter(|(a, b)| a.abs_diff(**b) > 100).count() > 20);
+        }
+    }
+}

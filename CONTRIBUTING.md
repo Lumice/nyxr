@@ -41,6 +41,8 @@ needs the `livekit-server` program and the Python packages `livekit` and `numpy`
 | `src/text.rs` | Message formatting, text shaping and fonts |
 | `src/ask.rs` | Asking for names and roles without going over the limit |
 | `src/tips.rs` | Who reacted |
+| `src/icons.rs` | Icons and their names |
+| `src/motion.rs` | Scrolling and popups that glide |
 | `src/calls.rs` | Joining, ringing, and who is in which call |
 | `src/voice/` | The call itself: connection, encryption, microphone and speakers |
 | `src/denoise.rs` | Noise removal. `tools/voice_model.py` makes its weights |

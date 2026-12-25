@@ -6,6 +6,15 @@
   volume for each person, and a choice of microphone and speakers. As their roles
   allow, moderators can mute people, move them or take them out.
 - Noise removal for your microphone. It runs on your computer.
+- Buttons have icons. Rest the pointer on one for its name and key. Settings, Look
+  brings the words back.
+- Scrolling with a wheel glides, new messages push the others up, and menus and
+  windows fade in. Nothing runs while all is still, and it can be turned off.
+- A star on posted GIFs, pictures and videos saves them, and shows which are
+  saved already.
+- A switch for autoplay in the GIF and favourites windows. It counts everywhere.
+- A slider for how loud each person is.
+- Fixed: selecting in one paragraph also marked the others of the message.
 - Echo removal: without headphones, the others no longer hear themselves.
 - Threads: start them from a message or on their own, follow, mute, rename,
   archive, lock and delete them, and find archived ones.

@@ -5,6 +5,7 @@
 use crate::admin::req;
 use crate::app::{Act, App, Data, Hit};
 use crate::canvas::{Canvas, Rect};
+use crate::icons::Sign;
 use crate::model::*;
 use crate::net::Ev;
 use crate::view::Face;
@@ -521,7 +522,7 @@ impl App {
                 &title,
                 "",
                 id,
-                vec![("answer", Act::Join(id), true), ("ignore", Act::Ignore, false)],
+                vec![(Sign::Answer, Act::Join(id), true), (Sign::Ignore, Act::Ignore, false)],
             );
             y += self.px(62.0);
         }
@@ -541,14 +542,14 @@ impl App {
             state,
             id,
             vec![
-                (if m { "unmute" } else { "mute" }, Act::Mute, m),
-                (if d { "undeafen" } else { "deafen" }, Act::Deafen, d),
-                ("leave", Act::Leave, false),
+                (if m { Sign::Unmute } else { Sign::Mute }, Act::Mute, m),
+                (if d { Sign::Undeafen } else { Sign::Deafen }, Act::Deafen, d),
+                (Sign::Leave, Act::Leave, false),
             ],
         );
     }
 
-    fn bar(&mut self, cv: &mut Canvas, r: Rect, name: &str, state: &str, id: Id, acts: Vec<(&str, Act, bool)>) {
+    fn bar(&mut self, cv: &mut Canvas, r: Rect, name: &str, state: &str, id: Id, acts: Vec<(Sign, Act, bool)>) {
         let t = self.theme.clone();
         let c = &t.colors;
         cv.fill(Rect::new(r.x, r.y, r.w, self.px(1.0)), c.border);
@@ -563,7 +564,7 @@ impl App {
         self.hits.push(Hit { r: top, act: Act::Open(id), alt: Some(Act::ChanMenu(id)) });
         let mut x = r.x + pad - self.px(8.0);
         for (s, act, on) in acts {
-            let b = Rect::new(x, r.y + self.px(32.0), self.tw(s, Face::Small) + self.px(16.0), self.px(24.0));
+            let b = Rect::new(x, r.y + self.px(32.0), self.sign_w(s), self.px(24.0));
             let hot = self.hot(&b);
             if hot {
                 cv.rrect(b, self.px(t.shape.radius as f32), c.hover);
@@ -573,7 +574,7 @@ impl App {
                 (_, true) => c.accent,
                 _ => c.muted,
             };
-            self.centre(cv, s, b, Face::Small, col);
+            self.sign(cv, s, b, Face::Small, col);
             self.on(b, act);
             x += b.w;
         }
@@ -599,13 +600,17 @@ impl App {
         }
         self.avatar(cv, av, &user, v.guild_id);
         let mut right = r.right() - self.px(6.0);
-        let words = [
-            ("live", v.self_stream),
-            (if v.deaf || v.self_deaf { "deaf" } else { "muted" }, v.mute || v.self_mute || v.deaf || v.self_deaf),
-        ];
-        for (s, _) in words.into_iter().filter(|w| w.1).rev() {
-            let w = self.tw(s, Face::Small);
-            self.txt(cv, s, right - w, cy, w, Face::Small, if s == "live" { c.accent } else { c.faint });
+        let deaf = v.deaf || v.self_deaf;
+        if deaf || v.mute || v.self_mute {
+            let s = if deaf { Sign::Deaf } else { Sign::Muted };
+            // The word's button has room at its sides, which isn't needed here.
+            let w = self.sign_w(s) - self.px(if self.cfg.icons { 8.0 } else { 16.0 });
+            self.sign(cv, s, Rect::new(right - w, r.y, w, r.h), Face::Small, c.faint);
+            right -= w + self.px(8.0);
+        }
+        if v.self_stream {
+            let w = self.tw("live", Face::Small);
+            self.txt(cv, "live", right - w, cy, w, Face::Small, c.accent);
             right -= w + self.px(8.0);
         }
         let name = self.d.user_name(v.user_id, v.guild_id);

@@ -6,6 +6,7 @@ use crate::ask::Asker;
 use crate::canvas::Rect;
 use crate::friends::Circle;
 use crate::images::Store;
+use crate::keep::{Keep, Kept};
 use crate::me;
 use crate::model::*;
 use crate::net::{enc, At, Clip, Ev, Net, Tx};
@@ -121,7 +122,9 @@ pub enum Act {
     AskDelete(Id),
     Delete(Id),
     CopyText(String),
-    FavMsg(Box<Value>),
+    /// Saves something or removes it, from a menu and from the star on it.
+    Keep(Box<Keep>),
+    Star(Box<Keep>),
     MsgMenu(Id),
     ChanMenu(Id),
     FavChan(Id),
@@ -241,6 +244,9 @@ pub struct Hit {
     pub act: Act,
     pub alt: Option<Act>,
 }
+
+/// How long a notice stays.
+pub const TOAST: Duration = Duration::from_secs(6);
 
 pub enum Popup {
     Picker { tab: Tab, q: String, react: Option<Id>, scroll: f32 },
@@ -531,6 +537,10 @@ pub struct Config {
     /// Whether noise is taken out of the microphone.
     pub clean: bool,
     pub echo: bool,
+    /// Whether buttons have icons instead of words.
+    pub icons: bool,
+    /// Whether things glide instead of jumping.
+    pub smooth: bool,
     /// How loud people are, in percent, where that isn't 100.
     pub volumes: HashMap<Id, i32>,
 }
@@ -566,6 +576,8 @@ impl Config {
             out: s("speakers").unwrap_or_default(),
             clean: on("noise_removal"),
             echo: on("echo_removal"),
+            icons: on("icons"),
+            smooth: on("smooth"),
             volumes: (t.get("volumes").and_then(|v| v.as_table()).into_iter().flatten())
                 .filter_map(|(u, v)| Some((u.parse().ok()?, v.as_integer()?.clamp(0, 200) as i32)))
                 .collect(),
@@ -596,6 +608,8 @@ impl Config {
         }
         t.insert("noise_removal".into(), self.clean.into());
         t.insert("echo_removal".into(), self.echo.into());
+        t.insert("icons".into(), self.icons.into());
+        t.insert("smooth".into(), self.smooth.into());
         let on = [("people", self.people), ("animate", self.animate), ("notify", self.notify)];
         t.extend(on.into_iter().chain([("notify_text", self.preview)]).map(|(k, v)| (k.into(), v.into())));
         let _ = std::fs::create_dir_all(crate::config_dir());
@@ -719,6 +733,11 @@ pub struct App {
     tidy_at: Option<Instant>,
     search_at: Option<Instant>,
     pub tip: Option<crate::tips::Tip>,
+    /// Where icons are, their drawings by size, and the one whose name shows.
+    pub signs: Vec<(Rect, crate::icons::Sign)>,
+    pub drawn: HashMap<(crate::icons::Sign, i32), Vec<u8>>,
+    pub hint: Option<crate::icons::Hint>,
+    pub motion: crate::motion::Motion,
     /// A channel marked unread by hand, which stays so until it is opened again.
     kept: Id,
     /// When a timeout here ends and writing is possible again.
@@ -726,6 +745,7 @@ pub struct App {
     pub gifs: Vec<Gif>,
     pub favs: Vec<Favorite>,
     pub fav_next: Option<String>,
+    pub stars: Kept,
     pub grid_busy: bool,
     /// Beginnings of names that suggestions were asked for.
     asked: HashSet<(Id, Id)>,
@@ -803,10 +823,15 @@ impl App {
             tidy_at: None,
             search_at: None,
             tip: None,
+            signs: vec![],
+            drawn: HashMap::new(),
+            hint: None,
+            motion: Default::default(),
             kept: 0,
             gifs: Vec::new(),
             favs: Vec::new(),
             fav_next: None,
+            stars: Kept::default(),
             grid_busy: false,
             asked: HashSet::new(),
             ask: Asker::default(),
@@ -870,7 +895,8 @@ impl App {
     }
 
     pub fn say(&mut self, s: impl Into<String>) {
-        self.toast = Some((s.into(), Instant::now() + Duration::from_secs(6)));
+        self.toast = Some((s.into(), Instant::now() + TOAST));
+        self.toast_moves();
         self.all();
     }
 
@@ -1860,6 +1886,22 @@ impl App {
                 }
                 self.all();
             }
+            Ev::KeptAll(k) => self.kept_all(*k),
+            Ev::KeptOne { keep, res, said } => self.kept_one(&keep, res, said),
+            Ev::KeptLost(e) => {
+                self.stars = Kept::default();
+                self.say(e);
+            }
+            Ev::FavNew(f) => {
+                self.stars.add(&f);
+                self.all();
+                self.on_ev(Ev::FavChanged);
+            }
+            Ev::FavGone(ids) => {
+                self.stars.drop(&ids);
+                self.all();
+                self.on_ev(Ev::FavChanged);
+            }
             Ev::FavChanged => {
                 if matches!(self.popup, Some(Popup::Picker { tab: Tab::Favs, .. })) {
                     self.fetch_grid(false);
@@ -2068,6 +2110,7 @@ impl App {
 
     fn ready(&mut self, r: Ready) {
         self.offline = None;
+        self.stars = Kept::default();
         let mut old = std::mem::replace(&mut self.d, Data { me: r.user.clone(), ..Default::default() });
         if old.me.id != self.d.me.id {
             old = Data::default();
@@ -2323,6 +2366,8 @@ impl App {
     // ---- actions ----
 
     pub fn act(&mut self, a: Act) {
+        self.hint_drop();
+        self.stop_wheel();
         let closes = matches!(self.popup, Some(Popup::Menu { .. }));
         if closes {
             self.popup = None;
@@ -2421,12 +2466,8 @@ impl App {
                 self.net.fire("DELETE", format!("/channels/{}/messages/{id}", self.chan), None);
             }
             Act::CopyText(t) => self.copy(&t),
-            Act::FavMsg(body) => {
-                self.net.job(move |h| match h.call("POST", "/users/@me/favorites", Some(*body)) {
-                    Ok(_) => Some(Ev::Failed("Added to favourites".into())),
-                    Err(e) => Some(Ev::Failed(e)),
-                });
-            }
+            Act::Keep(k) => self.keep(*k, true),
+            Act::Star(k) => self.keep(*k, false),
             Act::MsgMenu(id) => self.msg_menu(id),
             Act::ChanMenu(id) => {
                 let fav = self.d.prefs.channels.iter().any(|c| c.channel == id);
@@ -2491,8 +2532,7 @@ impl App {
                 self.close();
             }
             Act::FavGif(g) => {
-                let body = json!({"source": {"type": "provider", "provider": g.provider, "slug": g.id, "url": g.url}});
-                self.act(Act::FavMsg(Box::new(body)));
+                self.keep(Keep::gif(&g.provider, &g.id, &g.url), true);
             }
             Act::Fav(f) => {
                 let provider = f.source.kind == "provider" && !f.source.url.is_empty();
@@ -2500,10 +2540,7 @@ impl App {
                 self.post(json!({"content": url}), vec![], url);
                 self.close();
             }
-            Act::UnFav(id) => {
-                self.favs.retain(|f| f.id != id);
-                self.net.fire("DELETE", format!("/users/@me/favorites/{id}"), None);
-            }
+            Act::UnFav(id) => self.unkeep(id),
             Act::Emoji(e) => {
                 let react = match &self.popup {
                     Some(Popup::Picker { react, .. }) => *react,
@@ -2812,22 +2849,22 @@ impl App {
         if self.sel.is_some() {
             items.insert(0, ("Copy selection".into(), Act::CopyText(self.selected())));
         }
-        let (c, i) = (chan.to_string(), id.to_string());
-        let fav = |s: Value| Act::FavMsg(Box::new(json!({"source": s})));
+        self.kept_ask();
+        let mut fav = |what: &str, k: Keep| {
+            let s = match self.stars.find(&k) {
+                Some(_) => format!("Remove {what} from favourites"),
+                None => format!("Favourite {what}"),
+            };
+            items.push((s, Act::Keep(Box::new(k))));
+        };
         for a in &m.attachments {
             if ["image/", "video/", "audio/"].iter().any(|k| a.media.content_type.starts_with(k)) {
-                let s =
-                    json!({"type": "attachment", "channel_id": c, "message_id": i, "attachment_id": a.id.to_string()});
-                items.push((format!("Favourite {}", a.filename), fav(s)));
+                fav(&a.filename, Keep::file(chan, id, a.id, &a.media.url));
             }
         }
         for (n, e) in m.embeds.iter().enumerate() {
             if e.image.is_some() || e.video.is_some() || e.thumbnail.is_some() {
-                let s = json!({"type": "embed", "channel_id": c, "message_id": i, "embed_index": n});
-                items.push((
-                    if e.kind == "gifv" { "Favourite this GIF" } else { "Favourite this preview" }.into(),
-                    fav(s),
-                ));
+                fav(if e.kind == "gifv" { "this GIF" } else { "this preview" }, Keep::embed(chan, id, n, e));
             }
         }
         if !m.content.is_empty() {
@@ -2836,7 +2873,7 @@ impl App {
         let g = if guild == 0 { "@me".into() } else { guild.to_string() };
         items.push(("Mark as unread".into(), Act::MarkUnread(id)));
         items.push(("Copy link".into(), Act::CopyText(format!("{web}/channels/{g}/{chan}/{id}"))));
-        items.push(("Copy message ID".into(), Act::CopyText(i)));
+        items.push(("Copy message ID".into(), Act::CopyText(id.to_string())));
         items.extend(self.message_items(&m));
         if m.author.id == me {
             if matches!(m.kind, 0 | 19) && open {
@@ -2921,6 +2958,7 @@ impl App {
             self.dirty = self.dirty.union(&grow(old, d)).union(&grow(new, d));
         }
         self.tip_follow();
+        self.hint_follow();
         click
     }
 
@@ -3405,6 +3443,8 @@ impl App {
             self.hush,
             self.forum.as_ref().and_then(|f| f.at),
             self.tip.as_ref().and_then(|t| t.at),
+            self.hint.as_ref().and_then(|h| h.at),
+            self.motion.at,
             self.voice_wake(),
         ]
         .into_iter()
@@ -3437,6 +3477,9 @@ impl App {
         let now = Instant::now();
         self.send_asks();
         self.voice_tick(now);
+        if self.motion.at.is_some_and(|t| t <= now) {
+            self.motion_step(now);
+        }
         if self.dots_move() && self.dot_at <= now {
             self.dot = (self.dot + 1) % 3;
             self.dot_at = now + Duration::from_millis(350);
@@ -3462,6 +3505,9 @@ impl App {
         }
         if self.forum.as_ref().and_then(|f| f.at).is_some_and(|t| t <= now) {
             self.search_posts();
+        }
+        if self.hint.as_ref().and_then(|h| h.at).is_some_and(|t| t <= now) {
+            self.hint_show();
         }
         if self.tip.as_ref().and_then(|t| t.at).is_some_and(|t| t <= now) {
             self.tip_ask();

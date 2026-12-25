@@ -704,6 +704,17 @@ pub struct FavSource {
     pub kind: String,
     #[serde(deserialize_with = "nul")]
     pub url: String,
+    #[serde(deserialize_with = "oid")]
+    pub channel_id: Id,
+    #[serde(deserialize_with = "oid")]
+    pub message_id: Id,
+    #[serde(deserialize_with = "oid")]
+    pub attachment_id: Id,
+    pub embed_index: Option<u32>,
+    #[serde(deserialize_with = "nul")]
+    pub provider: String,
+    #[serde(deserialize_with = "nul")]
+    pub slug: String,
 }
 
 #[derive(Deserialize, Clone, Default, Debug)]

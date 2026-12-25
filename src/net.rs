@@ -3,6 +3,7 @@
 //! timers running apart from the gateway heartbeat.
 
 use crate::images::{self, Decoded, ImgReq};
+use crate::keep::{Keep, Kept};
 use crate::model::*;
 use serde::de::DeserializeOwned;
 use serde_json::{json, value::RawValue, Value};
@@ -103,6 +104,18 @@ pub enum Ev {
         channels: Vec<(Id, Id)>,
     },
     FavChanged,
+    FavNew(Box<Favorite>),
+    FavGone(Vec<Id>),
+    /// Everything that is saved.
+    KeptAll(Box<Kept>),
+    /// The answer to saving something.
+    KeptOne {
+        keep: Box<Keep>,
+        res: Result<Box<Favorite>, String>,
+        said: bool,
+    },
+    /// Removing something failed, so what is saved has to be asked again.
+    KeptLost(String),
     Messages {
         channel: Id,
         at: At,
@@ -761,7 +774,22 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
         "USER_UPDATE" => p(d).map(|u| Ev::UserUp(Box::new(u))),
         "USER_SETTINGS_UPDATE" => p(d).map(|s| Ev::Settings(Box::new(s))),
         "USER_GUILD_SETTINGS_UPDATE" => p(d).map(|s| Ev::GuildSettings(Box::new(s))),
-        "FAVORITE_ITEM_CREATE" | "FAVORITE_ITEM_DELETE" => Some(Ev::FavChanged),
+        "FAVORITE_ITEM_CREATE" => {
+            #[derive(serde::Deserialize)]
+            struct New {
+                item: Box<Favorite>,
+            }
+            p::<New>(d).map(|n| Ev::FavNew(n.item))
+        }
+        "FAVORITE_ITEM_UPDATE" | "FAVORITE_ITEMS_UPDATE" => Some(Ev::FavChanged),
+        "FAVORITE_ITEM_DELETE" => {
+            #[derive(serde::Deserialize)]
+            struct Gone {
+                #[serde(default, deserialize_with = "ids")]
+                item_ids: Vec<Id>,
+            }
+            p::<Gone>(d).map(|g| Ev::FavGone(g.item_ids))
+        }
         "GUILD_MEMBER_UPDATE" => {
             // Its roles are IDs, unlike the ones `Mix` expects.
             #[derive(serde::Deserialize)]

@@ -5,7 +5,9 @@
 use crate::app::*;
 use crate::canvas::{with_alpha, Canvas, Color, Rect};
 use crate::friends::Circle;
+use crate::icons::Sign;
 use crate::images::{ImgReq, Pic};
+use crate::keep::Keep;
 use crate::model::*;
 use crate::net::At;
 use crate::text::{self, Kind, Look, Run, Span, TextBlock};
@@ -31,6 +33,8 @@ enum Pk {
     Icon(Option<String>, String, Id),
     Label(String, Face, Color),
     Centre(String, Face, Color),
+    /// The star on a picture, which shows while the pointer is there.
+    Star(Box<Keep>),
 }
 
 struct Part {
@@ -299,6 +303,7 @@ impl App {
 
     pub fn paint(&mut self, cv: &mut Canvas) {
         self.hits.clear();
+        self.signs.clear();
         self.texts.clear();
         self.dots.clear();
         let whole = cv.clip == Rect::new(0, 0, self.size.0, self.size.1);
@@ -319,10 +324,12 @@ impl App {
             }
             Screen::Main => self.main_view(cv),
         }
+        self.popup_moves();
         if self.popup.is_some() {
             self.popup_view(cv);
         } else {
             self.tip_view(cv);
+            self.hint_view(cv);
         }
         self.toast_view(cv);
         for (k, r) in anims {
@@ -342,7 +349,8 @@ impl App {
         let t = self.theme.clone();
         let max = self.size.0 - self.px(40.0);
         let w = (self.tw(&s, Face::Ui) + self.px(28.0)).min(max);
-        let r = Rect::new((self.size.0 - w) / 2, self.px(56.0), w, self.px(34.0));
+        let y = self.px(56.0) - (self.toast_off() * self.px(90.0) as f32) as i32;
+        let r = Rect::new((self.size.0 - w) / 2, y, w, self.px(34.0));
         cv.boxed(r, self.px(t.shape.radius as f32), self.px(1.0), t.colors.accent, t.colors.raised);
         self.centre(cv, &s, r.inset(self.px(8.0)), Face::Ui, t.colors.bright);
     }
@@ -478,7 +486,7 @@ impl App {
         let old = cv.push_clip(list);
         let mut y = gap - self.rail_scroll as i32;
         let mut entries: Vec<(Place, String, Option<String>, Id)> =
-            vec![(Place::Favs, "★".into(), None, 0), (Place::Dms, "@".into(), None, 0)];
+            vec![(Place::Favs, String::new(), None, 0), (Place::Dms, String::new(), None, 0)];
         for g in &self.d.guilds {
             let url = (!g.icon.is_empty())
                 .then(|| format!("{}/icons/{}/{}.webp?size=128&animated=false", self.net.http.media, g.id, g.icon));
@@ -511,7 +519,8 @@ impl App {
                     c.raised
                 };
                 cv.rrect(r, rad, bg);
-                self.centre(cv, &name, r, Face::Name, if on { c.selected_text } else { c.accent });
+                let s = if p == Place::Favs { Sign::Favourites } else { Sign::Messages };
+                self.sign(cv, s, r, Face::Name, if on { c.selected_text } else { c.accent });
             } else {
                 self.icon(cv, r, url, &name, id, rad);
             }
@@ -524,8 +533,13 @@ impl App {
                 Place::Guild(g) => pings.get(&g).copied().unwrap_or_default(),
             };
             let bar = self.px(3.0);
-            if on || unread || self.hot(&r) {
-                let bh = if on { s } else { s / 3 };
+            let want = match on {
+                true => s,
+                false if unread || self.hot(&r) => s / 3,
+                false => 0,
+            };
+            let bh = self.rail_bar(p, want);
+            if bh > 0 {
                 cv.fill(Rect::new(area.x, r.y + (s - bh) / 2, bar, bh), if on { c.accent } else { c.text });
             }
             if n > 0 {
@@ -538,9 +552,9 @@ impl App {
         cv.clip = old;
         let b = self.px(30.0);
         let mut r = Rect::new(area.x + self.px(6.0), area.bottom() - foot + gap / 2, area.w - self.px(13.0), b);
-        self.button(cv, r, "find", Act::Switcher, false);
+        self.sign_button(cv, r, Sign::Find, Act::Switcher);
         r.y += b + self.px(4.0);
-        self.button(cv, r, "look", Act::Settings(crate::me::Page::Look), false);
+        self.sign_button(cv, r, Sign::Look, Act::Settings(crate::me::Page::Look));
     }
 
     fn side_view(&mut self, cv: &mut Canvas, area: Rect) {
@@ -736,7 +750,7 @@ impl App {
         self.avatar(cv, Rect::new(area.x + self.px(12.0), cy - s / 2, s, s), &me, 0);
         let r = Rect::new(area.x, y, area.w - line, foot);
         self.hits.push(Hit { r, act: Act::FullProfile(me.id), alt: Some(Act::MeMenu) });
-        let sw = self.tw("settings", Face::Small) + self.px(16.0);
+        let sw = self.sign_w(Sign::Settings);
         let sr = Rect::new(area.right() - sw - self.px(6.0), cy - self.px(13.0), sw, self.px(26.0));
         let (x, w) = (area.x + self.px(48.0), sr.x - area.x - self.px(52.0));
         let doing = self.my_status();
@@ -747,7 +761,7 @@ impl App {
         if hot {
             cv.rrect(sr, self.px(t.shape.radius as f32), c.hover);
         }
-        self.centre(cv, "settings", sr, Face::Small, if hot { c.bright } else { c.muted });
+        self.sign(cv, Sign::Settings, sr, Face::Small, if hot { c.bright } else { c.muted });
         self.on(sr, Act::Settings(crate::me::Page::Profile));
     }
 
@@ -777,33 +791,33 @@ impl App {
         let nw = self.txt(cv, &name, x, hh / 2, end - x, Face::Name, c.bright);
         let topic = text::plain(&ch.topic, &|s| self.d.mention(s, ch.guild_id).0);
         let mut right = end;
-        let mut tools = vec![("search", Act::Search, self.search.as_ref().is_some_and(|s| !s.pins))];
+        let mut tools = vec![(Sign::Search, Act::Search, self.search.as_ref().is_some_and(|s| !s.pins))];
         if self.can_follow(&ch) {
-            tools.insert(0, ("follow", self.follow(ch.id), false));
+            tools.insert(0, (Sign::Follow, self.follow(ch.id), false));
         }
         if matches!(ch.kind, 0 | 5) && self.d.guild(ch.guild_id).is_some_and(|g| g.threads) {
             let on = matches!(&self.popup, Some(Popup::Threads(_)));
-            tools.push(("threads", Act::Threads(ch.id, crate::threads::Tab::Active), on));
+            tools.push((Sign::Threads, Act::Threads(ch.id, crate::threads::Tab::Active), on));
         }
         if !ch.is_forum() {
-            tools.push(("pins", Act::Pins, self.search.as_ref().is_some_and(|s| s.pins)));
+            tools.push((Sign::Pins, Act::Pins, self.search.as_ref().is_some_and(|s| s.pins)));
         }
         if ch.guild_id != 0 || ch.kind == 3 {
-            tools.push(("people", Act::People, self.cfg.people && self.search.is_none()));
+            tools.push((Sign::People, Act::People, self.cfg.people && self.search.is_none()));
         }
         let ours = self.voice.call.as_ref().is_some_and(|c| c.chan == ch.id);
         match ch.kind {
-            1..=3 if ours => tools.push(("leave", Act::Leave, true)),
-            2 => tools.push(("join", Act::Join(ch.id), false)),
-            1 | 3 if !self.d.in_voice(ch.id).is_empty() => tools.push(("join call", Act::Join(ch.id), false)),
-            1 | 3 => tools.push(("call", Act::Call(ch.id), false)),
+            1..=3 if ours => tools.push((Sign::Leave, Act::Leave, true)),
+            2 => tools.push((Sign::Join, Act::Join(ch.id), false)),
+            1 | 3 if !self.d.in_voice(ch.id).is_empty() => tools.push((Sign::JoinCall, Act::Join(ch.id), false)),
+            1 | 3 => tools.push((Sign::Call, Act::Call(ch.id), false)),
             _ => {}
         }
         for (s, act, on) in tools.into_iter().rev() {
-            let w = self.tw(s, Face::Small) + self.px(14.0);
+            let w = self.sign_w(s);
             let r = Rect::new(right - w, (hh - self.px(26.0)) / 2, w, self.px(26.0));
             let col = if on || self.hot(&r) { c.bright } else { c.muted };
-            self.centre(cv, s, r, Face::Small, col);
+            self.sign(cv, s, r, Face::Small, col);
             tool_hits.push(Hit { r, act, alt: None });
             right -= w;
         }
@@ -915,14 +929,17 @@ impl App {
         let small = self.px(3.0);
         if self.d.can_attach(self.chan) {
             let r = Rect::new(outer.x + small, by + small, btn - 2 * small, btn - 2 * small);
-            self.button(cv, r, "+", Act::Attach, false);
+            self.sign_button(cv, r, Sign::Attach, Act::Attach);
         }
         let mut bx = outer.right() - small;
-        for (s, tab) in [(":)", Tab::Emoji), ("GIF", Tab::Gifs), ("★", Tab::Favs)] {
+        for (s, tab) in [(Some(Sign::Emoji), Tab::Emoji), (None, Tab::Gifs), (Some(Sign::Saved), Tab::Favs)] {
             let w = self.px(44.0);
             bx -= w;
             let r = Rect::new(bx, by + small, w - small, btn - 2 * small);
-            self.button(cv, r, s, Act::Picker(tab, None), false);
+            match s {
+                Some(s) => self.sign_button(cv, r, s, Act::Picker(tab, None)),
+                None => self.button(cv, r, "GIF", Act::Picker(tab, None), false),
+            }
         }
 
         let ex = outer.x + btn + inner;
@@ -1040,6 +1057,7 @@ impl App {
 
     /// A floating surface that keeps clicks from reaching what is below.
     pub fn panel(&mut self, cv: &mut Canvas, r: Rect) {
+        self.popup_covers(cv, r);
         let t = self.theme.clone();
         let rad = self.px(t.shape.radius as f32);
         let one = self.px(1.0);
@@ -1148,7 +1166,14 @@ impl App {
                 }
             }
         }
-        let mut y = area.bottom() - pad - foot + log.scroll as i32;
+        let newest = log.msgs.last().map_or(0, |m| m.id);
+        let still = log.scroll == 0.0 && !log.newer;
+        self.chat_moves(chan, newest, foot, still, |a, was| {
+            let i = log.msgs.iter().position(|m| m.id == was)?;
+            Some((i + 1..log.msgs.len()).map(|k| a.height(&log, k, area.w)).sum())
+        });
+        let down = foot - self.motion.rise as i32;
+        let mut y = area.bottom() - pad - down + log.scroll as i32;
         let mut top_seen = log.msgs.is_empty();
         let mut bar = None;
         for i in (0..log.msgs.len()).rev() {
@@ -1172,7 +1197,7 @@ impl App {
         }
         let bottom = area.bottom() - pad - foot + log.scroll as i32;
         self.new_seen(&mut log, area, bottom);
-        let mut fy = area.bottom() - pad - foot + log.scroll as i32 + self.px(6.0);
+        let mut fy = area.bottom() - pad - down + log.scroll as i32 + self.px(6.0);
         for s in mine {
             let s = if s.is_empty() { "Sending".into() } else { s };
             self.txt(cv, &s, area.x + self.px(64.0), fy + self.px(11.0), area.w - self.px(80.0), Face::Ui, c.faint);
@@ -1180,7 +1205,6 @@ impl App {
         }
         let need = top_seen && log.more && !log.loading && log.error.is_none();
         let oldest = log.msgs.first().map_or(0, |m| m.id);
-        let newest = log.msgs.last().map_or(0, |m| m.id);
         let fresh = log.newer && !log.loading && log.error.is_none() && log.scroll < area.h as f32;
         if log.msgs.is_empty() {
             let s = match &log.error {
@@ -1196,6 +1220,7 @@ impl App {
             cv.boxed(r, self.px(t.shape.radius as f32), self.px(1.0), c.border, c.raised);
             self.button(cv, r, "Jump to latest", Act::Bottom, false);
         }
+        self.chat_fade(cv, area);
         self.new_bar(cv, &log, area);
         cv.clip = old;
         self.logs.insert(chan, log);
@@ -1280,21 +1305,21 @@ impl App {
     fn message_bar(&mut self, cv: &mut Canvas, m: &Message, r: Rect, t: &Rc<Theme>) {
         let c = &t.colors;
         {
-            let (bw, bh) = (self.px(52.0), self.px(26.0));
+            let (bw, bh) = (self.px(if self.cfg.icons { 34.0 } else { 52.0 }), self.px(26.0));
             let mut acts = Vec::new();
             if self.d.can_react(m.channel_id) {
-                acts.push((":)", Act::Picker(Tab::Emoji, Some(m.id))));
+                acts.push((Sign::React, Act::Picker(Tab::Emoji, Some(m.id))));
             }
             if self.d.silenced(m.channel_id).is_none() && !matches!(m.kind, 18 | 21) {
-                acts.push(("reply", Act::Reply(m.id)));
+                acts.push((Sign::Reply, Act::Reply(m.id)));
             }
-            acts.push(("more", Act::MsgMenu(m.id)));
+            acts.push((Sign::More, Act::MsgMenu(m.id)));
             let n = acts.len() as i32;
             let y = (r.y - bh / 2).max(self.area_msgs.y + self.px(2.0));
             let bar = Rect::new(r.right() - self.px(20.0) - n * bw, y, n * bw, bh);
             cv.boxed(bar, self.px(t.shape.radius as f32), self.px(1.0), c.border, c.raised);
             for (i, (s, a)) in acts.into_iter().enumerate() {
-                self.button(cv, Rect::new(bar.x + i as i32 * bw, bar.y, bw, bh), s, a, false);
+                self.sign_button(cv, Rect::new(bar.x + i as i32 * bw, bar.y, bw, bh), s, a);
             }
         }
     }
@@ -1333,6 +1358,7 @@ impl App {
                     self.block_view(cv, b, *col, pr, msg, area, &sel)
                 }
                 Pk::Mark(b, col) => self.block_view(cv, b, *col, pr, msg, area, &[]),
+                Pk::Star(_) => {}
             }
             if let Some(a) = &p.act {
                 let alt = match a {
@@ -1340,6 +1366,9 @@ impl App {
                     _ => alt.clone(),
                 };
                 self.hits.push(Hit { r: pr.intersect(&area), act: a.clone(), alt });
+            }
+            if let Pk::Star(k) = &p.k {
+                self.star_view(cv, k, pr, area, msg);
             }
         }
     }
@@ -1507,6 +1536,39 @@ impl App {
             }
         }
         y
+    }
+
+    /// Puts a star on the picture that was just laid out, if there is one.
+    fn star(&self, out: &mut Vec<Part>, from: usize, keep: impl FnOnce() -> Keep) {
+        let big = |p: &&Part| {
+            matches!((&p.k, &p.act), (Pk::Pic(..), Some(Act::Zoom(_) | Act::Play(_))))
+                && p.r.w >= self.px(90.0)
+                && p.r.h >= self.px(44.0)
+        };
+        if let Some(r) = out[from..].iter().rev().find(big).map(|p| p.r) {
+            out.push(Part { r, k: Pk::Star(Box::new(keep())), act: None });
+        }
+    }
+
+    fn star_view(&mut self, cv: &mut Canvas, k: &Keep, pic: Rect, area: Rect, msg: Id) {
+        if self.popup.is_some() || !self.hot(&pic.intersect(&area)) {
+            return;
+        }
+        self.kept_ask();
+        let t = self.theme.clone();
+        let c = &t.colors;
+        let (n, gap) = (self.px(30.0), self.px(6.0));
+        let r = Rect::new(pic.right() - n - gap, pic.y + gap, n, n);
+        let saved = self.stars.find(k).is_some();
+        cv.boxed(r, self.px(t.shape.radius as f32), self.px(1.0), c.border, c.raised);
+        let col = match (saved, self.hot(&r)) {
+            (true, _) => c.accent,
+            (_, true) => c.bright,
+            _ => c.muted,
+        };
+        self.sign(cv, if saved { Sign::Unsave } else { Sign::Save }, r, Face::Ui, col);
+        let alt = (msg != 0).then_some(Act::MsgMenu(msg));
+        self.hits.push(Hit { r: r.intersect(&area), act: Act::Star(Box::new(k.clone())), alt });
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1690,6 +1752,8 @@ impl App {
         w: i32,
         guild: Id,
         tail: Option<&str>,
+        // The channel and message, unless it was forwarded from elsewhere.
+        at: Option<(Id, Id)>,
     ) -> i32 {
         let t = self.theme.clone();
         let c = &t.colors;
@@ -1711,7 +1775,12 @@ impl App {
                 out.push(Part { r, k: Pk::Label(s, Face::Ui, c.muted), act: None });
                 y += self.px(26.0);
             } else if ((img && k != "image/svg+xml") || vid) && a.media.width > 0 && a.media.height > 0 {
+                let from = out.len();
                 y = self.media(out, &a.media, x, y + self.px(2.0), w, &a.media.url, false, vid);
+                self.star(out, from, || match at {
+                    Some((chan, msg)) => Keep::file(chan, msg, a.id, &a.media.url),
+                    None => Keep::url(&a.media.url),
+                });
             } else {
                 let act = if k.starts_with("audio/") {
                     Act::Play(a.media.url.clone())
@@ -1728,8 +1797,15 @@ impl App {
                 y = r.bottom() + self.px(6.0);
             }
         }
-        for e in &s.embeds {
+        for (n, e) in s.embeds.iter().enumerate() {
+            let from = out.len();
             y = self.embed(out, e, x, y + self.px(2.0), w, guild);
+            let media = [&e.image, &e.video, &e.thumbnail].into_iter().flatten().next();
+            let url = if e.kind == "gifv" { &e.url } else { media.map_or(&e.url, |m| &m.url) };
+            self.star(out, from, || match at {
+                Some((chan, msg)) => Keep::embed(chan, msg, n, e),
+                None => Keep::url(url),
+            });
         }
         for st in &s.stickers {
             let p = self.px(140.0);
@@ -1898,13 +1974,13 @@ impl App {
             attachments: m.attachments.clone(),
             stickers: m.stickers.clone(),
         };
-        y = self.body(&mut out, &own, x, y, w, guild, tail);
+        y = self.body(&mut out, &own, x, y, w, guild, tail, Some((m.channel_id, m.id)));
         for s in &m.message_snapshots {
             let r = Rect::new(x, y, w, self.px(20.0));
             out.push(Part { r, k: Pk::Label("Forwarded".into(), Face::Small, c.muted), act: None });
             let start = r.bottom();
             let dx = self.px(12.0);
-            y = self.body(&mut out, s, x + dx, start, w - dx, guild, None);
+            y = self.body(&mut out, s, x + dx, start, w - dx, guild, None, None);
             out.push(Part {
                 r: Rect::new(x, start, self.px(3.0), y - start),
                 k: Pk::Box(c.border, c.border, 0),
@@ -2312,9 +2388,12 @@ impl App {
         }
         // Everything below stops reacting while a popup is open.
         self.hits.clear();
+        self.signs.clear();
         let (w, h) = self.size;
         self.on(Rect::new(0, 0, w, h), Act::Close);
+        self.popup_uncover();
         self.popup = Some(self.draw_popup(cv, p));
+        self.popup_fade(cv);
     }
 
     fn draw_popup(&mut self, cv: &mut Canvas, mut p: Popup) -> Popup {
@@ -2851,7 +2930,18 @@ impl App {
         for h in &mut self.hits[first..] {
             h.r = h.r.intersect(&grid);
         }
-        self.txt(cv, &note, grid.x, r.bottom() - foot / 2 - self.px(3.0), grid.w, Face::Small, c.muted);
+        let mut room = grid.w;
+        if matches!(tab, Tab::Favs | Tab::Gifs) {
+            // The same switch as in the settings, so it counts everywhere.
+            let s = if self.cfg.animate { "Autoplay on" } else { "Autoplay off" };
+            let bw = self.tw(s, Face::Small) + 2 * p;
+            let b = Rect::new(grid.right() - bw, r.bottom() - foot - self.px(3.0), bw, foot);
+            self.button(cv, b, "", Act::Flip(crate::me::Flip::Animate), false);
+            let col = if self.hot(&b) { c.bright } else { c.text };
+            self.centre(cv, s, b, Face::Small, col);
+            room -= bw + p;
+        }
+        self.txt(cv, &note, grid.x, r.bottom() - foot / 2 - self.px(3.0), room, Face::Small, c.muted);
         let max = (total - grid.h).max(0) as f32;
         if tab == Tab::Favs && self.fav_next.is_some() && !self.grid_busy && scroll > max - 2.0 * grid.h as f32 {
             // The popup is out of `self` while it is drawn.

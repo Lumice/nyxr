@@ -1,0 +1,50 @@
+size 1000 700
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type off
+key enter
+wait 1200
+motion 1
+move 500 400
+moving before
+notch 180
+moving on the way
+wait 600
+moving arrived
+check scrolled
+notch 300
+notch -60
+wait 600
+moving turned
+notch -900
+wait 700
+moving bottom
+type one more line that pushes the others up
+key enter
+moving sent
+shot rising.png
+wait 900
+moving risen
+check risen
+press-right Open($chan
+shot menu.png
+wait 300
+moving menu
+check menu
+key esc
+wait 200
+press Settings(Look
+shot settings.png
+wait 300
+check settings
+press Flip(Smooth
+wait 100
+moving off
+key esc
+wait 100
+move 500 400
+notch 120
+moving at once
+check at once

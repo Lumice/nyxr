@@ -3,8 +3,10 @@
 //! press ACTION, press-right ACTION and hover ACTION (the start of an `Act`, such as `Open(12)` or `Admin(*Bans`;
 //! `$chan` stands for the open channel),
 //! drag-text TEXT (selects the message text containing it), wheel N, travel -1|1, type TEXT, key NAME, theme NAME, focus 0|1, attach TEXT,
-//! check NAME (partial repaints match a full one), shot FILE, text, log, lit, typing, where, strangers, speed, mem,
+//! check NAME (partial repaints match a full one), shot FILE, text, log, lit, typing, where, strangers, speed, mem, cpu,
+//! until-playing N (waits for that many moving pictures), playing NAME (says how many there are),
 //! slide ACTION PERCENT (holds a row, drags to that part of its width and stays there until `release`),
+//! motion 1 (things glide, which they don't otherwise), notch N (a wheel that glides),
 //! talking ID ID (these people are heard in our call, which works from then on).
 
 use crate::app::{App, Config, KeyIn, K};
@@ -22,12 +24,14 @@ pub fn run(path: &str) {
     let mut a = App::new(net, cfg, 1.0);
     a.headless = true;
     let mut buf: Vec<u32> = Vec::new();
+    let mut cpu = 0.0;
     for line in std::fs::read_to_string(path).expect("script").lines() {
         let mut it = line.splitn(2, ' ');
         let (cmd, arg) = (it.next().unwrap_or(""), it.next().unwrap_or(""));
         let arg = &arg.replace("$chan", &a.chan.to_string());
         let n: Vec<i32> = arg.split(' ').filter_map(|s| s.parse().ok()).collect();
         let mut wait = 60;
+        let mut playing = 0;
         match cmd {
             "size" => a.resize(n[0], n[1], n.get(2).map_or(1.0, |s| *s as f32 / 100.0)),
             "wait" => wait = n[0] as u64,
@@ -69,6 +73,13 @@ pub fn run(path: &str) {
                 a.pointer(r.x + r.w * part / 100, r.y + r.h / 2);
                 a.pull();
             }
+            "moving" => {
+                let l = a.log().scroll;
+                println!("log moving {arg}: {}, scroll {l}, rise {}", a.motion.at.is_some(), a.motion.rise);
+            }
+            "playing" => println!("log playing {arg}: {}", a.anims.len()),
+            // Loading takes as long as the machine is busy.
+            "until-playing" => (playing, wait) = (n[0] as usize, 15000),
             "volumes" => {
                 let saved = Config::load().volumes;
                 println!("log volumes {arg}: now {:?}, saved {saved:?}", a.cfg.volumes);
@@ -113,6 +124,8 @@ pub fn run(path: &str) {
             }
             "release" => a.up(),
             "wheel" => a.wheel(n[0] as f32),
+            "notch" => a.notch(n[0] as f32),
+            "motion" => a.motion.test = arg == "1",
             "type" => arg.chars().for_each(|c| a.typed(c.encode_utf8(&mut [0; 4]))),
             "key" => {
                 let ctrl = arg.contains("ctrl+");
@@ -194,6 +207,14 @@ pub fn run(path: &str) {
                 }
                 println!("full repaint: {:.2} ms", t.elapsed().as_secs_f64() * 20.0);
             }
+            "cpu" => {
+                // Since the last time this was asked.
+                let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+                unsafe { libc::clock_gettime(libc::CLOCK_PROCESS_CPUTIME_ID, &mut t) };
+                let now = t.tv_sec as f64 * 1000.0 + t.tv_nsec as f64 / 1e6;
+                println!("cpu {arg}: {:.1} ms", now - cpu);
+                cpu = now;
+            }
             "smaps" => drop(std::fs::copy("/proc/self/smaps", arg)),
             "mem" => {
                 crate::give_back_memory();
@@ -216,7 +237,7 @@ pub fn run(path: &str) {
             }
             a.tick();
             paint(&mut a, &mut buf);
-            if Instant::now() >= end {
+            if Instant::now() >= end || playing > 0 && a.anims.len() >= playing {
                 break;
             }
         }
