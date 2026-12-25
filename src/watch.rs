@@ -940,7 +940,7 @@ fn plane(r: &mut Rows, data: &[u8], w: usize, y: usize, down: &Mix, across: &Mix
     }
     if across.half && down.half {
         let start = first * w + across.from[0].0;
-        let row = |at: usize| data[at..][..2 * across.from.len()].chunks_exact(2);
+        let row = |at: usize| data[at..][..2 * across.from.len()].as_chunks::<2>().0.iter();
         return r.out.extend(
             row(start).zip(row(start + w)).map(|(a, b)| (a[0] as i32 + a[1] as i32 + b[0] as i32 + b[1] as i32) >> 2),
         );
