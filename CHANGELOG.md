@@ -1,56 +1,25 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
+
+**Calls and sharing**
 
 - Send your camera on Windows 10 and 11, up to 720p and 30 frames a second. Only
   your own preview is mirrored. On Windows N, install the Media Feature Pack.
-- Add a comment when you forward a message, except where slow mode prevents it.
-- Filter public servers by category.
-- Click the number of listeners on a stage you are in to see who they are.
-- Send files over 100 MB, with progress and a way to cancel, where the instance
-  allows it.
-- Use the keyboard everywhere: Tab, the arrows and Enter reach buttons, menus,
-  messages and pickers. Questions start on the safe answer.
-- Clearer words for signing in, for codes that expired or were declined, and for
-  empty conversations and searches.
 - Share the sound of your other apps along with a screen, on Linux and Windows 11.
   The call itself is left out, and you can turn the sound off without stopping the
   picture. On Windows this has not been tried on a real computer yet.
 - On macOS, watch cameras and shared screens, send your camera, and share a screen or
   window from macOS 12.3 on. This was built without a Mac at hand: please open an
   issue if something is wrong.
-- Choose whether a reply mentions its author. Shift-click Reply to leave the
-  mention out. People's own wishes about this are followed.
-- Search with `from:@me`, `mentions:@me`, ranges of dates such as
-  `during:2026-12-01..2026-12-24`, kinds of authors and previews, and
-  `sort:relevance`.
-- Search your friends, requests and blocked people, and see who is online.
-- For each server, choose whether role mentions and `@everyone` reach you, and
-  whether your phone gets notifications. Change how long a mute lasts.
-- Groups show who owns them, and the owner can hand one to another member.
-- Nyxr opens without a connection and connects when there is one.
-- History that failed to load can be asked for again in place.
-- Fixed: after a lost connection, messages could appear twice, out of order or not
-  at all, and a sent message could seem to be still on its way.
+- Click the number of listeners on a stage you are in to see who they are.
+
+**Messages**
+
 - Record a voice message, listen to it, and then send it or throw it away. Recording
   stops when you leave the window.
 - Play voice messages, WAV and Ogg Opus files in the chat. Click the bars to move to
   another place.
-- Bookmark messages from their menu. They follow your account, and the inbox lists
-  them, with a copy of what they said.
-- Hide or show the link previews of a message, where you may.
-- All of Fluxer's own commands, such as `/me`, `/nick`, `/msg`, `/gif` and `/ban`,
-  with suggestions while you type.
-- Read older pinned messages. Pick a recent search again, or clear them. They stay
-  on this computer, and signing out removes them.
-- Click a channel's topic to read all of it, with links and emoji.
-- Set how long you appear as away or busy, and put an emoji in your status.
-- Choose how long an invite lasts, how often it works and whether it makes people
-  members for good. Send it straight to a friend.
-- Choose which channels show unread badges, apart from which ones notify you.
-- Channels for adults ask before they open, and stay shut where your account may
-  not see them.
-- Private notes keep their line breaks.
 - Make text bold, italic, underlined, struck through, code or a spoiler with the
   keyboard. **The inbox moved from Ctrl+I to Ctrl+Shift+I, and the member list from
   Ctrl+U to Ctrl+Shift+U.** All of these can be changed under Keys.
@@ -59,6 +28,47 @@
   ones you use most. Turn them off in Settings.
 - Send `+:wave:` to react to the last message, or to the one you are replying to.
 - Type `/sticker` and a word to find a sticker without opening the picker.
+- All of Fluxer's own commands, such as `/me`, `/nick`, `/msg`, `/gif` and `/ban`,
+  with suggestions while you type.
+- Bookmark messages from their menu. They follow your account, and the inbox lists
+  them, with a copy of what they said.
+- Add a comment when you forward a message, except where slow mode prevents it.
+- Send files over 100 MB, with progress and a way to cancel, where the instance
+  allows it.
+- Choose whether a reply mentions its author. Shift-click Reply to leave the
+  mention out. People's own wishes about this are followed.
+- Hide or show the link previews of a message, where you may.
+
+**Finding things**
+
+- Search with `from:@me`, `mentions:@me`, ranges of dates such as
+  `during:2026-12-01..2026-12-24`, kinds of authors and previews, and
+  `sort:relevance`.
+- Search your friends, requests and blocked people, and see who is online.
+- Read older pinned messages. Pick a recent search again, or clear them. They stay
+  on this computer, and signing out removes them.
+- Click a channel's topic to read all of it, with links and emoji.
+- Filter public servers by category.
+
+**Servers and people**
+
+- Set how long you appear as away or busy, and put an emoji in your status.
+- Choose how long an invite lasts, how often it works and whether it makes people
+  members for good. Send it straight to a friend.
+- Choose which channels show unread badges, apart from which ones notify you.
+- For each server, choose whether role mentions and `@everyone` reach you, and
+  whether your phone gets notifications. Change how long a mute lasts.
+- Groups show who owns them, and the owner can hand one to another member.
+- Channels for adults ask before they open, and stay shut where your account may
+  not see them.
+- Private notes keep their line breaks.
+
+**Around the app**
+
+- Use the keyboard everywhere: Tab, the arrows and Enter reach buttons, menus,
+  messages and pickers. Questions start on the safe answer.
+- Nyxr opens without a connection and connects when there is one.
+- History that failed to load can be asked for again in place.
 - Typing takes about a quarter of the processor time it did.
 - Shared screens and cameras take less work to draw at half size, and pictures that
   move stop while the window is hidden.
@@ -66,6 +76,13 @@
   scroll.
 - Muted channels are easier to read, and still dimmer than the others. In a muted
   server or category, only the channels you muted yourself are dimmed.
+- Clearer words for signing in, for codes that expired or were declined, and for
+  empty conversations and searches.
+
+**Fixed**
+
+- Fixed: after a lost connection, messages could appear twice, out of order or not
+  at all, and a sent message could seem to be still on its way.
 - Fixed: the member list said "Loading" forever where you may not see the members.
 - Fixed: names written from right to left could cover the text beside them.
 - Fixed: a call kept an old microphone or picture after a move to another channel or

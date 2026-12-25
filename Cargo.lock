@@ -1573,7 +1573,7 @@ dependencies = [
 
 [[package]]
 name = "nyxr"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "aes",
  "block2 0.6.2",
