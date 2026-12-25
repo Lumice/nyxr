@@ -11,6 +11,7 @@ cosmic-text = "0.19"
 ctr = "0.10"
 dimpl = { version = "0.9", default-features = false, features = ["rust-crypto"] }
 emojis = "0.9"
+flate2 = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

@@ -15,6 +15,7 @@ jobs:
       - name: The tag matches Cargo.toml
         run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
       - run: cargo build --release --locked
+        env: { NYXR_RELEASE: "1" }
       - name: Pack
         run: |
           d=nyxr-$GITHUB_REF_NAME-x86_64-linux
@@ -25,12 +26,15 @@ jobs:
           cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" $d/THIRD-PARTY-rust.html
           tar czf $d.tar.gz $d
           sha256sum $d.tar.gz > $d.tar.gz.sha256
+          gzip -n -c $d/nyxr > $d.bin.gz
+          sha256sum $d.bin.gz > $d.bin.gz.sha256
           awk -v v="## ${GITHUB_REF_NAME#v}" '$0==v{on=1;next} /^## /{on=0} on' CHANGELOG.md > notes.md
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: linux
           path: |
             nyxr-*.tar.gz
+            nyxr-*.bin.gz
             nyxr-*.sha256
             notes.md
   windows:
@@ -42,6 +46,7 @@ jobs:
         with: { persist-credentials: false }
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - run: cargo build --release --locked
+        env: { NYXR_RELEASE: "1" }
       - name: Pack
         env: { PYTHONUTF8: "1" }
         run: |
@@ -53,11 +58,14 @@ jobs:
           cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" $d/THIRD-PARTY-rust.html
           7z a $d.zip $d
           sha256sum $d.zip > $d.zip.sha256
+          gzip -n -c $d/nyxr.exe > $d.bin.gz
+          sha256sum $d.bin.gz > $d.bin.gz.sha256
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: windows
           path: |
             nyxr-*.zip
+            nyxr-*.bin.gz
             nyxr-*.sha256
   # May change the repository, so it runs nothing but gh.
   publish:
@@ -68,4 +76,4 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with: { merge-multiple: true }
       - env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
-        run: gh release create "$GITHUB_REF_NAME" nyxr-*.tar.gz nyxr-*.zip nyxr-*.sha256 --title "nyxr ${GITHUB_REF_NAME#v}" --notes-file notes.md --verify-tag
+        run: gh release create "$GITHUB_REF_NAME" nyxr-*.tar.gz nyxr-*.zip nyxr-*.bin.gz nyxr-*.sha256 --title "nyxr ${GITHUB_REF_NAME#v}" --notes-file notes.md --verify-tag

@@ -1,0 +1,51 @@
+size 1100 740
+wait 300
+press Login
+wait 3000
+updates
+key ctrl+k
+type gen
+key enter
+wait 900
+key ctrl+,
+press Settings(About
+check about
+shot updates-settings.png
+press Flip(AutoUpdate)
+press CheckUpdates
+wait 650
+key esc
+hover News(false)
+wait 600
+check ready
+shot updates-ready.png
+press News(false)
+check notes
+shot updates-notes.png
+press Out(Way { url: "https://example.org/news"
+check link
+shot updates-link.png
+key esc
+press Out(Way { url: "https://example.org/guide"
+key esc
+press News(true)
+wheel -120
+check history
+shot updates-history.png
+press News(false)
+key esc
+press Voice(
+wait 300
+press News(false)
+check call
+shot updates-call.png
+key esc
+press Leave
+type A draft before restarting
+wait 300
+press News(false)
+press Restart
+session restart
+restart
+wait 2500
+text restored

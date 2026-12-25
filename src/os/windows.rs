@@ -156,6 +156,16 @@ fn user() -> std::io::Result<String> {
     }
 }
 
+/// Move a program without ever overwriting another copy.
+pub fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::MoveFileW;
+    // SAFETY: both paths are zero-terminated and live through the call.
+    if unsafe { MoveFileW(wide(from).as_ptr(), wide(to).as_ptr()) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 /// Makes a folder. Those in a person's AppData are closed to others already.
 pub fn own_dir(d: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(d)

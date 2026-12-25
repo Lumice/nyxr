@@ -16,6 +16,7 @@ pub enum Sign {
     Messages,
     Add,
     Inbox,
+    News,
     Find,
     Look,
     Settings,
@@ -232,6 +233,17 @@ impl Sign {
             Sign::Favourites => ("★", "Favourites", None, STAR),
             Sign::Messages => ("@", "Direct messages", None, BUBBLE),
             Sign::Add => ("add", "Join or create a server", None, PLUS),
+            Sign::News => (
+                "new",
+                "What's new",
+                None,
+                &[
+                    Line(&[(5.0, 3.5), (19.0, 3.5), (19.0, 20.5), (5.0, 20.5), (5.0, 3.5)]),
+                    Line(&[(8.5, 8.0), (15.5, 8.0)]),
+                    Line(&[(8.5, 12.0), (15.5, 12.0)]),
+                    Line(&[(8.5, 16.0), (12.0, 16.0)]),
+                ],
+            ),
             Sign::Inbox => ("inbox", "Inbox", Some(Cmd::Inbox), INBOX),
             Sign::Find => ("find", "Find a channel or person", Some(Cmd::Find), FIND),
             Sign::Look => ("look", "Themes and sizes", Some(Cmd::Themes), PALETTE),
@@ -428,11 +440,12 @@ impl App {
 mod tests {
     use super::*;
 
-    const ALL: [Sign; 37] = [
+    const ALL: [Sign; 38] = [
         Sign::Favourites,
         Sign::Messages,
         Sign::Add,
         Sign::Inbox,
+        Sign::News,
         Sign::Find,
         Sign::Look,
         Sign::Settings,

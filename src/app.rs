@@ -272,6 +272,9 @@ pub enum Act {
     Volume(Id),
     Device(Box<crate::calls::Device>),
     Inbox(crate::inbox::Do),
+    CheckUpdates,
+    News(bool),
+    Restart,
     Servers(crate::join::Do),
     Group(crate::group::Do),
     Folders(crate::folders::Do),
@@ -317,6 +320,7 @@ pub enum Popup {
     Settings { page: me::Page, scroll: f32 },
     Maker(Box<Maker>),
     Inbox(crate::inbox::Inbox),
+    News { all: bool, scroll: f32 },
     Places(crate::join::Panel),
     Group(crate::group::Pick),
     Polls(crate::polls::Panel),
@@ -332,6 +336,7 @@ impl Popup {
                 | Popup::Settings { .. }
                 | Popup::Maker(_)
                 | Popup::Inbox(_)
+                | Popup::News { .. }
                 | Popup::Places(_)
                 | Popup::Group(_)
                 | Popup::Profile(Sheet { full: true, .. })
@@ -602,6 +607,7 @@ pub struct Config {
     pub sizes: [i32; 4],
     pub people: bool,
     pub animate: bool,
+    pub auto_update: bool,
     pub notify: bool,
     /// Whether notifications show the message itself.
     pub preview: bool,
@@ -661,6 +667,7 @@ impl Config {
             sizes: SIZES.map(|s| size(s.1)),
             people: on("people"),
             animate: on("animate"),
+            auto_update: on("auto_update"),
             notify: on("notify"),
             preview: on("notify_text"),
             mic: s("microphone").unwrap_or_default(),
@@ -717,6 +724,7 @@ impl Config {
         t.insert("echo_removal".into(), self.echo.into());
         t.insert("icons".into(), self.icons.into());
         t.insert("smooth".into(), self.smooth.into());
+        t.insert("auto_update".into(), self.auto_update.into());
         t.insert("microphone_volume".into(), i64::from(self.gain).into());
         t.insert("push_to_talk".into(), self.push.into());
         t.insert("talk_key".into(), self.talk_key.clone().into());
@@ -812,6 +820,7 @@ pub struct App {
     pub fonts: Fonts,
     pub theme: Rc<Theme>,
     pub cfg: Config,
+    pub updates: crate::updates::Updates,
     pub imgs: Store,
     pub screen: Screen,
     pub place: Place,
@@ -975,6 +984,7 @@ impl App {
             d: Data::default(),
             fonts,
             theme: Rc::new(theme),
+            updates: Default::default(),
             cfg,
             imgs: Store::default(),
             screen: Screen::Connecting,
@@ -1926,6 +1936,7 @@ impl App {
 
     pub fn on_ev(&mut self, ev: Ev) {
         match ev {
+            Ev::Checked(r) => self.checked(r),
             Ev::Ready(r) => self.ready(*r),
             Ev::Resumed => {
                 self.ask.cut(Instant::now());
@@ -2826,6 +2837,12 @@ impl App {
             Act::Ignore => self.ignore(),
             Act::Device(d) => self.set_device(*d),
             Act::Inbox(d) => self.inbox_act(d),
+            Act::CheckUpdates => self.check_updates(true),
+            Act::News(all) => {
+                self.updates.seen = true;
+                self.popup = Some(Popup::News { all, scroll: 0.0 });
+            }
+            Act::Restart => self.restart(),
             Act::Servers(d) => self.join_act(d),
             Act::Group(d) => self.group_act(d),
             Act::Folders(d) => self.folder_act(d),
@@ -3657,6 +3674,7 @@ impl App {
                 | Popup::Threads(Threads { scroll, .. })
                 | Popup::Friends { scroll, .. }
                 | Popup::Inbox(crate::inbox::Inbox { scroll, .. })
+                | Popup::News { scroll, .. }
                 | Popup::Places(crate::join::Panel { scroll, .. })
                 | Popup::Group(crate::group::Pick { scroll, .. })
                 | Popup::Admin(Admin { scroll, .. }),
@@ -4000,6 +4018,7 @@ impl App {
             self.toast_wake(),
             self.voice_wake(),
             self.poll_wake(),
+            self.updates.at,
         ]
         .into_iter()
         .flatten()
@@ -4038,6 +4057,9 @@ impl App {
             self.motion_step(now);
         }
         self.poll_tick(now);
+        if self.updates.at.is_some_and(|t| t <= now) {
+            self.check_updates(false);
+        }
         if self.dots_move() && self.dot_at <= now {
             self.dot = (self.dot + 1) % 3;
             self.dot_at = now + Duration::from_millis(350);

@@ -52,7 +52,8 @@ pub fn run() {
     let proxy = el.create_proxy();
     let net = Net::start(http, Arc::new(move |e| drop(proxy.send_event(e))));
     crate::net::spawn("prune", crate::images::prune_disk);
-    let app = App::new(net, cfg, 1.0);
+    let mut app = App::new(net, cfg, 1.0);
+    app.updates = crate::updates::Updates::start(app.cfg.auto_update);
     let mut w = Win {
         app,
         win: None,
@@ -173,6 +174,8 @@ impl ApplicationHandler<Ev> for Win {
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
+        #[cfg(windows)]
+        crate::updates::exiting();
         self.app.save_drafts();
         // It reads from the connection, which closes with the event loop.
         #[cfg(target_os = "linux")]

@@ -97,7 +97,7 @@ niri, for one, offers programs no keys beyond that.
     curl -fsSL https://raw.githubusercontent.com/Lumice/nyxr/main/get.sh | sh
 
 This downloads the latest release for Linux on x86-64, checks that it arrived whole
-and installs it. Run it again to update. It needs glibc 2.35 or newer, which came
+and installs it. You can run it again to update by hand. It needs glibc 2.35 or newer, which came
 with Ubuntu 22.04 and Debian 12.
 
 You can also [download the release](https://github.com/Lumice/nyxr/releases/latest)
@@ -144,6 +144,21 @@ What is different from Linux:
 Sign in with the button and approve the code in your browser. The session is
 stored in `~/.config/nyxr/session`, readable only by you. Signing out deletes it
 and ends the session at Fluxer.
+
+### Updates
+
+Official builds ask GitHub for updates shortly after startup and then about
+twice a day. They send no account details. To turn this off, go to **Settings →
+About** or set `auto_update = false` in `config.toml`. You can still check by
+hand there. Builds you compile or get from a package manager leave updates to you.
+
+When an update is ready, open **What's new** to read the changes and restart,
+or keep chatting and get the new version next time. If nyxr can't write to its
+folder, it only tells you about the release.
+
+nyxr checks the download against a SHA-256 checksum from the same GitHub release.
+That catches damage in transit. Someone who controls the GitHub account could
+replace both the download and the checksum.
 
 ## Keys
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Official builds can update themselves. Open What's new to read the changes
+  and restart when you're ready.
+
 ## 0.1.0
 
 The first release, for Linux and Windows. It is young: expect rough edges, and

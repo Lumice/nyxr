@@ -18,6 +18,7 @@ pub type Tx = Arc<dyn Fn(Ev) + Send + Sync>;
 type Res<T> = Result<T, String>;
 
 pub enum Ev {
+    Checked(Result<Option<crate::updates::News>, ()>),
     Ready(Box<Ready>),
     Resumed,
     /// Connection problem to show, or None when it is over.
