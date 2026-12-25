@@ -116,8 +116,8 @@ impl App {
     }
 
     pub fn form_for(&mut self, was: Account) -> Form {
-        let th = self.theme.clone();
-        let attrs = Attrs::new().family(Family::Name(&th.fonts.ui));
+        let family = self.fonts.family(&self.theme.fonts.ui);
+        let attrs = Attrs::new().family(Family::Name(&family));
         let eds = values(&was).map(|v| {
             let mut ed = Editor::new(Buffer::new(&mut self.fonts.fs, Metrics::new(14.0, 20.0)));
             ed.with_buffer_mut(|b| {

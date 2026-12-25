@@ -982,8 +982,8 @@ impl App {
     }
 
     fn set_editor(&mut self, s: &str) {
-        let th = self.theme.clone();
-        let a = Attrs::new().family(Family::Name(&th.fonts.ui));
+        let family = self.fonts.family(&self.theme.fonts.ui);
+        let a = Attrs::new().family(Family::Name(&family));
         self.ed.with_buffer_mut(|b| b.set_text(s, &a, Shaping::Advanced, None));
         self.ed.set_selection(Selection::None);
         self.ed.action(&mut self.fonts.fs, Action::Motion(Motion::BufferEnd));

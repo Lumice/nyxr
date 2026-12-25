@@ -534,7 +534,7 @@ impl Fonts {
     }
 
     /// The closest installed font on Macs, where the Linux theme fonts are absent.
-    fn family(&mut self, family: &str) -> String {
+    pub fn family(&mut self, family: &str) -> String {
         if !cfg!(target_os = "macos") {
             return family.into();
         }

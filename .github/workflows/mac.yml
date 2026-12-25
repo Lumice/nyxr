@@ -49,7 +49,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/py" && "$RUNNER_TEMP/py/bin/pip" -q install Pillow
           mkdir unpacked shots
           ditto -x -k dist/*.zip unpacked
-          "$RUNNER_TEMP/py/bin/python" tests/tour.py --bin unpacked/nyxr.app/Contents/MacOS/nyxr --out shots
+          "$RUNNER_TEMP/py/bin/python" tests/tour.py --bin unpacked/nyxr.app/Contents/MacOS/nyxr --out shots --jobs 4
       - name: Open its window
         if: ${{ !cancelled() }}
         run: PATH="$RUNNER_TEMP/py/bin:$PATH" tests/mac_app.sh unpacked/nyxr.app shots

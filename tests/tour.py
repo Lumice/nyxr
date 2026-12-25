@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Walks the real client through a fake Fluxer without opening a window.
 
-Usage: tour.py [--bin target/debug/nyxr] [--only NAME] [--out DIR]
-Every file in tests/tours runs at the same time, each with its own server and
-settings. A tour fails if the client crashes, a partial repaint differs from a
+Usage: tour.py [--bin target/debug/nyxr] [--only NAME] [--out DIR] [--jobs N]
+Every file in tests/tours runs at the same time, or N of them on a slow computer,
+each with its own server and settings. A tour fails if the client crashes, a partial repaint differs from a
 full one, a request is wrong or missing, or the session reaches the media host.
 `--only screens --out docs` makes the pictures in the README.
 """
@@ -98,11 +98,12 @@ ap.add_argument("--bin", default=HERE.parent / "target/debug/nyxr")
 ap.add_argument("--only")
 ap.add_argument("--verbose", action="store_true", help="show what the client said and asked for")
 ap.add_argument("--out", type=pathlib.Path)
+ap.add_argument("--jobs", type=int, help="how many tours run at the same time")
 opt = ap.parse_args()
 tours = [t for t in sorted((HERE / "tours").glob("*.txt")) if opt.only in (None, t.stem)]
 if not tours:
     sys.exit("no such tour")
-with concurrent.futures.ThreadPoolExecutor() as pool:
+with concurrent.futures.ThreadPoolExecutor(opt.jobs or len(tours)) as pool:
     results = list(pool.map(lambda t: run(t, pathlib.Path(opt.bin).resolve(), opt.out and opt.out.resolve()), tours))
 for name, bad in results:
     print(f"{'FAIL' if bad else 'ok  '} {name}")
