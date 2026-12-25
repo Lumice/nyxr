@@ -287,7 +287,7 @@ impl App {
         let (guild, chan) = (self.guild_of(self.chan), self.chan);
         let Some(s) = &self.search else { return };
         let asked = s.done.as_deref() == Some(s.q.trim());
-        let on = s.focus && !s.pins && !asked;
+        let on = s.focus && !asked;
         let offers = if on { self.d.offers(&s.q, guild, chan) } else { vec![] };
         let last = words(&s.q).pop().and_then(filter);
         // A name that is still being typed is worth nothing by itself, so the first

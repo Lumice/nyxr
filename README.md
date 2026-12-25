@@ -51,7 +51,7 @@ Unofficial. Not made or endorsed by Fluxer.
   server or folder up and down from its right-click menu
 - Favourite channels and saved media, in sync with your account
 - Voice channels and calls, with noise and echo removal that run on your
-  computer, and a volume for each person
+  computer, and a volume for each person. Drag people to another channel
 - Push to talk, your own loudness, and a way to try the microphone
 - Calls also work where a network blocks UDP, over TCP or through a relay with TLS,
   if the voice server offers that

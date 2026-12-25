@@ -8,7 +8,7 @@ use crate::canvas::{Canvas, Rect};
 use crate::model::*;
 use crate::net::Ev;
 use crate::notify::Change;
-use crate::talk::SOUNDS;
+use crate::talk::{NOISE, SOUNDS};
 use crate::view::Face;
 use cosmic_text::{Action, Attrs, Buffer, Edit, Editor, Family, Metrics, Motion, Shaping, Wrap};
 use serde_json::{json, Value};
@@ -552,6 +552,9 @@ impl App {
             Page::Voice => {
                 v.push(head("Your voice"));
                 v.push(switch("Take the noise out of my microphone", self.cfg.clean, Act::Flip(Flip::Clean)));
+                if self.cfg.clean {
+                    v.push(Line { text: "How much of it".into(), slide: Some(NOISE), ..Default::default() });
+                }
                 v.push(switch("Keep the sound of my speakers out of it", self.cfg.echo, Act::Flip(Flip::Echo)));
                 v.extend(self.talk_rows());
                 for (title, mic, now) in [("Microphone", true, &self.cfg.mic), ("Speakers", false, &self.cfg.out)] {

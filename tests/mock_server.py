@@ -181,6 +181,7 @@ for name, over in [("news", [(0, 1 << 11, 0)]), ("logs", [(0, 1 << 11, 0), (1, 0
 # Two people sit in the first server's Lounge.
 LOUNGE = next(c for c in G0["channels"] if c["name"] == "Lounge")
 LOUNGE.update(bitrate=96000, user_limit=8)
+G0["channels"].append(channel(G0["id"], "Quiet room", 2, LOUNGE["parent_id"], 2))
 next(c for c in GUILDS[1]["channels"] if c["name"] == "Lounge")["permission_overwrites"] = [{"id": GUILDS[1]["id"], "type": 0, "allow": "0", "deny": str(1 << 20)}]
 VOICE = {}
 # A stage in the last server, where this account has no say. One person speaks, two listen.
@@ -1191,6 +1192,9 @@ class H(BaseHTTPRequestHandler):
                         x["avatar"] = "own" if v else None
                     else:
                         THERE.setdefault(g["id"], {})[k] = ("b1" if v else None) if k == "banner" else v
+            elif method == "PATCH" and "channel_id" in b:
+                emit("VOICE_STATE_UPDATE", in_voice(x["user"], b["channel_id"], g["id"]))
+                return b"", 204
             elif method == "PATCH":
                 x.update(b)
             emit("GUILD_MEMBER_UPDATE", {"guild_id": g["id"], **x})

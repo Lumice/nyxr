@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Noise removal has a strength, so that some of the room can stay.
+- Drag people to another voice channel, or yourself to join it.
+- Pinned messages open below their button and no longer replace the list of
+  people. A second click closes them.
+
 ## 0.1.0
 
 The first release, for Linux and Windows. It is young: expect rough edges, and

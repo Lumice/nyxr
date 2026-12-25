@@ -381,9 +381,10 @@ fn pins_leave_with_their_channel() {
     d.open(GENERAL, 990..1001);
     d.a.act(Act::Pins);
     d.on(Ev::Ready(Box::new(from(ready()))));
-    assert!(d.a.search.is_some(), "a new session closed them");
+    let there = |d: &Desk| matches!(d.a.popup, Some(Popup::Pins(_)));
+    assert!(there(&d), "a new session closed them");
     d.a.open(RANDOM);
-    assert!(d.a.search.is_none());
+    assert!(!there(&d));
     d.a.search = Some(Search::default());
     d.a.open(GENERAL);
     assert!(d.a.search.is_some(), "what was searched for went away");
@@ -490,12 +491,25 @@ fn a_thread_that_comes_late_pulls_nobody_back() {
 }
 
 #[test]
+fn people_go_only_to_other_voice_channels() {
+    let mut d = desk();
+    let chan = |id: Id, kind| Channel { id, guild_id: TEA, kind, ..Default::default() };
+    for (id, kind) in [(301, 2), (302, 2), (303, 13)] {
+        d.a.d.channels.insert(id, chan(id, kind));
+    }
+    d.a.d.channels.insert(304, Channel { guild_id: TEA + 1, ..chan(304, 2) });
+    let to = |d: &Desk| [301, 302, 303, 304, GENERAL].map(|c| d.a.may_carry(d.a.d.me.id, 301, c));
+    assert_eq!(to(&d), [false, true, true, false, false]);
+}
+
+#[test]
 fn found_messages_follow_edits_and_deletions() {
     let mut d = desk();
     d.open(GENERAL, 990..1001);
     let show = |d: &mut Desk, pins| {
         let hits = vec![msg(990, GENERAL, MIRA), msg(991, GENERAL, MIRA)];
-        d.a.search = Some(Search { pins, hits, total: 2, done: Some(format!("pins {GENERAL}")), ..Default::default() });
+        let s = Search { hits, total: 2, done: Some(format!("pins {GENERAL}")), ..Default::default() };
+        (d.a.search, d.a.popup) = if pins { (None, Some(Popup::Pins(s))) } else { (Some(s), None) };
     };
     show(&mut d, false);
     let edit = |v: Value| Ev::Update(Box::new(from(v)));
@@ -506,7 +520,7 @@ fn found_messages_follow_edits_and_deletions() {
     assert!(s.hits.len() == 1 && s.total == 1);
     show(&mut d, true);
     d.on(edit(json!({"id": "990", "channel_id": "100", "pinned": false})));
-    assert_eq!(d.a.search.as_ref().unwrap().hits.len(), 1);
+    assert!(matches!(&d.a.popup, Some(Popup::Pins(s)) if s.hits.len() == 1));
 }
 
 #[test]

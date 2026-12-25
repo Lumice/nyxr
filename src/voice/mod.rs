@@ -48,8 +48,8 @@ pub struct Grant {
 pub struct Choice {
     pub muted: bool,
     pub deaf: bool,
-    /// Take the noise out of the microphone.
-    pub clean: bool,
+    /// How much of the noise to take out of the microphone, in percent.
+    pub clean: i32,
     pub echo: bool,
     /// A key has to be held to be heard.
     pub push: bool,
@@ -159,8 +159,8 @@ impl Call {
         self.shared.deaf.store(deaf, Relaxed);
         self.order(Order::Muted(muted || deaf));
     }
-    pub fn clean(&self, on: bool) {
-        self.shared.clean.store(on, Relaxed);
+    pub fn clean(&self, percent: i32) {
+        self.shared.clean.store(percent, Relaxed);
     }
     pub fn echo(&self, on: bool) {
         self.shared.echo.store(on, Relaxed);

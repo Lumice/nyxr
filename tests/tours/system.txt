@@ -26,7 +26,7 @@ wait 300
 press Pins
 wait 900
 shot system-pins.png
-press CloseSearch
+key esc
 wait 300
 press Goto(
 wait 900

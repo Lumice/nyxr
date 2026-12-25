@@ -104,5 +104,5 @@ wait 700
 press Pins
 wait 800
 shot poll-pins.png
-press CloseSearch
+key esc
 wait 300

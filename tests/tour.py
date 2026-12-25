@@ -27,6 +27,7 @@ EXPECT = {
     "returning": [r'log where new: welcome', r'log where chosen: logs', r'log where away: Mira', r'log where back: logs',
                   r'log strangers asked again: 0', r'log strangers back: 0'],
     "strangers": [r'log lit first: (?!.*(logs|off-topic)).*antennas.*news', r'log lit later: (?!.*logs).*news.*off-topic', r'log typing now: Ines, Rafael, Mira, Theo', r'WS 8 .*"user_ids": \["\d+"\]'],
+    "carrying": [r'PATCH /guilds/\d+/members/1003 \{"channel_id": "\d+"\}', r'log moving nowhere: false'],
     "voice": [r'WS 4 .*"channel_id": "\d+".*"self_deaf": false', r'WS 4 .*"connection_id": "x.*"self_deaf": true|WS 4 .*"self_deaf": true.*"connection_id": "x',
               r'log volumes held: now \{1001: [3-5]\d\}, saved \{\}', r'log volumes loud: now \{1001: 200\}, saved \{1001: 200\}',
               r'log volumes normal: now \{\}, saved \{\}', r'log volumes silent: now \{1001: 0\}, saved \{1001: 0\}',

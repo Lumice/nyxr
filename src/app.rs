@@ -320,6 +320,7 @@ pub enum Popup {
     Places(crate::join::Panel),
     Group(crate::group::Pick),
     Polls(crate::polls::Panel),
+    Pins(Search),
 }
 impl Popup {
     /// Whether it is still there after a menu or question on top of it.
@@ -394,8 +395,6 @@ pub struct People {
 #[derive(Default)]
 pub struct Search {
     pub q: String,
-    /// Shows the channel's pinned messages instead of a search.
-    pub pins: bool,
     /// Whether typing goes here instead of to the composer.
     pub focus: bool,
     pub busy: bool,
@@ -409,6 +408,18 @@ pub struct Search {
     /// What could stand for the last word, and which line is chosen.
     pub offers: Vec<crate::find::Offer>,
     pub pick: Option<usize>,
+}
+
+/// The lists of messages on show: what was searched for, and the pins.
+fn lists<'a>(
+    search: &'a mut Option<Search>,
+    popup: &'a mut Option<Popup>,
+) -> impl Iterator<Item = (&'a mut Search, bool)> {
+    let pins = match popup {
+        Some(Popup::Pins(s)) => Some((s, true)),
+        _ => None,
+    };
+    search.as_mut().map(|s| (s, false)).into_iter().chain(pins)
 }
 
 /// A place in the text of a message.
@@ -608,8 +619,9 @@ pub struct Config {
     /// The microphone and speakers for calls. Empty for the system's own choice.
     pub mic: String,
     pub out: String,
-    /// Whether noise is taken out of the microphone.
+    /// Whether noise is taken out of the microphone, and how much of it, in percent.
     pub clean: bool,
+    pub strength: i32,
     pub echo: bool,
     /// Whether buttons have icons instead of words.
     pub icons: bool,
@@ -666,6 +678,7 @@ impl Config {
             mic: s("microphone").unwrap_or_default(),
             out: s("speakers").unwrap_or_default(),
             clean: on("noise_removal"),
+            strength: loud("noise_strength").min(100),
             echo: on("echo_removal"),
             icons: on("icons"),
             smooth: on("smooth"),
@@ -713,6 +726,7 @@ impl Config {
         t.insert("inbox_off".into(), i64::from(self.inbox_off).into());
         t.insert("folders".into(), self.folders.iter().copied().collect::<Vec<i64>>().into());
         t.insert("noise_removal".into(), self.clean.into());
+        t.insert("noise_strength".into(), i64::from(self.strength).into());
         t.insert("streamer".into(), self.streamer.into());
         t.insert("echo_removal".into(), self.echo.into());
         t.insert("icons".into(), self.icons.into());
@@ -1464,7 +1478,10 @@ impl App {
             return;
         }
         let (guild, forum, parent) = (c.guild_id, c.is_forum(), c.parent_id);
-        (self.popup, self.under) = (None, None);
+        // Pins stay when their channel is opened again, as after a lost connection.
+        let pins = format!("pins {id}");
+        let own = |p: &Popup| matches!(p, Popup::Pins(s) if s.done.as_ref() == Some(&pins));
+        (self.popup, self.under) = (self.popup.take().filter(own), None);
         if self.place != Place::Favs || !self.d.prefs.channels.iter().any(|f| f.channel == id) {
             self.place = if guild == 0 { Place::Dms } else { Place::Guild(guild) };
         }
@@ -1545,9 +1562,6 @@ impl App {
                 self.logs.remove(&k);
             }
         }
-        // Pins belong to their channel; what was searched for stays.
-        let pins = format!("pins {id}");
-        self.search = self.search.take().filter(|s| !s.pins || s.done.as_ref() == Some(&pins));
         self.lay.clear();
         self.revealed.clear();
         self.want_ack();
@@ -1800,7 +1814,7 @@ impl App {
         s.done = Some(q.clone());
         s.offers.clear();
         s.error = None;
-        self.lay.found.clear();
+        self.lay.forget_found();
         match body {
             Ok(mut b) => {
                 s.busy = true;
@@ -1992,15 +2006,15 @@ impl App {
                         self.ask.want(self.guild_of(self.chan), u.id);
                     }
                 }
-                if let Some(s) = &mut self.search {
+                for (s, pins) in lists(&mut self.search, &mut self.popup) {
                     if let Some(i) = s.hits.iter().position(|m| m.id == p.id) {
                         amend(&mut s.hits[i], (*p).clone());
-                        if s.pins && p.pinned == Some(false) {
+                        if pins && p.pinned == Some(false) {
                             s.hits.remove(i);
                             s.total = s.total.saturating_sub(1);
                         }
-                        self.lay.found.clear();
-                        self.all();
+                        self.lay.forget_found();
+                        self.dirty = Rect::new(0, 0, self.size.0, self.size.1);
                     }
                 }
                 if let Some(m) = self.logs.get_mut(&p.channel_id).and_then(|l| l.msgs.iter_mut().find(|m| m.id == p.id))
@@ -2023,13 +2037,13 @@ impl App {
                     self.reply = None;
                     self.say("The message you were answering was deleted.");
                 }
-                if let Some(s) = &mut self.search {
+                for (s, _) in lists(&mut self.search, &mut self.popup) {
                     let n = s.hits.len();
                     s.hits.retain(|m| !ids.contains(&m.id));
                     if n != s.hits.len() {
                         s.total = s.total.saturating_sub((n - s.hits.len()) as u32);
-                        self.lay.found.clear();
-                        self.all();
+                        self.lay.forget_found();
+                        self.dirty = Rect::new(0, 0, self.size.0, self.size.1);
                     }
                 }
                 if let Some(l) = self.logs.get_mut(&channel) {
@@ -2313,9 +2327,15 @@ impl App {
             Ev::UserUp(u) => self.user_up(*u),
             Ev::Note(n) => self.note_came(n),
             Ev::Found { q, page, res } => {
-                let Some(s) = self.search.as_mut().filter(|s| s.done.as_ref() == Some(&q) && s.page == page) else {
-                    return;
-                };
+                if let Ok(f) = &res {
+                    for m in &f.messages {
+                        let guild = self.d.channels.get(&m.channel_id).map_or(0, |c| c.guild_id);
+                        self.ask.want(guild, if m.webhook_id == 0 { m.author.id } else { 0 });
+                    }
+                }
+                let mut threads = vec![];
+                let mut all = lists(&mut self.search, &mut self.popup);
+                let Some((s, _)) = all.find(|(s, _)| s.done.as_ref() == Some(&q) && s.page == page) else { return };
                 s.busy = false;
                 match res {
                     Ok(f) if f.indexing => {
@@ -2323,19 +2343,15 @@ impl App {
                     }
                     Ok(f) => {
                         s.total = f.total;
-                        for m in &f.messages {
-                            let guild = self.d.channels.get(&m.channel_id).map_or(0, |c| c.guild_id);
-                            self.ask.want(guild, if m.webhook_id == 0 { m.author.id } else { 0 });
-                        }
                         let have: HashSet<Id> = s.hits.iter().map(|m| m.id).collect();
                         s.hits.extend(f.messages.into_iter().filter(|m| !have.contains(&m.id)));
                         s.hits.iter_mut().for_each(|m| m.thread = None);
-                        for t in f.threads {
-                            self.put_channel(t);
-                        }
+                        threads = f.threads;
                     }
                     Err(e) => s.error = Some(e),
                 }
+                drop(all);
+                threads.into_iter().for_each(|t| self.put_channel(t));
                 self.all();
             }
             Ev::Sent { nonce, res } => self.sent(&nonce, res),
@@ -3132,6 +3148,9 @@ impl App {
                 self.jump(id);
             }
             Act::Goto(c, id) => {
+                if matches!(self.popup, Some(Popup::Pins(_))) {
+                    self.popup = None;
+                }
                 match self.d.channels.get(&c) {
                     None => return self.fetch_thread(c, id, false),
                     Some(c) if !c.has_text() => {
@@ -3154,24 +3173,21 @@ impl App {
             }
             Act::Search | Act::SearchField => {
                 self.popup = None;
-                if self.search.as_ref().is_some_and(|s| s.pins) {
-                    self.search = None;
-                    self.lay.found.clear();
-                }
                 self.search.get_or_insert_with(Search::default).focus = true;
                 self.offer();
             }
             Act::CloseSearch => {
                 self.search = None;
-                self.lay.found.clear();
+                self.lay.forget_found();
             }
             Act::Offer(i) => self.take_offer(i),
             Act::MoreFound => self.find(true),
             Act::Pins => {
                 let q = format!("pins {}", self.chan);
-                self.lay.found.clear();
-                self.search =
-                    Some(Search { pins: true, busy: true, page: 1, done: Some(q.clone()), ..Default::default() });
+                self.lay.forget_found();
+                self.under = None;
+                self.popup =
+                    Some(Popup::Pins(Search { busy: true, page: 1, done: Some(q.clone()), ..Default::default() }));
                 let path = format!("/channels/{}/messages/pins", self.chan);
                 self.net.side(move |h| {
                     let res = h.get::<Pins>(&path).map(|p| {
@@ -3541,6 +3557,9 @@ impl App {
             self.grab(Some(g));
             return;
         }
+        if self.pick_up() {
+            return;
+        }
         if matches!(self.hit(x, y), Some(Hit { act: Act::Grab, .. })) {
             (self.press, self.dragged) = (Some((x, y)), false);
         } else if self.popup.is_none() && self.screen == Screen::Main && self.area_msgs.contains(x, y) {
@@ -3570,6 +3589,9 @@ impl App {
         }
         if self.grip.is_some() {
             return self.pull_colour();
+        }
+        if self.voice.carry.is_some() {
+            return self.carry_on();
         }
         let Some((x, y)) = self.press else { return };
         let (mx, my) = self.mouse;
@@ -3612,7 +3634,7 @@ impl App {
             }
             return self.cfg.save();
         }
-        if self.grab(None) {
+        if self.grab(None) || self.put_down() {
             return;
         }
         let Some(at) = self.press.take() else { return };
@@ -3657,6 +3679,7 @@ impl App {
                 | Popup::Threads(Threads { scroll, .. })
                 | Popup::Friends { scroll, .. }
                 | Popup::Inbox(crate::inbox::Inbox { scroll, .. })
+                | Popup::Pins(Search { scroll, .. })
                 | Popup::Places(crate::join::Panel { scroll, .. })
                 | Popup::Group(crate::group::Pick { scroll, .. })
                 | Popup::Admin(Admin { scroll, .. }),
@@ -3706,6 +3729,9 @@ impl App {
                 self.act(Act::Login);
             }
             return;
+        }
+        if e.k == K::Esc && self.voice.carry.take().is_some() {
+            return self.all();
         }
         if self.capture_key(&e) || self.shortcut(&e) {
             return;
