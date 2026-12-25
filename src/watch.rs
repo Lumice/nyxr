@@ -226,6 +226,7 @@ impl App {
     pub fn video_hidden(&mut self, hidden: bool) {
         self.voice.hidden = hidden;
         if hidden {
+            self.imgs.only(&[]);
             self.request_video()
         } else {
             self.all()

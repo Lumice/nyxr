@@ -474,11 +474,6 @@ impl Store {
             _ => 0,
         };
         let frame = self.frame;
-        for e in self.map.values_mut() {
-            if let (Pic::Anim(a), true) = (&mut e.pic, e.used + 60 < frame) {
-                a.rest();
-            }
-        }
         let step = self.running().map(|a| a.step).max().unwrap_or(0);
         let mut total: usize = step + self.map.values().map(|e| size(&e.pic)).sum::<usize>();
         if total <= BUDGET && self.map.len() <= ENTRIES {
@@ -649,6 +644,31 @@ mod tests {
         assert_eq!(s.map.values().filter(|e| e.used == s.frame).count(), 256);
         assert_eq!(s.map.len(), ENTRIES);
         assert!(held < 2, "{held} MiB");
+    }
+
+    #[test]
+    fn a_hidden_animation_neither_wakes_nor_draws() {
+        let (net, _, _) = crate::net::fake("http://127.0.0.1:1".into());
+        let mut a = crate::app::App::new(net, crate::app::Config::load(), 1.);
+        a.focused = true;
+        let r = req(8, 4, true);
+        let key = a.imgs.get(&r).0;
+        a.imgs.insert(key, open(&gif(3), &r));
+        a.anims.push((key, Rect::new(0, 0, 8, 4)));
+        let due = Instant::now() - Duration::from_secs(1);
+        a.imgs.step(key, due);
+        a.imgs.anim(key).unwrap().next = due;
+        assert_eq!(a.next_wake(), Some(due));
+        a.video_hidden(true);
+        a.dirty = Rect::default();
+        assert_ne!(a.next_wake(), Some(due));
+        a.tick();
+        assert!(a.dirty.empty());
+        assert_eq!(a.imgs.running().count(), 0);
+        a.video_hidden(false);
+        assert_eq!(a.next_wake(), Some(due));
+        a.tick();
+        assert_eq!(a.imgs.running().count(), 1);
     }
 
     #[test]
