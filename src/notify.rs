@@ -84,7 +84,41 @@ fn apply(set: &mut GuildSettings, chan: Id, change: Change) -> Value {
     json!({"channel_overrides": all})
 }
 
+impl Data {
+    /// The level shown in Settings and inherited by channels.
+    pub fn server_level(&self, guild: Id) -> i32 {
+        match self.gset.get(&guild).map(|s| s.message_notifications) {
+            Some(n @ 0..=2) => n,
+            _ => i32::from(self.guild(guild).is_some_and(|g| g.large || g.level == 1)),
+        }
+    }
+}
+
 impl App {
+    pub fn server_alerts(&mut self, guild: Id) {
+        let set = self.d.gset.get(&guild);
+        let options = [
+            ("@everyone and @here", "suppress_everyone", set.is_some_and(|s| s.suppress_everyone)),
+            ("role mentions", "suppress_roles", set.is_some_and(|s| s.suppress_roles)),
+        ];
+        let toggle = |label: String, key: &str, value: bool| {
+            let path = format!("/users/@me/guilds/{guild}/settings");
+            let r = crate::admin::req("PATCH", path, json!({key: value}), "");
+            (label, Act::Do(Box::new(r)))
+        };
+        let mut items: Vec<_> = options
+            .into_iter()
+            .map(|(what, key, off)| {
+                let action = if off { "Allow" } else { "Suppress" };
+                toggle(format!("{action} {what}"), key, !off)
+            })
+            .collect();
+        let push = set.and_then(|s| s.mobile_push).unwrap_or(true);
+        let action = if push { "Turn off" } else { "Turn on" };
+        items.push(toggle(format!("{action} mobile notifications"), "mobile_push", !push));
+        self.over(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
+    }
+
     pub fn notify_change(&mut self, guild: Id, chan: Id, change: Change) {
         let new = || GuildSettings { guild_id: guild, message_notifications: 3, ..Default::default() };
         let body = apply(self.d.gset.entry(guild).or_insert_with(new), chan, change);
@@ -113,10 +147,11 @@ impl App {
         }
     }
 
-    /// The menu entry that mutes, or ends a mute.
-    pub fn mute_item(&self, guild: Id, chan: Id, what: &str) -> (String, Act) {
+    /// A running mute can be extended without unmuting first.
+    pub fn mute_items(&self, guild: Id, chan: Id, what: &str) -> Vec<(String, Act)> {
+        let choose = Act::Silence(guild, chan);
         match self.muting(guild, chan) {
-            (false, _) => (format!("Mute {what}"), Act::Silence(guild, chan)),
+            (false, _) => vec![(format!("Mute {what}"), choose)],
             (true, end) => {
                 // The day only matters when it isn't today.
                 let when = |t| {
@@ -127,7 +162,10 @@ impl App {
                     }
                 };
                 let until = end.map(|t| format!(" (until {})", when(t))).unwrap_or_default();
-                (format!("Unmute {what}{until}"), Act::Notify(guild, chan, Change::Unmute))
+                vec![
+                    (format!("Unmute {what}{until}"), Act::Notify(guild, chan, Change::Unmute)),
+                    ("Change mute duration".into(), choose),
+                ]
             }
         }
     }
@@ -141,7 +179,7 @@ impl App {
             999 => return vec![],
             _ => "channel",
         };
-        let mut v = vec![self.mute_item(c.guild_id, chan, what)];
+        let mut v = self.mute_items(c.guild_id, chan, what);
         // In a direct chat there is nothing but all messages or a mute.
         if c.guild_id != 0 {
             v.push(("Notifications".into(), Act::Levels(chan)));
@@ -173,6 +211,18 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inherited_levels_follow_the_server() {
+        let mut d = Data::default();
+        d.guilds.push(Guild { id: 9, ..Default::default() });
+        d.gset.insert(9, GuildSettings { message_notifications: 3, ..Default::default() });
+        assert_eq!(d.server_level(9), 0);
+        d.guilds[0].large = true;
+        assert_eq!(d.server_level(9), 1);
+        d.gset.get_mut(&9).unwrap().message_notifications = 2;
+        assert_eq!(d.server_level(9), 2);
+    }
 
     #[test]
     fn every_channel_goes_back_with_a_change() {
