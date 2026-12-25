@@ -113,6 +113,8 @@ EXPECT = {
     "forward": [r'POST /channels/\d+/messages .*"message_reference": \{"channel_id": "\d+", "guild_id": "\d+", "message_id": "\d+", "type": 1\}',
                 r'POST /users/@me/channels .*"recipient_id"', r'log toast sent: (Forwarded to|Not forwarded)', r'log where there: off-topic', r'log where source: general'],
     "system": [r'copied "\d+"', r'log after-pin: \d+ messages, scroll [1-9]', r'log where thread: Cable or weather\?'],
+    "replying": [r'POST /channels/\d+/messages .*"replied_user": false.*"content": "quiet".*"message_reference"',
+                 r'POST /channels/\d+/messages .*"replied_user": true.*"content": "with a mention".*"message_reference"'],
     "mentions": [r'POST /channels/\d+/messages .*"content": "@everyone <@&8000> <#\d+>"', r'log composer editing: "@everyone @Operators #relay" reply false edit true'],
     "slowmode": [r'log composer held: "two"', r'log composer later: ""', r'POST /channels/\d+/messages .*"content": "two"'],
     "friends": [r'POST /users/@me/relationships .*"discriminator": "0005", "username": "sasha"|POST /users/@me/relationships .*"username": "sasha", "discriminator": "0005"', r'DELETE /users/@me/relationships/1005 ', r'PATCH /users/@me/relationships/1001 .*"nickname": "Mimi"',

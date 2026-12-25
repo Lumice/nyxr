@@ -138,6 +138,7 @@ pub enum Act {
     Spoiler(Id),
     React(Id, Emoji),
     Reply(Id),
+    ReplyMention(bool),
     Edit(Id),
     AskDelete(Id),
     Delete(Id),
@@ -980,7 +981,7 @@ pub struct App {
     /// Mentions picked in the composer: the visible "@name" and who it means.
     pub picked: Vec<(String, Id)>,
     pub comp: Option<Complete>,
-    pub reply: Option<Id>,
+    pub reply: Option<crate::reply::Reply>,
     pub editing: Option<Id>,
     pub files: Vec<crate::attach::Waiting>,
     /// Something that can be attached is being dragged over the window.
@@ -1584,7 +1585,8 @@ impl App {
         body["nonce"] = nonce.clone().into();
         let reply = self.reply.take();
         if let Some(r) = reply {
-            body["message_reference"] = json!({"message_id": r.to_string()});
+            body["message_reference"] = json!({"message_id": r.id().to_string()});
+            body["allowed_mentions"] = json!({"replied_user": r.mentions()});
         }
         let picked = self.picked.clone();
         let p = Pending {
@@ -2178,7 +2180,7 @@ impl App {
                     c.message_count = c.message_count.saturating_sub(ids.len() as u32);
                     self.lay.forget(channel);
                 }
-                if channel == self.chan && self.reply.is_some_and(|r| ids.contains(&r)) {
+                if channel == self.chan && self.reply.is_some_and(|r| ids.contains(&r.id())) {
                     self.reply = None;
                     self.say("The message you were answering was deleted.");
                 }
@@ -3090,9 +3092,10 @@ impl App {
             }
             Act::Reply(id) => {
                 self.end_edit();
-                self.reply = Some(id);
+                self.reply = Some(self.reply_to(id));
                 self.popup = None;
             }
+            Act::ReplyMention(confirmed) => self.toggle_mention(confirmed),
             Act::Edit(id) => {
                 let guild = self.guild_of(self.chan);
                 if let Some(s) = self.log().msgs.iter().find(|m| m.id == id).map(|m| m.content.clone()) {

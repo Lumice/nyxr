@@ -1101,7 +1101,7 @@ mod tests {
     /// Server 9 with channel 5 and forum 6. Everyone has the given permissions.
     fn data(perms: u64) -> Data {
         let mut d = Data { me: User { id: 1, ..Default::default() }, ..Default::default() };
-        let mem = Mem { nick: String::new(), roles: vec![], avatar: String::new(), no_avatar: false, quiet: 0 };
+        let mem = Mem::default();
         d.guilds.push(Guild {
             id: 9,
             owner: 2,

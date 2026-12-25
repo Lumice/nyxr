@@ -1,0 +1,41 @@
+size 1100 740
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 900
+type !ping
+key enter
+wait 900
+press-right MsgMenu(
+press Reply(
+type quiet
+check on
+shot on.png
+press ReplyMention(false)
+check off
+shot off.png
+restart
+wait 3500
+check restored
+key enter
+wait 700
+type !ping
+key enter
+wait 900
+theme dusk
+press-right MsgMenu(
+shift 1
+press Reply(
+shift 0
+check quiet
+shot dusk.png
+press ReplyMention(false)
+theme page
+check loud
+shot page.png
+type with a mention
+key enter
+wait 700

@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 /// can also leave out, with "-" before it.
 type Filter = (&'static str, &'static str, &'static str, &'static str);
 
-const FILTERS: [Filter; 12] = [
+const FILTERS: [Filter; 17] = [
     ("from", "who wrote it", "author_id", "exclude_author_id"),
     ("in", "a channel", "channel_ids", "exclude_channel_id"),
     ("has", "image, link, file ...", "has", "exclude_has"),
@@ -23,6 +23,11 @@ const FILTERS: [Filter; 12] = [
     ("link", "a site, such as example.org", "link_hostname", "exclude_link_hostname"),
     ("filename", "the name of a file", "attachment_filename", "exclude_attachment_filename"),
     ("ext", "png, pdf ...", "attachment_extension", "exclude_attachment_extension"),
+    ("during", "a date or date..date", "min_id", ""),
+    ("author-type", "user, bot or webhook", "author_type", "exclude_author_type"),
+    ("embed-type", "kind of preview", "embed_type", "exclude_embed_type"),
+    ("embed-provider", "who made a preview", "embed_provider", "exclude_embed_provider"),
+    ("sort", "timestamp or relevance", "sort_by", ""),
     ("order", "newest or oldest first", "sort_order", ""),
 ];
 
@@ -38,6 +43,10 @@ const HAS: [(&str, &str); 9] = [
     ("poll", ""),
     ("forward", "a forwarded message"),
 ];
+
+const AUTHORS: [(&str, &str); 3] = [("user", ""), ("bot", ""), ("webhook", "")];
+const EMBEDS: [(&str, &str); 4] = [("image", ""), ("video", ""), ("sound", ""), ("article", "")];
+const SORT: [(&str, &str); 2] = [("timestamp", "by date"), ("relevance", "best matches first")];
 
 /// The most lines that are offered.
 const MOST: usize = 8;
@@ -144,24 +153,45 @@ pub fn body(d: &Data, q: &str, guild: Id, chan: Id) -> Result<Value, String> {
                 }
                 ids.into_iter().for_each(|id| add(&mut b, field, json!(id.to_string())));
             }
-            "has" => match HAS.iter().find(|h| h.0 == low) {
-                Some(("forward", _)) => add(&mut b, field, json!("snapshot")),
-                Some(h) => add(&mut b, field, json!(h.0)),
-                None => plain.push(w),
-            },
-            "before" | "after" | "on" => {
-                let (start, end) = day(&low).ok_or("Write a date as 2026-12-31, today or yesterday.")?;
-                if f.0 != "after" {
-                    let last = first_id(if f.0 == "on" { end } else { start }).saturating_sub(1);
-                    b["max_id"] = json!(last.to_string());
+            "has" | "author-type" | "embed-type" => {
+                let allowed: &[_] = match f.0 {
+                    "has" => &HAS,
+                    "author-type" => &AUTHORS,
+                    _ => &EMBEDS,
+                };
+                if low.split(',').all(|v| allowed.iter().any(|a| a.0 == v)) {
+                    for v in low.split(',') {
+                        add(&mut b, field, json!(if v == "forward" { "snapshot" } else { v }));
+                    }
+                } else {
+                    plain.push(w);
                 }
-                if f.0 != "before" {
-                    b["min_id"] = json!(first_id(if f.0 == "on" { start } else { end }).to_string());
+            }
+            "sort" if SORT.iter().any(|s| s.0 == low) => b[field] = json!(low),
+            "sort" => plain.push(w),
+            "before" | "after" | "on" | "during" => {
+                let date = |s: &str| day(s).ok_or("Write a date as 2026-12-31, today or yesterday.");
+                if let Some((a, z)) = low.split_once("..") {
+                    let (start, end) = (date(a)?.0, date(z)?.1);
+                    if start >= end {
+                        return Err("Put the earlier date first.".into());
+                    }
+                    b["min_id"] = json!(first_id(start).to_string());
+                    b["max_id"] = json!(first_id(end).saturating_sub(1).to_string());
+                } else {
+                    let (start, end) = date(&low)?;
+                    if f.0 != "after" {
+                        let last = first_id(if f.0 == "before" { start } else { end }).saturating_sub(1);
+                        b["max_id"] = json!(last.to_string());
+                    }
+                    if f.0 != "before" {
+                        b["min_id"] = json!(first_id(if f.0 == "after" { end } else { start }).to_string());
+                    }
                 }
             }
             "pinned" => match &*low {
-                "true" | "yes" => b[field] = json!(true),
-                "false" | "no" => b[field] = json!(false),
+                "true" | "yes" | "1" => b[field] = json!(true),
+                "false" | "no" | "0" => b[field] = json!(false),
                 _ => return Err("pinned: takes true or false.".into()),
             },
             "order" => match &*low {
@@ -183,6 +213,9 @@ impl Data {
     /// Everyone with this name. "@" before it asks for the one account that has it
     /// for a username, if there is one.
     fn people_called(&self, name: &str, guild: Id) -> Vec<Id> {
+        if name.eq_ignore_ascii_case("@me") {
+            return vec![self.me.id];
+        }
         let low = name.trim_start_matches('@').to_lowercase();
         if name.starts_with('@') {
             if let Some(u) = self.users.values().find(|u| u.username.to_lowercase() == low) {
@@ -245,8 +278,9 @@ impl Data {
                 found.dedup_by_key(|f| f.3);
                 let everyone = f.0 == "mentions" && !not && guild != 0 && "everyone".starts_with(&low);
                 let all = everyone.then(|| one("everyone".into(), String::new(), "everyone"));
-                let people = found.into_iter().take(MOST - usize::from(everyone));
-                people.map(|(_, n, u, _)| one(n, format!("@{u}"), &format!("@{u}"))).chain(all).collect()
+                let me = "me".starts_with(&low).then(|| one("@me".into(), "your account".into(), "@me"));
+                let people = found.into_iter().take(MOST - usize::from(everyone) - usize::from(me.is_some()));
+                people.map(|(_, n, u, _)| one(n, format!("@{u}"), &format!("@{u}"))).chain(all).chain(me).collect()
             }
             "in" if guild != 0 => {
                 let mut found: Vec<&Channel> = self
@@ -260,7 +294,10 @@ impl Data {
                 found.into_iter().take(MOST).map(line).collect()
             }
             "has" => fixed(&HAS),
-            "before" | "after" | "on" => {
+            "author-type" => fixed(&AUTHORS),
+            "embed-type" => fixed(&EMBEDS),
+            "sort" => fixed(&SORT),
+            "before" | "after" | "on" | "during" => {
                 let mut v = fixed(&[("today", ""), ("yesterday", "")]);
                 // A date in this year is most of the typing.
                 let year = crate::local(crate::now()).5;
@@ -295,7 +332,8 @@ impl App {
         let half = last.as_ref().is_some_and(|(_, f, v)| match f.0 {
             _ if v.is_empty() => false,
             "from" | "mentions" => self.d.people_called(v, guild).is_empty(),
-            "in" | "has" | "before" | "after" | "on" | "pinned" | "order" => {
+            "in" | "has" | "author-type" | "embed-type" | "sort" | "during" | "before" | "after" | "on" | "pinned"
+            | "order" => {
                 !offers.iter().any(|o| o.label.trim_start_matches('#').eq_ignore_ascii_case(v.trim_start_matches('#')))
             }
             _ => false,
@@ -419,6 +457,29 @@ mod tests {
     }
 
     #[test]
+    fn fluxer_search_filters() {
+        let d = data();
+        let b = |q: &str| body(&d, q, 2, 1).unwrap();
+        let v = b("from:@me -mentions:@me author-type:user,bot -author-type:webhook sort:relevance tea");
+        assert_eq!(v["author_id"], json!(["9"]));
+        assert_eq!(v["exclude_mentions"], json!(["9"]));
+        assert_eq!(v["author_type"], json!(["user", "bot"]));
+        assert_eq!(v["exclude_author_type"], json!(["webhook"]));
+        assert_eq!(v["sort_by"], "relevance");
+        assert_eq!(v["content"], "tea");
+        let v = b("embed-type:article -embed-provider:example.org has:image,forward pinned:1");
+        assert_eq!(v["embed_type"], json!(["article"]));
+        assert_eq!(v["exclude_embed_provider"], json!(["example.org"]));
+        assert_eq!(v["has"], json!(["image", "snapshot"]));
+        assert_eq!(v["pinned"], true);
+        assert_eq!(b("during:today"), b("on:today"));
+        let v = b("during:2026-03-28..2026-03-30");
+        assert_eq!(v["min_id"], b("on:2026-03-28")["min_id"]);
+        assert_eq!(v["max_id"], b("on:2026-03-30")["max_id"]);
+        assert!(body(&d, "during:today..yesterday", 2, 1).is_err());
+    }
+
+    #[test]
     fn days_begin_at_midnight_here() {
         for s in ["2026-12-25", "2026-03-29", "2026-10-25", "today", "yesterday"] {
             let (a, b) = day(s).unwrap();
@@ -441,6 +502,9 @@ mod tests {
         assert!(puts("tea").is_empty() && puts("-be").is_empty());
         // Names that begin like it first.
         assert_eq!(puts("from:mi"), ["from:@mira ", "from:@theo ", "from:@miro "]);
+        assert_eq!(puts("from:@me"), ["from:@me "]);
+        assert_eq!(puts("-author-type:b"), ["-author-type:bot "]);
+        assert_eq!(puts("sort:re"), ["sort:relevance "]);
         assert_eq!(puts("from:owl"), ["from:@miro "]);
         assert_eq!(puts("in:ni"), ["in:\"night log\" "]);
         assert_eq!(puts("x -has:im"), ["-has:image "]);

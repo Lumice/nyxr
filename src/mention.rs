@@ -96,7 +96,7 @@ mod tests {
         let role = |id, name: &str, permissions, mentionable| {
             (id, Role { id, name: name.into(), permissions, mentionable, ..Default::default() })
         };
-        let me = Mem { nick: String::new(), roles: vec![], avatar: String::new(), no_avatar: false, quiet: 0 };
+        let me = Mem::default();
         d.guilds.push(Guild {
             id: 9,
             owner: 2,

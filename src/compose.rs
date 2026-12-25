@@ -7,6 +7,7 @@ use crate::attach::Waiting;
 use crate::canvas::{Canvas, Rect};
 use crate::model::Id;
 use crate::net::Ev;
+use crate::reply::Reply;
 use crate::upload::{Cancel, Source};
 use crate::view::Face;
 use serde::{Deserialize, Serialize};
@@ -21,7 +22,7 @@ pub struct Draft {
     pub text: String,
     /// Mentions picked from the list: the visible "@name" and who it means.
     pub picked: Vec<(String, Id)>,
-    pub reply: Option<Id>,
+    pub reply: Option<Reply>,
     pub editing: Option<Id>,
     pub files: Vec<Waiting>,
     /// The new message that editing an old one interrupted.
@@ -32,7 +33,7 @@ pub struct Draft {
 pub struct Aside {
     pub text: String,
     pub picked: Vec<(String, Id)>,
-    pub reply: Option<Id>,
+    pub reply: Option<Reply>,
 }
 
 impl Draft {
@@ -45,7 +46,7 @@ impl Draft {
     }
 
     /// The part that is not sent yet, whether or not an edit is in the way.
-    fn unsent(&self) -> (&str, &[(String, Id)], Option<Id>) {
+    fn unsent(&self) -> (&str, &[(String, Id)], Option<Reply>) {
         match (&self.aside, self.editing) {
             (Some(a), Some(_)) => (&a.text, &a.picked, a.reply),
             (_, Some(_)) => ("", &[], None),
@@ -67,7 +68,7 @@ struct SavedDraft {
     #[serde(default)]
     picked: Vec<(String, Id)>,
     #[serde(default)]
-    reply: Option<Id>,
+    reply: Option<Reply>,
 }
 
 pub type Files = Arc<Vec<(String, Source)>>;
@@ -89,7 +90,7 @@ pub struct Pending {
     /// As it was typed.
     pub text: String,
     pub picked: Vec<(String, Id)>,
-    pub reply: Option<Id>,
+    pub reply: Option<Reply>,
     /// The message this changes, when it is an edit.
     pub edit: Option<Id>,
     pub body: Value,
@@ -190,7 +191,7 @@ impl App {
         if !self.drafts_read {
             return true;
         }
-        let keep = |text: &str, picked: &[(String, Id)], reply: Option<Id>| {
+        let keep = |text: &str, picked: &[(String, Id)], reply: Option<Reply>| {
             (!text.trim().is_empty() || reply.is_some()).then(|| SavedDraft {
                 text: text.into(),
                 picked: picked.to_vec(),
