@@ -1067,15 +1067,6 @@ impl App {
         let mut x = area.x + self.px(EDGE);
         // Icons have room around them. What shows of the last one ends at the edge.
         let end = area.right() - self.px(if self.cfg.icons { 9.0 } else { 8.0 });
-        if let Some(p) = self.d.channels.get(&ch.parent_id).filter(|_| ch.is_thread()) {
-            let (m, s, id) = (p.mark(), p.name.clone(), p.id);
-            let r = Rect::new(x, 0, (self.tw(m, Face::Name) + self.tw(&s, Face::Name)).min(area.w / 4), hh);
-            let col = if self.hot(&r) { c.bright } else { c.muted };
-            self.marked(cv, m, &s, r, col);
-            tool_hits.push(Hit { r, act: Act::Open(id), alt: Some(Act::ChanMenu(id)) });
-            x = r.right() + self.px(8.0);
-        }
-        let nw = self.marked(cv, ch.mark(), &name, Rect::new(x, 0, end - x, hh), c.bright);
         let about = self.d.stages.get(&ch.id).and_then(|s| s.topic.as_ref()).unwrap_or(&ch.topic);
         let topic = text::plain(&self.veil(about), &|s| self.d.mention(s, ch.guild_id).0);
         let mut right = end;
@@ -1101,6 +1092,7 @@ impl App {
             1 | 3 => tools.push((Sign::Call, Act::Call(ch.id), false)),
             _ => {}
         }
+        self.fit_tools(&mut tools, end - x - self.px(62.0));
         for (s, act, on) in tools.into_iter().rev() {
             let (w, h) = (self.sign_w(s), self.px(28.0));
             let r = Rect::new(right - w, (hh - h) / 2, w, h);
@@ -1115,10 +1107,19 @@ impl App {
         right -= self.px(10.0);
         if let Some(why) = self.offline.clone() {
             let s = format!("offline: {why}");
-            let w = self.tw(&s, Face::Small).min(area.w / 2);
+            let w = self.tw(&s, Face::Small).min((right - x - self.px(52.0)).max(0));
             self.txt(cv, &s, right - w, hh / 2, w, Face::Small, c.danger);
             right -= w + self.px(12.0);
         }
+        if let Some(p) = self.d.channels.get(&ch.parent_id).filter(|_| ch.is_thread()) {
+            let (m, s, id) = (p.mark(), p.name.clone(), p.id);
+            let r = Rect::new(x, 0, (self.tw(m, Face::Name) + self.tw(&s, Face::Name)).min((right - x) / 3), hh);
+            let col = if self.hot(&r) { c.bright } else { c.muted };
+            self.marked(cv, m, &s, r, col);
+            tool_hits.push(Hit { r, act: Act::Open(id), alt: Some(Act::ChanMenu(id)) });
+            x = r.right() + self.px(8.0);
+        }
+        let nw = self.marked(cv, ch.mark(), &name, Rect::new(x, 0, right - x, hh), c.bright);
         let tx = x + nw + self.px(16.0);
         if !topic.is_empty() && right - tx > self.px(40.0) {
             self.txt(cv, &topic, tx, hh / 2, right - tx, Face::Small, c.muted);
@@ -1180,7 +1181,18 @@ impl App {
         // What is written stands below what was written.
         let ex = area.x + self.px(TEXT);
         let (iw, gw) = (self.px(32.0), self.px(40.0));
-        let ew = area.right() - pad - inner - 2 * iw - gw - 3 * small - ex;
+        // All three tabs are also available from the emoji button.
+        let room = area.right() - pad - inner - ex;
+        let compact = room - 2 * iw - gw - 3 * small < self.px(72.0);
+        let separate = room - iw - small < self.px(48.0);
+        let ew = room
+            - if separate {
+                0
+            } else if compact {
+                iw + small
+            } else {
+                2 * iw + gw + 3 * small
+            };
         let changed = self.ed.with_buffer(|b| b.size().0 != Some(ew.max(40) as f32));
         if changed {
             self.ed.with_buffer_mut(|b| b.set_size(Some(ew.max(40) as f32), None));
@@ -1188,14 +1200,18 @@ impl App {
         }
         let (lines, lh) =
             self.ed.with_buffer(|b| (b.layout_runs().count().max(1) as i32, b.metrics().line_height as i32));
-        let shown = lines.min(9);
-        let box_h = (shown * lh + 2 * inner).max(btn);
         let ctx_h = self.px(30.0);
         let has_ctx = self.reply.is_some() || self.editing.is_some();
         let files_w = area.w - 2 * pad - 2 * inner;
         let files_h = self.strip_height(files_w);
         let extra = if has_ctx { ctx_h } else { 0 } + files_h;
-        let outer = Rect::new(area.x + pad, area.bottom() - foot - box_h - extra, area.w - 2 * pad, box_h + extra);
+        // Leave the title and at least one line of chat above a long draft.
+        let controls = if separate { btn } else { 0 };
+        let space = area.h - self.px(96.0) - foot - extra - controls - 2 * inner;
+        let shown = lines.min((space / lh.max(1)).clamp(1, 9));
+        let box_h = (shown * lh + 2 * inner).max(btn);
+        let height = box_h + extra + controls;
+        let outer = Rect::new(area.x + pad, area.bottom() - foot - height, area.w - 2 * pad, height);
         let rad = self.px(t.shape.radius as f32);
         cv.boxed(outer, rad, self.px(t.shape.border as f32), c.border, c.input);
         let mut y = outer.y;
@@ -1228,7 +1244,7 @@ impl App {
         self.strip_view(cv, (outer.x + inner, y), files_w);
         y += files_h;
         // On the last line of what is written.
-        let by = outer.bottom() - (lh + 2 * inner).max(btn) / 2 - btn / 2;
+        let by = if separate { outer.bottom() - btn } else { outer.bottom() - (lh + 2 * inner).max(btn) / 2 - btn / 2 };
         let polls = self.can_poll(self.chan);
         if polls || self.d.can_attach(self.chan) {
             let r = Rect::new(outer.x + small, by + small, btn - 2 * small, btn - 2 * small);
@@ -1240,6 +1256,9 @@ impl App {
         }
         let mut bx = outer.right() - small;
         for (s, tab) in [(Some(Sign::Emoji), Tab::Emoji), (None, Tab::Gifs), (Some(Sign::Saved), Tab::Favs)] {
+            if compact && tab != Tab::Emoji {
+                break;
+            }
             let w = if s.is_some() { iw } else { gw };
             bx -= w;
             let r = Rect::new(bx, by + small, w, btn - 2 * small);
@@ -1671,8 +1690,16 @@ impl App {
                 acts.push((Sign::Reply, Act::Reply(m.id)));
             }
             acts.push((Sign::More, Act::MsgMenu(m.id)));
+            // Reply and React are also in More. Never put invisible buttons over the rail.
+            let room = r.w - self.px(EDGE);
+            if acts.len() as i32 * bw > room {
+                acts.retain(|(s, _)| *s != Sign::React);
+            }
+            if acts.len() as i32 * bw > room {
+                acts.retain(|(s, _)| *s != Sign::Reply);
+            }
             let n = acts.len() as i32;
-            let y = (r.y - bh / 2).max(self.area_msgs.y + self.px(2.0));
+            let y = (r.y - bh / 2).min(self.area_msgs.bottom() - bh).max(self.area_msgs.y + self.px(2.0));
             let bar = Rect::new(r.right() - self.px(EDGE) - n * bw, y, n * bw, bh);
             cv.boxed(bar, self.px(t.shape.radius as f32), self.px(1.0), c.border, c.raised);
             for (i, (s, a)) in acts.into_iter().enumerate() {
@@ -2393,27 +2420,41 @@ impl App {
             } else {
                 ""
             };
+            // Keep the source of automated messages visible even with a long name.
+            let gap = self.px(8.0);
+            let tag_w =
+                if tag.is_empty() { 0 } else { self.tw(tag, Face::MsgTag) + self.px(10.0 * self.cfg.size(Sz::Text)) };
+            let separate = tag_w > 0 && tag_w + gap + self.px(40.0) > w;
+            let mut name_w = if separate || tag_w == 0 { w } else { w - tag_w - gap };
+            let sw = self.tw(&when, Face::MsgSmall);
+            if !separate && name_w - sw - gap >= self.px(72.0) {
+                name_w -= sw + gap;
+            }
+            let suffix = self.tw(&t.shape.author_suffix, Face::MsgName);
             let mut nx = x;
-            for (s, face, col, act) in [
-                (t.shape.author_prefix.clone(), Face::MsgName, c.muted, None),
-                (name, Face::MsgName, col.map_or(c.bright, |r| t.readable(r)), who),
-                (t.shape.author_suffix.clone(), Face::MsgName, c.muted, None),
-                (tag.into(), Face::MsgTag, c.on_accent, None),
-                (when, Face::MsgSmall, c.muted, None),
+            for (s, col, act, reserve) in [
+                (t.shape.author_prefix.clone(), c.muted, None, 0),
+                (name, col.map_or(c.bright, |r| t.readable(r)), who, suffix),
+                (t.shape.author_suffix.clone(), c.muted, None, 0),
             ] {
-                if s.is_empty() {
+                let room = x + name_w - nx - reserve;
+                if s.is_empty() || room <= 0 {
                     continue;
                 }
-                let gap = if matches!(face, Face::MsgSmall | Face::MsgTag) { self.px(8.0) } else { 0 };
-                let room = (x + w - nx - gap).max(0);
-                let sw = self.tw(&s, face).min(room);
-                if face == Face::MsgTag {
-                    let r = self.tag(&mut out, &s, nx + gap, y + h / 2);
-                    nx = r.right();
-                    continue;
+                let width = self.tw(&s, Face::MsgName).min(room);
+                out.push(Part { r: Rect::new(nx, y, width + 1, h), k: Pk::Label(s, Face::MsgName, col), act });
+                nx += width;
+            }
+            if tag_w > 0 {
+                if separate {
+                    y += h;
+                    nx = x - gap;
                 }
-                out.push(Part { r: Rect::new(nx + gap, y, sw + 1, h), k: Pk::Label(s, face, col), act });
-                nx += sw + gap;
+                nx = self.tag(&mut out, tag, nx + gap, y + h / 2).right();
+            }
+            if nx + gap + sw <= x + w {
+                let r = Rect::new(nx + gap, y, sw + 1, h);
+                out.push(Part { r, k: Pk::Label(when, Face::MsgSmall, c.muted), act: None });
             }
             y += h;
         }
@@ -2592,7 +2633,10 @@ impl App {
         let (x, y) = self.mouse;
         self.selecting() || self.on_text() || {
             let plain = self.hit(x, y).is_some_and(|h| matches!(h.act, Act::Row));
-            plain && self.popup.is_none() && self.texts.iter().any(|(r, ..)| r.contains(x, y))
+            plain
+                && self.popup.is_none()
+                && self.area_msgs.contains(x, y)
+                && self.texts.iter().any(|(r, ..)| r.contains(x, y))
         }
     }
 
@@ -3314,14 +3358,26 @@ impl App {
             let inner = Rect::new(body.x + edge, body.bottom(), body.w - 2 * edge, self.px(1.0));
             cv.fill(inner, self.theme.colors.border);
         }
-        let mut b = Rect::new(r.x + self.px(if s.full { 24.0 } else { 16.0 }), r.bottom() - foot + m, 0, self.px(32.0));
+        let gap = self.px(4.0);
+        let k = self.px(32.0);
+        let mut b = Rect::new(r.x + self.px(if s.full { 24.0 } else { 16.0 }), r.bottom() - foot + m, 0, k);
+        let end = r.right() - 2 * m - if s.full { k + gap } else { 0 };
+        let labels: i32 = acts.iter().map(|(label, _)| self.tw(label, Face::Ui)).sum();
+        let mut pad = ((end - b.x + gap - labels) / acts.len() as i32 - gap).min(self.px(20.0));
+        if pad < self.px(6.0) {
+            // The person's menu also has their profile, ID and friend actions.
+            b.x = r.x + m;
+            acts.truncate(1);
+            acts.push(("More", Act::PersonMenu(user)));
+            let labels = self.tw(acts[0].0, Face::Ui) + self.tw("More", Face::Ui);
+            pad = self.px(20.0).min(((end - b.x - gap - labels) / 2).max(0));
+        }
         for (i, (label, act)) in acts.into_iter().enumerate() {
-            b.w = self.tw(label, Face::Ui) + self.px(20.0);
+            b.w = (self.tw(label, Face::Ui) + pad).min(end - b.x);
             self.button(cv, b, label, act, i == 0);
-            b.x += b.w + self.px(4.0);
+            b.x += b.w + gap;
         }
         if s.full {
-            let k = self.px(32.0);
             let x = Rect::new(r.right() - k - 2 * m, b.y, k, k);
             self.cross(cv, x, Act::Close);
         }
@@ -3373,7 +3429,7 @@ impl App {
         if items.iter().any(|(_, a)| matches!(a, Act::Volume(_))) {
             w = w.max(self.px(220.0));
         }
-        let w = w.min(self.px(360.0));
+        let w = w.min(self.px(360.0)).min(self.size.0 - 2 * p);
         let h = items.iter().map(|(_, a)| tall(a)).sum::<i32>() + 2 * p;
         let r = Rect::new(x.min(self.size.0 - w - p).max(0), y.min(self.size.1 - h - p).max(0), w, h);
         self.panel(cv, r);
@@ -3432,22 +3488,40 @@ impl App {
         cv.fill(Rect::new(cx, r.y + r.h / 4, self.px(2.0), r.h / 2), c.accent);
     }
 
+    /// Keep the selection and any buttons below the results in the window.
+    pub(crate) fn result_panel(
+        &self,
+        count: usize,
+        sel: usize,
+        fixed: i32,
+        row: i32,
+    ) -> (Rect, std::ops::Range<usize>) {
+        let p = self.px(12.0);
+        let w = self.px(460.0).min(self.size.0 - 2 * p);
+        let fit = ((self.size.1 - fixed - 2 * p) / row.max(1)).max(1) as usize;
+        let shown = count.min(fit);
+        let first = sel.saturating_sub(shown / 2).min(count - shown);
+        let h = fixed + shown.max(1) as i32 * row;
+        let y = (self.size.1 / 6).min(self.size.1 - h - p).max(0);
+        (Rect::new((self.size.0 - w) / 2, y, w, h), first..first + shown)
+    }
+
     fn switcher_view(&mut self, cv: &mut Canvas, q: &str, sel: usize) {
         let t = self.theme.clone();
         let c = &t.colors;
         let items = self.switch_items(q);
         let rh = self.px(32.0);
         let (p, fh) = (self.px(12.0), self.px(36.0));
-        let w = self.px(460.0).min(self.size.0 - 2 * p);
-        let h = fh + 3 * p + items.len().max(1) as i32 * rh;
-        let r = Rect::new((self.size.0 - w) / 2, self.size.1 / 6, w, h);
+        let (r, rows) = self.result_panel(items.len(), sel, fh + 3 * p, rh);
+        let w = r.w;
         self.panel(cv, r);
         self.field(cv, Rect::new(r.x + p, r.y + p, w - 2 * p, fh), q, "Find a channel or person");
         let mut y = r.y + 2 * p + fh;
         if items.is_empty() {
             self.txt(cv, "Nothing matches.", r.x + 2 * p, y + rh / 2, w, Face::Ui, c.muted);
         }
-        for (i, id) in items.into_iter().enumerate() {
+        for i in rows {
+            let id = items[i];
             let row = Rect::new(r.x + p, y, w - 2 * p, rh);
             let on = i == sel;
             if on || self.hot(&row) {

@@ -147,6 +147,7 @@ pub enum Act {
     Star(Box<Keep>),
     MsgMenu(Id),
     ChanMenu(Id),
+    More(Vec<(String, Act)>),
     PickSticker,
     /// Waits for new keys for a command.
     Rebind(crate::keys::Cmd),
@@ -3127,6 +3128,7 @@ impl App {
                 self.over(Popup::Menu { x, y, items });
             }
             Act::MsgMenu(id) => self.msg_menu(id),
+            Act::More(items) => self.over(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items }),
             Act::ChanMenu(id) => {
                 let fav = self.d.prefs.channels.iter().any(|c| c.channel == id);
                 let mut items = Vec::new();

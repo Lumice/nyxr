@@ -145,9 +145,8 @@ impl App {
         let c = &t.colors;
         let places = self.places(&f.q, &f.picked);
         let (rh, p, field) = (self.px(32.0), self.px(12.0), self.px(36.0));
-        let w = self.px(460.0).min(self.size.0 - 2 * p);
-        let h = 2 * field + 4 * p + places.len().max(1) as i32 * rh;
-        let r = Rect::new((self.size.0 - w) / 2, (self.size.1 / 6).min(self.size.1 - h).max(0), w, h);
+        let (r, rows) = self.result_panel(places.len(), f.sel, 2 * field + 4 * p, rh);
+        let w = r.w;
         self.panel(cv, r);
         self.field(cv, Rect::new(r.x + p, r.y + p, w - 2 * p, field), &f.q, "Forward to a channel or person");
         let mut y = r.y + 2 * p + field;
@@ -155,7 +154,8 @@ impl App {
             self.txt(cv, "Nothing matches.", r.x + 2 * p, y + rh / 2, w, Face::Ui, c.muted);
             y += rh;
         }
-        for (i, d) in places.into_iter().enumerate() {
+        for i in rows {
+            let d = places[i];
             let row = Rect::new(r.x + p, y, w - 2 * p, rh);
             let (picked, on) = (f.picked.contains(&d), i == f.sel);
             if on || self.hot(&row) {

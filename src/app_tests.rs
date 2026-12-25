@@ -689,3 +689,6 @@ fn a_role_of_mine_calls_me() {
     m.mention_roles = vec![8, 7];
     assert!(d.a.d.calls_me(&m));
 }
+
+#[path = "looks_tests.rs"]
+mod looks;
