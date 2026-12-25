@@ -12,6 +12,8 @@ import argparse, concurrent.futures, json, os, pathlib, re, socket, subprocess, 
 HERE = pathlib.Path(__file__).resolve().parent
 # Requests each tour has to make: a pattern for "METHOD path body".
 EXPECT = {
+    "first": [r'log sign-in: Sign-in declined.*new code', r'log sign-in: Code expired.*new code',
+              r'log where empty: Mira', r'POST /search/messages .*"content": "absent"'],
     "handy": [r'log over lower: the second of two', r'log over upper half: the second of two', r'log over left it: (?!the second)', r'DELETE /channels/\d+/messages/\d+ ',
               r'log faces at first: \d+ emoji \["unicode:thumbsup", "unicode:heart", "custom:\d+:\d+"\] stickers \[\]', r'log faces one more: .*"unicode:grinning"\]',
               r'log faces as before: .*"custom:\d+:\d+"\] ', r'log faces sticker: .*stickers \[\d+\]', r'log faces round: 50 ', r'log faces square: 0 '],
@@ -231,7 +233,7 @@ def run(tour, binary, out, verbose=False):
                "APPDATA": d, "LOCALAPPDATA": str(pathlib.Path(d, "cache"))}
         if tour.stem in ("drafts", "files"):
             sample_files(pathlib.Path(out or d))
-        server = subprocess.Popen([sys.executable, HERE / "mock_server.py", "--port", str(port), *(["--lose"] if tour.stem == "returning" else [])], stdout=subprocess.PIPE, text=True)
+        server = subprocess.Popen([sys.executable, HERE / "mock_server.py", "--port", str(port), *{"returning": ["--lose"], "first": ["--first"]}.get(tour.stem, [])], stdout=subprocess.PIPE, text=True)
         try:
             server.stdout.readline()
             time.sleep(.2)

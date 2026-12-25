@@ -518,7 +518,7 @@ impl App {
         let bw = self.px(260.0);
         let btn = |r: Rect| Rect::new((w - bw) / 2, r.y, bw, line);
         if let Some((code, url)) = code {
-            self.centre(cv, "Approve this device in Fluxer with the code", r, Face::Ui, c.muted);
+            self.centre(cv, "Approve this code in your browser.", r, Face::Ui, c.muted);
             r.y += line;
             self.centre(cv, &code, r, Face::Big, c.accent);
             r.y += line + line / 2;
@@ -528,7 +528,7 @@ impl App {
         } else if busy {
             self.centre(cv, "Getting a sign-in code", r, Face::Ui, c.muted);
         } else {
-            let s = error.clone().unwrap_or_else(|| "Sign in through your browser. No password is typed here.".into());
+            let s = error.clone().unwrap_or_else(|| "Sign in to get a code for your browser.".into());
             self.centre(cv, &s, r, Face::Ui, if error.is_some() { c.danger } else { c.muted });
             r.y += line + line / 2;
             self.button(cv, btn(r), "Sign in", Act::Login, true);
@@ -876,7 +876,11 @@ impl App {
         let old = cv.push_clip(list);
         let mut y = list.y + self.px(7.0) - self.side_scroll as i32;
         if rows.is_empty() {
-            let s = if place == Place::Favs { "Right-click a channel to add it here." } else { "Nothing here yet." };
+            let s = match place {
+                Place::Favs => "Right-click a channel to add it here.",
+                Place::Dms => "Open Friends to start a chat.",
+                _ => "Nothing here yet.",
+            };
             self.txt(cv, s, area.x + edge, y + rh / 2, area.w - 2 * edge, Face::Small, c.muted);
         }
         let order = self.haul_channels();
@@ -1055,6 +1059,11 @@ impl App {
         self.area_msgs = Rect::default();
         self.area_ed = Rect::default();
         if self.chan == 0 {
+            if self.d.guilds.is_empty() {
+                let add = if self.cfg.icons { "+" } else { "add" };
+                self.centre(cv, &format!("Use {add} to join or create a server."), area, Face::Ui, c.muted);
+                return;
+            }
             let find = self.cfg.keys.of(crate::keys::Cmd::Find).map(|k| format!(", or press {k} to find one"));
             let hint = format!("Pick a channel{}.", find.unwrap_or_default());
             self.centre(cv, &hint, area, Face::Ui, c.muted);
@@ -1528,7 +1537,8 @@ impl App {
             let s = match &log.error {
                 Some(e) => format!("Couldn't load messages: {e}"),
                 None if log.loading => "Loading".into(),
-                None => "No messages yet.".into(),
+                None if self.d.silenced(chan).is_some() => "No messages yet. Check back later.".into(),
+                None => "Write the first message below.".into(),
             };
             self.centre(cv, &s, area, Face::Ui, c.muted);
         }
@@ -2769,7 +2779,7 @@ impl App {
             (_, None) if s.offers.is_empty() => "Enter searches this server or conversation.",
             _ if s.done.is_none() || !s.hits.is_empty() => "",
             _ if s.busy => "Searching",
-            _ => "Nothing found.",
+            _ => "No matches. Try fewer words or filters.",
         };
         let col = if s.error.is_some() { c.danger } else { c.muted };
         self.txt(cv, note, view.x + pad, view.y + self.px(22.0), view.w - 2 * pad, Face::Small, col);
@@ -3445,7 +3455,7 @@ impl App {
         self.field(cv, Rect::new(r.x + p, r.y + p, w - 2 * p, fh), q, "Find a channel or person");
         let mut y = r.y + 2 * p + fh;
         if items.is_empty() {
-            self.txt(cv, "Nothing matches.", r.x + 2 * p, y + rh / 2, w, Face::Ui, c.muted);
+            self.txt(cv, "No matches. Try a shorter name.", r.x + 2 * p, y + rh / 2, w, Face::Ui, c.muted);
         }
         for (i, id) in items.into_iter().enumerate() {
             let row = Rect::new(r.x + p, y, w - 2 * p, rh);

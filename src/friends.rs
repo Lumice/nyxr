@@ -164,7 +164,7 @@ impl App {
             .collect();
         let note = match (rows.is_empty(), circle) {
             (false, _) => "",
-            (_, Circle::Friends) => "No friends here yet.",
+            (_, Circle::Friends) => "Ask a friend for their name and tag, like mira#0042.",
             (_, Circle::Requests) => "No open requests.",
             _ => "Nobody is blocked.",
         };

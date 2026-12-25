@@ -18,6 +18,7 @@ import mock_places
 ap = argparse.ArgumentParser()
 ap.add_argument("--port", type=int, default=8471)
 ap.add_argument("--guilds", type=int, default=4)
+ap.add_argument("--first", action="store_true", help="two failed codes and a new account")
 ap.add_argument("--lose", action="store_true", help="drop the first question about members, as Fluxer does under load")
 ap.add_argument("--voice", metavar="URL KEY SECRET", nargs=3, help="a real LiveKit server for calls")
 opt = ap.parse_args()
@@ -683,6 +684,8 @@ class H(BaseHTTPRequestHandler):
         if path == "/auth/handoff/initiate":
             return self.out({"code": "WXYZ-1234", "poll_secret": "s", "expires_at": ""})
         if path.startswith("/auth/handoff/"):
+            if opt.first and (status := next(first_codes, None)):
+                return self.out({"status": status})
             return self.out({"status": "completed", "token": "mock-token"})
         if self.headers.get("Authorization") != "mock-token":
             return self.out({"message": "Unauthorized"}, 401)
@@ -1493,5 +1496,10 @@ class S(socketserver.ThreadingTCPServer):
 
 
 AUDIT = audit()
+if opt.first:
+    first_codes = iter(("denied", "expired"))
+    GUILDS, BONDS, READ, DMS, MSGS = [], {}, {}, DMS[:1], {}
+    DMS[0]["last_message_id"] = None
+    SETTINGS["synced_preferences"] = ""
 print("ready", flush=True)
 S(("127.0.0.1", opt.port), H).serve_forever()
