@@ -382,6 +382,19 @@ fn reader(mf: &Media, dll: &Dll, source: &Source, callback: Arc<Callback>) -> Re
     }
 }
 
+// A timeout leaves the same outstanding ReadSample as an explicit stop.
+fn cancel_read(stop: bool, elapsed: Duration, flush: impl FnOnce()) -> Result<bool, String> {
+    if !stop && elapsed <= Duration::from_secs(5) {
+        return Ok(false);
+    }
+    flush();
+    if stop {
+        Ok(true)
+    } else {
+        Err("The camera stopped responding. Reconnect it and try again.".into())
+    }
+}
+
 pub fn camera(
     id: &str,
     stop: &AtomicBool,
@@ -409,16 +422,14 @@ pub fn camera(
                 .map_err(explain)?;
         }
         let (flags, sample) = loop {
-            if stop.load(Relaxed) {
+            if cancel_read(stop.load(Relaxed), last.elapsed(), || {
                 // SAFETY: Flush cancels the outstanding request. The callback
                 // owns only a sender and can outlive this stack.
                 unsafe {
                     reader.at::<unsafe extern "system" fn(Ptr, u32) -> i32>(10)(reader.ptr(), STREAM);
                 }
+            })? {
                 return Ok(());
-            }
-            if last.elapsed() > Duration::from_secs(5) {
-                return Err("The camera stopped responding. Reconnect it and try again.".into());
             }
             match receive.recv_timeout(Duration::from_millis(15)) {
                 Ok(reply) => break reply.map_err(explain)?,
@@ -448,6 +459,17 @@ pub fn camera(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stalled_camera_cancels_the_pending_read_before_returning() {
+        let mut flushed = 0;
+        assert_eq!(cancel_read(false, Duration::ZERO, || flushed += 1), Ok(false));
+        assert_eq!(flushed, 0);
+        assert!(cancel_read(false, Duration::from_secs(6), || flushed += 1).is_err());
+        assert_eq!(flushed, 1);
+        assert_eq!(cancel_read(true, Duration::ZERO, || flushed += 1), Ok(true));
+        assert_eq!(flushed, 2);
+    }
 
     #[test]
     fn camera_modes() {
