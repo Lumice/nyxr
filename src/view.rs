@@ -1200,11 +1200,19 @@ impl App {
             self.pick_bar(cv, r);
             return r.y - self.px(8.0);
         }
+        if self.recorder.is_some() {
+            let h = self.px(52.0);
+            let r = Rect::new(area.x + pad, area.bottom() - foot - h, area.w - 2 * pad, h);
+            self.record_view(cv, r);
+            return r.y - self.px(8.0);
+        }
         let (inner, small) = (self.px(8.0), self.px(4.0));
         // What is written stands below what was written.
         let ex = area.x + self.px(TEXT);
         let (iw, gw) = (self.px(32.0), self.px(40.0));
-        let ew = area.right() - pad - inner - 2 * iw - gw - 3 * small - ex;
+        let mic = self.files.is_empty() && self.ed_text.is_empty() && self.editing.is_none() && self.can_record();
+        let tools = 2 * iw + gw + 3 * small + if mic { iw + small } else { 0 };
+        let ew = area.right() - pad - inner - tools - ex;
         let changed = self.ed.with_buffer(|b| b.size().0 != Some(ew.max(40) as f32));
         if changed {
             self.ed.with_buffer_mut(|b| b.set_size(Some(ew.max(40) as f32), None));
@@ -1278,6 +1286,11 @@ impl App {
                 Some(s) => self.sign_button(cv, r, s, Act::Picker(tab, None)),
                 None => self.button(cv, r, "GIF", Act::Picker(tab, None), false),
             }
+        }
+
+        if mic {
+            let r = Rect::new(bx - iw, by + small, iw, btn - 2 * small);
+            self.sign_button(cv, r, Sign::Record, Act::Record(crate::audio::Record::Start));
         }
 
         let vis = Rect::new(ex, y + (box_h - shown * lh) / 2, ew, shown * lh);

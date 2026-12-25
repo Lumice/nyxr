@@ -794,3 +794,28 @@ fn reply_mentions_follow_the_recipient_and_stay_with_the_draft() {
     assert!(matches!(a.reply_to(991), Reply::Plain(991)));
     assert!(matches!(from::<Reply>(json!(990)), Reply::Plain(990)));
 }
+
+#[test]
+fn recording_needs_permission_to_attach_and_stops_when_it_is_lost() {
+    use crate::admin::{ATTACH, SEND};
+    use crate::audio::Record;
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let guild = d.a.d.guilds.iter_mut().find(|g| g.id == TEA).unwrap();
+    guild.members.insert(ME, Default::default());
+    guild.roles.insert(TEA, from(json!({"id":"10","permissions": (1u64 << SEND).to_string()})));
+    d.paint();
+    assert!(!d.a.hits.iter().any(|h| matches!(h.act, Act::Record(Record::Start))));
+    d.a.act(Act::Record(Record::Start));
+    assert!(d.a.recorder.is_none());
+    let allow = |d: &mut Desk| {
+        let guild = d.a.d.guilds.iter_mut().find(|g| g.id == TEA).unwrap();
+        guild.roles.get_mut(&TEA).unwrap().permissions ^= 1 << ATTACH;
+    };
+    allow(&mut d);
+    d.a.act(Act::Record(Record::Start));
+    assert!(d.a.recorder.is_some());
+    allow(&mut d);
+    d.a.tick();
+    assert!(d.a.recorder.is_none());
+}

@@ -1,6 +1,9 @@
 //! A single player for the chat. The worker owns the download and the device.
 //! Dropping the handle stops both, even if the request hasn't returned yet.
 mod decode;
+mod record;
+
+pub use record::{Record, Recorder};
 
 use crate::app::{Act, App, Hit};
 use crate::canvas::{Canvas, Rect};
@@ -14,11 +17,13 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
+const VOICE_MESSAGE: u32 = 1 << 13;
 const LIMIT: usize = 128 << 20;
 const BEGIN: usize = usize::MAX;
 const TICK: Duration = Duration::from_millis(100);
 
 pub struct Clip {
+    inline: bool,
     url: String,
     original: String,
     name: String,
@@ -29,8 +34,8 @@ pub struct Clip {
 impl Clip {
     pub fn from_file(a: &Attachment, flags: u32) -> Option<Box<Self>> {
         let kind = a.media.content_type.split(';').next()?;
-        let voice = flags & (1 << 13) != 0;
-        if !matches!(
+        let voice = flags & VOICE_MESSAGE != 0;
+        let inline = matches!(
             kind,
             "audio/wav"
                 | "audio/wave"
@@ -39,9 +44,9 @@ impl Clip {
                 | "audio/opus"
                 | "audio/ogg"
                 | "application/ogg"
-        ) || a.size > LIMIT as u64
-            || !crate::web(&a.media.proxy_url)
-        {
+        ) && a.size <= LIMIT as u64
+            && crate::web(&a.media.proxy_url);
+        if !(inline || voice && kind.starts_with("audio/")) {
             return None;
         }
         let wave = if voice && a.waveform.len() <= 4096 {
@@ -50,8 +55,9 @@ impl Clip {
             vec![]
         };
         Some(Box::new(Self {
+            inline,
             url: a.media.proxy_url.clone(),
-            original: a.media.url.clone(),
+            original: if a.media.url.is_empty() { a.media.proxy_url.clone() } else { a.media.url.clone() },
             name: a.filename.clone(),
             wave,
             duration: a.duration,
@@ -143,7 +149,17 @@ fn clock(seconds: u64) -> String {
 }
 
 impl App {
+    pub fn stop_audio(&mut self) {
+        self.player = None;
+        self.recorder = None;
+    }
+
     pub fn audio_click(&mut self, url: String, bar: Option<(i32, i32)>) {
+        let take = self.recorder.as_ref().and_then(|r| r.preview());
+        if self.recorder.is_some() && take.is_none() {
+            return self.say("Stop recording before playing audio.");
+        }
+        let take = take.filter(|_| url.is_empty());
         let seek = bar.map_or(0, |(x, w)| ((self.mouse.0 - x).clamp(0, w) * 10000 / w) as usize);
         if let Some(p) = self.player.as_ref().filter(|p| p.url == url) {
             if bar.is_some() {
@@ -168,7 +184,11 @@ impl App {
                 len: 0,
             }));
             spawn("player", move || {
-                let result = fetch(&http, &url, &ctl).and_then(|b| play(&b, &ports, &ctl));
+                let result = if url.is_empty() {
+                    take.ok_or_else(|| "Recording discarded.".to_string()).and_then(|b| play(&b, &ports, &ctl))
+                } else {
+                    fetch(&http, &url, &ctl).and_then(|b| play(&b, &ports, &ctl))
+                };
                 let _ = tx.send(result);
                 crate::give_back_memory();
             });
@@ -206,7 +226,8 @@ impl App {
         let rad = self.px(self.theme.shape.radius as f32);
         cv.boxed(r, rad, self.px(1.0), c.border, c.raised);
         let play = Rect::new(r.x + pad, r.y + (r.h - side) / 2, side, side);
-        let active = self.player.as_mut().filter(|p| p.url == clip.url);
+        let inline = clip.inline;
+        let active = self.player.as_mut().filter(|p| inline && p.url == clip.url);
         let (pos, len) = active.as_ref().map_or((0, 0), |p| (p.pos, p.len));
         let sign = if active.is_some() { Sign::StopAudio } else { Sign::PlayAudio };
         if let Some(p) = active {
@@ -215,7 +236,8 @@ impl App {
         cv.rrect(play, rad.min(side / 2), if self.hot(&play) { c.selected } else { c.accent });
         self.sign(cv, sign, play, Face::Small, if self.hot(&play) { c.selected_text } else { c.on_accent });
         let alt = (msg != 0).then_some(Act::MsgMenu(msg));
-        self.hits.push(Hit { r: play.intersect(&area), act: Act::Audio(clip.url.clone(), None), alt: alt.clone() });
+        let act = if inline { Act::Audio(clip.url.clone(), None) } else { Act::Play(clip.original.clone()) };
+        self.hits.push(Hit { r: play.intersect(&area), act, alt: alt.clone() });
         let left = play.right() + pad;
         let seconds = if len > 0 { len.div_ceil(48000) as u64 } else { clip.duration };
         let stamp = if len > 0 && r.w > self.px(230.0) {
@@ -230,8 +252,11 @@ impl App {
         let y = r.y + self.px(14.0);
         self.txt(cv, &stamp, end - time, y, time, Face::Small, c.muted);
         let name = Rect::new(left, r.y, (end - left - time - pad).max(0), self.px(25.0));
-        self.txt(cv, &clip.name, left, y, name.w, Face::Small, c.link);
-        self.hits.push(Hit { r: name.intersect(&area), act: Act::Play(clip.original.clone()), alt: alt.clone() });
+        let external = !clip.original.is_empty();
+        self.txt(cv, &clip.name, left, y, name.w, Face::Small, if external { c.link } else { c.text });
+        if external {
+            self.hits.push(Hit { r: name.intersect(&area), act: Act::Play(clip.original.clone()), alt: alt.clone() });
+        }
         let bar = Rect::new(left, name.bottom(), end - left, r.bottom() - name.bottom() - self.px(4.0));
         if bar.w <= 0 {
             return;
@@ -253,7 +278,13 @@ impl App {
                 cv.fill(Rect::new(left + x, cy - h / 2, self.px(2.0), h), if x < front { c.accent } else { c.muted });
             }
         }
-        self.hits.push(Hit { r: bar.intersect(&area), act: Act::Audio(clip.url.clone(), Some((left, bar.w))), alt });
+        if inline {
+            self.hits.push(Hit {
+                r: bar.intersect(&area),
+                act: Act::Audio(clip.url.clone(), Some((left, bar.w))),
+                alt,
+            });
+        }
     }
 
     pub fn audio_status(&self) -> String {
@@ -261,5 +292,25 @@ impl App {
             Some(p) => format!("{} / {}", p.pos / 48000, p.len / 48000),
             None => "idle".into(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn only_voice_messages_keep_a_waveform_when_the_codec_needs_another_player() {
+        let a: Attachment = serde_json::from_value(json!({
+            "id": "42", "content_type": "audio/mp4", "filename": "voice.m4a",
+            "duration": "13", "waveform": "Af8=", "proxy_url": "https://media.example/voice.m4a"
+        }))
+        .unwrap();
+        assert!(Clip::from_file(&a, 0).is_none());
+        let clip = Clip::from_file(&a, VOICE_MESSAGE).unwrap();
+        assert!(!clip.inline);
+        assert_eq!(clip.wave, [1, 255]);
+        assert_eq!(clip.duration, 13);
     }
 }

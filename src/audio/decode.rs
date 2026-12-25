@@ -37,7 +37,7 @@ impl<'a> Track<'a> {
     pub fn fill(&mut self, at: usize, out: &mut [f32]) -> Result<(), String> {
         match self {
             Self::Wave(w) => {
-                for (i, pair) in out.chunks_exact_mut(2).enumerate() {
+                for (i, pair) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
                     let pos = (at + i) * w.rate;
                     let a = pos / 48000;
                     let b = (a + 1).min(w.data.len() / w.stride - 1);
@@ -138,8 +138,16 @@ impl<'a> Stream<'a> {
             }
             let sizes = b.get(27..27 + head[26] as usize)?;
             b = &b[27 + sizes.len()..];
-            for &n in sizes {
-                let (part, rest) = b.split_at_checked(n as usize)?;
+            // Lacing uses several bytes for a large packet. Borrow its whole
+            // slice unless the packet actually crosses a page boundary.
+            let mut size = 0;
+            for (i, &n) in sizes.iter().enumerate() {
+                size += n as usize;
+                if n == 255 && i + 1 < sizes.len() {
+                    continue;
+                }
+                let (part, rest) = b.split_at_checked(size)?;
+                size = 0;
                 b = rest;
                 if pending.is_empty() {
                     pending = Cow::Borrowed(part);

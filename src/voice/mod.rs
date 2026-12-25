@@ -18,7 +18,7 @@ mod video;
 mod wire;
 
 pub use cues::{Cue, Cues, TAIL};
-pub use sound::{soft, Check, Chime, Ports, Speakers, SCREEN};
+pub use sound::{soft, Check, Chime, Microphone, Ports, Speakers, SCREEN};
 pub use video::{formats, look, Picture, Screen, State};
 
 use crate::net::{dial, spawn, Sock};

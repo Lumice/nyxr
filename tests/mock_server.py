@@ -633,6 +633,9 @@ class H(BaseHTTPRequestHandler):
                     res = json.loads(data)
                 else:
                     files.append((re.search(rb'filename="([^"]+)"', head)[1].decode(), len(data)))
+                    if files[-1][0] == "voice-message.ogg":
+                        import mock_audio
+                        mock_audio.recording = data
             res["_files"] = files
             return res
         return json.loads(raw) if raw else {}
@@ -678,6 +681,10 @@ class H(BaseHTTPRequestHandler):
                 if path.endswith(".sha256"):
                     data = (hashlib.sha256(data).hexdigest() + "  " + path.split("/")[-1][:-7] + "\n").encode()
                 return self.out(data, kind="application/octet-stream")
+            if path == "/files/voice-message.ogg":
+                import mock_audio
+                LOG.append(["GET", path, {}])
+                return self.out(mock_audio.recording, kind="audio/ogg")
             if path in ("/files/voice.wav", "/files/test.wav"):
                 import mock_audio
                 LOG.append(["GET", path, {}])
@@ -835,6 +842,11 @@ class H(BaseHTTPRequestHandler):
                 threading.Timer(.2, lambda: self.post(message(m[1], USERS[1], "hey <@1000>", mentions=[ME]))).start()
             x = message(m[1], ME, text, nonce=b.get("nonce"))
             for i, (name, n) in enumerate(b.get("_files", [])):
+                if b.get("flags") == 8192:
+                    import mock_audio
+                    x["flags"] = 8192
+                    x["attachments"].append(mock_audio.received(BASE, snow, b))
+                    continue
                 said = next((a for a in b.get("attachments", []) if a["id"] == i), {})
                 kept = {k: said[k] for k in ("description", "flags") if k in said}
                 x["attachments"].append({"id": snow(), "filename": name, "size": n, **pic(name, 640, 360), **kept})
