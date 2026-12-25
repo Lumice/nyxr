@@ -628,6 +628,7 @@ pub struct GuildSettings {
     pub mute_config: Muting,
     pub suppress_everyone: bool,
     pub suppress_roles: bool,
+    pub mobile_push: Option<bool>,
     #[serde(deserialize_with = "nul")]
     pub unread_badges: Option<i32>,
     #[serde(deserialize_with = "nul")]

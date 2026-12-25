@@ -265,6 +265,7 @@ pub enum Act {
     Silence(Id, Id),
     /// Which messages of a channel or category notify.
     Levels(Id),
+    ServerAlerts(Id),
     /// The threads of a channel, or tags.
     Threads(Id, threads::Tab),
     MoreThreads,
@@ -359,7 +360,7 @@ pub enum Popup {
     Case(Box<crate::judge::Case>),
     Report(Box<crate::report::Report>),
     Threads(Threads),
-    Friends { circle: Circle, scroll: f32 },
+    Friends { circle: Circle, q: String, scroll: f32 },
     Menu { x: i32, y: i32, items: Vec<(String, Act)> },
     Zoom(Zoom),
     Profile(Sheet),
@@ -667,8 +668,7 @@ impl Data {
         let parent = self.channels.get(&c.parent_id).and_then(|p| self.over(p));
         pick(self.over(c).and_then(|o| o.message_notifications))
             .or_else(|| pick(parent.and_then(|o| o.message_notifications)))
-            .or_else(|| pick(self.gset.get(&c.guild_id).map(|g| g.message_notifications)))
-            .unwrap_or_else(|| self.guild(c.guild_id).map_or(0, |g| if g.large { 1 } else { g.level }))
+            .unwrap_or_else(|| self.server_level(c.guild_id))
     }
 }
 
@@ -3421,13 +3421,15 @@ impl App {
             Act::Complete(i) => self.accept(i),
             Act::GuildMenu(g) => {
                 let level = self.d.gset.get(&g).map_or(3, |s| s.message_notifications);
-                let mut items = vec![("Mark all as read".into(), Act::MarkGuild(g)), self.mute_item(g, 0, "server")];
+                let mut items = vec![("Mark all as read".into(), Act::MarkGuild(g))];
+                items.extend(self.mute_items(g, 0, "server"));
                 for (n, name) in [(0, "all messages"), (1, "only mentions"), (2, "nothing")] {
                     if n != level {
                         let a = Act::Notify(g, 0, crate::notify::Change::Level(n));
                         items.push((format!("Notify for {name}"), a));
                     }
                 }
+                items.push(("Mentions and mobile alerts".into(), Act::ServerAlerts(g)));
                 items.push(crate::admin::gap());
                 items.extend(self.move_items(crate::folders::What::Server(g)));
                 items.push(("Copy server ID".into(), Act::CopyText(g.to_string())));
@@ -3445,6 +3447,7 @@ impl App {
             }
             Act::Silence(g, c) => self.silence_menu(g, c),
             Act::Levels(c) => self.level_menu(c),
+            Act::ServerAlerts(g) => self.server_alerts(g),
             Act::MarkGuild(g) => {
                 let all: Vec<(Id, Id)> = self
                     .d
@@ -4216,6 +4219,10 @@ impl App {
                 a.q += &line;
                 return self.admin_typed();
             }
+            Some(Popup::Friends { q, scroll, .. }) => {
+                *q += &line;
+                *scroll = 0.0;
+            }
             Some(Popup::Places(p)) => p.paste(&line),
             Some(Popup::Switcher { q, sel }) => {
                 *q += &line;
@@ -4335,6 +4342,11 @@ impl App {
                     return self.answer();
                 }
                 edit_line(&mut a.q, &e);
+            }
+            Some(Popup::Friends { q, scroll, .. }) => {
+                if edit_line(q, &e) {
+                    *scroll = 0.0;
+                }
             }
             Some(Popup::Picker { q, scroll, .. }) => {
                 if e.k == K::Enter {

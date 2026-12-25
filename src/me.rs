@@ -536,11 +536,7 @@ impl App {
                 for g in &self.d.guilds {
                     let set = self.d.gset.get(&g.id);
                     let muted = set.is_some_and(|s| s.muted && !s.mute_config.over());
-                    let level = match set.map_or(3, |s| s.message_notifications) {
-                        0 => 0,
-                        2 => 2,
-                        _ => 1,
-                    };
+                    let level = self.d.server_level(g.id) as usize;
                     let to = |n| Act::Notify(g.id, 0, Change::Level(n));
                     v.push(Line {
                         text: g.name.clone(),
@@ -555,6 +551,7 @@ impl App {
                             ("All", to(0)),
                             ("Mentions", to(1)),
                             ("Nothing", to(2)),
+                            ("More", Act::ServerAlerts(g.id)),
                         ],
                         chosen: Some(level + 1),
                         ..Default::default()

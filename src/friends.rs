@@ -2,13 +2,14 @@
 
 use crate::admin::{ask, req, sure, Line, Listing};
 use crate::app::*;
-use crate::canvas::Canvas;
+use crate::canvas::{Canvas, Rect};
 use crate::model::*;
 use serde_json::{json, Value};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Circle {
     Friends,
+    Online,
     Requests,
     Blocked,
 }
@@ -26,6 +27,37 @@ impl Data {
 
     pub fn blocked(&self, u: Id) -> bool {
         self.bond(u) == BLOCKED
+    }
+
+    fn offline(&self, user: Id) -> bool {
+        matches!(self.here.get(&user).map(|p| p.status.as_str()), None | Some("" | "offline" | "invisible"))
+    }
+
+    fn in_circle(&self, circle: Circle, query: &str) -> Vec<&Relationship> {
+        let q = query.trim().trim_start_matches('@').to_lowercase();
+        let id = q.parse::<Id>().ok();
+        let mut rows: Vec<_> = self
+            .friends
+            .values()
+            .filter(|r| match circle {
+                Circle::Friends => r.kind == FRIEND,
+                Circle::Online => r.kind == FRIEND && !self.offline(r.id),
+                Circle::Requests => matches!(r.kind, ASKED_ME | ASKED),
+                Circle::Blocked => r.kind == BLOCKED,
+            })
+            .filter(|r| {
+                q.is_empty()
+                    || r.nickname.to_lowercase().contains(&q)
+                    || Some(r.id) == id
+                    || self.users.get(&r.id).is_some_and(|u| {
+                        u.display().to_lowercase().contains(&q) || u.handle().to_lowercase().contains(&q)
+                    })
+            })
+            .collect();
+        rows.sort_by_cached_key(|r| {
+            (r.kind, circle == Circle::Friends && self.offline(r.id), self.user_name(r.id, 0).to_lowercase())
+        });
+        rows
     }
 
     /// How many people wait for an answer to their friend request.
@@ -89,7 +121,7 @@ impl App {
 
     pub fn open_friends(&mut self, circle: Circle) {
         self.under = None;
-        self.popup = Some(Popup::Friends { circle, scroll: 0.0 });
+        self.popup = Some(Popup::Friends { circle, q: String::new(), scroll: 0.0 });
     }
 
     /// A relationship began, changed or ended.
@@ -111,25 +143,17 @@ impl App {
         self.all();
     }
 
-    fn friend_lines(&self, circle: Circle) -> Listing {
-        let kinds: &[u8] = match circle {
-            Circle::Friends => &[FRIEND],
-            Circle::Requests => &[ASKED_ME, ASKED],
-            Circle::Blocked => &[BLOCKED],
-        };
+    fn friend_lines(&self, circle: Circle, q: &str) -> Listing {
         let status = |u: Id| self.d.here.get(&u).map_or("", |p| p.status.as_str());
-        let away = |u: Id| matches!(status(u), "" | "offline" | "invisible");
-        let mut v: Vec<&Relationship> = self.d.friends.values().filter(|r| kinds.contains(&r.kind)).collect();
-        v.sort_by_cached_key(|r| {
-            (r.kind, circle == Circle::Friends && away(r.id), self.d.user_name(r.id, 0).to_lowercase())
-        });
-        let rows: Vec<Line> = v
+        let rows: Vec<Line> = self
+            .d
+            .in_circle(circle, q)
             .into_iter()
             .map(|r| {
                 let mut sub = match r.kind {
                     ASKED_ME => "wants to be your friend".to_string(),
                     ASKED => "has not answered yet".into(),
-                    FRIEND if away(r.id) => String::new(),
+                    FRIEND if self.d.offline(r.id) => String::new(),
                     FRIEND => match status(r.id) {
                         "dnd" => "do not disturb",
                         s => s,
@@ -138,7 +162,7 @@ impl App {
                     _ => String::new(),
                 };
                 if let Some(t) = self.d.here.get(&r.id).and_then(|p| p.custom_status.as_ref()) {
-                    if r.kind == FRIEND && !t.text.is_empty() {
+                    if r.kind == FRIEND && !sub.is_empty() && !t.text.is_empty() {
                         sub += &format!(", {}", t.text);
                     }
                 }
@@ -157,14 +181,16 @@ impl App {
                 if r.kind == FRIEND {
                     acts.insert(0, ("Message", Act::Message(r.id)));
                 }
-                let col = (r.kind == FRIEND && away(r.id)).then_some(self.theme.colors.muted);
+                let col = (r.kind == FRIEND && self.d.offline(r.id)).then_some(self.theme.colors.muted);
                 let main = Some(Act::FullProfile(r.id));
                 Line { text: self.d.user_name(r.id, 0), sub, col, main, acts, ..Default::default() }
             })
             .collect();
         let note = match (rows.is_empty(), circle) {
             (false, _) => "",
+            _ if !q.trim().is_empty() => "Nobody matches.",
             (_, Circle::Friends) => "Ask a friend for their name and tag, like mira#0042.",
+            (_, Circle::Online) => "No friends online.",
             (_, Circle::Requests) => "No open requests.",
             _ => "Nobody is blocked.",
         };
@@ -173,20 +199,49 @@ impl App {
         (note.into(), top, rows)
     }
 
-    pub fn friends_view(&mut self, cv: &mut Canvas, circle: Circle, scroll: f32) -> f32 {
+    pub fn friends_view(&mut self, cv: &mut Canvas, circle: Circle, q: &str, scroll: f32) -> f32 {
         let n = self.d.requests();
         let asks = if n > 0 { format!("Requests ({n})") } else { "Requests".into() };
-        let tabs = [("Friends", Circle::Friends), (&asks, Circle::Requests), ("Blocked", Circle::Blocked)]
-            .map(|(s, c)| (s, Act::Friends(c), c == circle))
-            .to_vec();
+        let tabs = [
+            ("Friends", Circle::Friends),
+            ("Online", Circle::Online),
+            (&asks, Circle::Requests),
+            ("Blocked", Circle::Blocked),
+        ]
+        .map(|(s, c)| (s, Act::Friends(c), c == circle))
+        .to_vec();
         let area = self.shell(cv, "Friends", tabs);
-        self.rows_view(cv, area, self.friend_lines(circle), scroll)
+        let h = self.px(36.0);
+        self.field(cv, Rect::new(area.x, area.y, area.w, h), q, "Name, nickname or ID");
+        let top = h + self.px(8.0);
+        let rows = Rect::new(area.x, area.y + top, area.w, area.h - top);
+        self.rows_view(cv, rows, self.friend_lines(circle, q), scroll)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_keeps_requests_and_blocks_out_of_online_friends() {
+        let mut d = Data::default();
+        for (id, kind, status) in
+            [(1, FRIEND, "idle"), (2, FRIEND, "invisible"), (3, ASKED_ME, "online"), (4, BLOCKED, "online")]
+        {
+            d.friends.insert(id, Relationship { id, kind, ..Default::default() });
+            d.here.insert(id, Presence { status: status.into(), ..Default::default() });
+        }
+        d.users.insert(1, User { username: "tea".into(), global_name: "Mira".into(), tag: 42, ..Default::default() });
+        d.friends.get_mut(&1).unwrap().nickname = "Mimi".into();
+        assert_eq!(d.in_circle(Circle::Online, "").len(), 1);
+        for q in [" @Tea#0042 ", "MIRA", "mim", "1"] {
+            assert_eq!(d.in_circle(Circle::Friends, q)[0].id, 1);
+        }
+        assert_eq!(d.in_circle(Circle::Online, "")[0].id, 1);
+        assert_eq!(d.in_circle(Circle::Requests, "3")[0].id, 3);
+        assert_eq!(d.in_circle(Circle::Blocked, "4")[0].id, 4);
+    }
 
     #[test]
     fn names_with_and_without_digits() {
