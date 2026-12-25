@@ -40,6 +40,10 @@
 
 - Share a screen or window, without its sound. Linux only for now.
 
+**Linux**
+
+- Copy and paste work on Wayland without `wl-clipboard`.
+
 ## 0.2.0
 
 - Watch the screen that someone shares in a call: press "live" next to their name.

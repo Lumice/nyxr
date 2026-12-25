@@ -119,9 +119,9 @@ yourself, unpack it and run `./install.sh`. Or build it with Rust:
 
 All of them install to `~/.local`. Set `PREFIX` for another place.
 
-Optional programs it uses when present: `wl-clipboard` (paste and copy),
-`notify-send` (notifications), `mpv` (videos), `kdialog` or `zenity` (attach and
-save).
+Optional programs it uses when present: `notify-send`
+(notifications), `mpv` (videos), `kdialog` or `zenity` (attach and save), and
+`wl-clipboard` (keeps what you copied after nyxr is closed).
 Calls need `libopus` and the PulseAudio client library, which most desktops
 already have, and PipeWire or PulseAudio. The list of microphones and speakers
 needs `pactl`. Watching a shared screen needs FFmpeg's `libavcodec`, version 61, 62

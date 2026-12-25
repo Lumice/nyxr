@@ -184,7 +184,9 @@ impl ApplicationHandler<Ev> for Win {
         // It reads from the connection, which closes with the event loop.
         #[cfg(target_os = "linux")]
         if let Some(d) = self.dnd.take() {
-            d.stop();
+            if let Some(text) = d.stop() {
+                crate::os::hand_over(&text);
+            }
         }
     }
 
