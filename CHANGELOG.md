@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 - Watch the screen that someone shares in a call: press "live" next to their name.
   It is shown above the chat or in the whole window. Linux only for now.
