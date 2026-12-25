@@ -23,6 +23,8 @@ pub enum Do {
     ChoosePicture,
     Create,
     Search,
+    Categories,
+    Category(Option<Id>),
     More,
     JoinListed(Id),
 }
@@ -44,6 +46,11 @@ pub struct Panel {
     q: String,
     name: String,
     find: String,
+    /// Zero is a category, so only None means all of them.
+    category: Option<Id>,
+    categories: Vec<Category>,
+    loading_categories: bool,
+    query: String,
     /// The invite being previewed.
     code: Option<String>,
     /// The new server's picture: its file name and data.
@@ -102,6 +109,14 @@ pub struct Room {
     recipients: Vec<User>,
 }
 
+#[derive(Deserialize)]
+pub struct Category {
+    #[serde(deserialize_with = "id")]
+    id: Id,
+    #[serde(default, deserialize_with = "nul")]
+    name: String,
+}
+
 /// One server of the public list.
 #[derive(Deserialize, Default, Debug)]
 #[serde(default)]
@@ -140,6 +155,7 @@ pub enum Reply {
     Refused(String),
     Made(Result<Id, String>),
     Listed(String, Result<Page, String>),
+    Categories(Result<Vec<Category>, String>),
     Picture(String, Vec<u8>),
 }
 
@@ -221,8 +237,14 @@ impl App {
             Do::Tab(t) => {
                 let Some(p) = self.panel_mut() else { return };
                 (p.tab, p.scroll, p.error, p.busy) = (t, 0.0, None, false);
-                if t == Tab::Discover && p.listed.is_empty() {
-                    return self.browse(false);
+                if t == Tab::Discover {
+                    let empty = p.listed.is_empty();
+                    if p.categories.is_empty() {
+                        self.load_categories();
+                    }
+                    if empty {
+                        return self.browse(false);
+                    }
                 }
             }
             Do::Preview => return self.preview_invite(),
@@ -230,6 +252,22 @@ impl App {
             Do::ChoosePicture => return self.pick(false, |n, d| Ev::Places(Reply::Picture(n, d))),
             Do::Create => return self.create_guild(),
             Do::Search => return self.browse(false),
+            Do::Categories => {
+                let Some(p) = self.panel_mut() else { return };
+                if p.categories.is_empty() {
+                    return self.load_categories();
+                }
+                let mut items = vec![("All categories".into(), Act::Servers(Do::Category(None)))];
+                for c in &p.categories {
+                    items.push((c.name.clone(), Act::Servers(Do::Category(Some(c.id)))));
+                }
+                self.over(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
+            }
+            Do::Category(id) => {
+                let Some(p) = self.panel_mut() else { return };
+                p.category = id;
+                self.browse(false);
+            }
             Do::More => return self.browse(true),
             Do::JoinListed(g) => {
                 if self.d.guild(g).is_some() {
@@ -358,14 +396,34 @@ impl App {
         self.all();
     }
 
+    fn load_categories(&mut self) {
+        let Some(p) = self.panel_mut().filter(|p| !p.loading_categories) else { return };
+        p.loading_categories = true;
+        self.net.side(|h| Some(Ev::Places(Reply::Categories(h.get("/discovery/categories")))));
+        self.all();
+    }
+
     fn browse(&mut self, more: bool) {
         let Some(p) = self.panel_mut() else { return };
+        let more = more && p.query == p.find.trim();
+        if p.find.trim().encode_utf16().count() > 100 {
+            p.error = Some("Shorten the search to 100 characters.".into());
+            p.listed.clear();
+            p.total = 0;
+            p.want = None;
+            return self.all();
+        }
         let at = if more { p.listed.len() } else { 0 };
         let mut path = format!("/discovery/guilds?limit={PAGE}&offset={at}");
         if !p.find.trim().is_empty() {
             path += &format!("&query={}", enc(p.find.trim()));
         }
+        if let Some(id) = p.category {
+            path += &format!("&category={id}");
+        }
         if !more {
+            p.query = p.find.trim().into();
+            p.total = 0;
             p.listed.clear();
             p.scroll = 0.0;
         }
@@ -396,6 +454,12 @@ impl App {
                 if let Some(p) = self.panel_mut() {
                     (p.busy, p.error) = (false, Some(e));
                 }
+            }
+            Reply::Categories(result) => {
+                let Some(p) = self.panel_mut() else { return };
+                p.loading_categories = false;
+                p.categories = result.unwrap_or_default();
+                p.categories.retain(|c| !c.name.trim().is_empty());
             }
             Reply::Listed(path, r) => {
                 let Some(p) = self.panel_mut().filter(|p| p.want.as_ref() == Some(&path)) else { return };
@@ -514,7 +578,21 @@ impl App {
         area.y += gap;
         area.h -= gap;
         let q = p.field().clone();
-        self.field(cv, Rect::new(area.x, area.y, area.w - bw - gap, fh), &q, hint);
+        let mut input = Rect::new(area.x, area.y, area.w - bw - gap, fh);
+        if p.tab == Tab::Discover {
+            let label = if p.loading_categories {
+                "Loading categories"
+            } else if p.categories.is_empty() {
+                "Retry categories"
+            } else {
+                p.categories.iter().find(|c| Some(c.id) == p.category).map_or("All categories", |c| c.name.as_str())
+            };
+            let width = self.px(200.0).min(input.w / 2);
+            let at = Rect::new(input.right() - width, input.y, width, fh);
+            self.button(cv, at, label, Act::Servers(Do::Categories), p.category.is_some());
+            input.w -= width + gap;
+        }
+        self.field(cv, input, &q, hint);
         let go = if p.busy { "Creating" } else { label };
         self.button(cv, Rect::new(area.right() - bw, area.y, bw, fh), go, Act::Servers(act), true);
         area.y += fh + gap;
