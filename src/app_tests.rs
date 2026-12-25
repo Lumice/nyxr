@@ -689,3 +689,31 @@ fn a_role_of_mine_calls_me() {
     m.mention_roles = vec![8, 7];
     assert!(d.a.d.calls_me(&m));
 }
+
+#[test]
+fn typing_repaints_just_the_editor_until_the_text_wraps() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.paint();
+    let editor = d.a.area_ed;
+    assert!(!editor.empty());
+    d.a.typed("hello");
+    assert_eq!(d.a.dirty, editor);
+    d.paint();
+    let partial = d.px.clone();
+    d.a.all();
+    d.paint();
+    assert!(partial == d.px);
+
+    d.a.typed(&" more".repeat(100));
+    assert_eq!(d.a.dirty, Rect::new(0, 0, 1100, 740));
+    d.paint();
+    assert!(d.a.area_ed.h > editor.h);
+    d.a.typed(" :smil");
+    assert!(d.a.comp.is_some());
+    assert_eq!(d.a.dirty, Rect::new(0, 0, 1100, 740));
+    d.paint();
+    d.a.key(KeyIn { k: K::Tab, text: String::new(), ctrl: false, shift: false, alt: false });
+    assert!(d.a.comp.is_none());
+    assert_eq!(d.a.dirty, Rect::new(0, 0, 1100, 740));
+}

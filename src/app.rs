@@ -1362,6 +1362,7 @@ impl App {
     fn insert(&mut self, s: &str) {
         self.ed.insert_string(s, None);
         self.edited();
+        self.all();
     }
 
     fn edited(&mut self) {
@@ -1381,7 +1382,6 @@ impl App {
                 });
             }
         }
-        self.all();
     }
 
     fn complete(&mut self) {
@@ -4142,7 +4142,18 @@ impl App {
                     if let Some(t) = cut {
                         self.copy(&t);
                     }
+                    let offered = self.comp.is_some();
                     self.edited();
+                    // A change in height moves the conversation. Suggestions also reach above the editor.
+                    let same = self.ed.with_buffer(|b| {
+                        let lines = b.layout_runs().take(10).count().max(1) as i32;
+                        lines <= 9 && lines * b.metrics().line_height as i32 == self.area_ed.h
+                    });
+                    if same && !self.area_ed.empty() && !offered && self.comp.is_none() {
+                        self.dirty = self.dirty.union(&self.area_ed);
+                    } else {
+                        self.all();
+                    }
                 }
             },
         }
