@@ -512,6 +512,15 @@ impl App {
 
     pub fn message_items(&self, m: &Message) -> Vec<(String, Act)> {
         let mut v = Vec::new();
+        let system_dm =
+            self.d.channels.get(&m.channel_id).is_some_and(|c| c.kind == 1 && c.recipients.iter().any(|u| u.id == 0));
+        if matches!(m.kind, 0 | 19) && !system_dm && self.may_delete(m) && (m.previews_hidden() || !m.embeds.is_empty())
+        {
+            let label = if m.previews_hidden() { "Show link previews" } else { "Hide link previews" };
+            let path = format!("/channels/{}/messages/{}", m.channel_id, m.id);
+            let body = json!({"flags": m.flags ^ SUPPRESS_EMBEDS});
+            v.push((label.into(), Act::Do(Box::new(req("PATCH", path, body, "")))));
+        }
         if self.d.can_in(m.channel_id, PINS) {
             let path = format!("/channels/{}/pins/{}", m.channel_id, m.id);
             v.push(if m.pinned {

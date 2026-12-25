@@ -2447,7 +2447,7 @@ impl App {
         let tail = m.edited_timestamp.is_some().then_some("(edited)");
         let own = Snapshot {
             content: m.content.clone(),
-            embeds: m.embeds.clone(),
+            embeds: if m.previews_hidden() { Vec::new() } else { m.embeds.clone() },
             attachments: m.attachments.clone(),
             stickers: m.stickers.clone(),
         };

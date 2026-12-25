@@ -3661,7 +3661,7 @@ impl App {
                 fav(&a.filename, Keep::file(chan, id, a.id, &a.media.url));
             }
         }
-        for (n, e) in m.embeds.iter().enumerate() {
+        for (n, e) in m.embeds.iter().enumerate().filter(|_| !m.previews_hidden()) {
             if e.image.is_some() || e.video.is_some() || e.thumbnail.is_some() {
                 fav(if e.kind == "gifv" { "this GIF" } else { "this preview" }, Keep::embed(chan, id, n, e));
             }
@@ -4568,6 +4568,9 @@ fn amend(m: &mut Message, p: MessagePatch) {
     }
     if let Some(a) = p.attachments {
         m.attachments = a;
+    }
+    if let Some(flags) = p.flags {
+        m.flags = flags;
     }
     if let Some(p) = p.pinned {
         m.pinned = p;

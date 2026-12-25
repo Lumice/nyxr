@@ -1,0 +1,23 @@
+size 1100 740
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 900
+type https://klipy.com/gifs/0
+key enter
+wait 700
+press-right MsgMenu($mine)
+wait 500
+press Do(*PATCH*flags
+wait 600
+check hidden
+shot preview-hidden.png
+press-right MsgMenu($mine)
+wait 400
+press Do(*PATCH*flags
+wait 600
+check restored
+shot preview-back.png

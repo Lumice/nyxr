@@ -794,3 +794,28 @@ fn reply_mentions_follow_the_recipient_and_stay_with_the_draft() {
     assert!(matches!(a.reply_to(991), Reply::Plain(991)));
     assert!(matches!(from::<Reply>(json!(990)), Reply::Plain(990)));
 }
+
+#[test]
+fn preview_menu_keeps_other_flags_and_follows_partial_updates() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let mut m = msg(1000, GENERAL, ME);
+    m.flags = 4096;
+    let action = |a: &App, m: &Message| a.message_items(m).into_iter().find(|(s, _)| s.ends_with("link previews"));
+    assert!(action(&d.a, &m).is_none());
+    m.embeds.push(Embed::default());
+    let Some((label, Act::Do(r))) = action(&d.a, &m) else { panic!() };
+    assert_eq!(label, "Hide link previews");
+    assert_eq!(r.body, json!({"flags":4100}));
+    assert_eq!(r.path, "/channels/100/messages/1000");
+    m.author.id = MIRA;
+    m.channel_id = 888;
+    assert!(action(&d.a, &m).is_none());
+    d.on(Ev::Update(Box::new(from(json!({"channel_id":GENERAL,"id":1000,"flags":"4100"})))));
+    let mut m = d.a.log().msgs.last().unwrap().clone();
+    assert!(m.previews_hidden());
+    m.author.id = ME;
+    let Some((label, Act::Do(r))) = action(&d.a, &m) else { panic!() };
+    assert_eq!(label, "Show link previews");
+    assert_eq!(r.body, json!({"flags":4096}));
+}
