@@ -5,7 +5,7 @@ use crate::app::{Act, App, Hit};
 use crate::canvas::{with_alpha, Canvas, Rect};
 use crate::icons::Sign;
 use crate::model::VoiceState;
-use crate::view::Face;
+use crate::view::{Face, EDGE};
 use crate::voice::{self, Picture, Screen, State, SCREEN};
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -498,7 +498,7 @@ impl App {
             self.centre(cv, &s, r, Face::Small, col);
             self.on(r, Act::WatchFit);
         }
-        let x = all.x + self.px(16.0);
+        let x = all.x + self.px(EDGE);
         self.txt(cv, &format!("{name}'s screen"), x, mid, right - x, Face::Small, c.muted);
 
         if state == State::Playing && cv.visible(&w.area) {

@@ -6,7 +6,7 @@ use crate::app::*;
 use crate::canvas::{Canvas, Rect};
 use crate::model::*;
 use crate::net::Ev;
-use crate::view::Face;
+use crate::view::{Face, EDGE};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -507,7 +507,7 @@ impl App {
     pub fn case_view(&mut self, cv: &mut Canvas, c: &Case) {
         let t = self.theme.clone();
         let col = &t.colors;
-        let p = self.px(18.0);
+        let p = self.px(EDGE);
         let w = self.px(500.0).min(self.size.0 - self.px(16.0));
         let (gap, label, chip) = (self.px(12.0), self.px(24.0), self.px(30.0));
         let inner = w - 2 * p;
@@ -815,7 +815,7 @@ impl App {
             cv.fill(Rect::new(r.x, r.y, self.px(3.0), r.h), c.accent);
         }
         let s = self.px(18.0);
-        let b = Rect::new(r.right() - s - self.px(16.0), r.y + self.px(8.0), s, s);
+        let b = Rect::new(r.right() - s - self.px(EDGE), r.y + self.px(8.0), s, s);
         cv.boxed(b, self.px(t.shape.radius as f32).min(self.px(4.0)), self.px(1.0), c.accent, c.bg);
         if on {
             cv.rrect(b.inset(self.px(4.0)), 0, c.accent);

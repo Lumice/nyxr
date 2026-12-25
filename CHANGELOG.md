@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Settings, server settings and moderation windows line up like the rest.
+
 ## 0.3.0
 
 **Moderation and servers**

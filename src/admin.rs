@@ -7,7 +7,7 @@ use crate::haul::{Load, Spot};
 use crate::model::*;
 use crate::net::Ev;
 use crate::order::Do;
-use crate::view::Face;
+use crate::view::{Face, EDGE};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -913,13 +913,13 @@ impl App {
     pub fn shell(&mut self, cv: &mut Canvas, title: &str, tabs: Vec<(&str, Act, bool)>) -> Rect {
         let t = self.theme.clone();
         let c = &t.colors;
-        let pad = self.px(14.0);
+        let pad = self.px(EDGE);
         let many = tabs.len() > 5 && self.size.0 >= self.px(660.0);
         let most = if many { (900.0, 640.0) } else { (780.0, 600.0) };
         let (w, h) = (self.px(most.0).min(self.size.0 - 2 * pad), self.px(most.1).min(self.size.1 - 2 * pad));
         let r = Rect::new((self.size.0 - w) / 2, (self.size.1 - h) / 2, w, h);
         self.panel(cv, r);
-        let close = Rect::new(r.right() - self.px(42.0), r.y + self.px(12.0), self.px(28.0), self.px(28.0));
+        let close = Rect::new(r.right() - pad - self.px(28.0), r.y + self.px(12.0), self.px(28.0), self.px(28.0));
         if many {
             let side = self.px(156.0);
             let line = self.px(t.shape.border.max(1) as f32);
@@ -940,12 +940,13 @@ impl App {
                 self.txt(cv, s, b.x + self.px(8.0), b.y + th / 2, b.w - self.px(12.0), Face::Ui, col);
                 self.on(b, act);
             }
-            self.button(cv, close, "x", Act::Close, false);
+            self.cross(cv, close, Act::Close);
             let (x, y) = (r.x + side + pad, r.y + self.px(48.0));
             return Rect::new(x, y, r.right() - pad - x, r.bottom() - y - pad / 2);
         }
-        self.txt(cv, title, r.x + pad, r.y + self.px(26.0), w - 2 * pad, Face::Name, c.bright);
-        self.button(cv, close, "x", Act::Close, false);
+        self.txt(cv, title, r.x + pad, r.y + self.px(26.0), w - 2 * pad - close.w, Face::Name, c.bright);
+        self.cross(cv, close, Act::Close);
+        let bare = tabs.is_empty();
         let mut x = r.x + pad;
         let mut y = r.y + self.px(48.0);
         for (s, act, on) in tabs {
@@ -958,7 +959,9 @@ impl App {
             self.tab(cv, Rect::new(x, y, tw, self.px(30.0)), s, act, on);
             x += tw + self.px(4.0);
         }
-        y += self.px(38.0);
+        if !bare {
+            y += self.px(38.0);
+        }
         self.rule(cv, r.x + pad, y, w - 2 * pad);
         y += self.px(8.0);
         Rect::new(r.x + pad, y, w - 2 * pad, r.bottom() - y - pad / 2)
@@ -979,11 +982,12 @@ impl App {
     pub fn rows_view(&mut self, cv: &mut Canvas, area: Rect, list: Listing, scroll: f32) -> f32 {
         let t = self.theme.clone();
         let c = &t.colors;
-        let (pad, rh) = (self.px(14.0), self.px(34.0));
+        let (pad, rh) = (self.px(EDGE), self.px(34.0));
         let rad = self.px(t.shape.radius as f32);
         let (note, top, rows) = list;
         let mut y = area.y;
-        let mut x = area.right();
+        // The words end where those of the rows below do.
+        let mut x = area.right() + self.px(4.0);
         if !note.is_empty() || !top.is_empty() {
             for (s, act) in top.into_iter().rev() {
                 let tw = self.tw(s, Face::Ui) + self.px(24.0);
@@ -1017,7 +1021,10 @@ impl App {
                 // Dots to hold it by.
                 let d = self.px(2.0);
                 for n in 0..6 {
-                    let at = (row.x + d + (n % 2) * 2 * d, row.y + rh / 2 - self.px(5.0) + (n / 2) * self.px(4.0));
+                    let at = (
+                        row.x + self.px(1.0) + (n % 2) * self.px(3.0),
+                        row.y + rh / 2 - self.px(5.0) + (n / 2) * self.px(4.0),
+                    );
                     cv.fill(Rect::new(at.0, at.1, d, d), c.faint);
                 }
             }
@@ -1026,8 +1033,7 @@ impl App {
                 self.txt(cv, &l.text, row.x + pad / 2, mid + self.px(4.0), row.w - pad, Face::Small, c.muted);
                 continue;
             }
-            // Rows that can be dragged leave room for the dots.
-            let mut x = row.x + pad / 2 + if load.is_some() { self.px(6.0) } else { 0 };
+            let mut x = row.x + pad / 2;
             if let Some(e) = &l.emoji {
                 let s = self.px(24.0);
                 let q = if l.sticker { self.sticker_req(e, s) } else { self.emoji_req(e, s) };
@@ -1147,9 +1153,9 @@ impl App {
 
     pub fn ask_view(&mut self, cv: &mut Canvas, a: &Ask) {
         let c = self.theme.colors.clone();
-        let p = self.px(16.0);
+        let p = self.px(EDGE);
         let w = self.px(420.0).min(self.size.0 - 2 * p);
-        let h = self.px(142.0);
+        let h = self.px(144.0);
         let r = Rect::new((self.size.0 - w) / 2, (self.size.1 - h) / 3, w, h);
         self.panel(cv, r);
         self.txt(cv, &a.title, r.x + p, r.y + self.px(24.0), w - 2 * p, Face::Name, c.bright);
@@ -1157,7 +1163,13 @@ impl App {
         let bw = self.px(90.0);
         let y = r.y + self.px(96.0);
         self.button(cv, Rect::new(r.right() - p - bw, y, bw, self.px(32.0)), "Save", Act::Answer, true);
-        self.button(cv, Rect::new(r.right() - p - 2 * bw, y, bw, self.px(32.0)), "Cancel", Act::Close, false);
+        self.button(
+            cv,
+            Rect::new(r.right() - p - 2 * bw - self.px(8.0), y, bw, self.px(32.0)),
+            "Cancel",
+            Act::Close,
+            false,
+        );
     }
 }
 
