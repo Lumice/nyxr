@@ -52,6 +52,15 @@ pub enum Ev {
         emoji: Option<Emoji>,
     },
     Ack(ReadState),
+    /// A page of recent mentions, for the question asked.
+    Mentions {
+        path: String,
+        res: Res<Vec<Message>>,
+    },
+    MentionGone(Id),
+    /// An answer about invites, new servers or the public list.
+    Places(crate::join::Reply),
+    Groups(crate::group::Reply),
     Typing {
         channel: Id,
         guild: Id,
@@ -735,6 +744,9 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
         "MESSAGE_REACTION_REMOVE" => p(d).map(|ev| Ev::Reaction { ev, add: false }),
         "GUILD_MEMBER_LIST_UPDATE" => p(d).map(|m| Ev::MemberList(Box::new(m))),
         "MESSAGE_ACK" => p(d).map(Ev::Ack),
+        "RECENT_MENTION_DELETE" => p::<Mix>(d).map(|x| Ev::MentionGone(x.message_id)),
+        "CHANNEL_RECIPIENT_ADD" => p(d).map(|x| Ev::Groups(crate::group::Reply::Joined(x))),
+        "CHANNEL_RECIPIENT_REMOVE" => p(d).map(|x| Ev::Groups(crate::group::Reply::Left(x))),
         "VOICE_STATE_UPDATE" => p(d).map(|v| Ev::VoiceState(Box::new(v))),
         "VOICE_SERVER_UPDATE" => p(d).map(|w| Ev::Way(Box::new(w))),
         "CALL_CREATE" | "CALL_UPDATE" => p(d).map(|c| Ev::Call(Box::new(c), false)),

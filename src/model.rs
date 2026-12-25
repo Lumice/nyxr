@@ -468,11 +468,15 @@ pub struct ReadState {
     pub last_message_id: Id,
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, Clone)]
 #[serde(default)]
 pub struct Folder {
     #[serde(deserialize_with = "ids")]
     pub guild_ids: Vec<Id>,
+    /// Its ID, name, colour and whatever else, kept as it came so that writing
+    /// the order back loses nothing.
+    #[serde(flatten)]
+    pub rest: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Deserialize, Default)]
@@ -500,6 +504,9 @@ pub struct Settings {
 #[serde(default)]
 pub struct Override {
     pub muted: bool,
+    /// Which messages light it up: 0 all, 1 mentions, 2 none, 3 inherit.
+    #[serde(deserialize_with = "nul")]
+    pub unread_badges: Option<i32>,
     #[serde(deserialize_with = "nul")]
     pub mute_config: Muting,
     #[serde(deserialize_with = "nul")]
@@ -531,6 +538,8 @@ pub struct GuildSettings {
     pub mute_config: Muting,
     pub suppress_everyone: bool,
     pub suppress_roles: bool,
+    #[serde(deserialize_with = "nul")]
+    pub unread_badges: Option<i32>,
     #[serde(deserialize_with = "nul")]
     pub channel_overrides: HashMap<String, Override>,
 }

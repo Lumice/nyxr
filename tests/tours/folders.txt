@@ -1,0 +1,33 @@
+size 1100 740
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type logs
+key enter
+wait 900
+type !folders
+key enter
+wait 900
+check closed
+shot folders-closed.png
+press Folders(Toggle(7))
+wait 500
+check open
+shot folders-open.png
+press-right View(Guild(
+wait 300
+press Folders(Move(Server(
+wait 900
+press-right Folders(Toggle(7))
+wait 300
+press Folders(Move(Folder(7), true))
+wait 900
+check moved
+shot folders-moved.png
+theme dusk
+wait 300
+shot folders-dusk.png
+press Folders(Toggle(7))
+wait 300
+check shut

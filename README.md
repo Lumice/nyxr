@@ -29,6 +29,15 @@ Unofficial. Not made or endorsed by Fluxer.
 - Pictures, files, GIFs, stickers and emoji, including animated ones
 - Threads and forums: posts with tags, search, archived ones, and who follows
 - Friends, friend requests and blocking
+- An inbox: recent mentions, which you can filter, mark read or remove, and
+  channels with something new
+- Join a server with an invite link or code, after seeing its name, picture and
+  size. Invite links in messages show as cards with a Join or Open button
+- Create a server, leave one, or find a public one
+- Group chats: start one, add people, remove them from your own, rename it,
+  change its picture, leave
+- Server folders and the order of your servers, as your account has them. Move a
+  server or folder up and down from its right-click menu
 - Favourite channels and saved media, in sync with your account
 - Voice channels and calls, with noise and echo removal that run on your
   computer, and a volume for each person
@@ -47,8 +56,9 @@ Unofficial. Not made or endorsed by Fluxer.
 - Eight themes, light and dark, your own from three colours, and separate sizes
   for text, emoji and reactions
 
-Not yet: video, screen sharing and stage channels. Calls need UDP, which some
-work and school networks block.
+Not yet: video, screen sharing and stage channels. Making folders, or moving a
+server into or out of one. Filtering public servers by category. Calls need
+UDP, which some work and school networks block.
 
 | | |
 | --- | --- |
@@ -78,6 +88,7 @@ stored in `~/.config/nyxr/session`, readable only by you.
 | Key | Action |
 | --- | --- |
 | Ctrl+K | Find a channel or person |
+| Ctrl+I | Inbox: mentions and unread channels |
 | Ctrl+F | Search messages: `from:name`, `in:channel`, `has:image` |
 | Ctrl+U | Show or hide the member list |
 | Ctrl+Shift+M | Mute or unmute yourself in a call |

@@ -8,6 +8,14 @@
   whole window as preview. Edit, rename, delete, copy and paste your own themes.
 - Colours of roles are made readable on the theme you use, and a font that isn't
   installed is replaced by one of the same kind.
+- An inbox (Ctrl+I): recent mentions with filters for @everyone, roles and this
+  server only, and unread channels. Mark them read or remove them.
+- Join a server or group chat by invite link or code, with a preview. Invite
+  links in messages show as cards.
+- Create a server with a name and picture, and search and join public servers.
+- Group chats: create, add and remove people, rename, change the picture, leave.
+- Server folders and the order of servers follow your account. Servers and
+  folders can be moved up and down.
 - Voice channels and calls: join, mute, deafen, ring a friend, see who talks, a
   volume for each person, and a choice of microphone and speakers. As their roles
   allow, moderators can mute people, move them or take them out.

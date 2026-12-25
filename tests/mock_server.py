@@ -12,6 +12,7 @@ import argparse, base64, colorsys, functools, hashlib, hmac, io, json, math, ran
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qs, unquote, urlparse
 from PIL import Image, ImageDraw
+import mock_places
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--port", type=int, default=8471)
@@ -122,7 +123,7 @@ for g in range(opt.guilds):
                    "members": [{"user": u, "nick": None, "avatar": "own" if i == 6 else None, "joined_at": "2025-03-04T10:00:00Z", "roles": [roles[i % 2]["id"]]} for i, u in enumerate(USERS)]})
 for i in (1, 2, 3):
     DMS.append({"id": snow(8e6), "type": 1, "recipients": [USERS[i]], "last_message_id": None})
-DMS.append({"id": snow(8e6), "type": 3, "name": "Trip planning", "recipients": USERS[4:7], "last_message_id": None})
+DMS.append({"id": snow(8e6), "type": 3, "name": "Trip planning", "owner_id": "1000", "recipients": USERS[4:7], "last_message_id": None})
 
 for c in [c for g in GUILDS for c in g["channels"] if c["type"] in (0, 5, 2)] + DMS:
     n = 260 if c.get("name") == "general" else 14
@@ -541,6 +542,8 @@ class H(BaseHTTPRequestHandler):
             return self.rest(method, path, q, b)
 
     def rest(self, method, path, q, b):
+        if a := mock_places.rest(method, path, q, b):
+            return self.out(*a)
         if path == "/auth/handoff/initiate":
             return self.out({"code": "WXYZ-1234", "poll_secret": "s", "expires_at": ""})
         if path.startswith("/auth/handoff/"):

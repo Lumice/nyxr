@@ -229,6 +229,10 @@ pub enum Act {
     /// How loud someone is, as a row to drag in.
     Volume(Id),
     Device(Box<crate::calls::Device>),
+    Inbox(crate::inbox::Do),
+    Servers(crate::join::Do),
+    Group(crate::group::Do),
+    Folders(crate::folders::Do),
 }
 
 /// What a size setting changes.
@@ -263,6 +267,9 @@ pub enum Popup {
     Profile(Sheet),
     Settings { page: me::Page, scroll: f32 },
     Maker(Box<Maker>),
+    Inbox(crate::inbox::Inbox),
+    Places(crate::join::Panel),
+    Group(crate::group::Pick),
 }
 impl Popup {
     /// Whether it is still there after a menu or question on top of it.
@@ -274,6 +281,9 @@ impl Popup {
                 | Popup::Friends { .. }
                 | Popup::Settings { .. }
                 | Popup::Maker(_)
+                | Popup::Inbox(_)
+                | Popup::Places(_)
+                | Popup::Group(_)
                 | Popup::Profile(Sheet { full: true, .. })
         )
     }
@@ -548,6 +558,10 @@ pub struct Config {
     pub smooth: bool,
     /// How loud people are, in percent, where that isn't 100.
     pub volumes: HashMap<Id, i32>,
+    /// The kinds of mention the inbox leaves out, as bits.
+    pub inbox_off: u8,
+    /// Server folders that are open, by ID.
+    pub folders: HashSet<i64>,
 }
 
 impl Config {
@@ -586,6 +600,10 @@ impl Config {
             volumes: (t.get("volumes").and_then(|v| v.as_table()).into_iter().flatten())
                 .filter_map(|(u, v)| Some((u.parse().ok()?, v.as_integer()?.clamp(0, 200) as i32)))
                 .collect(),
+            inbox_off: t.get("inbox_off").and_then(|v| v.as_integer()).unwrap_or(0) as u8,
+            folders: (t.get("folders").and_then(|v| v.as_array()).into_iter().flatten())
+                .filter_map(|v| v.as_integer())
+                .collect(),
             theme: s("theme").unwrap_or_else(|| "wired".into()),
             instance: s("instance").unwrap_or_else(|| "https://fluxer.com".into()),
             last: s("last_channel").and_then(|s| s.parse().ok()).unwrap_or(0),
@@ -611,6 +629,8 @@ impl Config {
         for (k, v) in [("microphone", &self.mic), ("speakers", &self.out)] {
             t.insert(k.into(), v.clone().into());
         }
+        t.insert("inbox_off".into(), i64::from(self.inbox_off).into());
+        t.insert("folders".into(), self.folders.iter().copied().collect::<Vec<i64>>().into());
         t.insert("noise_removal".into(), self.clean.into());
         t.insert("echo_removal".into(), self.echo.into());
         t.insert("icons".into(), self.icons.into());
@@ -694,6 +714,12 @@ pub struct App {
     pub popup: Option<Popup>,
     /// The window that a menu or question lies over.
     pub under: Option<Box<Popup>>,
+    /// Invites looked up this run, by code.
+    pub invites: HashMap<String, crate::join::Info>,
+    /// The server and channel to open once they are there; server 0 is a group.
+    pub arriving: Option<(Id, Id)>,
+    /// The group a chosen picture is for.
+    pub picture_for: Id,
     /// The profile being edited. It outlives its window, so nothing typed is lost.
     pub edits: Option<me::Form>,
     pub people: Option<People>,
@@ -859,6 +885,9 @@ impl App {
             sel: None,
             texts: Vec::new(),
             under: None,
+            invites: HashMap::new(),
+            arriving: None,
+            picture_for: 0,
             edits: None,
             hush: None,
             flash: None,
@@ -1594,6 +1623,11 @@ impl App {
         }
     }
 
+    /// Notes that someone's name and roles here are about to be shown.
+    pub fn want_member(&mut self, guild: Id, user: Id) {
+        self.ask.want(guild, user);
+    }
+
     /// Asks for the name and roles someone has in a server right now.
     pub fn ask_member(&mut self, guild: Id, user: Id) {
         self.ask.renew(guild, user);
@@ -1705,7 +1739,12 @@ impl App {
                     self.all();
                 }
             }
+            Ev::Places(r) => self.join_reply(r),
+            Ev::Groups(r) => self.group_reply(r),
+            Ev::Mentions { path, res } => self.mentions_came(path, res),
+            Ev::MentionGone(id) => self.unmention(id),
             Ev::Delete { channel, ids } => {
+                ids.iter().for_each(|id| self.unmention(*id));
                 if let Some(c) = self.d.channels.get_mut(&channel).filter(|c| c.is_thread()) {
                     c.message_count = c.message_count.saturating_sub(ids.len() as u32);
                     self.lay.forget(channel);
@@ -1760,6 +1799,7 @@ impl App {
                     self.d.users.entry(u.id).or_insert_with(|| u.clone());
                 }
                 self.put_channel(*c);
+                self.arrived();
                 self.all();
             }
             Ev::Bond(id, r) => self.bonded(id, r),
@@ -1803,6 +1843,8 @@ impl App {
             }
             Ev::GuildUp(g) => {
                 self.put_guild(*g);
+                self.order_guilds();
+                self.arrived();
                 self.lay.clear();
                 self.all();
             }
@@ -2111,13 +2153,12 @@ impl App {
     }
 
     fn settings(&mut self, mut s: Settings) {
-        let order: Vec<Id> = s.guild_folders.iter().flat_map(|f| f.guild_ids.iter().copied()).collect();
-        self.d.guilds.sort_by_key(|g| order.iter().position(|o| *o == g.id).unwrap_or(usize::MAX));
         if let Some(p) = Prefs::parse(&s.synced_preferences) {
             self.d.prefs = p;
         }
         self.d.prefs_raw = std::mem::take(&mut s.synced_preferences);
         self.d.set = s;
+        self.order_guilds();
     }
 
     fn ready(&mut self, r: Ready) {
@@ -2257,6 +2298,9 @@ impl App {
             self.pending.retain(|p| p.nonce != n);
         }
         let ping = !mine && self.d.pings_me(&m);
+        if ping {
+            self.mention_came(&m);
+        }
         let Some(c) = self.d.channels.get_mut(&chan) else { return };
         let before = c.last_message_id;
         c.last_message_id = before.max(id);
@@ -2400,6 +2444,10 @@ impl App {
             Act::Deafen => self.hush_self(true),
             Act::Ignore => self.ignore(),
             Act::Device(d) => self.set_device(*d),
+            Act::Inbox(d) => self.inbox_act(d),
+            Act::Servers(d) => self.join_act(d),
+            Act::Group(d) => self.group_act(d),
+            Act::Folders(d) => self.folder_act(d),
             Act::View(p) => {
                 self.place = p;
                 self.side_scroll = 0.0;
@@ -2504,6 +2552,7 @@ impl App {
                 items.extend(self.thread_items(id));
                 items.extend(self.invite_items(id));
                 items.extend(self.channel_items(id));
+                items.extend(self.group_items(id));
                 items.push(("Copy channel ID".into(), Act::CopyText(id.to_string())));
                 self.popup = Some(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
             }
@@ -2715,6 +2764,7 @@ impl App {
                 }
                 items.extend(self.first_channel(g).into_iter().flat_map(|c| self.invite_items(c)));
                 items.extend(self.guild_items(g));
+                items.extend(self.move_items(crate::folders::What::Server(g)));
                 items.push(("Copy server ID".into(), Act::CopyText(g.to_string())));
                 self.popup = Some(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
             }
@@ -3153,6 +3203,9 @@ impl App {
                 | Popup::Settings { scroll, .. }
                 | Popup::Threads(Threads { scroll, .. })
                 | Popup::Friends { scroll, .. }
+                | Popup::Inbox(crate::inbox::Inbox { scroll, .. })
+                | Popup::Places(crate::join::Panel { scroll, .. })
+                | Popup::Group(crate::group::Pick { scroll, .. })
                 | Popup::Admin(Admin { scroll, .. }),
             ) => {
                 *scroll = (*scroll - dy).max(0.0);
@@ -3205,6 +3258,7 @@ impl App {
             "m" if e.shift && self.voice.call.is_some() => return self.act(Act::Mute),
             "d" if e.shift && self.voice.call.is_some() => return self.act(Act::Deafen),
             "k" => return self.act(Act::Switcher),
+            "i" => return self.act(Act::Inbox(crate::inbox::Do::Open)),
             "g" => return self.act(Act::Picker(Tab::Gifs, None)),
             "e" => return self.act(Act::Picker(Tab::Emoji, None)),
             "s" => return self.act(Act::Picker(Tab::Favs, None)),
@@ -3334,6 +3388,7 @@ impl App {
         let soon = Some(Instant::now() + Duration::from_millis(350));
         match &mut self.popup {
             Some(Popup::Ask(a)) => a.q += &line,
+            Some(Popup::Places(p)) => p.paste(&line),
             Some(Popup::Switcher { q, sel }) => {
                 *q += &line;
                 *sel = 0;
@@ -3361,7 +3416,7 @@ impl App {
     }
 
     /// Asks for files. Without a display it makes one up.
-    fn pick(&self, many: bool, to: fn(String, Vec<u8>) -> Ev) {
+    pub(crate) fn pick(&self, many: bool, to: fn(String, Vec<u8>) -> Ev) {
         if self.headless {
             let mut png = std::io::Cursor::new(Vec::new());
             let _ = image::DynamicImage::new_rgb8(2, 2).write_to(&mut png, image::ImageFormat::Png);
@@ -3390,6 +3445,9 @@ impl App {
         }
         if matches!(self.popup, Some(Popup::Maker(_))) {
             return self.maker_key(&e);
+        }
+        if matches!(self.popup, Some(Popup::Places(_))) {
+            return self.join_key(&e);
         }
         let mut search = false;
         if self.zooming() {

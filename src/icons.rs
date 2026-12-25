@@ -13,6 +13,8 @@ const REST: Duration = Duration::from_millis(400);
 pub enum Sign {
     Favourites,
     Messages,
+    Add,
+    Inbox,
     Find,
     Look,
     Settings,
@@ -147,6 +149,12 @@ const HANG_UP: &[S] = &[
     Bold((17.2, 13.0), (19.3, 15.0), 4.4),
 ];
 const CROSS: &[S] = &[Line(&[(5.5, 5.5), (18.5, 18.5)]), Line(&[(18.5, 5.5), (5.5, 18.5)])];
+const INBOX: &[S] = &[
+    Line(&[(3.5, 13.5), (6.5, 5.0), (17.5, 5.0), (20.5, 13.5), (20.5, 19.0), (3.5, 19.0), (3.5, 13.5)]),
+    Line(&[(3.5, 13.5), (8.5, 13.5)]),
+    Line(&[(15.5, 13.5), (20.5, 13.5)]),
+    Arc(12.0, 13.5, 3.5, 0.0, 180.0),
+];
 const PLUS: &[S] = &[Line(&[(12.0, 4.5), (12.0, 19.5)]), Line(&[(4.5, 12.0), (19.5, 12.0)])];
 /// A microphone, a pair of headphones, and both struck through.
 macro_rules! mic {
@@ -203,6 +211,8 @@ impl Sign {
         match self {
             Sign::Favourites => ("★", "Favourites", "", STAR),
             Sign::Messages => ("@", "Direct messages", "", BUBBLE),
+            Sign::Add => ("add", "Join or create a server", "", PLUS),
+            Sign::Inbox => ("inbox", "Inbox", "Ctrl+I", INBOX),
             Sign::Find => ("find", "Find a channel or person", "Ctrl+K", FIND),
             Sign::Look => ("look", "Themes and sizes", "Ctrl+T", PALETTE),
             Sign::Settings => ("settings", "Settings", "Ctrl+,", GEAR),
@@ -392,9 +402,11 @@ impl App {
 mod tests {
     use super::*;
 
-    const ALL: [Sign; 30] = [
+    const ALL: [Sign; 32] = [
         Sign::Favourites,
         Sign::Messages,
+        Sign::Add,
+        Sign::Inbox,
         Sign::Find,
         Sign::Look,
         Sign::Settings,

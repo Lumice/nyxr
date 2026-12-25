@@ -37,6 +37,10 @@ needs the `livekit-server` program and the Python packages `livekit` and `numpy`
 | `src/order.rs`, `src/log.rs` | Moving channels and roles, channel permissions, the audit log |
 | `src/threads.rs` | Threads and forums |
 | `src/friends.rs` | Friends, requests and blocks |
+| `src/inbox.rs` | Recent mentions and unread channels |
+| `src/join.rs` | Invites, new servers and the public list |
+| `src/group.rs` | Group direct messages |
+| `src/folders.rs` | Server folders and the order of servers |
 | `src/me.rs` | Your own settings and profile |
 | `src/text.rs` | Message formatting, text shaping and fonts |
 | `src/ask.rs` | Asking for names and roles without going over the limit |

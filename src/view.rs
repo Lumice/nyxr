@@ -4,6 +4,7 @@
 
 use crate::app::*;
 use crate::canvas::{with_alpha, Canvas, Color, Rect};
+use crate::folders::{Do, Item};
 use crate::friends::Circle;
 use crate::icons::Sign;
 use crate::images::{ImgReq, Pic};
@@ -16,6 +17,18 @@ use cosmic_text::{Buffer, Cursor, Edit, Editor, Metrics};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
+
+/// A folder's square in the server list, or the mark beside a server in an
+/// open one (with key -1).
+struct Tile {
+    key: i64,
+    color: Option<Color>,
+    open: bool,
+    servers: Vec<Id>,
+}
+
+/// One square of the server list: where it goes, its name, picture and ID.
+type Entry = (Place, String, Option<String>, Id, Option<Tile>);
 
 const HEAD: u8 = 1;
 const DAY: u8 = 2;
@@ -35,6 +48,8 @@ enum Pk {
     Centre(String, Face, Color),
     /// The star on a picture, which shows while the pointer is there.
     Star(Box<Keep>),
+    /// The card for an invite code, drawn from what is known by then.
+    Invite(String),
 }
 
 struct Part {
@@ -240,7 +255,7 @@ impl App {
         ok
     }
 
-    fn icon(&mut self, cv: &mut Canvas, r: Rect, url: Option<String>, name: &str, id: Id, rad: i32) {
+    pub(crate) fn icon(&mut self, cv: &mut Canvas, r: Rect, url: Option<String>, name: &str, id: Id, rad: i32) {
         if let Some(url) = url {
             let req = ImgReq { url, w: r.w as u32, h: r.h as u32, animate: false };
             if self.pic(cv, r, &req, rad) {
@@ -479,19 +494,30 @@ impl App {
         cv.fill(Rect::new(area.right() - self.px(1.0), 0, self.px(1.0), area.h), c.border);
         let s = self.px(40.0);
         let gap = self.px(8.0);
-        let foot = 2 * (self.px(30.0) + self.px(4.0)) + gap;
+        let foot = 4 * (self.px(30.0) + self.px(4.0)) + gap;
         let list = Rect::new(area.x, 0, area.w, area.h - foot);
-        let total = (self.d.guilds.len() as i32 + 2) * (s + gap) + gap;
+        let mut entries: Vec<Entry> =
+            vec![(Place::Favs, "★".into(), None, 0, None), (Place::Dms, "@".into(), None, 0, None)];
+        for item in self.arranged() {
+            let (servers, tile) = match item {
+                Item::Server(g) => (vec![g], None),
+                Item::Folder { key, name, color, servers } => {
+                    let open = self.cfg.folders.contains(&key);
+                    let tile = Tile { key, color, open, servers: servers.clone() };
+                    entries.push((Place::Favs, name, None, 0, Some(tile)));
+                    (if open { servers } else { vec![] }, Some(color))
+                }
+            };
+            for g in servers.into_iter().filter_map(|g| self.d.guild(g)) {
+                // In an open folder the colour of the folder stays beside it.
+                let inside = tile.map(|color| Tile { key: -1, color, open: true, servers: vec![] });
+                entries.push((Place::Guild(g.id), g.name.clone(), self.guild_picture(g), g.id, inside));
+            }
+        }
+        let total = entries.len() as i32 * (s + gap) + gap;
         self.rail_scroll = self.rail_scroll.min((total - list.h).max(0) as f32);
         let old = cv.push_clip(list);
         let mut y = gap - self.rail_scroll as i32;
-        let mut entries: Vec<(Place, String, Option<String>, Id)> =
-            vec![(Place::Favs, String::new(), None, 0), (Place::Dms, String::new(), None, 0)];
-        for g in &self.d.guilds {
-            let url = (!g.icon.is_empty())
-                .then(|| format!("{}/icons/{}/{}.webp?size=128&animated=false", self.net.http.media, g.id, g.icon));
-            entries.push((Place::Guild(g.id), g.name.clone(), url, g.id));
-        }
         // One pass over the channels instead of one per guild.
         let mut pings: HashMap<Id, (u32, bool)> = HashMap::new();
         for ch in self.d.channels.values() {
@@ -502,11 +528,41 @@ impl App {
                 e.1 |= self.d.unread(ch.id);
             }
         }
-        for (p, name, url, id) in entries {
+        for (p, name, url, id, tile) in entries {
             let r = Rect::new(area.x + (area.w - s) / 2, y, s, s);
             y += s + gap;
             if r.intersect(&list).empty() {
                 continue;
+            }
+            if let Some(f) = &tile {
+                if f.key == -1 {
+                    let x = area.right() - self.px(5.0);
+                    let tint = f.color.unwrap_or(c.accent);
+                    cv.fill(Rect::new(x, r.y - gap / 2, self.px(3.0), s + gap), tint);
+                } else {
+                    self.folder_tile(cv, r, &name, f.color, &f.servers, f.open);
+                    if !f.open {
+                        // What is inside lights the folder while it is closed.
+                        let (mut n, mut new) = (0, false);
+                        for g in &f.servers {
+                            let (a, b) = pings.get(g).copied().unwrap_or_default();
+                            (n, new) = (n + a, new || b);
+                        }
+                        let here = matches!(self.place, Place::Guild(g) if f.servers.contains(&g));
+                        if here || new || self.hot(&r) {
+                            let bh = if here { s } else { s / 3 };
+                            let col = if here { c.accent } else { c.text };
+                            cv.fill(Rect::new(area.x, r.y + (s - bh) / 2, self.px(3.0), bh), col);
+                        }
+                        if n > 0 {
+                            self.badge(cv, r.right() + self.px(5.0), r.bottom() - self.px(5.0), n);
+                        }
+                    }
+                    let (act, alt) = (Do::Toggle(f.key), Do::Menu(f.key));
+                    let hit = Hit { r: r.intersect(&list), act: Act::Folders(act), alt: Some(Act::Folders(alt)) };
+                    self.hits.push(hit);
+                    continue;
+                }
             }
             let on = self.place == p;
             let rad = self.px((t.shape.radius * 3 / 2) as f32);
@@ -552,6 +608,10 @@ impl App {
         cv.clip = old;
         let b = self.px(30.0);
         let mut r = Rect::new(area.x + self.px(6.0), area.bottom() - foot + gap / 2, area.w - self.px(13.0), b);
+        self.sign_button(cv, r, Sign::Add, Act::Servers(crate::join::Do::Open));
+        r.y += b + self.px(4.0);
+        self.sign_button(cv, r, Sign::Inbox, Act::Inbox(crate::inbox::Do::Open));
+        r.y += b + self.px(4.0);
         self.sign_button(cv, r, Sign::Find, Act::Switcher);
         r.y += b + self.px(4.0);
         self.sign_button(cv, r, Sign::Look, Act::Settings(crate::me::Page::Look));
@@ -583,6 +643,12 @@ impl App {
             };
             self.centre(cv, &s, r, Face::Small, col);
             self.on(r, Act::Friends(if n > 0 { Circle::Requests } else { Circle::Friends }));
+            tw -= r.w;
+            let w = self.tw("new group", Face::Small) + self.px(14.0);
+            let r = Rect::new(r.x - w, r.y, w, r.h);
+            let col = if self.hot(&r) { c.bright } else { c.muted };
+            self.centre(cv, "new group", r, Face::Small, col);
+            self.on(r, Act::Group(crate::group::Do::Pick(0)));
             tw -= r.w;
         }
         self.txt(cv, &title, area.x + self.px(14.0), hh / 2, tw, Face::Name, c.bright);
@@ -701,7 +767,8 @@ impl App {
                     Some(u) if ch.kind == 1 => self.avatar(cv, av, &u.clone(), 0),
                     _ => {
                         let rad = s * t.shape.avatar_radius / 100;
-                        self.icon(cv, av, None, &name, id, rad)
+                        let url = self.group_picture(&ch);
+                        self.icon(cv, av, url, &name, id, rad)
                     }
                 }
                 x += s + self.px(8.0);
@@ -1350,6 +1417,7 @@ impl App {
                     }
                 }
                 Pk::Centre(s, face, col) => self.centre(cv, s, pr, *face, *col),
+                Pk::Invite(code) => self.invite_card(cv, pr, code, area),
                 Pk::Text(b, col) => {
                     let mut sel = Vec::new();
                     if msg != 0 {
@@ -1456,7 +1524,7 @@ impl App {
         self.fonts.layout(&runs, &look, 4000, &|_| (String::new(), None))
     }
 
-    fn rich(&mut self, runs: &[Run], size: f32, col: Color, w: i32, guild: Id, big: bool) -> TextBlock {
+    pub(crate) fn rich(&mut self, runs: &[Run], size: f32, col: Color, w: i32, guild: Id, big: bool) -> TextBlock {
         let t = self.theme.clone();
         let c = &t.colors;
         let k = self.cfg.size(Sz::Emoji);
@@ -1979,6 +2047,11 @@ impl App {
             stickers: m.stickers.clone(),
         };
         y = self.body(&mut out, &own, x, y, w, guild, tail, Some((m.channel_id, m.id)));
+        for code in self.invite_codes(m) {
+            let r = Rect::new(x, y + self.px(2.0), w.min(self.px(420.0)), self.invite_height());
+            out.push(Part { r, k: Pk::Invite(code), act: None });
+            y = r.bottom() + self.px(4.0);
+        }
         for s in &m.message_snapshots {
             let r = Rect::new(x, y, w, self.px(20.0));
             out.push(Part { r, k: Pk::Label("Forwarded".into(), Face::Small, c.muted), act: None });
@@ -2414,6 +2487,9 @@ impl App {
             Popup::Maker(m) => self.maker_view(cv, m),
             Popup::Threads(t) => self.threads_view(cv, t),
             Popup::Friends { circle, scroll } => *scroll = self.friends_view(cv, *circle, *scroll),
+            Popup::Inbox(i) => self.inbox_view(cv, i),
+            Popup::Places(p) => self.join_view(cv, p),
+            Popup::Group(p) => self.group_view(cv, p),
         }
         p
     }
