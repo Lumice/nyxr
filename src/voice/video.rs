@@ -18,7 +18,7 @@ use crate::os::find;
 use std::ffi::c_int;
 #[cfg(not(windows))]
 use std::ffi::{c_char, c_void};
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering::Relaxed};
 #[cfg(not(target_os = "macos"))]
