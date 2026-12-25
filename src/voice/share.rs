@@ -11,7 +11,7 @@ use std::sync::{
 use std::time::{Duration, Instant};
 
 /// So many spoilt pictures in a row, about two seconds, and the camera is of no use.
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 const SPOILT: u32 = 60;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -97,7 +97,7 @@ impl Slot {
         crate::os::screen_sound(&self.stop, take)
     }
 
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     fn camera(
         &self,
         wake: &Wake,
@@ -151,9 +151,9 @@ impl Slot {
 
     fn run(&self, wake: &Wake, request: Request, tell: &dyn Fn(News)) -> Result<(), String> {
         if let Some((device, preview)) = request.camera {
-            #[cfg(any(windows, target_os = "linux"))]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             return self.camera(wake, &device, preview, tell);
-            #[cfg(not(any(windows, target_os = "linux")))]
+            #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
             {
                 let _ = (device, preview, tell);
                 return Err(crate::os::NO_CAMERA.into());
@@ -379,6 +379,26 @@ fn generated(stop: &AtomicBool, mut take: impl FnMut(Option<Desktop>) -> Result<
         }
         x = (x + 48) % (1856 * 4);
         take(Some(Desktop { source: (1920, 1080, true), stride: 1920 * 4, data: &pixels }))?;
+        std::thread::sleep(Duration::from_secs_f64(1.0 / 30.0).saturating_sub(now.elapsed()));
+    }
+    Ok(())
+}
+
+#[cfg(all(test, target_os = "macos"))]
+fn generated_camera(
+    stop: &AtomicBool,
+    mut take: impl FnMut(crate::os::CameraFrame) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut data = [98, 98, 98, 255].repeat(1280 * 720);
+    let mut x = 0;
+    while !stop.load(Relaxed) {
+        let now = Instant::now();
+        for row in data.as_chunks_mut::<5120>().0.iter_mut().skip(320).take(100) {
+            row.fill(98);
+            row[x..x + 256].fill(255);
+        }
+        x = (x + 32) % 4608;
+        take(crate::os::CameraFrame { size: (1280, 720), stride: 5120, data: &data })?;
         std::thread::sleep(Duration::from_secs_f64(1.0 / 30.0).saturating_sub(now.elapsed()));
     }
     Ok(())

@@ -25,12 +25,12 @@ impl Encoder {
         Self::start(source, (x, y), 4_500_000)
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     pub fn camera((w, h): (i32, i32)) -> Res<Self> {
         if !(32..=1280).contains(&w) || !(32..=720).contains(&h) || (w | h) & 1 != 0 {
             return Err("Unsupported camera size.".into());
         }
-        Self::start((w, h, false), (w, h), 1_700_000)
+        Self::start((w, h, cfg!(target_os = "macos")), (w, h), 1_700_000)
     }
 
     fn start(source: (i32, i32, bool), (x, y): (i32, i32), bitrate: u32) -> Res<Self> {
@@ -146,7 +146,15 @@ impl Encoder {
         Ok(())
     }
 
-    #[cfg(windows)]
+    #[cfg(target_os = "macos")]
+    pub fn convert(&mut self, pic: crate::os::CameraFrame) -> Res<()> {
+        if pic.size != self.size {
+            return Err("The camera changed size.".into());
+        }
+        self.picture(pic.data, pic.stride)
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
     pub fn mirror(&self, p: &mut super::Picture) {
         (p.w, p.h, p.full) = (self.size.0 as usize, self.size.1 as usize, false);
         let mut src = &self.pixels[..];
@@ -222,4 +230,26 @@ mod tests {
             assert!(y[0].abs_diff(82) < 8 && y[63] > 220 && u[0].abs_diff(90) < 8 && v[0] > 220);
         }
     }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn mac_camera_mirrors_only_the_preview() {
+    use super::{Codec, Decoder, Picture};
+    use crate::os::CameraFrame;
+    assert!(Encoder::camera((1280, 722)).is_err());
+    let mut encoder = Encoder::camera((64, 32)).unwrap();
+    let data = [[0, 0, 255, 255].repeat(32), vec![255; 128], vec![0; 16]].concat().repeat(32);
+    let frame = |n| CameraFrame { size: (64, 32), stride: 272, data: &data[..n] };
+    assert!(encoder.convert(frame(data.len() - 17)).is_err());
+    encoder.convert(frame(data.len() - 16)).unwrap();
+    let mut picture = Picture::default();
+    encoder.mirror(&mut picture);
+    let [y, u, v] = &picture.planes;
+    assert!(y[0] > 220 && y[63].abs_diff(82) < 6 && u[31].abs_diff(90) < 6 && v[31] > 220);
+    let mut decoder = Decoder::new(Codec::Vp8).unwrap();
+    assert!(decoder.decode(&encoder.pack(true).unwrap()).unwrap());
+    decoder.give(&mut picture).unwrap();
+    let [y, u, v] = &picture.planes;
+    assert!(y[0].abs_diff(82) < 8 && y[63] > 220 && u[0].abs_diff(90) < 8 && v[0] > 220);
 }

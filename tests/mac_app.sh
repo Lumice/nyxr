@@ -4,6 +4,7 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 app=$(cd "$1" && pwd) out=$(cd "$2" && pwd)
+plutil -extract NSCameraUsageDescription raw -o - "$app/Contents/Info.plist" | grep -q camera
 tmp=$(mktemp -d)
 port=18473
 python3 "$here/mock_server.py" --port $port > "$tmp/server" &

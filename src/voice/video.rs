@@ -1,11 +1,11 @@
 //! Pictures of a call. The system codecs and, on Windows and macOS, built-in VP8.
 //! Each job has a thread of its own while sharing or watching.
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub mod encode;
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 pub mod pack;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub use pack as encode;
 #[cfg(any(windows, target_os = "macos", test))]
 mod unpack;
@@ -13,10 +13,10 @@ mod unpack;
 use unpack::Decoder;
 
 use super::crypto::Secret;
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 use crate::os::find;
 use std::ffi::c_int;
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 use std::ffi::{c_char, c_void};
 #[cfg(not(any(windows, target_os = "macos")))]
 use std::ptr::null_mut;
@@ -115,10 +115,10 @@ pub fn look() -> Vec<Codec> {
 
 // ---- libavcodec ----
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 type Free = unsafe extern "C" fn(*mut *mut c_void);
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 /// The first fields of the library's own, which are all that is used here.
 #[repr(C)]
 struct Packet {
@@ -129,7 +129,7 @@ struct Packet {
     size: c_int,
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 #[repr(C)]
 struct Frame {
     data: [*mut u8; 8],
@@ -141,30 +141,26 @@ struct Frame {
     format: c_int,
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 #[derive(Clone, Copy)]
 struct Av {
     version: u32,
-    #[cfg(not(target_os = "macos"))]
     find: unsafe extern "C" fn(*const c_char) -> *mut c_void,
     new: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
     open: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> c_int,
     free: Free,
     set: unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char, c_int) -> c_int,
     packet: unsafe extern "C" fn() -> *mut Packet,
-    #[cfg(not(target_os = "macos"))]
     packet_room: unsafe extern "C" fn(*mut Packet, c_int) -> c_int,
     packet_empty: unsafe extern "C" fn(*mut Packet),
     packet_free: Free,
     frame: unsafe extern "C" fn() -> *mut Frame,
     frame_free: Free,
-    #[cfg(not(target_os = "macos"))]
     send: unsafe extern "C" fn(*mut c_void, *const Packet) -> c_int,
-    #[cfg(not(target_os = "macos"))]
     receive: unsafe extern "C" fn(*mut c_void, *mut Frame) -> c_int,
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 impl Av {
     fn load() -> Res<Av> {
         // The fields above are where these versions have them. A newer one has to be
@@ -193,22 +189,18 @@ impl Av {
         quiet(-8);
         Ok(Av {
             version: v,
-            #[cfg(not(target_os = "macos"))]
             find: find(l, "avcodec_find_decoder_by_name")?,
             new: find(l, "avcodec_alloc_context3")?,
             open: find(l, "avcodec_open2")?,
             free: find(l, "avcodec_free_context")?,
             set: find(u, "av_opt_set")?,
             packet: find(l, "av_packet_alloc")?,
-            #[cfg(not(target_os = "macos"))]
             packet_room: find(l, "av_new_packet")?,
             packet_empty: find(l, "av_packet_unref")?,
             packet_free: find(l, "av_packet_free")?,
             frame: find(u, "av_frame_alloc")?,
             frame_free: find(u, "av_frame_free")?,
-            #[cfg(not(target_os = "macos"))]
             send: find(l, "avcodec_send_packet")?,
-            #[cfg(not(target_os = "macos"))]
             receive: find(l, "avcodec_receive_frame")?,
         })
     }
@@ -414,7 +406,7 @@ impl Screen {
     pub fn fresh(&self) -> bool {
         self.fresh.load(Relaxed)
     }
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub fn preview(&self) -> bool {
         self.set(State::Playing);
         !self.fresh.swap(true, Relaxed)

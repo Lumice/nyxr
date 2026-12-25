@@ -72,6 +72,7 @@ if [ "$(uname -s)" = Darwin ]; then
     <key>CFBundleVersion</key><string>$version</string>
     <key>LSMinimumSystemVersion</key><string>11.0</string>
     <key>NSHighResolutionCapable</key><true/>
+    <key>NSCameraUsageDescription</key><string>nyxr uses your camera when you turn it on in a call.</string>
     <key>NSMicrophoneUsageDescription</key><string>nyxr uses the microphone for voice calls.</string>
 </dict>
 </plist>
