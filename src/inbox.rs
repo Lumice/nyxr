@@ -327,7 +327,8 @@ impl App {
         let rad = self.px(t.shape.radius as f32);
         let (bh, sw) = (self.px(30.0), self.px(16.0));
         // What to count as a mention.
-        let (mut x, mut y) = (area.x, area.y);
+        // The light reaches out to the left, so that the boxes stay in line.
+        let (mut x, mut y) = (area.x - gap, area.y);
         for (label, bit) in [("@everyone", EVERYONE), ("Roles", ROLES), ("All servers", SERVERS)] {
             let w = sw + self.tw(label, Face::Ui) + 3 * gap;
             let r = Rect::new(x, y, w, bh);
@@ -430,12 +431,10 @@ impl App {
                 self.fonts.draw(cv, &b.buf, body.x, body.y, c.text, &|_| true);
             }
             cv.clip = inner;
-            let over = self.hot(&cross.intersect(&view));
-            if over {
-                cv.rrect(cross, rad, c.hover);
+            self.cross(cv, cross, Act::Inbox(Do::Remove(m.id)));
+            if let Some(h) = self.hits.last_mut() {
+                h.r = h.r.intersect(&view);
             }
-            self.centre(cv, "x", cross, Face::Ui, if over { c.bright } else { c.muted });
-            self.on(cross.intersect(&view), Act::Inbox(Do::Remove(m.id)));
         }
         let more = Rect::new(view.x, y, w, self.px(34.0));
         if let Some(e) = &i.error {

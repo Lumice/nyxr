@@ -810,7 +810,7 @@ impl App {
         let t = self.theme.clone();
         let c = &t.colors;
         cv.fill(Rect::new(r.x, r.y, r.w, self.px(1.0)), c.border);
-        let (pad, cy) = (self.px(12.0), r.y + self.px(18.0));
+        let (pad, cy) = (self.px(crate::view::EDGE), r.y + self.px(16.0));
         let sw = if state.is_empty() { 0 } else { self.tw(state, Face::Small) + self.px(8.0) };
         let top = Rect::new(r.x, r.y + self.px(2.0), r.w, self.px(30.0));
         let col = if self.hot(&top) { c.bright } else { c.text };
@@ -819,9 +819,10 @@ impl App {
             self.txt(cv, state, r.right() - pad - sw + self.px(8.0), cy, sw, Face::Small, c.muted);
         }
         self.hits.push(Hit { r: top, act: Act::Open(id), alt: Some(Act::ChanMenu(id)) });
-        let mut x = r.x + pad - self.px(8.0);
+        // What shows of the first icon is below the name.
+        let mut x = r.x + self.px(8.0);
         for (s, act, on) in acts {
-            let b = Rect::new(x, r.y + self.px(32.0), self.sign_w(s), self.px(24.0));
+            let b = Rect::new(x, r.y + self.px(30.0), self.sign_w(s), self.px(28.0));
             let hot = self.hot(&b);
             if hot {
                 cv.rrect(b, self.px(t.shape.radius as f32), c.hover);
@@ -850,21 +851,21 @@ impl App {
         }
         let cy = r.y + r.h / 2;
         let s = self.px(20.0);
-        let av = Rect::new(r.x + self.px(24.0), cy - s / 2, s, s);
+        let av = Rect::new(r.x + self.px(20.0), cy - s / 2, s, s);
         if talks {
             let ring = av.inset(-self.px(2.0));
             cv.rrect(ring, (ring.w * t.shape.avatar_radius / 100).max(self.px(2.0)), c.accent);
         }
         self.avatar(cv, av, &user, v.guild_id);
-        let mut right = r.right() - self.px(6.0);
+        let mut right = r.right() - self.px(8.0);
         let stage = self.d.channels.get(&v.channel_id).is_some_and(|c| c.kind == 13);
         let part = crate::stage::word(v.part());
         let listens = stage && !part.is_empty();
         let deaf = v.deaf || v.self_deaf;
         if !listens && (deaf || v.mute || v.self_mute) {
             let s = if deaf { Sign::Deaf } else { Sign::Muted };
-            // The word's button has room at its sides, which isn't needed here.
-            let w = self.sign_w(s) - self.px(if self.cfg.icons { 8.0 } else { 16.0 });
+            // A button has room at its sides, which isn't needed here.
+            let w = self.sign_w(s) - self.px(if self.cfg.icons { 14.0 } else { 16.0 });
             self.sign(cv, s, Rect::new(right - w, r.y, w, r.h), Face::Small, c.faint);
             right -= w + self.px(8.0);
         }

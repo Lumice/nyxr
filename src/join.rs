@@ -487,7 +487,7 @@ impl App {
             self.txt(cv, &title, x, mid, room, Face::Name, c.bright);
         } else {
             self.txt(cv, &title, x, mid - r.h / 6, room, Face::Name, c.bright);
-            self.txt(cv, &sub, x, mid + r.h / 5, room, Face::Small, c.muted);
+            self.txt(cv, &sub, x, mid + r.h / 6, room, Face::Small, c.muted);
         }
         if let Some(label) = button {
             let at = Rect::new(r.right() - pad - bw, mid - self.px(16.0), bw, self.px(32.0));
@@ -504,7 +504,7 @@ impl App {
         let tab = |s, x| (s, Act::Servers(Do::Tab(x)), p.tab == x);
         let tabs = vec![tab("Join", Tab::Join), tab("Create", Tab::Create), tab("Discover", Tab::Discover)];
         let mut area = self.shell(cv, "Add a server", tabs);
-        let (fh, gap) = (self.px(38.0), self.px(10.0));
+        let (fh, gap) = (self.px(36.0), self.px(12.0));
         let bw = self.px(100.0);
         let (hint, label, act) = match p.tab {
             Tab::Join => ("Invite link or code", "Preview", Do::Preview),
@@ -550,8 +550,8 @@ impl App {
     fn listed_view(&mut self, cv: &mut Canvas, area: Rect, p: &mut Panel) {
         let t = self.theme.clone();
         let c = &t.colors;
-        let rh = self.px(62.0 * self.cfg.size(crate::app::Sz::Text).max(1.0));
-        let pad = self.px(10.0);
+        let rh = self.px(60.0 * self.cfg.size(crate::app::Sz::Text).max(1.0));
+        let pad = self.px(12.0);
         let more = p.listed.len() < p.total;
         let total = p.listed.len() as i32 * rh + if more { self.px(34.0) } else { 0 };
         p.scroll = p.scroll.min((total - area.h).max(0) as f32).max(0.0);
@@ -568,18 +568,19 @@ impl App {
                 continue;
             }
             let side = self.px(40.0);
-            let at = Rect::new(r.x + pad, r.y + (rh - side) / 2, side, side);
+            let at = Rect::new(r.x, r.y + (rh - side) / 2, side, side);
             let url = self.server_icon(g.id, &g.icon);
             self.icon(cv, at, url, &g.name, g.id, self.px((t.shape.radius * 3 / 2) as f32));
             let bw = self.px(84.0);
             let x = at.right() + pad;
             let room = r.right() - x - bw - 2 * pad;
-            let used = self.txt(cv, &g.name, x, r.y + rh / 3, room, Face::Name, c.bright);
-            let sub = counts(g.online_count, g.member_count);
-            self.txt(cv, &sub, x + used + pad, r.y + rh / 3, room - used - pad, Face::Small, c.muted);
             let about = g.description.replace('\n', " ");
-            self.txt(cv, &about, x, r.y + rh * 2 / 3, room, Face::Small, c.muted);
-            let at = Rect::new(r.right() - pad - bw, r.y + (rh - self.px(32.0)) / 2, bw, self.px(32.0));
+            let (mid, up) = (r.y + rh / 2, if about.trim().is_empty() { 0 } else { rh / 6 });
+            let used = self.txt(cv, &g.name, x, mid - up, room, Face::Name, c.bright);
+            let sub = counts(g.online_count, g.member_count);
+            self.txt(cv, &sub, x + used + pad, mid - up, room - used - pad, Face::Small, c.muted);
+            self.txt(cv, &about, x, mid + up, room, Face::Small, c.muted);
+            let at = Rect::new(r.right() - bw, r.y + (rh - self.px(32.0)) / 2, bw, self.px(32.0));
             let inside = self.d.guild(g.id).is_some();
             let label = if inside { "Open" } else { "Join" };
             self.button(cv, at, label, Act::Servers(Do::JoinListed(g.id)), !inside);
