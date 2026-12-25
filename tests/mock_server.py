@@ -1469,6 +1469,8 @@ class H(BaseHTTPRequestHandler):
             return self.event("VOICE_JOIN_QUEUED", {"guild_id": gid, "channel_id": chan, "retry_after_ms": 700})
         emit("VOICE_STATE_UPDATE", in_voice(ME, chan, gid, conn, self_mute=d["self_mute"], self_deaf=d["self_deaf"], self_stream=d["self_stream"], self_video=d["self_video"]))
         if moved:
+            if is_stage(chan):
+                self.event("STAGE_COUNTS_UPDATE", counts(chan))
             url = opt.voice[0] if opt.voice else BASE.replace("http", "ws")
             t = token(f"user_1000_{conn}", chan) if opt.voice else "t"
             self.event("VOICE_SERVER_UPDATE", {"token": t, "endpoint": url, "connection_id": conn, "channel_id": chan, **({"guild_id": gid} if gid else {}), "e2ee_key": "the-room-key"})
