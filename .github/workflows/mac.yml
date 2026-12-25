@@ -53,6 +53,9 @@ jobs:
       - name: Open its window
         if: ${{ !cancelled() }}
         run: PATH="$RUNNER_TEMP/py/bin:$PATH" tests/mac_app.sh unpacked/nyxr.app shots
+      - name: Test
+        if: ${{ !cancelled() }}
+        run: cargo test --locked
       - name: Sound and notifications
         if: ${{ !cancelled() }}
         run: |

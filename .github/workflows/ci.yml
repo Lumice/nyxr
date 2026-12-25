@@ -28,15 +28,5 @@ jobs:
       - run: cargo test --locked
       - run: cargo build --locked
       - run: /usr/bin/python3 tests/tour.py
-  test-mac:
-    runs-on: macos-26
-    steps:
-      - uses: actions/checkout@v7
-      - run: rustup toolchain install stable --profile minimal && rustup default stable
-      - uses: Swatinem/rust-cache@v2
-      - run: brew install opus && python3 -m venv .venv && .venv/bin/pip install Pillow
-      - run: cargo test --locked
-      - run: cargo build --locked
-      - run: .venv/bin/python tests/tour.py
   mac-app:
     uses: ./.github/workflows/mac.yml
