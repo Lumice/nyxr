@@ -1382,7 +1382,8 @@ class H(BaseHTTPRequestHandler):
             with lock:
                 SOCKS[id(self)] = self
                 if f["op"] == 6:
-                    return self.event("RESUMED", {})
+                    self.seq = f["d"]["seq"]
+                    return self.frame({"op": 0, "t": "RESUMED", "s": self.seq, "d": {}})
                 if not f["d"].get("flags", 0) & 4:
                     LOG.append("NO THREADS FLAG")
                 self.ignored = f["d"].get("ignored_events", ())

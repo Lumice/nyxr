@@ -11,8 +11,10 @@ use serde::de::DeserializeOwned;
 use serde_json::{json, value::RawValue, Value};
 use std::net::TcpStream;
 use std::sync::{mpsc, Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use tungstenite::{protocol::WebSocketConfig, stream::MaybeTlsStream, Message as Ws, WebSocket};
+
+mod recovery;
 
 pub type Tx = Arc<dyn Fn(Ev) + Send + Sync>;
 type Res<T> = Result<T, String>;
@@ -26,6 +28,7 @@ pub enum Ev {
     /// Connection problem to show, or None when it is over.
     Offline(Option<String>),
     LoggedOut,
+    Incompatible,
     /// Whether signing out reached Fluxer, or why not.
     SignedOut(Res<()>),
     LoginCode {
@@ -687,18 +690,22 @@ struct Frame<'a> {
 enum End {
     Retry(String),
     Fatal,
+    Incompatible,
+    Limited,
     /// Nobody wants this connection any more.
     Left,
 }
 
+#[derive(Default)]
 struct Session {
+    lost: Option<SystemTime>,
     id: String,
     seq: Option<u64>,
     me: Id,
 }
 
 fn gateway(url: String, token: String, rx: mpsc::Receiver<Value>, wake: Wake, tx: Tx) {
-    let mut ses = Session { id: String::new(), seq: None, me: 0 };
+    let mut ses = Session::default();
     let mut delay = 1;
     while !wake.drain() {
         let began = Instant::now();
@@ -708,11 +715,22 @@ fn gateway(url: String, token: String, rx: mpsc::Receiver<Value>, wake: Wake, tx
                 tx(Ev::LoggedOut);
                 return;
             }
-            End::Retry(why) => tx(Ev::Offline(Some(why))),
+            End::Incompatible => {
+                tx(Ev::Incompatible);
+                return;
+            }
+            End::Limited => {
+                delay = 60;
+                tx(Ev::Offline(Some("rate limited".into())));
+            }
+            End::Retry(why) => {
+                if began.elapsed() > Duration::from_secs(60) {
+                    delay = 1;
+                }
+                tx(Ev::Offline(Some(why)));
+            }
         }
-        if began.elapsed() > Duration::from_secs(60) {
-            delay = 1;
-        }
+        ses.lost.get_or_insert_with(SystemTime::now);
         std::thread::sleep(Duration::from_secs(delay));
         delay = (delay * 2).min(60);
     }
@@ -761,27 +779,39 @@ fn run_gateway(url: &str, token: &str, rx: &mpsc::Receiver<Value>, wake: &Wake, 
     let sep = if url.contains('?') { "&" } else { "/?" };
     let mut ws = match dial(&format!("{url}{sep}v=1&encoding=json")) {
         Ok(w) => w,
-        Err(e) => return End::Retry(e),
+        Err(_) => return End::Retry("connection failed".into()),
     };
     let Some(fd) = nonblocking(&ws) else { return End::Retry("unsupported stream".into()) };
-    let mut every = Duration::from_secs(40);
+    let mut every = Duration::from_secs(15);
+    let mut hello_due = true;
     let mut beat = Instant::now() + every;
     let mut unacked: Option<Instant> = None;
     let mut ready = false;
+    let mut budget = recovery::Budget::default();
     loop {
         loop {
             match ws.read() {
                 Ok(Ws::Text(t)) => {
-                    let Ok(f) = serde_json::from_str::<Frame>(t.as_str()) else { continue };
+                    let Ok(f) = serde_json::from_str::<Frame>(t.as_str()) else {
+                        return End::Retry("incomplete update".into());
+                    };
                     match f.op {
                         10 => {
                             #[derive(serde::Deserialize)]
                             struct Hello {
                                 heartbeat_interval: u64,
                             }
-                            if let Some(h) = f.d.and_then(|d| serde_json::from_str::<Hello>(d.get()).ok()) {
-                                every = Duration::from_millis(h.heartbeat_interval.clamp(1000, 300_000));
+                            let Some(h) = f.d.and_then(|d| serde_json::from_str::<Hello>(d.get()).ok()) else {
+                                return End::Retry("bad greeting".into());
+                            };
+                            if !hello_due {
+                                return End::Retry("unexpected greeting".into());
                             }
+                            hello_due = false;
+                            if ses.expired(SystemTime::now()) {
+                                *ses = Session::default();
+                            }
+                            every = Duration::from_millis(h.heartbeat_interval.clamp(1000, 300_000));
                             beat = Instant::now() + every;
                             let hello = if ses.id.is_empty() {
                                 identify(token)
@@ -803,18 +833,19 @@ fn run_gateway(url: &str, token: &str, rx: &mpsc::Receiver<Value>, wake: &Wake, 
                         1 => beat = Instant::now(),
                         7 => return End::Retry("reconnecting".into()),
                         9 => {
-                            *ses = Session { id: String::new(), seq: None, me: 0 };
+                            if ses.id.is_empty() {
+                                return End::Retry("session unavailable".into());
+                            }
+                            if ready {
+                                tx(Ev::Offline(Some("reconnecting".into())));
+                            }
+                            ready = false;
+                            *ses = Session::default();
                             let _ = ws.send(Ws::text(identify(token).to_string()));
                         }
                         0 => {
-                            if let (Some(name), Some(d)) = (f.t.as_deref(), f.d) {
-                                if name == "READY" || name == "RESUMED" {
-                                    ready = true;
-                                }
-                                dispatch(name, d.get(), tx, ses);
-                            }
-                            if f.s.is_some() {
-                                ses.seq = f.s;
+                            if let Err(end) = ses.event(f, &mut ready, tx) {
+                                return end;
                             }
                         }
                         _ => {}
@@ -822,22 +853,24 @@ fn run_gateway(url: &str, token: &str, rx: &mpsc::Receiver<Value>, wake: &Wake, 
                 }
                 Ok(Ws::Close(c)) => {
                     let code = c.as_ref().map_or(0, |c| u16::from(c.code));
-                    if code == 4004 {
-                        return End::Fatal;
-                    }
-                    if code == 4007 {
-                        *ses = Session { id: String::new(), seq: None, me: 0 };
-                    }
-                    return End::Retry(format!("connection closed ({code})"));
+                    return ses.close(code);
                 }
                 Ok(_) => {}
                 Err(tungstenite::Error::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock => break,
                 Err(_) => return End::Retry("connection lost".into()),
             }
         }
+        let mut more = None;
         if ready {
-            while let Ok(v) = rx.try_recv() {
+            loop {
+                let now = Instant::now();
+                if let Some(at) = budget.wait(now) {
+                    more = Some(at);
+                    break;
+                }
+                let Ok(v) = rx.try_recv() else { break };
                 let _ = ws.send(Ws::text(v.to_string()));
+                budget.sent(now);
             }
         }
         let now = Instant::now();
@@ -845,19 +878,31 @@ fn run_gateway(url: &str, token: &str, rx: &mpsc::Receiver<Value>, wake: &Wake, 
             return End::Retry("connection lost".into());
         }
         if now >= beat {
+            if hello_due {
+                return End::Retry("no reply".into());
+            }
             let _ = ws.send(Ws::text(json!({"op": 1, "d": ses.seq}).to_string()));
             unacked.get_or_insert(now);
             beat = now + every;
         }
-        let blocked =
-            matches!(ws.flush(), Err(tungstenite::Error::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock);
-        let mut until = beat;
+        let blocked = match ws.flush() {
+            Ok(()) => false,
+            Err(tungstenite::Error::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock => true,
+            Err(_) => return End::Retry("connection lost".into()),
+        };
+        let mut until = more.map_or(beat, |at| at.min(beat));
         if let Some(t) = unacked {
             until = until.min(t + HEARTBEAT_GRACE);
         }
+        let before = SystemTime::now();
         poll(&mut [watch(fd, blocked), wake.watch()], until.saturating_duration_since(Instant::now()));
         if wake.drain() {
             return End::Left;
+        }
+        // On Linux the monotonic clock stops while the laptop sleeps.
+        if before.elapsed().is_ok_and(|d| d > every + Duration::from_secs(60)) {
+            *ses = Session::default();
+            return End::Retry("reconnecting".into());
         }
     }
 }
@@ -939,7 +984,7 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
         features: Vec<String>,
     }
     let ev = match name {
-        "READY" => p::<Ready>(d).map(|mut r| {
+        "READY" => p::<Ready>(d).filter(|r| r.user.id != 0 && !r.session_id.is_empty()).map(|mut r| {
             r.traits = own_traits(d.1);
             ses.id = r.session_id.clone();
             ses.me = r.user.id;
@@ -1189,7 +1234,7 @@ mod tests {
                 let tx = Mutex::new(tx);
                 Arc::new(move |e| drop(tx.lock().unwrap().send(e)))
             };
-            dispatch(name, d, &tx, &mut Session { id: String::new(), seq: None, me: 1 });
+            dispatch(name, d, &tx, &mut Session { me: 1, ..Default::default() });
             rx.try_recv().is_ok()
         };
         assert!(told("PRESENCE_UPDATE") && told("USER_UPDATE"));

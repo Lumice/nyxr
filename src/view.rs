@@ -451,6 +451,13 @@ impl App {
         match self.screen.clone() {
             Screen::Login { code, error, busy } => self.login_view(cv, code, error, busy),
             Screen::Leaving => self.centre(cv, "Signing out", Rect::new(0, 0, w, h), Face::Ui, t.colors.muted),
+            Screen::Incompatible => self.centre(
+                cv,
+                "Update nyxr to connect to this server.",
+                Rect::new(0, 0, w, h),
+                Face::Ui,
+                t.colors.muted,
+            ),
             Screen::Connecting => {
                 let s = match &self.offline {
                     Some(e) => format!("Can't reach Fluxer: {e}. Trying again."),

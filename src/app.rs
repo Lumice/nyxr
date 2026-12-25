@@ -872,6 +872,7 @@ pub enum Screen {
     Leaving,
     Login { code: Option<(String, String)>, error: Option<String>, busy: bool },
     Connecting,
+    Incompatible,
     Main,
 }
 
@@ -2079,10 +2080,15 @@ impl App {
             }
             Ev::Offline(why) => {
                 if why.is_some() {
+                    self.typing.clear();
                     self.stop_camera();
                     self.stop_sharing();
                 }
                 self.offline = why;
+                self.all();
+            }
+            Ev::Incompatible => {
+                self.screen = Screen::Incompatible;
                 self.all();
             }
             Ev::LoggedOut => {
@@ -2642,6 +2648,7 @@ impl App {
     }
 
     fn ready(&mut self, r: Ready) {
+        self.typing.clear();
         self.offline = None;
         self.stars = Kept::default();
         self.polls.session = r.session_id;
