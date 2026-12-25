@@ -42,6 +42,8 @@ Unofficial. Not made or endorsed by Fluxer.
 - Polls: vote, change or remove your vote, see who voted where Fluxer shows it,
   write your own and end it early
 - Friends, friend requests and blocking, and who is online, away or busy
+- Report a message, person or server to Fluxer. Check the answers before sending
+  and block the person afterwards if you want to
 - An inbox: recent mentions, which you can filter, mark read or remove, and
   channels with something new
 - Join a server with an invite link or code, after seeing its name, picture and

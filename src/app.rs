@@ -230,6 +230,7 @@ pub enum Act {
     Ask(Box<Ask>),
     Answer,
     Judge(crate::judge::Do),
+    Report(crate::report::Do),
     Admin(Id, Page),
     PersonMenu(Id),
     Invite(Id),
@@ -326,6 +327,7 @@ pub enum Popup {
     Way(crate::links::Way),
     Admin(Admin),
     Case(Box<crate::judge::Case>),
+    Report(Box<crate::report::Report>),
     Threads(Threads),
     Friends { circle: Circle, scroll: f32 },
     Menu { x: i32, y: i32, items: Vec<(String, Act)> },
@@ -346,6 +348,7 @@ impl Popup {
         matches!(
             self,
             Popup::Admin(_)
+                | Popup::Report(_)
                 | Popup::Threads(_)
                 | Popup::Friends { .. }
                 | Popup::Settings { .. }
@@ -2369,6 +2372,8 @@ impl App {
                 self.all();
             }
             Ev::Case { guild, user, joined, past } => self.case_came(guild, user, joined, past),
+            Ev::ReportFlow(at, result) => self.report_flow(at, result),
+            Ev::Reported(at, result) => self.reported(at, result),
             Ev::Judged { text, undo } => self.judged(text, undo),
             Ev::People { guild, have, rows } => self.members_came(guild, have, rows),
             Ev::AdminRows { guild, page, rows } => {
@@ -3178,6 +3183,7 @@ impl App {
             Act::Answer => self.answer(),
             Act::Admin(g, p) => self.admin(g, p),
             Act::Judge(d) => self.judge(d),
+            Act::Report(d) => self.report(d),
             Act::PersonMenu(u) => {
                 let items = self.person_items(u);
                 self.over(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
@@ -3504,6 +3510,9 @@ impl App {
                 items.push(("Edit".into(), Act::Edit(id)));
             }
             items.push(("Delete".into(), Act::AskDelete(id)));
+        } else {
+            let person = if m.webhook_id == 0 { m.author.id } else { 0 };
+            items.push(crate::report::Target::Message(chan, id, person).item());
         }
         self.popup = Some(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
     }
@@ -3797,6 +3806,10 @@ impl App {
                 return self.all();
             }
             Some(Popup::Zoom(_)) => return self.zoom_by(1.2f32.powf(dy / (60.0 * self.scale)), (x, y)),
+            Some(Popup::Report(r)) => {
+                r.scroll -= dy;
+                return self.all();
+            }
             Some(Popup::Polls(_)) => return self.poll_wheel(dy),
             Some(_) => return,
             None => {}
@@ -4032,6 +4045,14 @@ impl App {
         if e.k == K::Esc {
             return self.close();
         }
+        // The confirmation to block someone after a report.
+        if e.k == K::Enter && matches!(self.under.as_deref(), Some(Popup::Report(_))) {
+            if let Some(Popup::Menu { items, .. }) = &self.popup {
+                if let Some((_, a @ Act::Do(_))) = items.first() {
+                    return self.act(a.clone());
+                }
+            }
+        }
         let hits = match &self.popup {
             Some(Popup::Switcher { q, .. }) => self.switch_items(q),
             _ => vec![],
@@ -4044,6 +4065,9 @@ impl App {
         }
         if matches!(self.popup, Some(Popup::Case(_))) {
             return self.case_key(&e);
+        }
+        if matches!(self.popup, Some(Popup::Report(_))) {
+            return self.report_key(&e);
         }
         if matches!(self.popup, Some(Popup::Admin(_))) {
             return self.admin_key(&e);

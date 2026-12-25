@@ -681,7 +681,7 @@ impl App {
     }
 
     /// A button for what can't simply be taken back.
-    fn danger_button(&mut self, cv: &mut Canvas, r: Rect, s: &str, a: Act) {
+    pub(crate) fn danger_button(&mut self, cv: &mut Canvas, r: Rect, s: &str, a: Act) {
         let t = self.theme.clone();
         let c = &t.colors;
         let hot = self.hot(&r);

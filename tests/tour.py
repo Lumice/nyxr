@@ -12,6 +12,11 @@ import argparse, concurrent.futures, json, os, pathlib, re, socket, subprocess, 
 HERE = pathlib.Path(__file__).resolve().parent
 # Requests each tour has to make: a pattern for "METHOD path body".
 EXPECT = {
+    "reporting": [r'GET /reports/flows/message .*"surface": "in_app".*"locale": "en-US"',
+                  r'POST /reports/flows/message/submissions \{"channel_id": "\d+", "locale": "en-US", "message_id": "\d+", "revision_hash": "version7", "steps": \[\{"option_id": "private", "screen_id": "why"\}, \{"screen_id": "info"\}, \{"item_ids": \["address"\], "screen_id": "details"\}\]\}',
+                  r'POST /reports/flows/user/submissions .*"guild_id": "\d+".*"option_id": "spam".*"user_id": "1003"',
+                  r'POST /reports/flows/guild/submissions .*"guild_id": "\d+".*"option_id": "spam"',
+                  r'PUT /users/@me/relationships/1003 .*"type": 2'],
     "updates": [r'GET /releases/latest ', r'GET /releases/download/v1.10.0/nyxr-v1.10.0-x86_64-(linux|windows).bin.gz.sha256 ',
                 r'GET /releases/download/v1.10.0/nyxr-v1.10.0-x86_64-(linux|windows).bin.gz ', r'log session restart: there, pictures there, ends',
                 r'log composer restored: "A draft before restarting"'],
@@ -200,6 +205,10 @@ def run(tour, binary, out):
     sent += re.findall("^(?:copied |opened |log ).*", p.stdout, re.M)
     bad += [f"no request like {e}" for e in EXPECT.get(tour.stem, []) if not any(re.search(e, s) for s in sent)]
     bad += [f"must not be sent: {s}" for s in sent if any(re.search(n, s) for n in NEVER)]
+    if tour.stem == "reporting":
+        for target in ("message", "user", "guild"):
+            if sum(s.startswith(f"POST /reports/flows/{target}/submissions ") for s in sent) != 1:
+                bad.append(f"expected exactly one {target} report")
     if opt.verbose:
         print(p.stdout, p.stderr, *sent, sep='\n')
     return tour.stem, bad

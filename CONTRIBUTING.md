@@ -47,6 +47,7 @@ licence texts for a release, and says if one is missing.
 | `src/app_tests.rs` | Tests of what the app does with events, without a server |
 | `src/view.rs` | Layout and drawing |
 | `src/admin.rs` | Server settings and moderation |
+| `src/report.rs` | Reporting messages, people and servers to Fluxer |
 | `src/order.rs`, `src/log.rs` | Moving channels and roles, channel permissions, the audit log |
 | `src/threads.rs` | Threads and forums |
 | `src/polls.rs` | Polls: counting, drawing, who voted and the form |

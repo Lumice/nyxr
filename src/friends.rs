@@ -77,9 +77,14 @@ impl App {
             _ if bot => vec![],
             _ => vec![("Add friend".into(), act("POST", json!({}), "Friend request sent."))],
         };
-        let r = req("PUT", path.clone(), json!({"type": BLOCKED}), "Blocked.");
-        v.push(("Block".into(), sure(format!("Block {name}"), r)));
+        v.push(("Block".into(), self.block_person(u)));
         v
+    }
+
+    pub(crate) fn block_person(&self, u: Id) -> Act {
+        let path = format!("/users/@me/relationships/{u}");
+        let r = req("PUT", path, json!({"type": BLOCKED}), "Blocked.");
+        sure(format!("Block {}", self.d.user_name(u, 0)), r)
     }
 
     pub fn open_friends(&mut self, circle: Circle) {

@@ -18,6 +18,8 @@ pub type Tx = Arc<dyn Fn(Ev) + Send + Sync>;
 type Res<T> = Result<T, String>;
 
 pub enum Ev {
+    ReportFlow(Instant, Result<Value, String>),
+    Reported(Instant, Result<(), (String, String)>),
     Checked(Result<Option<crate::updates::News>, ()>),
     Ready(Box<Ready>),
     Resumed,

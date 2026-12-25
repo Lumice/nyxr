@@ -684,6 +684,25 @@ class H(BaseHTTPRequestHandler):
             return self.out({"status": "completed", "token": "mock-token"})
         if self.headers.get("Authorization") != "mock-token":
             return self.out({"message": "Unauthorized"}, 401)
+        if m := re.fullmatch(r"/reports/flows/(message|user|guild)(/submissions)?", path):
+            if method == "POST" and m[2]:
+                return self.out({"id": snow()})
+            LOG.append([method, path, q])
+            return self.out({
+                "target_type": m[1], "surface": "in_app", "locale": "en-US", "revision_hash": "version7",
+                "start_screen_id": "why", "screens": [
+                    {"id": "why", "title": "What happened?", "subtitle": None, "options": [
+                        {"id": "private", "label": "Someone shared private information", "outcome": {"type": "screen", "screen_id": "info"}},
+                        {"id": "spam", "label": "Spam", "outcome": {"type": "submit", "reason": "spam"}},
+                        {"id": "unsure", "label": "I'm not sure", "outcome": {"type": "end", "notice_id": "more"}},
+                        {"id": "other", "label": "Something else", "outcome": {"type": "future"}}]},
+                    {"id": "info", "title": "Private information", "subtitle": "Only include details shared without permission.",
+                     "next_screen_id": "details", "options": None},
+                    {"id": "details", "title": "What did they share?", "checklist": {
+                        "min_checked": 1, "items": [{"id": "address", "label": "Home address", "description": None},
+                                                 {"id": "phone", "label": "Phone number"}],
+                        "outcome": {"type": "submit", "reason": "doxxing"}}}],
+                "notices": [{"id": "more", "title": "We need more information", "body": "Report a specific message."}]})
         if a := mock_polls.rest(self, method, path, q, b):
             return self.out(*a)
         if m := re.fullmatch(r"/channels/(\d+)/call/(ring|stop-ringing)", path):

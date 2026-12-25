@@ -464,6 +464,7 @@ impl App {
             v.push(gap());
             let r = req("DELETE", format!("/users/@me/guilds/{g}"), json!({}), "You left the server.");
             v.push(("Leave server".into(), sure(format!("Leave {name}"), r)));
+            v.push(crate::report::Target::Guild(g).item());
         }
         v
     }
@@ -549,6 +550,9 @@ impl App {
         v.extend(self.deed_items(g, u));
         v.push(gap());
         v.push(("Copy user ID".into(), Act::CopyText(u.to_string())));
+        if !me {
+            v.push(crate::report::Target::User(u, g).item());
+        }
         v
     }
 

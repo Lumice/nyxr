@@ -2767,6 +2767,7 @@ impl App {
             Popup::Settings { page, scroll } => *scroll = self.settings_view(cv, *page, *scroll),
             Popup::Admin(a) => self.admin_view(cv, a),
             Popup::Case(c) => self.case_view(cv, c),
+            Popup::Report(r) => self.report_view(cv, r),
             Popup::Maker(m) => self.maker_view(cv, m),
             Popup::Threads(t) => self.threads_view(cv, t),
             Popup::Friends { circle, scroll } => *scroll = self.friends_view(cv, *circle, *scroll),
@@ -3216,7 +3217,7 @@ impl App {
                 cv.rrect(row, self.px(t.shape.radius as f32), c.selected);
             }
             let danger = asks && i == 0
-                || matches!(a, Act::Delete(_) | Act::AskDelete(_) | Act::Sure(..))
+                || matches!(a, Act::Delete(_) | Act::AskDelete(_) | Act::Sure(..) | Act::Report(_))
                 || matches!(a, Act::Judge(crate::judge::Do::Open(_, _, d)) if *d != crate::judge::Deed::Quiet);
             let col = if hot {
                 c.selected_text

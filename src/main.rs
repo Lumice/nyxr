@@ -45,6 +45,7 @@ mod order;
 mod os;
 mod polls;
 mod prefs;
+mod report;
 mod save;
 mod script;
 mod server;
