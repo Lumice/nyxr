@@ -9,6 +9,7 @@ use crate::friends::Circle;
 use crate::images::Store;
 use crate::keep::{Keep, Kept};
 use crate::maker::{self, Maker};
+use crate::mark::Mark;
 use crate::me;
 use crate::model::*;
 use crate::net::{enc, At, Clip, Ev, Net, Tx};
@@ -949,6 +950,16 @@ pub struct App {
 
 const PAGE: usize = 50;
 
+impl People {
+    /// What the list says about someone in it.
+    pub fn mark(&self, u: Id) -> Option<Mark> {
+        self.rows.values().find_map(|r| match r {
+            MemberRow::Person(id, m, _) if *id == u => *m,
+            _ => None,
+        })
+    }
+}
+
 impl App {
     pub fn new(net: Net, cfg: Config, scale: f32) -> App {
         let (theme, err) = match theme::load(&cfg.theme) {
@@ -1691,19 +1702,20 @@ impl App {
                 self.d.users.insert(m.user_id, x.user.clone());
                 met |= g.meet(m.user_id, x);
             }
-            let on = !matches!(pr.status.as_str(), "" | "offline" | "invisible");
-            let row = (m.user_id, pr.custom_status.map(|c| c.text).unwrap_or_default());
+            let mark = Mark::from(&pr);
+            let on = mark != Mark::Away;
+            let row = (m.user_id, mark, pr.custom_status.map(|c| c.text).unwrap_or_default());
             if on { &mut here } else { &mut away }.push(row);
         }
         let guild = p.guild;
         let mut rows = Vec::new();
-        for (name, on, mut v) in [("Online", true, here), ("Offline", false, away)] {
+        for (name, mut v) in [("Online", here), ("Offline", away)] {
             if v.is_empty() {
                 continue;
             }
             v.sort_by_key(|r| self.d.user_name(r.0, guild).to_lowercase());
             rows.push(MemberRow::Group(name.into(), v.len() as u32));
-            rows.extend(v.into_iter().map(|(u, s)| MemberRow::Person(u, on, s)));
+            rows.extend(v.into_iter().map(|(u, m, s)| MemberRow::Person(u, Some(m), s)));
         }
         if let Some(p) = &mut self.people {
             p.total = rows.len();
@@ -1753,8 +1765,8 @@ impl App {
                     let id = m.member.user.id;
                     self.d.users.insert(id, m.member.user.clone());
                     met |= guild.meet(id, m.member);
-                    let here = !matches!(pr.status.as_str(), "" | "offline" | "invisible");
-                    MemberRow::Person(id, here, pr.custom_status.map(|c| c.text).unwrap_or_default())
+                    let mark = Mark::from(&pr);
+                    MemberRow::Person(id, Some(mark), pr.custom_status.map(|c| c.text).unwrap_or_default())
                 } else {
                     continue;
                 };
@@ -2084,7 +2096,9 @@ impl App {
             Ev::Here(h) => {
                 if self.d.friends.contains_key(&h.user.id) {
                     self.d.here.insert(h.user.id, h.presence);
-                    if matches!(self.popup, Some(Popup::Friends { .. })) {
+                    if self.popup.is_none() {
+                        self.dirty = self.dirty.union(&self.area_side).union(&self.area_right);
+                    } else {
                         self.all();
                     }
                 }
@@ -2367,6 +2381,7 @@ impl App {
                 if let Some(Popup::Profile(s)) = top.or(self.under.as_deref_mut()) {
                     if s.user == user {
                         s.data = Some(res);
+                        self.card_fills();
                     }
                 }
                 self.all();
@@ -3981,7 +3996,8 @@ impl App {
             self.forum.as_ref().and_then(|f| f.at),
             self.tip.as_ref().and_then(|t| t.at),
             self.hint.as_ref().and_then(|h| h.at),
-            self.motion.at,
+            self.motion.at.filter(|_| !self.motion.paced),
+            self.toast_wake(),
             self.voice_wake(),
             self.poll_wake(),
         ]
@@ -4015,7 +4031,10 @@ impl App {
         let now = Instant::now();
         self.send_asks();
         self.voice_tick(now);
-        if self.motion.at.is_some_and(|t| t <= now) {
+        if self.toast_wake().is_some_and(|t| t <= now) {
+            self.toast_moves();
+        }
+        if !self.motion.paced && self.motion.at.is_some_and(|t| t <= now) {
             self.motion_step(now);
         }
         self.poll_tick(now);

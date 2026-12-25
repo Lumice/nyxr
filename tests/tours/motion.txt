@@ -34,7 +34,13 @@ wait 300
 moving menu
 check menu
 key esc
-wait 200
+wait 1
+moving going
+shot going.png
+wait 400
+moving gone
+shot gone.png
+check gone
 press Settings(Look
 shot settings.png
 wait 300

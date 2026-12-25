@@ -92,6 +92,21 @@ impl Canvas<'_> {
         !self.clip.intersect(r).empty()
     }
 
+    /// The pixels of a part, row by row.
+    pub fn copy(&self, r: Rect) -> Vec<u32> {
+        let rows = (r.y..r.bottom()).map(|y| (y * self.w + r.x) as usize);
+        rows.flat_map(|at| &self.buf[at..at + r.w.max(0) as usize]).copied().collect()
+    }
+    /// Mixes what is there with what was there when `was` was copied, which is all
+    /// gone when `part` is 1.
+    pub fn blend_from(&mut self, r: Rect, was: &[u32], part: f32) {
+        let a = (part * 256.0) as u32;
+        for (y, was) in (r.y..r.bottom()).zip(was.chunks(r.w.max(1) as usize)) {
+            let at = (y * self.w + r.x) as usize;
+            self.buf[at..at + was.len()].iter_mut().zip(was).for_each(|(p, w)| *p = crate::motion::mix(*w, *p, a));
+        }
+    }
+
     pub fn fill(&mut self, r: Rect, c: Color) {
         let r = self.clip.intersect(&r);
         let a = c >> 24;

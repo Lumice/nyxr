@@ -176,6 +176,8 @@ pub fn derive(bg: Color, text: Color, accent: Color) -> Colors {
         code_comment: readable(mix(text, bg, 0.45), &code, HINT),
         danger,
         on_danger: letters(danger),
+        online: readable(0xff4a_a86a, &on, HINT),
+        idle: readable(0xffd9_983a, &on, HINT),
         avatar_text: WHITE,
         avatars,
     }

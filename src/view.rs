@@ -9,6 +9,7 @@ use crate::friends::Circle;
 use crate::icons::Sign;
 use crate::images::{ImgReq, Pic};
 use crate::keep::Keep;
+use crate::mark::Mark;
 use crate::model::*;
 use crate::net::At;
 use crate::system::{self, Tap};
@@ -43,6 +44,8 @@ pub(crate) enum Pk {
     Box(Color, Color, i32),
     Pic(ImgReq, i32),
     Avatar(Box<User>),
+    /// Whether someone is here, on their picture, and the colour below it.
+    Here(Mark, Color),
     /// A server's picture, its name and ID.
     Icon(Option<String>, String, Id),
     Label(String, Face, Color),
@@ -352,6 +355,7 @@ impl App {
         self.imgs.frame += u64::from(whole);
         let t = self.theme.clone();
         let (w, h) = self.size;
+        self.popup_goes(cv);
         cv.fill(Rect::new(0, 0, w, h), t.colors.bg);
         match self.screen.clone() {
             Screen::Login { code, error, busy } => self.login_view(cv, code, error, busy),
@@ -372,6 +376,7 @@ impl App {
             self.tip_view(cv);
             self.hint_view(cv);
         }
+        self.popup_gone(cv);
         self.let_go_of_large();
         self.toast_view(cv);
         for (k, r) in anims {
@@ -808,7 +813,11 @@ impl App {
                 let s = self.px(26.0);
                 let av = Rect::new(x, cy - s / 2, s, s);
                 match ch.recipients.first() {
-                    Some(u) if ch.kind == 1 => self.avatar(cv, av, &u.clone(), 0),
+                    Some(u) if ch.kind == 1 => {
+                        let (m, under) = (self.mark_of(u.id), if on { c.selected } else { c.sidebar });
+                        self.avatar(cv, av, &u.clone(), 0);
+                        self.mark_view(cv, av, m, under);
+                    }
                     _ => {
                         let rad = s * t.shape.avatar_radius / 100;
                         let url = self.group_picture(&ch);
@@ -858,7 +867,9 @@ impl App {
         cv.fill(Rect::new(area.x, y, area.w - line, line), c.border);
         let s = self.px(28.0);
         let cy = y + foot / 2;
-        self.avatar(cv, Rect::new(area.x + self.px(12.0), cy - s / 2, s, s), &me, 0);
+        let av = Rect::new(area.x + self.px(12.0), cy - s / 2, s, s);
+        self.avatar(cv, av, &me, 0);
+        self.mark_view(cv, av, self.mark_of(me.id), c.sidebar);
         let r = Rect::new(area.x, y, area.w - line, foot);
         self.hits.push(Hit { r, act: Act::FullProfile(me.id), alt: Some(Act::MeMenu) });
         let sw = self.sign_w(Sign::Settings);
@@ -1451,6 +1462,7 @@ impl App {
                     }
                 }
                 Pk::Avatar(u) => self.avatar(cv, pr, u, guild),
+                Pk::Here(m, under) => self.mark_view(cv, pr, *m, *under),
                 Pk::Icon(url, name, id) => self.icon(cv, pr, url.clone(), name, *id, self.px(6.0)),
                 Pk::Label(s, face, col) => {
                     self.txt(cv, s, pr.x, pr.y + pr.h / 2, pr.w, *face, *col);
@@ -2366,7 +2378,8 @@ impl App {
         if guild == 0 {
             self.follow_people(None);
             let all = chan.recipients.iter().map(|u| u.id).chain([self.d.me.id]);
-            rows.extend(all.map(|u| MemberRow::Person(u, true, String::new())).enumerate());
+            let mark = |u| Some(self.d.mark(u)).filter(|m| *m != Mark::Away);
+            rows.extend(all.map(|u| MemberRow::Person(u, mark(u), String::new())).enumerate());
             total = rows.len();
         } else {
             let same = self.people.as_ref().is_some_and(|p| p.chan == self.chan);
@@ -2393,7 +2406,8 @@ impl App {
                     let s = format!("{name} {n}");
                     self.txt(cv, &s, x, r.bottom() - self.px(12.0), r.w - pad, Face::Small, c.muted);
                 }
-                MemberRow::Person(id, here, status) => {
+                MemberRow::Person(id, mark, status) => {
+                    let here = mark != Some(Mark::Away);
                     if self.hot(&r) && self.popup.is_none() {
                         cv.rrect(r, self.px(t.shape.radius as f32), c.hover);
                     }
@@ -2404,6 +2418,7 @@ impl App {
                     if !here {
                         cv.fill(ar, with_alpha(c.sidebar, 150));
                     }
+                    self.mark_view(cv, ar, mark.unwrap_or_default(), c.sidebar);
                     let col = self.d.guild(guild).and_then(|g| g.color_of(id)).map(|r| t.readable(r)).unwrap_or(c.text);
                     let col = if here { col } else { c.faint };
                     let tx = ar.right() + self.px(9.0);
@@ -2650,6 +2665,9 @@ impl App {
             None => (!s.full).then_some(Act::FullProfile(user)),
         };
         out.push(Part { r: ar, k: Pk::Avatar(Box::new(known.clone())), act });
+        if !preview {
+            out.push(Part { r: ar, k: Pk::Here(self.mark_of(user), bg), act: None });
+        }
 
         let mut y = ar.bottom() + self.px(10.0);
         let line = self.px(20.0);
@@ -2683,11 +2701,10 @@ impl App {
             out.push(Part { r: Rect::new(ix, *y, iw, line), k: Pk::Label(s.into(), Face::Small, c.muted), act: None });
             *y += line;
         };
+        let none = Profile::default();
         let pr = match &s.data {
-            None => {
-                head(&mut out, &mut y, "Loading");
-                return (out, y);
-            }
+            // What is known without asking is shown at once.
+            None => &none,
             Some(Err(e)) => {
                 head(&mut out, &mut y, &format!("Couldn't load this profile: {e}"));
                 return (out, y);
@@ -2861,7 +2878,7 @@ impl App {
         (out, y)
     }
 
-    fn profile_view(&mut self, cv: &mut Canvas, s: &Sheet) -> f32 {
+    fn profile_view(&mut self, cv: &mut Canvas, s: &mut Sheet) -> f32 {
         let user = s.user;
         let m = self.px(8.0);
         let (sw, sh) = self.size;
@@ -2869,13 +2886,29 @@ impl App {
         let (out, y) = self.profile_parts(s, w, None);
         let y = y + self.px(8.0);
         let foot = self.px(46.0);
-        let r = if s.full {
-            // A steady height, so switching tabs doesn't move the window.
-            let h = self.px(720.0).min(sh - 4 * m);
-            Rect::new((sw - w) / 2, (sh - h) / 2, w, h)
-        } else {
+        let (at, full) = (s.at, s.full);
+        // A page has a steady height, so switching tabs doesn't move it.
+        let steady = self.px(720.0).min(sh - 4 * m);
+        let place = |y: i32| {
+            if full {
+                return Rect::new((sw - w) / 2, (sh - steady) / 2, w, steady);
+            }
             let h = (y + foot).min(sh - 2 * m);
-            Rect::new((s.at.0 + m).min(sw - w - m).max(0), s.at.1.min(sh - h - m).max(m), w, h)
+            Rect::new((at.0 + m).min(sw - w - m).max(0), at.1.min(sh - h - m).max(m), w, h)
+        };
+        // While the rest of a profile comes in, how it looked before and how far that is.
+        let before = self.card_filled().map(|part| {
+            let data = s.data.take();
+            let (out, y) = self.profile_parts(s, w, None);
+            s.data = data;
+            (out, y + self.px(8.0), part)
+        });
+        let r = match &before {
+            Some((_, was, part)) => {
+                self.motion.card = place(*was).union(&place(y));
+                place(was + ((y - was) as f32 * part) as i32)
+            }
+            None => place(y),
         };
         self.panel(cv, r);
         let edge = self.px(3.0);
@@ -2883,7 +2916,22 @@ impl App {
         let scroll = s.scroll.min((y - (r.h - foot)).max(0) as f32);
         let guild = self.guild_of(self.chan);
         let old = cv.push_clip(body);
+        let from = before.map(|(was, _, part)| {
+            let n = self.hits.len();
+            self.parts_view(cv, &was, (r.x, r.y - scroll as i32), body, 0, guild);
+            self.hits.truncate(n);
+            let was = cv.copy(cv.clip);
+            let inner = Rect::new(body.x + edge, body.y, body.w - 2 * edge, body.h);
+            cv.fill(
+                inner,
+                if self.theme.shape.rule == Rule::Double { self.theme.colors.bg } else { self.theme.colors.raised },
+            );
+            (was, part)
+        });
         self.parts_view(cv, &out, (r.x, r.y - scroll as i32), body, 0, guild);
+        if let Some((was, part)) = from {
+            cv.blend_from(cv.clip, &was, part);
+        }
         cv.clip = old;
         let mut acts: Vec<(&str, Act)> = Vec::new();
         if user == self.d.me.id {

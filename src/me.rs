@@ -426,16 +426,15 @@ impl App {
         v
     }
 
-    /// What to show under the own name: the status text, or how one appears.
+    /// What to show under the own name: the status text.
     pub fn my_status(&self) -> String {
         if self.cfg.streamer {
             return "Streamer mode".into();
         }
-        let s = &self.d.set;
-        let name = STATUS.iter().find(|x| x.0 == s.status && s.status != "online").map(|x| x.1);
-        match (s.custom_status.text.as_str(), name) {
-            ("", n) => n.unwrap_or_default().into(),
-            (t, _) => t.into(),
+        // The mark on the picture says the same as "Online" or "Away" would.
+        match self.d.set.status.as_str() {
+            "invisible" if self.d.set.custom_status.text.is_empty() => "Invisible".into(),
+            _ => self.d.set.custom_status.text.clone(),
         }
     }
 

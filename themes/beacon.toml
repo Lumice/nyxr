@@ -27,6 +27,8 @@ code_number = "#ffc79a"
 code_comment = "#dcdcdc"
 danger = "#ffa99f"
 on_danger = "#000000"
+online = "#8ee3a0"
+idle = "#ffc79a"
 avatar_text = "#000000"
 avatars = ["#8ad4ff", "#ffd21f", "#8ee3a0", "#ffa99f", "#dcb8ff", "#dcdcdc"]
 
