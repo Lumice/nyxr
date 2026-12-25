@@ -249,6 +249,8 @@ def run(tour, binary, out, verbose=False, server_args=()):
         (conf / "config.toml").write_text(f'instance = "{base}"\n')
         env = {**os.environ, "XDG_CONFIG_HOME": d, "XDG_CACHE_HOME": d + "/cache",
                "APPDATA": d, "LOCALAPPDATA": str(pathlib.Path(d, "cache"))}
+        # In the afternoon, so that no line between two days gets in the way.
+        env.setdefault("TZ", f"UTC{time.gmtime().tm_hour - 15:+d}")
         if tour.stem in ("drafts", "files"):
             sample_files(pathlib.Path(out or d))
         args = {"returning": ["--lose"], "first": ["--first"], "network": ["--faults"]}.get(tour.stem, [])

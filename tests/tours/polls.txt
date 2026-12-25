@@ -1,4 +1,4 @@
-size 1100 1900
+size 1100 1960
 wait 300
 press Login
 wait 3500

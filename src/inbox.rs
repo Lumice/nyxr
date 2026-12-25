@@ -329,8 +329,23 @@ impl App {
         // What to count as a mention.
         // The light reaches out to the left, so that the boxes stay in line.
         let (mut x, mut y) = (area.x - gap, area.y);
-        for (label, bit) in [("@everyone", EVERYONE), ("Roles", ROLES), ("All servers", SERVERS)] {
-            let w = sw + self.tw(label, Face::Ui) + 3 * gap;
+        let filters = [("@everyone", EVERYONE), ("Roles", ROLES), ("All servers", SERVERS)];
+        let filters = filters.map(|(label, bit)| (label, bit, sw + self.tw(label, Face::Ui) + 3 * gap));
+        let compact = filters.iter().map(|f| f.2).sum::<i32>() + gap > area.w;
+        if compact {
+            let mut menu = Vec::new();
+            for (label, bit, _) in filters {
+                let mark = if self.cfg.inbox_off & bit == 0 { "[x]" } else { "[ ]" };
+                menu.push((format!("{mark} {label}"), Act::Inbox(Do::Filter(bit))));
+            }
+            if !i.hits.is_empty() {
+                menu.push(crate::admin::gap());
+                menu.push(("Mark all read".into(), Act::Inbox(Do::ReadMentions)));
+            }
+            let w = (self.tw("Options", Face::Ui) + 2 * gap).min(area.w);
+            self.button(cv, Rect::new(x, y, w, bh), "Options", Act::More(menu), false);
+        }
+        for (label, bit, w) in filters.into_iter().filter(|_| !compact) {
             let r = Rect::new(x, y, w, bh);
             if self.hot(&r) {
                 cv.rrect(r, rad, c.hover);
@@ -344,7 +359,7 @@ impl App {
             self.on(r, Act::Inbox(Do::Filter(bit)));
             x += w + gap;
         }
-        if !i.hits.is_empty() {
+        if !compact && !i.hits.is_empty() {
             let w = self.tw("Mark all read", Face::Ui) + self.px(24.0);
             // Narrow windows give it a line of its own.
             if area.right() - w < x {

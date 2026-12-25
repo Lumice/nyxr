@@ -873,7 +873,8 @@ impl Fonts {
             let parts = split_emoji(&one)
                 .into_iter()
                 .map(|(t, e)| (t, if e { a.clone().family(Family::Name(EMOJI_FONT)) } else { a.clone() }));
-            buf.set_rich_text(parts, &a, Shaping::Advanced, None);
+            // The next label starts at x + the measured width, in either writing direction.
+            buf.set_rich_text(parts, &a, Shaping::Advanced, Some(cosmic_text::Align::Left));
             let t = self.finish(buf);
             self.labels.insert(key, t);
         }
@@ -1302,6 +1303,16 @@ mod font_tests {
         let b = block(&mut f, "\u{202e}https://evil.example/moc.knab//:sptth");
         let run = b.buf.layout_runs().next().unwrap();
         assert!(run.glyphs.windows(2).all(|g| g[0].x < g[1].x && g[0].start < g[1].start));
+    }
+
+    #[test]
+    fn right_to_left_names_stay_in_their_measured_space() {
+        let mut f = Fonts::new();
+        let k = f.label("مرحبا", "Noto Sans", 16.0, false, 300);
+        let b = &f.labels[&k];
+        let run = b.buf.layout_runs().next().unwrap();
+        assert!(run.rtl);
+        assert!(run.glyphs.iter().all(|g| g.x + g.w <= b.w as f32 + 1.0));
     }
 
     #[test]

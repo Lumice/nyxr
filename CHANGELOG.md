@@ -29,6 +29,10 @@
 - History that failed to load can be asked for again in place.
 - Fixed: after a lost connection, messages could appear twice, out of order or not
   at all, and a sent message could seem to be still on its way.
+- Typing takes about a quarter of the processor time it did.
+- Small windows keep the buttons, menus and settings within reach, and long menus
+  scroll.
+- Fixed: names written from right to left could cover the text beside them.
 - Fixed: a call kept an old microphone or picture after a move to another channel or
   a change of permissions.
 - Fixed: cameras and shared screens got stuck after quick switches or a missing

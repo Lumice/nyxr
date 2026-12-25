@@ -148,6 +148,7 @@ pub enum Act {
     Star(Box<Keep>),
     MsgMenu(Id),
     ChanMenu(Id),
+    More(Vec<(String, Act)>),
     PickSticker,
     /// Waits for new keys for a command.
     Rebind(crate::keys::Cmd),
@@ -1067,6 +1068,7 @@ pub struct App {
     pub glows: std::cell::RefCell<Vec<Rect>>,
     pub side_scroll: f32,
     pub rail_scroll: f32,
+    pub menu_scroll: f32,
     pub anims: Vec<(u64, Rect)>,
     pub dirty: Rect,
     /// Heights and layouts, kept by the view.
@@ -1210,6 +1212,7 @@ impl App {
             area_right: Rect::default(),
             side_scroll: 0.0,
             rail_scroll: 0.0,
+            menu_scroll: 0.0,
             anims: Vec::new(),
             dirty: Rect::default(),
             lay: Default::default(),
@@ -3062,6 +3065,7 @@ impl App {
     pub fn act(&mut self, a: Act) {
         self.hint_drop();
         self.stop_wheel();
+        self.menu_scroll = 0.0;
         let closes = matches!(self.popup, Some(Popup::Menu { .. }));
         if closes {
             self.popup = None;
@@ -3230,6 +3234,7 @@ impl App {
                 self.over(Popup::Menu { x, y, items });
             }
             Act::MsgMenu(id) => self.msg_menu(id),
+            Act::More(items) => self.over(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items }),
             Act::ChanMenu(id) => {
                 let fav = self.d.prefs.channels.iter().any(|c| c.channel == id);
                 let mut items = Vec::new();
@@ -4081,6 +4086,10 @@ impl App {
                 | Popup::Admin(Admin { scroll, .. }),
             ) => {
                 *scroll = (*scroll - dy).max(0.0);
+                return self.all();
+            }
+            Some(Popup::Menu { .. }) => {
+                self.menu_scroll = (self.menu_scroll - dy).max(0.0);
                 return self.all();
             }
             Some(Popup::Maker(m)) => {

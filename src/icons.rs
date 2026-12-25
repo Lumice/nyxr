@@ -443,6 +443,22 @@ impl App {
         }
     }
 
+    /// Leave space for the title. The last buttons share one menu when they don't fit.
+    pub(crate) fn fit_tools(&mut self, tools: &mut Vec<(Sign, crate::app::Act, bool)>, room: i32) {
+        let mut width: i32 = tools.iter().map(|t| self.sign_w(t.0)).sum();
+        if width <= room {
+            return;
+        }
+        let more = self.sign_w(Sign::More);
+        let mut keep = tools.len();
+        while keep > 0 && width + more > room {
+            keep -= 1;
+            width -= self.sign_w(tools[keep].0);
+        }
+        let items = tools.drain(keep..).map(|(s, a, _)| (s.row().1.to_string(), a)).collect();
+        tools.push((Sign::More, crate::app::Act::More(items), false));
+    }
+
     /// An icon in the middle of a place, or its word.
     pub fn sign(&mut self, cv: &mut Canvas, s: Sign, r: Rect, face: Face, col: Color) {
         let (word, _, _, strokes) = s.row();

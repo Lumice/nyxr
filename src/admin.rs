@@ -920,7 +920,8 @@ impl App {
         let r = Rect::new((self.size.0 - w) / 2, (self.size.1 - h) / 2, w, h);
         self.panel(cv, r);
         let close = Rect::new(r.right() - pad - self.px(28.0), r.y + self.px(12.0), self.px(28.0), self.px(28.0));
-        if many {
+        let side_h = self.px(48.0) + tabs.len() as i32 * (self.px(32.0) + self.px(2.0));
+        if many && side_h <= h - pad / 2 {
             let side = self.px(156.0);
             let line = self.px(t.shape.border.max(1) as f32);
             cv.fill(Rect::new(r.x + side, r.y + line, self.px(1.0), r.h - 2 * line), c.border);
@@ -949,15 +950,29 @@ impl App {
         let bare = tabs.is_empty();
         let mut x = r.x + pad;
         let mut y = r.y + self.px(48.0);
-        for (s, act, on) in tabs {
-            let tw = self.tw(s, Face::Ui) + self.px(24.0);
-            // Narrow windows get a second row.
+        // A short settings window needs space for the page itself.
+        let mut places = Vec::new();
+        for &(s, _, _) in &tabs {
+            let tw = (self.tw(s, Face::Ui) + self.px(24.0)).min(w - 2 * pad);
             if x + tw > r.right() - pad && x > r.x + pad {
                 x = r.x + pad;
                 y += self.px(34.0);
             }
-            self.tab(cv, Rect::new(x, y, tw, self.px(30.0)), s, act, on);
+            places.push(Rect::new(x, y, tw, self.px(30.0)));
             x += tw + self.px(4.0);
+        }
+        let settings = matches!(tabs.first(), Some((_, Act::Settings(_) | Act::Admin(..), _)));
+        if settings && y > r.bottom() - self.px(144.0) {
+            y = r.y + self.px(48.0);
+            let name = tabs.iter().find(|t| t.2).map_or("Pages", |t| t.0);
+            let label = format!("{name} ...");
+            let menu = tabs.into_iter().map(|(s, a, _)| (s.to_string(), a)).collect();
+            let tw = (self.tw(&label, Face::Ui) + self.px(24.0)).min(w - 2 * pad);
+            self.tab(cv, Rect::new(r.x + pad, y, tw, self.px(30.0)), &label, Act::More(menu), true);
+        } else {
+            for ((s, act, on), b) in tabs.into_iter().zip(places) {
+                self.tab(cv, b, s, act, on);
+            }
         }
         if !bare {
             y += self.px(38.0);

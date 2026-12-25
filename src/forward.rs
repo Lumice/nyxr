@@ -227,7 +227,6 @@ impl App {
         let c = &t.colors;
         let places = self.places(&f.q, &f.picked);
         let (rh, p, field) = (self.px(32.0), self.px(12.0), self.px(36.0));
-        let w = self.px(460.0).min(self.size.0 - 2 * p);
         let slow = self.slow_target(f);
         if slow {
             f.writing = false;
@@ -235,10 +234,8 @@ impl App {
         let size = t.fonts.size * self.scale;
         let lh = (size * 1.45).round() as i32;
         let height = if slow { field } else { lh * 2 + p };
-        let fixed = 2 * field + 5 * p + height;
-        let rows = ((self.size.1 - fixed) / rh).clamp(1, places.len().max(1) as i32);
-        let h = fixed + rows * rh;
-        let r = Rect::new((self.size.0 - w) / 2, (self.size.1 / 6).min(self.size.1 - h).max(0), w, h);
+        let (r, rows) = self.result_panel(places.len(), f.sel, 2 * field + 5 * p + height, rh);
+        let w = r.w;
         self.panel(cv, r);
         let search = Rect::new(r.x + p, r.y + p, w - 2 * p, field);
         self.line_field(cv, search, &f.q, "Forward to a channel or person", !f.writing);
@@ -248,8 +245,8 @@ impl App {
             self.txt(cv, "Nothing matches.", r.x + 2 * p, y + rh / 2, w, Face::Ui, c.muted);
             y += rh;
         }
-        let skip = (f.sel + 1).saturating_sub(rows as usize);
-        for (i, d) in places.into_iter().enumerate().skip(skip).take(rows as usize) {
+        for i in rows {
+            let d = places[i];
             let row = Rect::new(r.x + p, y, w - 2 * p, rh);
             let (picked, on) = (f.picked.contains(&d), i == f.sel && !f.writing);
             if on || self.hot(&row) {
