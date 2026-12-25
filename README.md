@@ -91,12 +91,11 @@ Unofficial. Not made or endorsed by Fluxer.
 - Eight themes, light and dark, your own from three colours, and separate sizes
   for text, emoji and reactions
 
-Not yet: cameras and the list of who listens to a stage. Making folders, or moving a
-server into or out of one. Filtering public servers by category. Adding a comment to a forwarded
-message. Files over 100 MB can't be attached. Signing another device out (Fluxer
-asks for your password, which nyxr never does). The key for push to talk works
-while the nyxr window has focus: niri, for one, offers programs no keys beyond
-that.
+Not yet: cameras and the list of who listens to a stage. Filtering public servers
+by category. Adding a comment to a forwarded message. Files over 100 MB can't be
+attached. Signing another device out (Fluxer asks for your password, which nyxr
+never does). The key for push to talk works while the nyxr window has focus: niri,
+for one, offers programs no keys beyond that.
 
 | | |
 | --- | --- |
