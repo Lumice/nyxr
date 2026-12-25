@@ -8,7 +8,7 @@ key enter
 wait 1200
 press Voice(
 wait 900
-move 500 400
+move 500 585
 wait 100
 hover Reply(
 wait 700
