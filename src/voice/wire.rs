@@ -209,7 +209,7 @@ pub enum Signal {
         trailer: Vec<u8>,
         relays: Vec<Relay>,
     },
-    Answer(String),
+    Answer(String, u64),
     Offer(String, u64),
     /// A way to reach the server: JSON with a line of SDP in it.
     Candidate(Side, String),
@@ -267,7 +267,7 @@ pub fn read(data: &[u8]) -> Option<Signal> {
                 }
             }
             if kind == 2 {
-                Signal::Answer(sdp)
+                Signal::Answer(sdp, id)
             } else {
                 Signal::Offer(sdp, id)
             }

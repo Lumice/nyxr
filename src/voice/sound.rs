@@ -225,6 +225,8 @@ pub fn listen(opus: Opus, sh: &Shared, turn: u32, mut send: impl FnMut(Frame)) -
         if frame.len() < 2 * STEP {
             continue;
         }
+        // The timestamp belongs to the first of the two 10 ms steps.
+        let time = time - STEP as u64;
         let want = sh.bits.load(Relaxed);
         if want != bits {
             bits = want;
