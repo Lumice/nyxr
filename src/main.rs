@@ -54,6 +54,7 @@ mod report;
 mod save;
 mod script;
 mod server;
+mod shorthand;
 mod sounds;
 mod stage;
 mod streamer;

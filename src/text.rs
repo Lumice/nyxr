@@ -410,7 +410,7 @@ pub fn emoji_named(name: &str) -> Option<&'static str> {
 
 /// Reads `:name:` at the start of some text, and a skin tone after it. Gives the emoji
 /// and how much of the text it takes.
-fn shortcode(s: &str) -> Option<(&'static str, usize)> {
+pub(crate) fn shortcode(s: &str) -> Option<(&'static str, usize)> {
     let name = s.strip_prefix(':')?.split_once(':')?.0;
     if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"_+-".contains(&b)) {
         return None;

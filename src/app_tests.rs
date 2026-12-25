@@ -880,3 +880,46 @@ fn quick_reactions_use_available_favourites_without_moving_reply() {
     d.a.act(Act::Quick(id, e));
     assert!(d.a.log().msgs.iter().find(|m| m.id == id).unwrap().reactions[0].me);
 }
+
+#[test]
+fn reaction_shorthand_adds_once_and_prefers_a_reply() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let a = &mut d.a;
+    for _ in 0..2 {
+        a.set_editor("  +:wave::skin-tone-3:  ");
+        a.send();
+        assert!(a.ed_text.is_empty());
+        assert!(a.pending.is_empty());
+        let reactions = &a.log().msgs.last().unwrap().reactions;
+        assert_eq!(reactions.len(), 1);
+        assert!(reactions[0].me);
+        assert_eq!(reactions[0].count, 1);
+        assert_eq!(emojis::get(&reactions[0].emoji.name).unwrap().skin_tone(), Some(emojis::SkinTone::Medium));
+    }
+    a.d.guilds.iter_mut().find(|g| g.id == TEA).unwrap().emojis.push(Emoji {
+        id: 888,
+        name: "Wave".into(),
+        ..Default::default()
+    });
+    a.act(Act::Reply(990));
+    a.set_editor("+:wave~1:");
+    a.send();
+    assert!(a.reply.is_none());
+    assert_eq!(a.log().msgs[0].reactions[0].emoji.id, 888);
+    a.typed("+:heart");
+    a.accept(0);
+    assert!(a.ed_text.is_empty());
+    assert_eq!(a.log().msgs.last().unwrap().reactions.len(), 2);
+    for s in ["+:wave", "+:wave: more", "x+:wave:", "+:wave::skin-tone-6:", "+:madeup:"] {
+        assert!(!a.shorthand(s));
+    }
+    a.editing = Some(990);
+    assert!(!a.shorthand("+:wave:"));
+    a.editing = None;
+    a.add_file("note".into(), crate::upload::Source::Memory(Arc::new(vec![1])));
+    assert!(!a.shorthand("+:wave:"));
+    a.files.clear();
+    a.log().msgs.clear();
+    assert!(!a.shorthand("+:wave:"));
+}

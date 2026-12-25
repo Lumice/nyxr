@@ -1480,6 +1480,9 @@ impl App {
     fn accept(&mut self, i: usize) {
         let Some(c) = self.comp.take() else { return };
         let Some((label, ins, e)) = c.items.into_iter().nth(i) else { return };
+        if self.complete_reaction(&ins, e.as_ref()) {
+            return;
+        }
         if let (true, Some(e)) = (label.starts_with(['@', '#']) && ins.starts_with(label.as_str()), e) {
             self.picked.retain(|p| p.0 != label);
             self.picked.push((label, e.id));
@@ -1526,6 +1529,9 @@ impl App {
             return;
         }
         let typed = self.ed_string();
+        if self.shorthand(&typed) {
+            return;
+        }
         let content = self.encode(&typed);
         if let Some(id) = self.editing {
             if content.is_empty() {
@@ -1561,8 +1567,11 @@ impl App {
         }
         let files = std::mem::take(&mut self.files).into_iter().map(crate::attach::Waiting::part).collect();
         self.post(body, files, typed);
-        self.set_editor("");
-        self.picked.clear();
+        self.sent_text();
+    }
+
+    pub fn sent_text(&mut self) {
+        self.clear_editor();
         self.typed_at = None;
         self.save_drafts();
     }
