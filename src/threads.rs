@@ -738,7 +738,7 @@ impl App {
             b["applied_tags"] = f.picked.iter().map(|t| t.to_string()).collect::<Vec<_>>().into();
         }
         // Kept until it worked, so a refused post can be sent again.
-        let files: Vec<(String, Vec<u8>)> = self.files.iter().map(|f| (f.name.clone(), f.data.to_vec())).collect();
+        let files: Vec<_> = self.files.iter().map(|f| (f.name.clone(), f.data.clone())).collect();
         let list: Vec<Value> = crate::attach::listed(&self.files);
         self.net.side(move |h| {
             let path = format!("/channels/{id}/threads");
@@ -932,7 +932,7 @@ impl App {
     }
 
     /// A one-line field that may or may not have the cursor.
-    fn line_field(&mut self, cv: &mut Canvas, r: Rect, q: &str, hint: &str, on: bool) {
+    pub fn line_field(&mut self, cv: &mut Canvas, r: Rect, q: &str, hint: &str, on: bool) {
         if on {
             return self.field(cv, r, q, hint);
         }

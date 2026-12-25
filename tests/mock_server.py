@@ -18,6 +18,7 @@ import mock_places
 ap = argparse.ArgumentParser()
 ap.add_argument("--port", type=int, default=8471)
 ap.add_argument("--guilds", type=int, default=4)
+ap.add_argument("--uploads", action="store_true")
 ap.add_argument("--lose", action="store_true", help="drop the first question about members, as Fluxer does under load")
 ap.add_argument("--voice", metavar="URL KEY SECRET", nargs=3, help="a real LiveKit server for calls")
 opt = ap.parse_args()
@@ -211,6 +212,19 @@ def counts(chan):
     v = [v for v in VOICE.values() if v["channel_id"] == chan]
     return {"guild_id": live(chan)["guild_id"], "channel_id": chan, "speaker_count": sum(not x["suppress"] and not x["request_to_speak_timestamp"] for x in v),
             "listener_count": sum(x["suppress"] or bool(x["request_to_speak_timestamp"]) for x in v) + 2, "request_count": 0, "video_enabled": True}
+
+
+def audience(gid, cid, ranges):
+    assert is_stage(cid) and any(v["user_id"] == ME["id"] and v["channel_id"] == cid for v in VOICE.values())
+    assert len(ranges) <= 3 and all(0 <= start <= end < start + 100 for start, end in ranges)
+    rows = [{"user_id": u["id"], "connection_id": "c" + u["id"], "user": {k: v for k, v in u.items() if k != "id"},
+             "suppress": True, "nick": None} for u in (USERS[6], USERS[7])]
+    rows[0].update(nick="Bea", moderator=True)
+    for v in VOICE.values():
+        if v["channel_id"] == cid and (v["suppress"] or v["request_to_speak_timestamp"]):
+            rows.append({**v, "user": next(u for u in USERS if u["id"] == v["user_id"])})
+    return {"guild_id": gid, "channel_id": cid, "count": len(rows),
+            "ops": [{"op": "SYNC", "range": [a, b], "items": rows[a:b + 1]} for a, b in ranges]}
 
 
 def part(u, chan, suppress, asked=None):
@@ -632,7 +646,11 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self): self.api("POST", self.body())
     def do_PATCH(self): self.api("PATCH", self.body())
-    def do_PUT(self): self.api("PUT", self.body())
+    def do_PUT(self):
+        if opt.uploads and self.path.startswith("/store/"):
+            import mock_uploads
+            return mock_uploads.put(self)
+        self.api("PUT", self.body())
     def do_DELETE(self): self.api("DELETE", self.body())
 
     def api(self, method, b):
@@ -640,7 +658,7 @@ class H(BaseHTTPRequestHandler):
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         path = unquote(u.path)
         if path == "/.well-known/fluxer":
-            return self.out({"endpoints": {"api_public": f"{BASE}/api", "gateway": BASE.replace("http", "ws") + "/gw", "media": BASE, "webapp": BASE, "invite": "https://fluxer.example"}, "features": {"self_hosted": False}, "limits": {"version": 2, "rules": [{"id": "default", "overrides": {"max_attachment_file_size": 2 << 20, "feature_global_expressions": 1}},
+            return self.out({"endpoints": {"api_public": f"{BASE}/api", "gateway": BASE.replace("http", "ws") + "/gw", "media": BASE, "webapp": BASE, "invite": "https://fluxer.example"}, "features": {"self_hosted": False, "presigned_attachment_uploads": opt.uploads}, "limits": {"version": 2, "rules": [{"id": "default", "overrides": {"max_attachment_file_size": (110 if opt.uploads else 2) << 20, "feature_global_expressions": 1}},
                 {"id": "premium", "filters": {"traits": ["premium"]}, "overrides": {"feature_per_guild_profiles": 1}}]}})
         if not path.startswith("/api/v1"):
             if self.headers.get("Authorization"):
@@ -678,6 +696,10 @@ class H(BaseHTTPRequestHandler):
             return self.rest(method, path, q, b)
 
     def rest(self, method, path, q, b):
+        if opt.uploads and method == "POST":
+            import mock_uploads
+            if a := mock_uploads.rest(path, b):
+                return self.out(*a)
         if a := mock_places.rest(method, path, q, b):
             return self.out(*a)
         if path == "/auth/handoff/initiate":
@@ -1414,6 +1436,9 @@ class H(BaseHTTPRequestHandler):
             self.event("GUILD_MEMBERS_CHUNK", {"guild_id": g["id"], "members": found, "chunk_index": 0, "chunk_count": 1, "nonce": f["d"].get("nonce")})
         elif f["op"] == 14:
             for gid, sub in f["d"]["subscriptions"].items():
+                for cid, ranges in sub.get("stage_audience", {}).items():
+                    if ranges:
+                        self.event("STAGE_AUDIENCE_LIST_UPDATE", audience(gid, cid, ranges))
                 if sub.get("threads"):
                     v = [t for t in THREADS if t["guild_id"] == gid and not t["thread_metadata"]["archived"]]
                     self.event("THREAD_LIST_SYNC", {"guild_id": gid, **threads_page(v)})
@@ -1444,6 +1469,8 @@ class H(BaseHTTPRequestHandler):
             return self.event("VOICE_JOIN_QUEUED", {"guild_id": gid, "channel_id": chan, "retry_after_ms": 700})
         emit("VOICE_STATE_UPDATE", in_voice(ME, chan, gid, conn, self_mute=d["self_mute"], self_deaf=d["self_deaf"], self_stream=d["self_stream"], self_video=d["self_video"]))
         if moved:
+            if is_stage(chan):
+                self.event("STAGE_COUNTS_UPDATE", counts(chan))
             url = opt.voice[0] if opt.voice else BASE.replace("http", "ws")
             t = token(f"user_1000_{conn}", chan) if opt.voice else "t"
             self.event("VOICE_SERVER_UPDATE", {"token": t, "endpoint": url, "connection_id": conn, "channel_id": chan, **({"guild_id": gid} if gid else {}), "e2ee_key": "the-room-key"})

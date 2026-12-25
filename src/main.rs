@@ -7,6 +7,7 @@ mod admin;
 mod app;
 mod ask;
 mod attach;
+mod audience;
 mod calls;
 mod canvas;
 mod compose;
@@ -61,6 +62,7 @@ mod threads;
 mod tint;
 mod tips;
 mod updates;
+mod upload;
 mod view;
 mod voice;
 mod watch;
@@ -148,9 +150,9 @@ pub fn paste(tx: Tx) {
     net::spawn("paste", move || os::paste(&tx));
 }
 
-pub fn pick_files(tx: Tx, many: bool, to: fn(String, Vec<u8>) -> Ev) {
+pub fn pick_files(tx: Tx, many: bool, to: Option<attach::Picked>) {
     net::spawn("files", move || match os::pick(many) {
-        Ok(paths) => attach::read_files(&paths, &tx, to),
+        Ok(paths) => attach::read_picked(&paths, &tx, to),
         Err(e) => tx(Ev::Failed(e)),
     });
 }

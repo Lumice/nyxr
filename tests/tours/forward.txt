@@ -28,6 +28,14 @@ wait 100
 key back
 key back
 key back
+key tab
+type @silent Look at this
+wait 200
+shot comment.png
+theme dusk
+wait 200
+check comment
+shot comment-dusk.png
 key ctrl+enter
 wait 900
 toast sent

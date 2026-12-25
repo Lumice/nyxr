@@ -107,9 +107,14 @@ def rest(method, path, q, b):
         assert b.get("icon", "data:image/png;base64,").startswith("data:image/png;base64,")
         g = new_guild(b["name"], "mine" if b.get("icon") else None)
         return {"id": g["id"], **g["properties"]}, 200
+    if path == "/discovery/categories":
+        S.LOG.append([method, path, q])
+        return [{"id": "0", "name": "Gaming"}, {"id": 1, "name": "Music"}, {"id": 4, "name": "Science & Technology"}], 200
     if path == "/discovery/guilds":
         S.LOG.append([method, path, q])
         v = [g for g in PUBLIC if q.get("query", "").lower() in g["name"].lower()]
+        if "category" in q:
+            v = [g for g in v if str([0, 1, 4][(int(g["id"]) - 910000) // 10]) == q["category"]]
         a = int(q["offset"])
         return {"guilds": v[a:a + int(q["limit"])], "total": len(v)}, 200
     if m := re.fullmatch(r"/discovery/guilds/(\d+)/join", path):

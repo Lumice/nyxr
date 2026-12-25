@@ -7,6 +7,7 @@ use crate::attach::Waiting;
 use crate::canvas::{Canvas, Rect};
 use crate::model::Id;
 use crate::net::Ev;
+use crate::upload::{Cancel, Source};
 use crate::view::Face;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -69,7 +70,7 @@ struct SavedDraft {
     reply: Option<Id>,
 }
 
-pub type Files = Arc<Vec<(String, Vec<u8>)>>;
+pub type Files = Arc<Vec<(String, Source)>>;
 
 /// Time left under slow mode, as short as it can be said. Empty for none.
 pub fn wait_text(secs: u64) -> String {
@@ -93,6 +94,7 @@ pub struct Pending {
     pub edit: Option<Id>,
     pub body: Value,
     pub files: Files,
+    pub cancel: Option<Arc<Cancel>>,
     /// Percent of the files that has gone out.
     pub gone: u8,
     pub error: Option<String>,
@@ -277,7 +279,7 @@ impl App {
     }
 
     fn dispatch(&mut self, nonce: &str) {
-        let Some(p) = self.pending.iter().find(|p| p.nonce == nonce) else { return };
+        let Some(p) = self.pending.iter_mut().find(|p| p.nonce == nonce) else { return };
         let messages = format!("/channels/{}/messages", p.channel);
         let (method, path) = match p.edit {
             Some(id) => ("PATCH", format!("{messages}/{id}")),
@@ -289,9 +291,16 @@ impl App {
         } else {
             // An upload takes a while and must not hold up anything else.
             let tx = self.net.tx.clone();
+            let channel = p.channel;
+            p.gone = 0;
+            p.cancel = files.iter().any(|f| matches!(f.1, Source::Disk(..))).then(|| Arc::new(Cancel::default()));
+            let cancel = p.cancel.clone();
             self.net.side(move |h| {
                 let tell = |pct| tx(Ev::Progress { nonce: nonce.clone(), pct });
-                let res = h.upload(&path, body, &files, &tell).map(|_| ());
+                let res = match cancel {
+                    Some(c) => crate::upload::send(h, channel, body, &files, &c, &tell),
+                    None => h.upload(&path, body, &files, &tell).map(|_| ()),
+                };
                 Some(Ev::Sent { nonce, res })
             });
         }
@@ -321,6 +330,12 @@ impl App {
             }
         }
         self.all();
+    }
+
+    pub fn cancel_upload(&mut self, nonce: &str) {
+        if let Some(c) = self.pending.iter().find(|p| p.nonce == nonce).and_then(|p| p.cancel.as_ref()) {
+            c.stop();
+        }
     }
 
     pub fn retry(&mut self, nonce: &str) {
@@ -405,7 +420,13 @@ impl App {
                 text = format!("Sending {}%  {text}", p.gone);
             }
             let col = if error.is_some() { c.text } else { c.faint };
-            self.txt(cv, &text, x, y + self.px(11.0), w, Face::Ui, col);
+            let mut room = w;
+            if error.is_none() && p.cancel.as_ref().is_some_and(|c| c.available()) {
+                let bw = self.px(70.0);
+                room -= bw;
+                self.button(cv, Rect::new(x + room, y, bw, h), "Cancel", Act::CancelUpload(nonce.clone()), false);
+            }
+            self.txt(cv, &text, x, y + self.px(11.0), room, Face::Ui, col);
             if let Some(e) = error {
                 let what = if self.pending[i].edit.is_some() { "Edit not saved" } else { "Not sent" };
                 let line = y + self.px(34.0);

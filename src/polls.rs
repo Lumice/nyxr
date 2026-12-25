@@ -910,7 +910,7 @@ impl App {
                     return;
                 }
                 if !self.polls.drafts.contains_key(&channel) {
-                    let fields = (0..3).map(|_| self.poll_field()).collect();
+                    let fields = (0..3).map(|_| self.text_editor()).collect();
                     let d = Draft {
                         fields,
                         emoji: vec![None; 2],
@@ -1382,7 +1382,7 @@ impl App {
 
     // ---- making one ----
 
-    fn poll_field(&mut self) -> Editor<'static> {
+    pub fn text_editor(&mut self) -> Editor<'static> {
         let th = self.theme.clone();
         let attrs = Attrs::new().family(Family::Name(&th.fonts.ui));
         let mut ed = Editor::new(Buffer::new(&mut self.fonts.fs, Metrics::new(14.0, 20.0)));
@@ -1413,7 +1413,7 @@ impl App {
                 }
             }
             PollAct::Add => {
-                let ed = self.poll_field();
+                let ed = self.text_editor();
                 if let Some((_, d)) = self.draft().filter(|d| d.1.emoji.len() < ANSWERS) {
                     d.fields.push(ed);
                     d.emoji.push(None);

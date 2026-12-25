@@ -70,7 +70,8 @@ EXPECT = {
                r'log cues while looking: \[\]', r'log cues thrown out: \[Lost\]', r'log cues there and back: \[Join, Leave\]', r'log cues sample: \[Unmute\]',
                r'log voice-settings sounds: .* calls false messages true volume (?!100)', r'log cues switched off: \[\]', r'log cues only messages: \[Message\]',
                r'log cues without notifications: \[\]'],
-    "stage": [r'log cues listening: \[Join\]', r'PATCH /guilds/\d+/voice-states/@me .*"request_to_speak_timestamp": "20', r'PATCH /guilds/\d+/voice-states/@me .*"request_to_speak_timestamp": null',
+    "stage": [r'WS 14 .*"stage_audience": \{"\d+": \[\[0, 99\]\]', r'WS 14 .*"stage_audience": \{"\d+": \[\]',
+              r'log cues listening: \[Join\]', r'PATCH /guilds/\d+/voice-states/@me .*"request_to_speak_timestamp": "20', r'PATCH /guilds/\d+/voice-states/@me .*"request_to_speak_timestamp": null',
               r'log cues invited: \[Came\]', r'log cues declined: \[\]', r'log cues speaking: \[Came, Unmute\]', r'log cues stepped down: \[Mute\]',
               r'PATCH /guilds/\d+/voice-states/@me .*"suppress": false', r'PATCH /guilds/\d+/voice-states/@me .*"suppress": true', r'POST /guilds/\d+/channels .*"Night talk", "type": 13',
               r'POST /stage-instances .*"topic": "Owls"', r'log cues started: \[Unmute\]', r'PATCH /guilds/\d+/voice-states/1002 .*"suppress": false',
@@ -89,6 +90,9 @@ EXPECT = {
                 r'WS 14 .*"member_list_channels": \{"\d+": \[\[0, 99\], \[100, 199\]\]', r'WS 14 .*"member_list_channels": \{"\d+": \[\]\}'],
     "writing": [r'POST /channels/\d+/messages .*hello \*\*there\*\* .*<@1001>', r'PATCH /channels/\d+/messages/\d+ .*to be edited now',
                 r'(PUT|DELETE) /channels/\d+/messages/\d+/reactions/', r'POST .*note\.txt', r'POST .*klipy\.com/gifs/', r'POST .*back again'],
+    "uploads": [r'log composer waiting: .*files 2', r'POST /channels/\d+/attachments/abort .*job1',
+                r'PUT /store/2/0/11 .*1048576', r'POST /channels/\d+/attachments/complete .*job2',
+                r'POST /channels/\d+/messages .*"upload_filename": "key0".*"upload_filename": "key1"'],
     "files": [r'POST /channels/\d+/messages .*look at these.*"holiday photo\.png".*"tall\.png"', r'log toast folder: a folder is a folder',
               r'POST /channels/\d+/messages .*"description": "The relay box, freshly painted", "filename": "tall\.png", "flags": 8', r'log toast saved: Saved to saved.tall\.png', r'log toast large: too large\.bin is 3\.0 MB\. Files here can be up to 2\.0 MB\.'],
     "drafts": [r'log composer elsewhere: "" reply false edit false files 0', r'log composer back: "hi @Mira how are you" reply true edit false files 1',
@@ -146,7 +150,8 @@ EXPECT = {
               r'POST /users/@me/mentions/read .*"message_ids": \["\d+"', r'POST /read-states/ack ', r'log where mention: general', r'log where live: logs'],
     "places": [r'GET /invites/moss ', r'POST /invites/moss ', r'log where member: general', r'log where joined: general', r'log where made: general',
                r'POST /guilds .*"name": "Night owls".*"icon": "data:image/png|POST /guilds .*"icon": "data:image/png.*"name": "Night owls"',
-               r'GET /discovery/guilds .*"query": "ridge"', r'POST /discovery/guilds/\d+/join ', r'log where listed: general'],
+               r'GET /discovery/categories ', r'GET /discovery/guilds .*"query": "ridge".*"category": "0"',
+               r'GET /discovery/guilds .*"category": "4"', r'POST /discovery/guilds/\d+/join ', r'log where listed: general'],
     "folders": [r'PATCH /users/@me/settings .*"color": 5614216, "flags": 0, "guild_ids": .*"icon": "star", "id": 7, "name": "Work"'],
     "groups": [r'POST /users/@me/channels .*"recipients": \["1001", "1002"\]', r'log where made: Mira, Teddy|log where made: Teddy, Mira', r'PATCH /channels/\d+ .*"name": "Signal crew"',
                r'log where renamed: Signal crew', r'PATCH /channels/\d+ .*"icon": "data:image/png', r'PUT /channels/\d+/recipients/1001 ', r'DELETE /channels/\d+/recipients/1001 ',
@@ -231,7 +236,17 @@ def run(tour, binary, out, verbose=False):
                "APPDATA": d, "LOCALAPPDATA": str(pathlib.Path(d, "cache"))}
         if tour.stem in ("drafts", "files"):
             sample_files(pathlib.Path(out or d))
-        server = subprocess.Popen([sys.executable, HERE / "mock_server.py", "--port", str(port), *(["--lose"] if tour.stem == "returning" else [])], stdout=subprocess.PIPE, text=True)
+        args = ["--lose"] if tour.stem == "returning" else []
+        if tour.stem == "uploads":
+            args = ["--uploads"]
+            where = pathlib.Path(out or d)
+            (where / "small.bin").write_bytes(b"note")
+            with (where / "large.bin").open("wb") as file:
+                file.truncate(101 << 20)
+                for i in range(11):
+                    file.seek(i * (10 << 20))
+                    file.write(bytes([i + 1]))
+        server = subprocess.Popen([sys.executable, HERE / "mock_server.py", "--port", str(port), *args], stdout=subprocess.PIPE, text=True)
         try:
             server.stdout.readline()
             time.sleep(.2)
@@ -267,6 +282,16 @@ def run(tour, binary, out, verbose=False):
     sent += re.findall("^(?:copied |opened |log ).*", p.stdout, re.M)
     bad += [f"no request like {e}" for e in EXPECT.get(tour.stem, []) if not any(re.search(e, s) for s in sent)]
     bad += [f"must not be sent: {s}" for s in sent if any(re.search(n, s) for n in NEVER)]
+    if tour.stem == "forward":
+        posts = [(x[1], x[2]) for x in log if isinstance(x, list) and x[0] == "POST" and x[1].endswith("/messages")]
+        forwards = [(path, body) for path, body in posts if "message_reference" in body]
+        if len(set(path for path, _ in forwards)) != 2:
+            bad.append("expected two forward destinations")
+        for path, body in forwards:
+            pair = [b for dest, b in posts if dest == path]
+            if (len(pair) != 2 or pair[0] != body or pair[1].get("content") != "Look at this"
+                    or pair[1]["nonce"] == body["nonce"] or any(b.get("flags") != 4096 for b in pair)):
+                bad.append(f"expected a silent forward followed by its comment in {path}")
     if tour.stem == "reporting":
         for target in ("message", "user", "guild"):
             if sum(s.startswith(f"POST /reports/flows/{target}/submissions ") for s in sent) != 1:

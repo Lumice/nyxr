@@ -209,9 +209,11 @@ pub enum Act {
     /// Opens the list of places to forward a message to.
     Forward(Id),
     ForwardPick(crate::forward::Dest),
+    ForwardFocus(bool),
     ForwardSend,
     /// Tries a message that did not go out again.
     Resend(String),
+    CancelUpload(String),
     /// Puts it back into the composer.
     Rework(String),
     /// Gives it up.
@@ -278,6 +280,7 @@ pub enum Act {
     Voice(Id),
     /// Joins a voice channel or a call that is going on.
     Join(Id),
+    Audience(Id),
     /// Calls the people of a direct message.
     Call(Id),
     Leave,
@@ -346,6 +349,7 @@ pub enum Popup {
     Picker { tab: Tab, q: String, react: Option<Id>, scroll: f32 },
     Switcher { q: String, sel: usize },
     Forward(Box<crate::forward::Forward>),
+    Audience { scroll: f32 },
     Ask(Ask),
     Way(crate::links::Way),
     Admin(Admin),
@@ -488,6 +492,7 @@ pub struct Data {
     pub users: HashMap<Id, User>,
     /// The largest file this account may send here, or 0 while not known.
     pub max_file: u64,
+    pub max_message: u64,
     /// Whether emoji work outside the server they belong to.
     pub global_emoji: bool,
     pub reads: HashMap<Id, (Id, u32)>,
@@ -500,6 +505,7 @@ pub struct Data {
     pub voices: HashMap<String, VoiceState>,
     /// The stages where something is going on, by channel.
     pub stages: HashMap<Id, crate::stage::Stage>,
+    pub audience: Option<Box<crate::audience::List>>,
     pub prefs: Prefs,
     pub prefs_raw: String,
     pub set: Settings,
@@ -1527,6 +1533,7 @@ impl App {
                 edit: Some(id),
                 body: json!({"content": content}),
                 files: Default::default(),
+                cancel: None,
                 gone: 0,
                 error: None,
             };
@@ -1551,7 +1558,7 @@ impl App {
         self.save_drafts();
     }
 
-    fn post(&mut self, mut body: Value, files: Vec<(String, Vec<u8>)>, shown: String) {
+    fn post(&mut self, mut body: Value, files: Vec<(String, crate::upload::Source)>, shown: String) {
         if self.chan == 0 {
             return;
         }
@@ -1587,6 +1594,7 @@ impl App {
             edit: None,
             body,
             files: Arc::new(files),
+            cancel: None,
             gone: 0,
             error: None,
         };
@@ -2554,17 +2562,22 @@ impl App {
             }
             Ev::Clipboard(Clip::Text(t)) => self.pasted(&t),
             Ev::Clipboard(Clip::File { name, data }) => {
-                match self.no_files() {
-                    Some(why) => self.say(why),
-                    None => self.add_file(name, data),
-                }
-                self.all();
+                self.accept_file(name, crate::upload::Source::Memory(Arc::new(data)))
             }
+            Ev::LargeFile(name, data) => self.accept_file(name, data),
             Ev::Drag(d) => self.file_drag(d),
             Ev::Misplaced(old, e) => self.misplaced(old, e),
             Ev::Preview { id, got, large } => self.previewed(id, got, large),
             Ev::OpenChannel(c) => self.open(c),
         }
+    }
+
+    fn accept_file(&mut self, name: String, data: crate::upload::Source) {
+        match self.no_files() {
+            Some(why) => self.say(why),
+            None => self.add_file(name, data),
+        }
+        self.all();
     }
 
     fn put_guild(&mut self, g: GuildIn) {
@@ -2647,11 +2660,14 @@ impl App {
         self.polls.session = r.session_id;
         let limits = &self.net.http.limits;
         let max_file = crate::attach::max_size(limits, &r.traits);
+        let max_message = crate::attach::limit(limits, &r.traits, "max_message_length", 2000);
         // An instance that names no limits is taken to have none.
         let global_emoji =
             limits.is_null() || crate::attach::limit(limits, &r.traits, "feature_global_expressions", 0) > 0;
-        let mut old =
-            std::mem::replace(&mut self.d, Data { me: r.user.clone(), max_file, global_emoji, ..Default::default() });
+        let mut old = std::mem::replace(
+            &mut self.d,
+            Data { me: r.user.clone(), max_file, max_message, global_emoji, ..Default::default() },
+        );
         if old.me.id != self.d.me.id {
             old = Data::default();
         }
@@ -2977,6 +2993,7 @@ impl App {
                 }
             }
             Act::Join(id) => self.join(id),
+            Act::Audience(id) => self.audience_open(id),
             Act::Call(id) => self.call(id),
             Act::Leave => self.leave(),
             Act::Mute => self.hush_self(false),
@@ -3285,7 +3302,8 @@ impl App {
             Act::PickSticker => self.pick(false, |n, d| Ev::NewPicture("sticker", n, d)),
             Act::HookCopy(id) => self.hook_copy(id),
             Act::HookPicture(id, choose) => self.hook_picture(id, choose),
-            Act::Attach => self.pick(true, |name, data| Ev::Clipboard(Clip::File { name, data })),
+            Act::Attach if self.headless => self.pick(true, crate::attach::attached),
+            Act::Attach => crate::pick_files(self.net.tx.clone(), true, None),
             Act::ShowFile(id) => self.show_waiting(id),
             Act::Save(url, name) => self.save_file(url, name),
             Act::FileMenu(id) => self.file_menu(id),
@@ -3293,6 +3311,7 @@ impl App {
             Act::FileAbout(id) => self.file_about(id),
             Act::Forward(id) => self.start_forward(id),
             Act::ForwardPick(d) => self.forward_pick(d),
+            Act::ForwardFocus(comment) => self.forward_focus(comment),
             Act::ForwardSend => self.forward_send(),
             Act::Unattach(i) => {
                 if i < self.files.len() {
@@ -3306,6 +3325,7 @@ impl App {
                     self.reply = None;
                 }
             }
+            Act::CancelUpload(nonce) => self.cancel_upload(&nonce),
             Act::Resend(n) => self.retry(&n),
             Act::Rework(n) => self.rework(&n),
             Act::Unsend(n) => self.unsend(&n),
@@ -3955,6 +3975,7 @@ impl App {
                 | Popup::Inbox(crate::inbox::Inbox { scroll, .. })
                 | Popup::Pins(Search { scroll, .. })
                 | Popup::News { scroll, .. }
+                | Popup::Audience { scroll }
                 | Popup::Places(crate::join::Panel { scroll, .. })
                 | Popup::Group(crate::group::Pick { scroll, .. })
                 | Popup::Admin(Admin { scroll, .. }),
@@ -4171,10 +4192,7 @@ impl App {
                 *q += &line;
                 *sel = 0;
             }
-            Some(Popup::Forward(f)) => {
-                f.q += &line;
-                f.sel = 0;
-            }
+            Some(Popup::Forward(f)) => f.paste(&t),
             Some(Popup::Picker { q, .. }) => {
                 *q += &line;
                 self.search_at = soon;
@@ -4206,7 +4224,7 @@ impl App {
             let _ = image::DynamicImage::new_rgb8(2, 2).write_to(&mut png, image::ImageFormat::Png);
             return (self.net.tx)(to("picked.png".into(), png.into_inner()));
         }
-        crate::pick_files(self.net.tx.clone(), many, to);
+        crate::pick_files(self.net.tx.clone(), many, Some(to));
     }
 
     pub fn typed(&mut self, s: &str) {
