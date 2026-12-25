@@ -15,6 +15,7 @@ mod devices;
 #[cfg(target_os = "linux")]
 mod dnd;
 mod echo;
+mod find;
 mod folders;
 mod forward;
 mod friends;

@@ -1069,7 +1069,6 @@ pub fn first_id(secs: i64) -> Id {
     ((secs.max(0) as u64 * 1000).saturating_sub(EPOCH)) << 22
 }
 
-/// Unix seconds of an ISO 8601 UTC time such as 2026-12-24T13:47:00.000Z.
 /// The reverse of `iso_secs`.
 pub fn iso(secs: i64) -> String {
     let (day, s) = (secs.div_euclid(86400) + 719_468, secs.rem_euclid(86400));
@@ -1082,6 +1081,7 @@ pub fn iso(secs: i64) -> String {
     let y = yoe + era * 400 + i64::from(m <= 2);
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.000Z", s / 3600, s / 60 % 60, s % 60)
 }
+/// Unix seconds of an ISO 8601 UTC time such as 2026-12-24T13:47:00.000Z.
 pub fn iso_secs(s: &str) -> Option<i64> {
     let n = |a: usize, b: usize| s.get(a..b)?.parse::<i64>().ok();
     let (y, m, d) = (n(0, 4)?, n(5, 7)?, n(8, 10)?);

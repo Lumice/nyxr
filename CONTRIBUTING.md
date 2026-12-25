@@ -63,7 +63,14 @@ licence texts for a release, and says if one is missing.
 | `src/streamer.rs` | What streamer mode hides |
 | `src/server.rs`, `src/webhooks.rs` | Server settings and stickers, webhooks |
 | `src/text.rs` | Message formatting, text shaping and fonts |
-| `src/links.rs` | Where a link leads, and asking before it opens |
+| `src/syntax.rs` | Colours in code blocks |
+| `src/system.rs` | Lines that Fluxer writes itself: joins, pins, calls |
+| `src/compose.rs`, `src/mention.rs` | Drafts, sending and retrying, completion |
+| `src/attach.rs`, `src/dnd.rs` | Files waiting to be sent, dropping them on Wayland |
+| `src/forward.rs`, `src/save.rs` | Forwarding messages, saving files |
+| `src/polls.rs` | Polls |
+| `src/find.rs` | Search filters, and what is offered while typing them |
+| `src/links.rs`, `src/jump.rs` | Links that lead out, links that open here |
 | `src/ask.rs` | Asking for names and roles without going over the limit |
 | `src/tips.rs` | Who reacted |
 | `src/icons.rs` | Icons and their names |

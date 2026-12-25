@@ -2431,9 +2431,15 @@ impl App {
     }
 
     fn search_view(&mut self, cv: &mut Canvas, area: Rect) {
+        let f = self.found_view(cv, area);
+        self.offers_view(cv, f);
+    }
+
+    /// The field and what was found. Gives where the field is.
+    fn found_view(&mut self, cv: &mut Canvas, area: Rect) -> Rect {
         let t = self.theme.clone();
         let c = &t.colors;
-        let Some(mut s) = self.search.take() else { return };
+        let Some(mut s) = self.search.take() else { return Rect::default() };
         let pad = self.px(12.0);
         let fh = self.px(34.0);
         let close = self.px(28.0);
@@ -2457,13 +2463,8 @@ impl App {
         let (x, w) = (area.x + pad, area.w - 2 * pad);
         let note = match (&s.error, &s.done) {
             (Some(e), _) => vec![e.clone()],
-            (_, None) => [
-                "Enter searches this server or conversation.",
-                "from:name  in:channel",
-                "has:image, video, file or link",
-            ]
-            .map(String::from)
-            .to_vec(),
+            (_, None) if s.offers.is_empty() => vec!["Enter searches this server or conversation.".into()],
+            (_, None) => vec![],
             _ if s.busy && s.hits.is_empty() => vec![if s.pins { "Loading" } else { "Searching" }.into()],
             _ if s.hits.is_empty() => vec![if s.pins { "Nothing is pinned here." } else { "Nothing found." }.into()],
             _ => vec![],
@@ -2474,7 +2475,7 @@ impl App {
         }
         if s.hits.is_empty() {
             self.search = Some(s);
-            return;
+            return f;
         }
         let guild = self.guild_of(self.chan);
         if self.lay.found_w != w {
@@ -2550,6 +2551,7 @@ impl App {
         }
         cv.clip = old;
         self.search = Some(s);
+        f
     }
 
     fn popup_view(&mut self, cv: &mut Canvas) {

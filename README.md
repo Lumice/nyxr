@@ -5,12 +5,12 @@
 ![The Wired theme](docs/wired.png)
 
 nyxr draws on the CPU, so it uses no graphics memory of its own, and it sleeps
-when nothing happens. It is a single 20 MB program with no browser
+when nothing happens. It is a single 21 MB program with no browser
 inside.
 
 | | nyxr | Official desktop app |
 | --- | --- | --- |
-| Memory | 18 MB | 516 MB |
+| Memory | 19 MB | 516 MB |
 | Graphics memory | 0 | 217 MB |
 | Processor, window open | 0.3% | 8.3% |
 | Processes | 1 | 9 |
@@ -148,7 +148,7 @@ pasting, Up, Shift+Enter and Esc stay as they are.
 | --- | --- |
 | Ctrl+K | Find a channel or person |
 | Ctrl+I | Inbox: mentions and unread channels |
-| Ctrl+F | Search messages: `from:name`, `in:channel`, `has:image` |
+| Ctrl+F | Search messages. Filters such as `from:` and `has:` are offered as you type |
 | Ctrl+U | Show or hide the member list |
 | Ctrl+Shift+M | Mute or unmute yourself in a call |
 | Ctrl+Shift+D | Deafen: hear nobody and be muted |

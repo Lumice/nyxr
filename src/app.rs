@@ -218,6 +218,8 @@ pub enum Act {
     People,
     Search,
     SearchField,
+    /// Takes a line of the list under the search field.
+    Offer(usize),
     CloseSearch,
     Pins,
     /// Sends a change to Fluxer.
@@ -403,6 +405,9 @@ pub struct Search {
     page: u32,
     pub error: Option<String>,
     pub scroll: f32,
+    /// What could stand for the last word, and which line is chosen.
+    pub offers: Vec<crate::find::Offer>,
+    pub pick: Option<usize>,
 }
 
 /// A place in the text of a message.
@@ -1280,10 +1285,8 @@ impl App {
                     items.push((format!("@{n}"), format!("@{n} "), Some(Emoji { id, ..Default::default() })));
                 }
             }
-            let new = guild != 0 && !word.is_empty() && !self.asked.contains(&(guild, text_key(&word)));
-            if new && items.len() < 8 && self.ask.spare(Instant::now()) {
-                self.asked.insert((guild, text_key(&word)));
-                self.net.gateway(8, json!({"guild_id": guild.to_string(), "query": word, "limit": 8}));
+            if items.len() < 8 {
+                self.ask_for_names(guild, &word);
             }
             // A few places are kept for everyone, here and roles.
             let more = self.d.group_mentions(self.chan, &word);
@@ -1293,6 +1296,15 @@ impl App {
         items.truncate(8);
         if !items.is_empty() {
             self.comp = Some(Complete { start, items, sel: 0 });
+        }
+    }
+
+    /// Asks a server once for people whose names begin like this.
+    pub fn ask_for_names(&mut self, guild: Id, word: &str) {
+        let new = guild != 0 && !word.is_empty() && !self.asked.contains(&(guild, text_key(word)));
+        if new && self.ask.spare(Instant::now()) {
+            self.asked.insert((guild, text_key(word)));
+            self.net.gateway(8, json!({"guild_id": guild.to_string(), "query": word, "limit": 8}));
         }
     }
 
@@ -1766,7 +1778,7 @@ impl App {
             return;
         }
         let page = if more { s.page + 1 } else { 1 };
-        let body = search_body(&self.d, &q, guild, chan);
+        let body = crate::find::body(&self.d, &q, guild, chan);
         let s = self.search.as_mut().unwrap();
         if !more {
             s.hits.clear();
@@ -1774,6 +1786,7 @@ impl App {
             s.total = 0;
         }
         s.done = Some(q.clone());
+        s.offers.clear();
         s.error = None;
         self.lay.found.clear();
         match body {
@@ -2193,6 +2206,10 @@ impl App {
                     }
                     if guild == self.guild_of(self.chan) || self.popup.is_some() {
                         self.lay.clear();
+                        // Not when a line was chosen: it would move away.
+                        if self.search.as_ref().is_some_and(|s| s.focus && s.pick.unwrap_or(0) == 0) {
+                            self.offer();
+                        }
                         let sel = self.comp.as_ref().map(|c| c.sel);
                         if self.comp.is_some() || self.ed_text.contains('@') {
                             self.complete();
@@ -3127,11 +3144,13 @@ impl App {
                     self.lay.found.clear();
                 }
                 self.search.get_or_insert_with(Search::default).focus = true;
+                self.offer();
             }
             Act::CloseSearch => {
                 self.search = None;
                 self.lay.found.clear();
             }
+            Act::Offer(i) => self.take_offer(i),
             Act::MoreFound => self.find(true),
             Act::Pins => {
                 let q = format!("pins {}", self.chan);
@@ -3684,11 +3703,17 @@ impl App {
             self.sel = None;
             return self.all();
         }
+        if self.search.as_ref().is_some_and(|s| s.focus) && self.offer_key(&e) {
+            return;
+        }
         if let Some(s) = self.search.as_mut().filter(|s| s.focus) {
             match e.k {
                 K::Esc => return self.act(Act::CloseSearch),
                 K::Enter => return self.find(false),
-                _ if edit_line(&mut s.q, &e) => return self.all(),
+                _ if edit_line(&mut s.q, &e) => {
+                    self.offer();
+                    return self.all();
+                }
                 K::Char if e.ctrl => {}
                 _ => return,
             }
@@ -3813,6 +3838,7 @@ impl App {
             None => {
                 if let Some(s) = self.search.as_mut().filter(|s| s.focus) {
                     s.q += &line;
+                    self.offer();
                 } else if !self.forum_text(&line) && self.d.silenced(self.chan).is_none() {
                     self.insert(&t);
                 }
@@ -4114,57 +4140,6 @@ fn people_in(m: &Message) -> impl Iterator<Item = Id> + '_ {
     std::iter::once(author).chain(m.mentions.iter().map(|u| u.id)).chain(answered)
 }
 
-/// Turns `from:mira in:general has:image words` into a request.
-fn search_body(d: &Data, q: &str, guild: Id, chan: Id) -> Result<Value, String> {
-    let mut b = json!({"hits_per_page": 25, "scope": "current", "context_channel_id": chan.to_string()});
-    if guild != 0 {
-        b["context_guild_id"] = json!(guild.to_string());
-    }
-    let mut words = Vec::new();
-    for w in q.split_whitespace() {
-        let (key, v) = w.split_once(':').unwrap_or(("", w));
-        let low = v.trim_start_matches(['@', '#']).to_lowercase();
-        if low.is_empty() {
-            words.push(w);
-            continue;
-        }
-        match key {
-            "from" => {
-                let named = |u: &&User| {
-                    [&u.username, &u.global_name].iter().any(|n| n.to_lowercase() == low)
-                        || d.user_name(u.id, guild).to_lowercase() == low
-                };
-                let ids: Vec<String> = d.users.values().filter(named).take(20).map(|u| u.id.to_string()).collect();
-                if ids.is_empty() {
-                    return Err(format!("nyxr hasn't seen anyone called {v} yet."));
-                }
-                b["author_id"] = json!(ids);
-            }
-            "in" => {
-                let here =
-                    |c: &&Channel| c.guild_id == guild && c.has_text() && d.chan_name(c.id).to_lowercase() == low;
-                let ids: Vec<String> = d.channels.values().filter(here).map(|c| c.id.to_string()).collect();
-                if ids.is_empty() {
-                    return Err(format!("There is no channel called {v} here."));
-                }
-                b["channel_ids"] = json!(ids);
-            }
-            "has"
-                if ["image", "video", "sound", "file", "link", "embed", "sticker", "poll"].contains(&low.as_str()) =>
-            {
-                let mut has = b["has"].as_array().cloned().unwrap_or_default();
-                has.push(json!(low));
-                b["has"] = json!(has);
-            }
-            _ => words.push(w),
-        }
-    }
-    if !words.is_empty() {
-        b["content"] = json!(words.join(" "));
-    }
-    Ok(b)
-}
-
 fn text_key(s: &str) -> Id {
     use std::hash::{DefaultHasher, Hash, Hasher};
     let mut h = DefaultHasher::new();
@@ -4377,23 +4352,6 @@ mod tests {
         assert_eq!((m.reactions[0].count, m.reactions[0].me), (1, false));
         react(&mut m, &e, false, false);
         assert!(m.reactions.is_empty());
-    }
-
-    #[test]
-    fn search_words_and_filters() {
-        let mut d = Data::default();
-        d.users.insert(5, User { id: 5, username: "mira".into(), ..Default::default() });
-        d.channels.insert(9, Channel { id: 9, guild_id: 2, name: "general".into(), ..Default::default() });
-        let b = search_body(&d, "from:@Mira in:#general has:image cold tea: yes", 2, 1).unwrap();
-        assert_eq!(b["author_id"], json!(["5"]));
-        assert_eq!(b["channel_ids"], json!(["9"]));
-        assert_eq!(b["has"], json!(["image"]));
-        assert_eq!(b["content"], "cold tea: yes");
-        assert_eq!(b["context_guild_id"], "2");
-        assert!(search_body(&d, "from:nobody", 2, 1).is_err());
-        let b = search_body(&d, "http://x.org has:wings", 0, 1).unwrap();
-        assert_eq!(b["content"], "http://x.org has:wings");
-        assert!(b.get("context_guild_id").is_none());
     }
 
     #[test]

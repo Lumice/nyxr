@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Search offers its filters, people, channels and values while you type. New
+  filters: mentions, before, after, on, pinned, link, filename, ext and order.
+  "-" before one leaves out, and quotes find an exact phrase.
 - Six more themes: `plain`, `page` (light), `pitch` (true black), `beacon` (high
   contrast), `carbon` and `tram`. The list shows a sample of each.
 - Make a theme from three colours in the settings, with a colour picker and the
