@@ -381,6 +381,8 @@ pub struct Store {
 }
 
 const BUDGET: usize = 20 << 20;
+/// Tiny pictures and failed requests cost little or nothing against the pixel budget.
+const ENTRIES: usize = 2048;
 /// The part of it that one step of an animation may take for a moment, and the part for
 /// the canvases of all that run. The others stand still.
 const STEP: usize = 12 << 20;
@@ -479,7 +481,7 @@ impl Store {
         }
         let step = self.running().map(|a| a.step).max().unwrap_or(0);
         let mut total: usize = step + self.map.values().map(|e| size(&e.pic)).sum::<usize>();
-        if total <= BUDGET {
+        if total <= BUDGET && self.map.len() <= ENTRIES {
             return;
         }
         let mut old: Vec<(u64, u64)> = self
@@ -490,7 +492,7 @@ impl Store {
             .collect();
         old.sort_unstable();
         for (_, k) in old {
-            if total <= BUDGET {
+            if total <= BUDGET && self.map.len() <= ENTRIES {
                 break;
             }
             total -= self.map.remove(&k).map_or(0, |e| size(&e.pic));
@@ -627,6 +629,26 @@ mod tests {
         s.only(&[(keys[1], Rect::default())]);
         assert_eq!(s.running().count(), 1);
         assert!(s.anim(keys[1]).unwrap().frames.is_some());
+    }
+
+    #[test]
+    fn small_and_failed_pictures_do_not_accumulate() {
+        let (s, _, held) = weigh(|| {
+            let mut s = Store::default();
+            for frame in 1..=128 {
+                s.frame = frame;
+                for i in 0..256 {
+                    let r = ImgReq { url: format!("{frame}/{i}"), ..req(8, 8, false) };
+                    let key = s.get(&r).0;
+                    s.insert(key, (i % 2 == 0).then(|| Decoded::Still(Img { w: 8, h: 8, px: vec![0; 64] })));
+                }
+                s.evict();
+            }
+            s
+        });
+        assert_eq!(s.map.values().filter(|e| e.used == s.frame).count(), 256);
+        assert_eq!(s.map.len(), ENTRIES);
+        assert!(held < 2, "{held} MiB");
     }
 
     #[test]
