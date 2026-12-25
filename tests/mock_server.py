@@ -49,7 +49,9 @@ NAMES = ["You", "Mira", "Theo", "Juniper", "Okonkwo", "Sasha", "Beatriz", "Kaito
 USERS = [user(i, n, i % 3 != 2) for i, n in enumerate(NAMES)]
 USERS[4]["bot"] = True
 ME = USERS[0]
-MINE = {"bio": "Night shift at the relay.", "pronouns": None, "accent_color": 0x9cbfae, "banner": None}
+MINE = {"bio": "Night shift at the relay.", "pronouns": None, "accent_color": 0x9cbfae, "banner": None, "traits": ["premium"]}
+# The own profile in single servers.
+THERE = {}
 GUILDS, DMS, MSGS, READ = [], [], {}, {}
 THREADS, JOINED = [], {}
 
@@ -374,6 +376,11 @@ def audit():
 
 SOCKS = {}
 LOG = []
+# What the server settings page shows, per server.
+SETUP = {}
+VANITY = {}
+NOTES = {"1001": "Met at the relay meet-up.\nLikes soldering."}
+WEBHOOKS = []
 
 
 def emit(t, d):
@@ -520,7 +527,8 @@ class H(BaseHTTPRequestHandler):
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         path = unquote(u.path)
         if path == "/.well-known/fluxer":
-            return self.out({"endpoints": {"api_public": f"{BASE}/api", "gateway": BASE.replace("http", "ws") + "/gw", "media": BASE, "webapp": BASE, "invite": "https://fluxer.example"}})
+            return self.out({"endpoints": {"api_public": f"{BASE}/api", "gateway": BASE.replace("http", "ws") + "/gw", "media": BASE, "webapp": BASE, "invite": "https://fluxer.example"}, "limits": {"version": 2, "rules": [{"id": "default", "overrides": {}},
+                {"id": "premium", "filters": {"traits": ["premium"]}, "overrides": {"feature_per_guild_profiles": 1}}]}})
         if not path.startswith("/api/v1"):
             if self.headers.get("Authorization"):
                 LOG.append("TOKEN LEAKED TO MEDIA " + path)
@@ -675,7 +683,9 @@ class H(BaseHTTPRequestHandler):
             if not u:
                 return self.out({"message": "Unknown user"}, 404)
             if u is ME:
-                return self.out({"user": u, "user_profile": MINE, "timezone_offset": None})
+                gid = q.get("guild_id")
+                there = next((x for g in GUILDS if g["id"] == gid for x in g["members"] if x["user"] is u), None)
+                return self.out({"user": u, "user_profile": MINE, "timezone_offset": None, "guild_member": there, "guild_member_profile": THERE.get(gid)})
             return self.out({"user": u, "user_profile": {"bio": "Keeps the **relay** running. Ask me about <#%s> or https://example.org" % RELAY["id"], "pronouns": "they/them",
                 "banner": "b1" if int(m[1]) % 2 else None, "accent_color": 0x3355aa}, "guild_member": next((x for g in GUILDS if g["id"] == q.get("guild_id") for x in g["members"] if x["user"] is u), None),
                 "guild_member_profile": None, "profile_badges": [{"key": "x", "label": "Staff"}], "mutual_friends": [USERS[2], USERS[3]],
@@ -694,6 +704,23 @@ class H(BaseHTTPRequestHandler):
             return self.out({"audit_log_entries": v, "users": USERS, "webhooks": []})
         if a := self.threads(method, path, q, b):
             return self.out(*a)
+        if m := re.fullmatch(r"/users/@me/notes/(\d+)", path):
+            if b["note"]:
+                NOTES[m[1]] = b["note"]
+            else:
+                NOTES.pop(m[1], None)
+            emit("USER_NOTE_UPDATE", {"id": m[1], "note": b["note"] or ""})
+            return self.out(b"", 204)
+        if path == "/auth/sessions":
+            def seen_on(browser, os, city, ip, days, current=False):
+                return {"id_hash": f"h{days}", "client_info": {"platform": None, "os": os, "browser": browser, "device": "desktop", "location": {"city": city, "region": None, "country": "Norway"}},
+                        "masked_ip": ip, "approx_last_used_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - days * 86400)), "current": current}
+            old = seen_on("Firefox", "Windows", "Bergen", "93.184.x.x", 9)
+            return self.out([old, seen_on("nyxr", "Linux", "Oslo", "10.20.x.x", 0, True), {"id_hash": "h1", "client_info": None, "masked_ip": None, "approx_last_used_at": None, "current": False}])
+        if a := self.guild_setup(method, path, b):
+            return self.out(*a)
+        if a := self.webhooks(method, path, b):
+            return self.out(*a)
         if a := self.admin(method, path, b):
             return self.out(*a)
         if path == "/search/messages":
@@ -706,8 +733,16 @@ class H(BaseHTTPRequestHandler):
             return self.out({"messages": v[n - 25:n], "channels": [], "total": len(v), "hits_per_page": 25, "page": b["page"]})
         if path == "/read-states/ack":
             return self.out({"read_states": []})
-        if m := re.fullmatch(r"/users/@me/guilds/(\d+)/settings", path):
-            return self.out({"guild_id": m[1], "message_notifications": 3, "muted": False, "suppress_everyone": False, "suppress_roles": False, "channel_overrides": None, **b})
+        if m := re.fullmatch(r"/users/@me/guilds/(\d+|@me)/settings", path):
+            # Like Fluxer, what a change does not name stays, and everything comes back.
+            gid = None if m[1] == "@me" else m[1]
+            was = next((x for x in QUIET if x["guild_id"] == gid), None)
+            if not was:
+                was = {"guild_id": gid, "message_notifications": 3, "muted": False, "mute_config": None, "suppress_everyone": False, "suppress_roles": False, "channel_overrides": None}
+                QUIET.append(was)
+            was.update(b)
+            emit("USER_GUILD_SETTINGS_UPDATE", was)
+            return self.out(was)
         if path.endswith("/typing") or path == "/gifs/register-share" or path == "/auth/logout":
             return self.out(b"", 204)
         LOG.append(f"UNKNOWN ROUTE {method} {path}")
@@ -823,6 +858,59 @@ class H(BaseHTTPRequestHandler):
             return (seen(t),)
         return b"", 204
 
+    def guild_setup(self, method, path, b):
+        """A server's own settings and stickers."""
+        m = re.fullmatch(r"/guilds/(\d+)(/vanity-url|/stickers(?:/(\d+))?)?", path)
+        if not m or (method != "GET" and not m[2]):
+            if m and method == "PATCH":
+                SETUP.setdefault(m[1], {}).update({k: v for k, v in b.items() if k != "name"})
+            return None
+        g = next(g for g in GUILDS if g["id"] == m[1])
+        if not m[2]:
+            general = next(c["id"] for c in g["channels"] if c["name"] == "general")
+            return ({"id": g["id"], **g["properties"], "system_channel_id": general, "system_channel_flags": 0, "default_message_notifications": 0,
+                     "verification_level": 1, "explicit_content_filter": 0, "features": ["VANITY_URL", "CHANNEL_THREADS"], **SETUP.get(g["id"], {})},)
+        if m[2] == "/vanity-url":
+            if method == "PATCH":
+                VANITY[g["id"]] = b["code"]
+            return ({"code": VANITY.get(g["id"]), "uses": 0},)
+        if not m[3] and method == "POST":
+            g["stickers"].append({"id": snow(7), "name": b["name"], "tags": b["tags"], "animated": False})
+            return (g["stickers"][-1],)
+        if not m[3]:
+            return ([{"description": "", "tags": ["wave", "hello"] if i == 0 else [], "user": USERS[1] if i == 1 else ME, **s} for i, s in enumerate(g["stickers"])],)
+        s = next(s for s in g["stickers"] if s["id"] == m[3])
+        if method == "DELETE":
+            g["stickers"].remove(s)
+            return b"", 204
+        s.update(b)
+        return (s,)
+
+    def webhooks(self, method, path, b):
+        """Addresses that post into a channel. The token must never be printed."""
+        def made(cid, name):
+            gid = next(g["id"] for g in GUILDS for c in g["channels"] if c["id"] == cid)
+            w = {"id": snow(len(WEBHOOKS)), "guild_id": gid, "channel_id": cid, "name": name, "avatar": None,
+                 "type": 1, "token": f"s3cr3t-{len(WEBHOOKS)}", "user": ME}
+            WEBHOOKS.append(w)
+            return w
+        if not WEBHOOKS:
+            made(next(c["id"] for c in GUILDS[0]["channels"] if c["name"] == "general"), "Trail reports")
+        if m := re.fullmatch(r"/(guilds|channels)/(\d+)/webhooks", path):
+            if method == "POST":
+                return (made(m[2], b["name"]),)
+            key = "guild_id" if m[1] == "guilds" else "channel_id"
+            return ([w for w in WEBHOOKS if w[key] == m[2]],)
+        if m := re.fullmatch(r"/webhooks/(\d+)", path):
+            w = next(w for w in WEBHOOKS if w["id"] == m[1])
+            if method == "DELETE":
+                WEBHOOKS.remove(w)
+                return b"", 204
+            w.update({k: v for k, v in b.items() if k != "avatar"})
+            if "avatar" in b:
+                w["avatar"] = "picked" if b["avatar"] else None
+            return (w,)
+
     def admin(self, method, path, b):
         """Server settings: applies a change and tells everyone about it."""
         if m := re.fullmatch(r"/channels/(\d+)/messages/pins", path):
@@ -905,6 +993,14 @@ class H(BaseHTTPRequestHandler):
             x = next(x for x in g["members"] if x["user"]["id"] == (ME["id"] if i == "@me" else i))
             if rid:
                 x["roles"] = [r for r in x["roles"] if r != rid] + ([rid] if method == "PUT" else [])
+            elif method == "PATCH" and i == "@me":
+                for k, v in b.items():
+                    if k == "nick":
+                        x["nick"] = v
+                    elif k == "avatar":
+                        x["avatar"] = "own" if v else None
+                    else:
+                        THERE.setdefault(g["id"], {})[k] = ("b1" if v else None) if k == "banner" else v
             elif method == "PATCH":
                 x.update(b)
             emit("GUILD_MEMBER_UPDATE", {"guild_id": g["id"], **x})
@@ -1007,6 +1103,7 @@ class H(BaseHTTPRequestHandler):
                     return self.event("RESUMED", {})
                 if not f["d"].get("flags", 0) & 4:
                     LOG.append("NO THREADS FLAG")
+                self.ignored = f["d"].get("ignored_events", ())
                 guilds = [{**g, "threads": [seen(t) for t in THREADS if t["guild_id"] == g["id"] and t["id"] in JOINED and not t["thread_metadata"]["archived"]]} if "threads" in g else g for g in GUILDS]
                 # Like Fluxer, only this account's own memberships and the people it knows.
                 guilds = [{**g, "voice_states": [v for v in VOICE.values() if v["guild_id"] == g["id"]]} for g in guilds]
@@ -1015,7 +1112,7 @@ class H(BaseHTTPRequestHandler):
                 self.event("READY", {"session_id": "s1", "user": ME, "guilds": guilds, "private_channels": DMS, "users": list(known.values()),
                                      "relationships": [{k: v for k, v in r.items() if k != "user"} for r in BONDS.values()],
                                      "presences": [{"user": {"id": "1002"}, "status": "idle", "custom_status": {"text": "soldering"}}], "read_states": list(READ.values()),
-                                     "user_settings": SETTINGS, "user_guild_settings": QUIET})
+                                     "user_settings": SETTINGS, "user_guild_settings": QUIET, "notes": NOTES})
         elif f["op"] == 4:
             self.voice(f["d"])
         elif f["op"] == 8:
@@ -1075,6 +1172,9 @@ class H(BaseHTTPRequestHandler):
                                                 "online_count": 9, "groups": groups, "ops": ops})
 
     def event(self, t, d):
+        # What the client asked not to get, it does not get.
+        if t in getattr(self, "ignored", ()):
+            return
         self.seq += 1
         self.frame({"op": 0, "t": t, "s": self.seq, "d": d})
 

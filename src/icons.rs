@@ -3,6 +3,7 @@
 
 use crate::app::App;
 use crate::canvas::{Canvas, Color, Rect};
+use crate::keys::Cmd;
 use crate::view::Face;
 use std::time::{Duration, Instant};
 
@@ -207,40 +208,40 @@ const DOTS: &[S] = &[
 
 impl Sign {
     /// The word for it, what it does, its key, and the drawing.
-    fn row(self) -> (&'static str, &'static str, &'static str, &'static [S]) {
+    fn row(self) -> (&'static str, &'static str, Option<Cmd>, &'static [S]) {
         match self {
-            Sign::Favourites => ("★", "Favourites", "", STAR),
-            Sign::Messages => ("@", "Direct messages", "", BUBBLE),
-            Sign::Add => ("add", "Join or create a server", "", PLUS),
-            Sign::Inbox => ("inbox", "Inbox", "Ctrl+I", INBOX),
-            Sign::Find => ("find", "Find a channel or person", "Ctrl+K", FIND),
-            Sign::Look => ("look", "Themes and sizes", "Ctrl+T", PALETTE),
-            Sign::Settings => ("settings", "Settings", "Ctrl+,", GEAR),
-            Sign::Search => ("search", "Search messages", "Ctrl+F", LENS),
-            Sign::Threads => ("threads", "Threads", "", TREE),
-            Sign::Pins => ("pins", "Pinned messages", "", PIN),
-            Sign::People => ("people", "Members", "Ctrl+U", PEOPLE),
-            Sign::Follow => ("follow", "Follow", "", BELL),
-            Sign::Call => ("call", "Call", "", PHONE),
-            Sign::Join => ("join", "Join", "", PHONE),
-            Sign::JoinCall => ("join call", "Join the call", "", PHONE),
-            Sign::Answer => ("answer", "Answer", "", PHONE),
-            Sign::Leave => ("leave", "Leave the call", "", HANG_UP),
-            Sign::Ignore => ("ignore", "Ignore", "", CROSS),
-            Sign::Mute => ("mute", "Mute", "Ctrl+Shift+M", MIC),
-            Sign::Unmute => ("unmute", "Unmute", "Ctrl+Shift+M", NO_MIC),
-            Sign::Deafen => ("deafen", "Deafen", "Ctrl+Shift+D", PHONES),
-            Sign::Undeafen => ("undeafen", "Undeafen", "Ctrl+Shift+D", NO_PHONES),
-            Sign::Muted => ("muted", "Muted", "", NO_MIC),
-            Sign::Deaf => ("deaf", "Deafened", "", NO_PHONES),
-            Sign::Attach => ("+", "Attach a file", "", PLUS),
-            Sign::Emoji => (":)", "Emoji", "Ctrl+E", SMILE),
-            Sign::Saved => ("★", "Saved media", "Ctrl+S", STAR),
-            Sign::Save => ("☆", "Add to favourites", "", STAR),
-            Sign::Unsave => ("★", "Remove from favourites", "", FULL_STAR),
-            Sign::React => (":)", "React", "", SMILE),
-            Sign::Reply => ("reply", "Reply", "", REPLY),
-            Sign::More => ("more", "More", "", DOTS),
+            Sign::Favourites => ("★", "Favourites", None, STAR),
+            Sign::Messages => ("@", "Direct messages", None, BUBBLE),
+            Sign::Add => ("add", "Join or create a server", None, PLUS),
+            Sign::Inbox => ("inbox", "Inbox", Some(Cmd::Inbox), INBOX),
+            Sign::Find => ("find", "Find a channel or person", Some(Cmd::Find), FIND),
+            Sign::Look => ("look", "Themes and sizes", Some(Cmd::Themes), PALETTE),
+            Sign::Settings => ("settings", "Settings", Some(Cmd::Settings), GEAR),
+            Sign::Search => ("search", "Search messages", Some(Cmd::Search), LENS),
+            Sign::Threads => ("threads", "Threads", None, TREE),
+            Sign::Pins => ("pins", "Pinned messages", None, PIN),
+            Sign::People => ("people", "Members", Some(Cmd::People), PEOPLE),
+            Sign::Follow => ("follow", "Follow", None, BELL),
+            Sign::Call => ("call", "Call", None, PHONE),
+            Sign::Join => ("join", "Join", None, PHONE),
+            Sign::JoinCall => ("join call", "Join the call", None, PHONE),
+            Sign::Answer => ("answer", "Answer", None, PHONE),
+            Sign::Leave => ("leave", "Leave the call", None, HANG_UP),
+            Sign::Ignore => ("ignore", "Ignore", None, CROSS),
+            Sign::Mute => ("mute", "Mute", Some(Cmd::Mute), MIC),
+            Sign::Unmute => ("unmute", "Unmute", Some(Cmd::Mute), NO_MIC),
+            Sign::Deafen => ("deafen", "Deafen", Some(Cmd::Deafen), PHONES),
+            Sign::Undeafen => ("undeafen", "Undeafen", Some(Cmd::Deafen), NO_PHONES),
+            Sign::Muted => ("muted", "Muted", None, NO_MIC),
+            Sign::Deaf => ("deaf", "Deafened", None, NO_PHONES),
+            Sign::Attach => ("+", "Attach a file", None, PLUS),
+            Sign::Emoji => (":)", "Emoji", Some(Cmd::Emoji), SMILE),
+            Sign::Saved => ("★", "Saved media", Some(Cmd::Saved), STAR),
+            Sign::Save => ("☆", "Add to favourites", None, STAR),
+            Sign::Unsave => ("★", "Remove from favourites", None, FULL_STAR),
+            Sign::React => (":)", "React", None, SMILE),
+            Sign::Reply => ("reply", "Reply", None, REPLY),
+            Sign::More => ("more", "More", None, DOTS),
         }
     }
 }
@@ -383,9 +384,10 @@ impl App {
         };
         let t = self.theme.clone();
         let c = &t.colors;
-        let (_, name, key, _) = sign.row();
+        let (_, name, cmd, _) = sign.row();
+        let key = cmd.and_then(|c| self.cfg.keys.of(c)).map_or(String::new(), |k| k.to_string());
         let (p, gap) = (self.px(9.0), self.px(5.0));
-        let kw = if key.is_empty() { 0 } else { self.tw(key, Face::Small) + p };
+        let kw = if key.is_empty() { 0 } else { self.tw(&key, Face::Small) + p };
         let nw = self.tw(name, Face::Small);
         let (w, h) = (nw + kw + 2 * p, self.px(26.0));
         let x = (r.x + (r.w - w) / 2).clamp(gap, (self.size.0 - w - gap).max(gap));
@@ -394,7 +396,7 @@ impl App {
         let b = Rect::new(x, y, w, h);
         cv.boxed(b, self.px(t.shape.radius as f32), self.px(1.0), c.border, c.raised);
         self.txt(cv, name, b.x + p, b.y + h / 2, nw, Face::Small, c.text);
-        self.txt(cv, key, b.x + 2 * p + nw, b.y + h / 2, kw, Face::Small, c.muted);
+        self.txt(cv, &key, b.x + 2 * p + nw, b.y + h / 2, kw, Face::Small, c.muted);
     }
 }
 

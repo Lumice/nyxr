@@ -16,6 +16,20 @@
 - Group chats: create, add and remove people, rename, change the picture, leave.
 - Server folders and the order of servers follow your account. Servers and
   folders can be moved up and down.
+- Webhooks: list, add, rename, give a picture, move, copy the address and
+  delete them, from the server settings or a channel's menu.
+- Private notes about people, shown on their profile and kept by Fluxer.
+- Keyboard shortcuts can be changed in Settings and in config.toml.
+- A profile for each server: nickname and picture, and where the account may
+  have them, banner, pronouns, colour and about text.
+- Mute a server, category, channel or direct chat for a while or for good, and
+  choose all messages, only mentions or nothing for channels and categories.
+- Categories have a right-click menu.
+- The Account page lists where you are signed in.
+- Streamer mode.
+- Server settings: who may write, the media filter, default notifications, the
+  channel where new members are announced, the server's own invite link, and
+  stickers.
 - Voice channels and calls: join, mute, deafen, ring a friend, see who talks, a
   volume for each person, and a choice of microphone and speakers. As their roles
   allow, moderators can mute people, move them or take them out.

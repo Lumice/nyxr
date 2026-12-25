@@ -263,8 +263,8 @@ impl App {
 
     /// The cards a message needs.
     pub fn invite_codes(&self, m: &Message) -> Vec<String> {
-        // Most messages have no link at all.
-        if !m.content.contains("://") {
+        // Most messages have no link at all, and streamer mode hides invites.
+        if self.cfg.streamer || !m.content.contains("://") {
             return Vec::new();
         }
         codes(&m.content, &self.invite_bases())

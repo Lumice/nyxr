@@ -762,7 +762,7 @@ impl App {
         for m in v {
             self.learn(&m);
             let guild = self.guild_of(self.chan);
-            let text = crate::text::plain(&m.content, &|s| self.d.mention(s, guild).0);
+            let text = crate::text::plain(&self.veil(&m.content), &|s| self.d.mention(s, guild).0);
             let mut text: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(220).collect();
             let seen = |k: &Media| k.content_type.starts_with("image/") && !k.proxy_url.is_empty() && k.width > 0;
             let pic = m.attachments.iter().map(|a| &a.media).find(|k| seen(k)).cloned();
@@ -1152,7 +1152,7 @@ mod tests {
         d.guilds[0].joined = Id::MAX;
         assert!(!d.unread(5));
         // Neither does a mute that ran out hide anything.
-        let end = |s: &str| crate::model::Muting { end_time: s.into() };
+        let end = |s: &str| crate::model::Muting { end_time: s.into(), ..Default::default() };
         assert!(end("2020-01-01T00:00:00Z").over() && !end("2199-01-01T00:00:00Z").over() && !end("").over());
     }
 

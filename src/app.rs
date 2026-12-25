@@ -128,6 +128,15 @@ pub enum Act {
     Star(Box<Keep>),
     MsgMenu(Id),
     ChanMenu(Id),
+    PickSticker,
+    /// Waits for new keys for a command.
+    Rebind(crate::keys::Cmd),
+    Bind(crate::keys::Cmd, Option<crate::keys::Combo>),
+    ResetKeys(Option<crate::keys::Cmd>),
+    /// Copies a webhook's address.
+    HookCopy(Id),
+    /// A webhook's picture: offer what can be done, or choose one.
+    HookPicture(Id, bool),
     FavChan(Id),
     MarkRead(Id),
     /// Makes a message and those after it new again.
@@ -202,7 +211,12 @@ pub enum Act {
     GuildMenu(Id),
     MarkGuild(Id),
     /// Changes how a guild notifies.
-    GuildSet(Id, Value),
+    /// A change to the notifications of a server (channel 0) or a channel.
+    Notify(Id, Id, crate::notify::Change),
+    /// How long to mute it for.
+    Silence(Id, Id),
+    /// Which messages of a channel or category notify.
+    Levels(Id),
     /// The threads of a channel, or tags.
     Threads(Id, threads::Tab),
     MoreThreads,
@@ -388,6 +402,8 @@ pub struct Data {
     pub prefs: Prefs,
     pub prefs_raw: String,
     pub set: Settings,
+    /// Private notes about people.
+    pub notes: HashMap<Id, String>,
 }
 
 impl Data {
@@ -562,6 +578,9 @@ pub struct Config {
     pub inbox_off: u8,
     /// Server folders that are open, by ID.
     pub folders: HashSet<i64>,
+    pub keys: crate::keys::Keys,
+    /// Hides personal details and invite links, and keeps quiet.
+    pub streamer: bool,
 }
 
 impl Config {
@@ -604,6 +623,8 @@ impl Config {
             folders: (t.get("folders").and_then(|v| v.as_array()).into_iter().flatten())
                 .filter_map(|v| v.as_integer())
                 .collect(),
+            keys: crate::keys::Keys::load(t.get("keys").and_then(|v| v.as_table())),
+            streamer: t.get("streamer").and_then(|v| v.as_bool()).unwrap_or(false),
             theme: s("theme").unwrap_or_else(|| "wired".into()),
             instance: s("instance").unwrap_or_else(|| "https://fluxer.com".into()),
             last: s("last_channel").and_then(|s| s.parse().ok()).unwrap_or(0),
@@ -626,12 +647,14 @@ impl Config {
         t.insert("been".into(), been.into());
         let volumes: toml::Table = self.volumes.iter().map(|(u, v)| (u.to_string(), i64::from(*v).into())).collect();
         t.insert("volumes".into(), volumes.into());
+        t.insert("keys".into(), self.keys.save().into());
         for (k, v) in [("microphone", &self.mic), ("speakers", &self.out)] {
             t.insert(k.into(), v.clone().into());
         }
         t.insert("inbox_off".into(), i64::from(self.inbox_off).into());
         t.insert("folders".into(), self.folders.iter().copied().collect::<Vec<i64>>().into());
         t.insert("noise_removal".into(), self.clean.into());
+        t.insert("streamer".into(), self.streamer.into());
         t.insert("echo_removal".into(), self.echo.into());
         t.insert("icons".into(), self.icons.into());
         t.insert("smooth".into(), self.smooth.into());
@@ -722,6 +745,10 @@ pub struct App {
     pub picture_for: Id,
     /// The profile being edited. It outlives its window, so nothing typed is lost.
     pub edits: Option<me::Form>,
+    /// The command whose new keys are being waited for.
+    pub binding: Option<crate::keys::Cmd>,
+    /// Where the account is signed in, as last asked.
+    pub devices: Option<Result<Vec<crate::devices::Device>, String>>,
     pub people: Option<People>,
     pub search: Option<Search>,
     /// The open forum, kept while one of its posts is open.
@@ -880,6 +907,8 @@ impl App {
             focused: true,
             hits: Vec::new(),
             people: None,
+            binding: None,
+            devices: None,
             search: None,
             forum: None,
             sel: None,
@@ -1964,6 +1993,10 @@ impl App {
             Ev::Messages { channel, at, res } => self.messages(channel, at, res),
             Ev::MemberList(e) => self.people_came(*e),
             Ev::Done(r) => self.done(r),
+            Ev::SignedIn(r) => {
+                self.devices = Some(r);
+                self.all();
+            }
             Ev::AdminRows { guild, page, rows } => {
                 let top = self.popup.as_mut().filter(|p| p.stays());
                 if let Some(Popup::Admin(a)) = top.or(self.under.as_deref_mut()) {
@@ -1981,9 +2014,14 @@ impl App {
                 self.done(Ok("Copied an invite link that lasts a week."));
             }
             Ev::NewEmoji(name, data) => self.add_emoji(name, data),
+            Ev::NewPicture("sticker", name, data) => self.add_sticker(&name, &data),
+            Ev::NewPicture("webhook", name, data) => self.hook_picked(&name, &data),
             Ev::NewPicture(which, name, data) => self.new_picture(which, &name, &data),
             Ev::Me(r, say) => self.me_came(r, say),
+            Ev::MineHere(guild, r, say) => self.here_came(guild, r, say),
+            Ev::HereSaved(guild, r) => self.here_saved(guild, r),
             Ev::UserUp(u) => self.user_up(*u),
+            Ev::Note(n) => self.note_came(n),
             Ev::Found { q, page, res } => {
                 let Some(s) = self.search.as_mut().filter(|s| s.done.as_ref() == Some(&q) && s.page == page) else {
                     return;
@@ -2192,6 +2230,7 @@ impl App {
         self.d.friends = r.relationships.into_iter().map(|r| (r.id, r)).collect();
         let near = r.presences.into_iter().filter(|h| self.d.friends.contains_key(&h.user.id));
         self.d.here = near.map(|h| (h.user.id, h.presence)).collect();
+        self.d.notes = r.notes;
         self.d.reads = r.read_states.into_iter().map(|r| (r.id, (r.last_message_id, r.mention_count))).collect();
         self.d.gset = r.user_guild_settings.into_iter().map(|s| (s.guild_id, s)).collect();
         self.settings(r.user_settings);
@@ -2402,7 +2441,7 @@ impl App {
 
     /// A desktop notification. A click opens the channel, if there is one.
     fn toast(&self, title: String, body: &str, chan: Id) {
-        if self.headless || !self.cfg.notify {
+        if self.headless || !self.cfg.notify || self.cfg.streamer {
             return;
         }
         let body: String = body.chars().take(200).collect();
@@ -2551,6 +2590,8 @@ impl App {
                 }
                 items.extend(self.thread_items(id));
                 items.extend(self.invite_items(id));
+                items.extend(self.quiet_items(id));
+                items.extend(self.hook_items(id));
                 items.extend(self.channel_items(id));
                 items.extend(self.group_items(id));
                 items.push(("Copy channel ID".into(), Act::CopyText(id.to_string())));
@@ -2624,7 +2665,7 @@ impl App {
             Act::Settings(page) => self.open_settings(page),
             Act::Field(i) => self.press_field(i),
             Act::SaveProfile => self.save_profile(),
-            Act::UndoProfile => self.edits = self.edits.take().map(|f| self.form_for(f.was)),
+            Act::UndoProfile => self.undo_profile(),
             Act::Picture("avatar") => self.pick(false, |n, d| Ev::NewPicture("avatar", n, d)),
             Act::Picture(_) => self.pick(false, |n, d| Ev::NewPicture("banner", n, d)),
             Act::NoPicture(which, true) => self.set_picture(which, Value::Null),
@@ -2635,6 +2676,9 @@ impl App {
                 self.over(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
             }
             Act::Flip(f) => self.flip(f),
+            Act::Rebind(cmd) => self.binding = Some(cmd),
+            Act::Bind(cmd, c) => self.bind(cmd, c),
+            Act::ResetKeys(cmd) => self.reset_keys(cmd),
             Act::MeMenu => {
                 let items = self.me_items();
                 self.over(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
@@ -2662,6 +2706,9 @@ impl App {
             }
             Act::Invite(c) => self.create_invite(c),
             Act::PickEmoji => self.pick(true, Ev::NewEmoji),
+            Act::PickSticker => self.pick(false, |n, d| Ev::NewPicture("sticker", n, d)),
+            Act::HookCopy(id) => self.hook_copy(id),
+            Act::HookPicture(id, choose) => self.hook_picture(id, choose),
             Act::Attach => self.pick(true, |name, data| Ev::Clipboard(Clip::File { name, data })),
             Act::Unattach(i) => {
                 if i < self.files.len() {
@@ -2746,19 +2793,11 @@ impl App {
             }
             Act::Complete(i) => self.accept(i),
             Act::GuildMenu(g) => {
-                let set = self.d.gset.get(&g);
-                let muted = set.is_some_and(|s| s.muted);
-                let level = set.map_or(3, |s| s.message_notifications);
-                let mut items = vec![
-                    ("Mark all as read".into(), Act::MarkGuild(g)),
-                    (
-                        if muted { "Unmute server" } else { "Mute server" }.into(),
-                        Act::GuildSet(g, json!({"muted": !muted})),
-                    ),
-                ];
+                let level = self.d.gset.get(&g).map_or(3, |s| s.message_notifications);
+                let mut items = vec![("Mark all as read".into(), Act::MarkGuild(g)), self.mute_item(g, 0, "server")];
                 for (n, name) in [(0, "all messages"), (1, "only mentions"), (2, "nothing")] {
                     if n != level {
-                        let a = Act::GuildSet(g, json!({"message_notifications": n}));
+                        let a = Act::Notify(g, 0, crate::notify::Change::Level(n));
                         items.push((format!("Notify for {name}"), a));
                     }
                 }
@@ -2768,13 +2807,15 @@ impl App {
                 items.push(("Copy server ID".into(), Act::CopyText(g.to_string())));
                 self.popup = Some(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
             }
-            Act::GuildSet(g, body) => self.net.job(move |h| {
-                let r = h.call("PATCH", &format!("/users/@me/guilds/{g}/settings"), Some(body));
-                match r.and_then(|b| serde_json::from_slice(&b).map_err(|e| e.to_string())) {
-                    Ok(s) => Some(Ev::GuildSettings(Box::new(s))),
-                    Err(e) => Some(Ev::Failed(e)),
+            Act::Notify(g, c, change) => {
+                // A menu is done with once its choice is made; a settings window stays.
+                if !self.popup.as_ref().is_some_and(Popup::stays) {
+                    self.popup = self.under.take().map(|p| *p);
                 }
-            }),
+                self.notify_change(g, c, change);
+            }
+            Act::Silence(g, c) => self.silence_menu(g, c),
+            Act::Levels(c) => self.level_menu(c),
             Act::MarkGuild(g) => {
                 let all: Vec<(Id, Id)> = self
                     .d
@@ -3250,37 +3291,10 @@ impl App {
             }
             return;
         }
+        if self.capture_key(&e) || self.shortcut(&e) {
+            return;
+        }
         let ch = if e.ctrl && e.k == K::Char { e.text.to_lowercase() } else { String::new() };
-        let making = matches!(self.popup, Some(Popup::Maker(_)));
-        match ch.as_str() {
-            // Leaving by accident would lose the colours.
-            "k" | "g" | "e" | "s" | "t" | "," | "f" | "u" if making => return,
-            "m" if e.shift && self.voice.call.is_some() => return self.act(Act::Mute),
-            "d" if e.shift && self.voice.call.is_some() => return self.act(Act::Deafen),
-            "k" => return self.act(Act::Switcher),
-            "i" => return self.act(Act::Inbox(crate::inbox::Do::Open)),
-            "g" => return self.act(Act::Picker(Tab::Gifs, None)),
-            "e" => return self.act(Act::Picker(Tab::Emoji, None)),
-            "s" => return self.act(Act::Picker(Tab::Favs, None)),
-            "t" => return self.act(Act::Settings(me::Page::Look)),
-            "," => return self.act(Act::Settings(me::Page::Profile)),
-            "f" => return self.act(Act::Search),
-            "u" => return self.act(Act::People),
-            "+" | "=" | "-" | "_" | "0" if self.zooming() => {}
-            "+" | "=" => return self.set_size(Sz::Zoom, 1),
-            "-" | "_" => return self.set_size(Sz::Zoom, -1),
-            "0" => return self.set_size(Sz::Zoom, 0),
-            "q" => {
-                self.quit = true;
-                return;
-            }
-            _ => {}
-        }
-        match (e.alt, e.k) {
-            (true, K::Left) => return self.travel(-1),
-            (true, K::Right) => return self.travel(1),
-            _ => {}
-        }
         if self.popup.is_some() {
             return self.popup_key(e);
         }

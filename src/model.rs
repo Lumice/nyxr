@@ -511,6 +511,9 @@ pub struct Override {
     pub mute_config: Muting,
     #[serde(deserialize_with = "nul")]
     pub message_notifications: Option<i32>,
+    /// What else Fluxer keeps here, to be sent back as it is.
+    #[serde(flatten)]
+    pub rest: serde_json::Map<String, serde_json::Value>,
 }
 
 /// When a mute ends. Empty for one without an end.
@@ -519,6 +522,9 @@ pub struct Override {
 pub struct Muting {
     #[serde(deserialize_with = "nul")]
     pub end_time: String,
+    /// The length that was chosen, in milliseconds.
+    #[serde(deserialize_with = "nul")]
+    pub selected_time_window: i64,
 }
 impl Muting {
     pub fn over(&self) -> bool {
@@ -581,6 +587,8 @@ pub struct Ready {
     #[serde(deserialize_with = "nul")]
     pub user_settings: Settings,
     pub user_guild_settings: Vec<GuildSettings>,
+    #[serde(deserialize_with = "nul")]
+    pub notes: HashMap<Id, String>,
 }
 
 /// Someone's place in a voice channel or call.
@@ -812,6 +820,9 @@ pub struct Account {
     pub user: User,
     #[serde(flatten)]
     pub profile: ProfileData,
+    /// Such as "premium"; instances grant some things by them.
+    #[serde(deserialize_with = "nul")]
+    pub traits: Vec<String>,
 }
 
 #[derive(Deserialize, Default)]

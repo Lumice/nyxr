@@ -350,7 +350,8 @@ impl App {
         match &self.voice.ring {
             Some((r, ..)) if *r == id && !rings => self.voice.ring = None,
             None if rings && !here && self.d.set.status != "dnd" => {
-                let sound = if self.headless { None } else { voice::Chime::ring(&self.cfg.out) };
+                let quiet = self.headless || self.cfg.streamer;
+                let sound = if quiet { None } else { voice::Chime::ring(&self.cfg.out) };
                 self.voice.ring = Some((id, Instant::now() + RING, sound));
                 let who = self.d.chan_name(id);
                 self.ring_notice(&who, id);

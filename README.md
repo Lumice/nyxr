@@ -45,11 +45,18 @@ Unofficial. Not made or endorsed by Fluxer.
 - Member list, message search with filters, and pinned messages
 - Select and copy text across messages
 - Full profiles, and a clear tag on bots and webhooks
-- Your own profile, status, notifications and privacy settings
-- Notification settings for each server
+- Your own profile, status, notifications and privacy settings, and a
+  nickname, picture, banner and about text for each server
+- Muting for a while or for good, and all, mentions or nothing, for a server, a
+  category or a channel
+- Private notes about people, the list of signed-in devices, and keyboard
+  shortcuts you can change
+- Streamer mode: keeps your account details, private notes, connected accounts
+  and invite links off the screen, and silences notifications and ringing
 - Server administration: roles, channels and who can use them, invites, bans,
-  emoji, nicknames, timeouts, kicks and the audit log. You only see what your
-  roles allow
+  emoji, stickers, webhooks, nicknames, timeouts, kicks and the audit log, who
+  may write, the media filter, default notifications, where new members are
+  announced and the server's own invite link. You only see what your roles allow
 - Icons with their name and key when you rest on them, or words if you like
   those better
 - Short, cheap movements when you scroll or open something. They can be turned off
@@ -57,7 +64,8 @@ Unofficial. Not made or endorsed by Fluxer.
   for text, emoji and reactions
 
 Not yet: video, screen sharing and stage channels. Making folders, or moving a
-server into or out of one. Filtering public servers by category. Calls need
+server into or out of one. Filtering public servers by category. Signing another
+device out (Fluxer asks for your password, which nyxr never does). Calls need
 UDP, which some work and school networks block.
 
 | | |
@@ -85,6 +93,9 @@ stored in `~/.config/nyxr/session`, readable only by you.
 
 ## Keys
 
+These are the keys as shipped. Change them in Settings, under Keys. Copying,
+pasting, Up, Shift+Enter and Esc stay as they are.
+
 | Key | Action |
 | --- | --- |
 | Ctrl+K | Find a channel or person |
@@ -106,8 +117,19 @@ stored in `~/.config/nyxr/session`, readable only by you.
 | Esc | Close, or cancel a reply or edit |
 | Ctrl+Q | Quit |
 
+Streamer mode has no key until you give it one.
+
+Changed keys are kept in `~/.config/nyxr/config.toml`, where they can also be
+written by hand. An empty value takes a key away:
+
+    [keys]
+    find = "ctrl+p"
+    streamer = "ctrl+shift+s"
+    saved = ""
+
 Click a name or avatar for the profile. Double-click a word or drag to select
-text. Right-click messages, people, channels, servers and GIFs for more.
+text. Right-click messages, people, channels, categories, servers and GIFs for
+more.
 
 ## Themes
 

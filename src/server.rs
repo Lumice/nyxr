@@ -1,0 +1,243 @@
+//! A server's own settings: who may write, the media filter, default
+//! notifications, where joins are announced, its own invite link and its
+//! stickers.
+
+use crate::admin::*;
+use crate::app::*;
+use crate::model::*;
+use crate::net::Ev;
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+/// The permission to add stickers, and to change one's own.
+pub const CREATE_EXPRESSIONS: u8 = 43;
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct Overview {
+    #[serde(deserialize_with = "oid")]
+    system_channel_id: Id,
+    #[serde(deserialize_with = "nul")]
+    system_channel_flags: u64,
+    #[serde(deserialize_with = "nul")]
+    default_message_notifications: u8,
+    #[serde(deserialize_with = "nul")]
+    verification_level: u8,
+    #[serde(deserialize_with = "nul")]
+    explicit_content_filter: u8,
+    #[serde(deserialize_with = "nul")]
+    features: Vec<String>,
+    /// The server's own invite code, where it may have one.
+    #[serde(skip)]
+    vanity: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Vanity {
+    #[serde(deserialize_with = "nul")]
+    code: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct Sticker {
+    #[serde(deserialize_with = "oid")]
+    id: Id,
+    #[serde(deserialize_with = "nul")]
+    name: String,
+    #[serde(deserialize_with = "nul")]
+    description: String,
+    #[serde(deserialize_with = "nul")]
+    tags: Vec<String>,
+    animated: bool,
+    #[serde(deserialize_with = "nul")]
+    user: User,
+}
+
+const LEVELS: [&str; 4] = [
+    "Anyone",
+    "Those with a verified email address",
+    "Verified, with an account at least 5 minutes old",
+    "Verified, and a member for at least 10 minutes",
+];
+
+const FILTERS: [&str; 3] = ["Scan nothing", "Scan what members without a role send", "Scan what everyone sends"];
+
+impl App {
+    pub fn fetch_overview(&self, guild: Id, page: Page) {
+        self.net.side(move |h| {
+            let rows = h.get::<Overview>(&format!("/guilds/{guild}")).and_then(|mut o| {
+                if o.features.iter().any(|f| f == "VANITY_URL") {
+                    o.vanity = h.get::<Vanity>(&format!("/guilds/{guild}/vanity-url"))?.code;
+                }
+                Ok(Rows::Overview(Box::new(o)))
+            });
+            Some(Ev::AdminRows { guild, page, rows })
+        });
+    }
+
+    pub fn fetch_stickers(&self, guild: Id, page: Page) {
+        self.net.side(move |h| {
+            let rows = h.get(&format!("/guilds/{guild}/stickers")).map(Rows::Stickers);
+            Some(Ev::AdminRows { guild, page, rows })
+        });
+    }
+
+    pub fn overview_lines(&self, a: &Admin) -> Listing {
+        let g = a.guild;
+        let o = match &a.rows {
+            Some(Ok(Rows::Overview(o))) => o,
+            Some(Err(e)) => return (e.clone(), vec![], vec![]),
+            _ => return ("Loading".into(), vec![], vec![]),
+        };
+        let edit = |b: Value| Act::Do(Box::new(req("PATCH", format!("/guilds/{g}"), b, "")));
+        let head = |s: &str| Line { text: s.into(), head: true, ..Default::default() };
+        let switch = |s: &str, on: bool, act: Option<Act>| Line {
+            text: s.into(),
+            on: Some(on),
+            main: act,
+            ..Default::default()
+        };
+        let mut v = vec![head("New members")];
+        let chan = self.d.channels.get(&o.system_channel_id);
+        v.push(Line {
+            text: "Announced in".into(),
+            sub: chan.map_or("no channel".into(), |c| format!("{}{}", c.mark(), c.name)),
+            acts: vec![("Change", Act::Admin(g, Page::SystemChannel))],
+            ..Default::default()
+        });
+        let joins = o.system_channel_flags & 1 == 0;
+        let flags = o.system_channel_flags ^ 1;
+        v.push(switch("Say when someone joins", joins, Some(edit(json!({"system_channel_flags": flags})))));
+        v.push(head("Notify members of"));
+        for (n, name) in [(0, "All messages"), (1, "Only mentions")] {
+            let on = o.default_message_notifications == n;
+            v.push(switch(name, on, Some(edit(json!({"default_message_notifications": n})))));
+        }
+        v.push(head("Who may write"));
+        // A server people can find has to ask for something.
+        let found = o.features.iter().any(|f| f == "DISCOVERABLE");
+        for (n, name) in LEVELS.iter().enumerate() {
+            let act = (!found || n > 0).then(|| edit(json!({"verification_level": n})));
+            v.push(switch(name, usize::from(o.verification_level) == n, act));
+        }
+        v.push(head("Explicit media"));
+        for (n, name) in FILTERS.iter().enumerate() {
+            let on = usize::from(o.explicit_content_filter) == n;
+            v.push(switch(name, on, Some(edit(json!({"explicit_content_filter": n})))));
+        }
+        if o.features.iter().any(|f| f == "VANITY_URL") {
+            v.push(head("The server's own invite link"));
+            let path = format!("/guilds/{g}/vanity-url");
+            let link = format!("{}/{}", self.net.http.invite, o.vanity);
+            let (text, some) = match o.vanity.as_str() {
+                "" => ("None".to_string(), false),
+                _ if self.cfg.streamer => ("Hidden invite".to_string(), false),
+                _ => (link.clone(), true),
+            };
+            let r = req("PATCH", path.clone(), json!({}), "Invite link changed.");
+            let hint = "Letters, digits and -";
+            let was = if self.cfg.streamer { "" } else { &o.vanity };
+            let mut acts = vec![("Change", ask("Invite link ends with".into(), was, hint, "code", r))];
+            if some {
+                acts.insert(0, ("Copy", Act::CopyText(link)));
+            }
+            if !o.vanity.is_empty() {
+                let r = req("PATCH", path, json!({"code": null}), "Invite link removed.");
+                acts.push(("Remove", sure("Remove the invite link".into(), r)));
+            }
+            v.push(Line { text, acts, ..Default::default() });
+        }
+        (String::new(), vec![], v)
+    }
+
+    /// Where joins can be announced.
+    pub fn system_channels(&self, g: Id) -> Listing {
+        let pick =
+            |id: Value| Act::Do(Box::new(req("PATCH", format!("/guilds/{g}"), json!({"system_channel_id": id}), "")));
+        let all = crate::view::guild_rows(&self.d, g, &Default::default(), 0);
+        let mut rows = vec![Line { text: "No channel".into(), main: Some(pick(Value::Null)), ..Default::default() }];
+        rows.extend(all.into_iter().filter(|id| matches!(self.d.channels[id].kind, 0 | 5)).map(|id| {
+            let c = &self.d.channels[&id];
+            let main = Some(pick(json!(id.to_string())));
+            Line { text: format!("{}{}", c.mark(), c.name), main, ..Default::default() }
+        }));
+        ("Where are new members announced?".into(), vec![("Back", Act::Admin(g, Page::Overview))], rows)
+    }
+
+    pub fn sticker_lines(&self, a: &Admin) -> Listing {
+        let g = a.guild;
+        let mut top = Vec::new();
+        if self.d.can(g, CREATE_EXPRESSIONS) {
+            top.push(("Add sticker", Act::PickSticker));
+        }
+        let list = match &a.rows {
+            Some(Ok(Rows::Stickers(v))) => v,
+            Some(Err(e)) => return (e.clone(), top, vec![]),
+            _ => return ("Loading".into(), top, vec![]),
+        };
+        let rows: Vec<Line> = list
+            .iter()
+            .map(|s| {
+                let mine = s.user.id == self.d.me.id;
+                let may = self.d.can(g, if mine { CREATE_EXPRESSIONS } else { EXPRESSIONS });
+                let mut acts = Vec::new();
+                if may {
+                    let path = format!("/guilds/{g}/stickers/{}", s.id);
+                    // Fluxer takes all three, so what isn't asked for goes as it is.
+                    let now = json!({"name": s.name, "description": (!s.description.is_empty()).then_some(&s.description),
+                        "tags": s.tags});
+                    let edit = || req("PATCH", path.clone(), now.clone(), "");
+                    let title = |what: &str| format!("{what} {}", s.name);
+                    acts.push(("Rename", ask(title("Rename"), &s.name, "Sticker name", "name", edit())));
+                    let about = ask(title("Describe"), &s.description, "Empty for none", "description", edit());
+                    acts.push(("Describe", about));
+                    let tags = ask(title("Tags of"), &s.tags.join(", "), "Words, with commas", "tags", edit());
+                    acts.push(("Tags", tags));
+                    let del = req("DELETE", path, Value::Null, "");
+                    acts.push(("Delete", sure(format!("Delete {} for everyone", s.name), del)));
+                }
+                let sub = [s.tags.join(", "), s.description.clone()];
+                let sub = sub.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" - ");
+                let picture = Emoji { id: s.id, name: s.name.clone(), animated: s.animated };
+                Line { text: s.name.clone(), sub, emoji: Some(picture), sticker: true, acts, ..Default::default() }
+            })
+            .collect();
+        let note = if rows.is_empty() { "There are no stickers.".into() } else { String::new() };
+        (note, top, rows)
+    }
+
+    pub fn add_sticker(&mut self, file: &str, data: &[u8]) {
+        let Some(Popup::Admin(Admin { guild, .. })) = &self.popup else { return };
+        let guild = *guild;
+        let stem = file.rsplit_once('.').map_or(file, |f| f.0);
+        let mut name: String = stem.chars().take(30).collect();
+        while name.chars().count() < 2 {
+            name.push('_');
+        }
+        match data_url(file, data) {
+            Ok(image) => {
+                let body = json!({"name": name, "tags": [], "image": image});
+                self.request(req("POST", format!("/guilds/{guild}/stickers"), body, "Sticker added."));
+            }
+            Err(e) => self.say(e),
+        }
+    }
+}
+
+/// Sticker tags as they are typed: at most ten words or phrases.
+pub fn tags(s: &str) -> Vec<String> {
+    let tags = s.split(',').map(str::trim).filter(|t| !t.is_empty());
+    tags.map(|t| t.chars().take(30).collect()).take(10).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn tags_are_split_and_cut() {
+        assert_eq!(super::tags(" wave, ,hello there,"), ["wave", "hello there"]);
+        assert_eq!(super::tags(&"a,".repeat(20)).len(), 10);
+        assert_eq!(super::tags(&"x".repeat(40))[0].len(), 30);
+    }
+}

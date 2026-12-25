@@ -166,9 +166,15 @@ pub enum Ev {
     NewEmoji(String, Vec<u8>),
     /// A picture chosen for the profile: which one, and the file.
     NewPicture(&'static str, String, Vec<u8>),
+    /// Where the account is signed in.
+    SignedIn(Res<Vec<crate::devices::Device>>),
+    /// The own profile in a server, and what to say about it.
+    MineHere(Id, Res<Box<crate::here::Mine>>, &'static str),
+    HereSaved(Id, Res<&'static str>),
     /// The own account, and what to say about it.
     Me(Res<Box<Account>>, &'static str),
     UserUp(Box<User>),
+    Note(crate::notes::Note),
     /// A friend, a request or a block, or None when that is over.
     Bond(Id, Option<Relationship>),
     Here(Box<Here>),
@@ -220,6 +226,8 @@ pub struct Http {
     pub web: String,
     pub invite: String,
     token: Mutex<String>,
+    /// Who may style their profile per server: see `here::gate`.
+    pub per_server: Option<Vec<Vec<String>>>,
 }
 
 const UA: &str = concat!("nyxr/", env!("CARGO_PKG_VERSION"), " (Linux)");
@@ -251,6 +259,7 @@ impl Http {
             gateway: ep("gateway"),
             web: ep("webapp"),
             invite: ep("invite"),
+            per_server: crate::here::gate(&v["limits"]),
             token: Mutex::new(String::new()),
             agent,
         })
@@ -677,7 +686,7 @@ fn identify(token: &str) -> Value {
         "ignored_events": [
             "PRESENCE_UPDATE", "GUILD_AUDIT_LOG_ENTRY_CREATE",
             "FAVORITE_MEME_CREATE", "FAVORITE_MEME_UPDATE", "FAVORITE_MEME_DELETE", "INVITE_CREATE", "INVITE_DELETE",
-            "WEBHOOKS_UPDATE", "CHANNEL_PINS_UPDATE", "SESSIONS_REPLACE", "USER_NOTE_UPDATE", "GUILD_MEMBER_ADD",
+            "WEBHOOKS_UPDATE", "CHANNEL_PINS_UPDATE", "SESSIONS_REPLACE", "GUILD_MEMBER_ADD",
             "GUILD_MEMBER_REMOVE", "GUILD_BAN_ADD", "GUILD_BAN_REMOVE",
         ],
     }})
@@ -784,6 +793,7 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
         "RELATIONSHIP_REMOVE" => p::<Relationship>(d).map(|r| Ev::Bond(r.id, None)),
         "PRESENCE_UPDATE" => p(d).map(|h| Ev::Here(Box::new(h))),
         "USER_UPDATE" => p(d).map(|u| Ev::UserUp(Box::new(u))),
+        "USER_NOTE_UPDATE" => p(d).map(Ev::Note),
         "USER_SETTINGS_UPDATE" => p(d).map(|s| Ev::Settings(Box::new(s))),
         "USER_GUILD_SETTINGS_UPDATE" => p(d).map(|s| Ev::GuildSettings(Box::new(s))),
         "FAVORITE_ITEM_CREATE" => {

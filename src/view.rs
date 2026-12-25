@@ -298,7 +298,7 @@ impl App {
         ImgReq { url, w: px, h: px, animate: e.animated }
     }
 
-    fn sticker_req(&self, s: &Emoji, px: i32) -> ImgReq {
+    pub fn sticker_req(&self, s: &Emoji, px: i32) -> ImgReq {
         let url = format!("{}/stickers/{}.webp?size=160&animated={}", self.net.http.media, s.id, s.animated);
         ImgReq { url, w: px as u32, h: px as u32, animate: s.animated }
     }
@@ -708,7 +708,7 @@ impl App {
                 let col = if self.hot(&r) { c.text } else { c.muted };
                 self.txt(cv, if open { "-" } else { "+" }, r.x + self.px(4.0), cy, r.w, Face::Name, col);
                 self.txt(cv, &n, r.x + self.px(18.0), cy, r.w - self.px(24.0), Face::Name, col);
-                self.on(hit, Act::Collapse(id));
+                self.hits.push(Hit { r: hit, act: Act::Collapse(id), alt: Some(Act::ChanMenu(id)) });
                 continue;
             }
             let on = id == self.chan;
@@ -838,7 +838,9 @@ impl App {
         self.area_msgs = Rect::default();
         self.area_ed = Rect::default();
         if self.chan == 0 {
-            self.centre(cv, "Pick a channel, or press Ctrl+K to find one.", area, Face::Ui, c.muted);
+            let find = self.cfg.keys.of(crate::keys::Cmd::Find).map(|k| format!(", or press {k} to find one"));
+            let hint = format!("Pick a channel{}.", find.unwrap_or_default());
+            self.centre(cv, &hint, area, Face::Ui, c.muted);
             return;
         }
         let hh = self.px(48.0);
@@ -856,7 +858,7 @@ impl App {
             x = r.right() + self.px(8.0);
         }
         let nw = self.txt(cv, &name, x, hh / 2, end - x, Face::Name, c.bright);
-        let topic = text::plain(&ch.topic, &|s| self.d.mention(s, ch.guild_id).0);
+        let topic = text::plain(&self.veil(&ch.topic), &|s| self.d.mention(s, ch.guild_id).0);
         let mut right = end;
         let mut tools = vec![(Sign::Search, Act::Search, self.search.as_ref().is_some_and(|s| !s.pins))];
         if self.can_follow(&ch) {
@@ -1564,7 +1566,7 @@ impl App {
     ) -> i32 {
         let t = self.theme.clone();
         let c = &t.colors;
-        let mut blocks = text::parse(src);
+        let mut blocks = text::parse(&self.veil(src));
         let big = tail.is_none() && text::only_emoji(&blocks);
         if let Some(s) = tail {
             let run = Run { text: format!(" {s}"), st: 0, span: None };
@@ -1986,7 +1988,7 @@ impl App {
                     } else {
                         self.d.user_name(r.author.id, guild)
                     };
-                    let mut s = text::plain(&r.content, &|s| self.d.mention(s, guild).0);
+                    let mut s = text::plain(&self.veil(&r.content), &|s| self.d.mention(s, guild).0);
                     if s.is_empty() {
                         s = "an attachment".into();
                     }
@@ -2392,7 +2394,7 @@ impl App {
         }
         let size = t.fonts.size * self.scale * self.cfg.size(Sz::Text);
         for m in &s.hits[self.lay.found.len().min(s.hits.len())..] {
-            let mut body = text::plain(&m.content, &|s| self.d.mention(s, guild).0);
+            let mut body = text::plain(&self.veil(&m.content), &|s| self.d.mention(s, guild).0);
             if body.trim().is_empty() {
                 body = match (m.attachments.first(), m.embeds.first()) {
                     (Some(a), _) => a.filename.clone(),
@@ -2496,11 +2498,12 @@ impl App {
 
     /// Lays out someone's profile, `w` wide, and says how tall it is.
     /// `name` stands in for the name they go by, while it is being edited.
-    fn profile_parts(&mut self, s: &Sheet, w: i32, name: Option<String>) -> (Vec<Part>, i32) {
+    fn profile_parts(&mut self, s: &Sheet, w: i32, name: Option<(String, Id)>) -> (Vec<Part>, i32) {
         let t = self.theme.clone();
         let c = &t.colors;
         let user = s.user;
-        let guild = if name.is_some() { 0 } else { self.guild_of(self.chan) };
+        let preview = name.is_some();
+        let guild = name.as_ref().map_or_else(|| self.guild_of(self.chan), |n| n.1);
         let known = self.d.users.get(&user).cloned().unwrap_or(User { id: user, ..Default::default() });
         let full = s.data.as_ref().and_then(|d| d.as_ref().ok());
         let empty = ProfileData::default();
@@ -2555,7 +2558,7 @@ impl App {
         let mut y = ar.bottom() + self.px(10.0);
         let line = self.px(20.0);
         let col = self.d.guild(guild).and_then(|g| g.color_of(user)).map(|r| t.readable(r)).unwrap_or(c.bright);
-        let name = name.unwrap_or_else(|| self.d.user_name(user, guild));
+        let name = name.map(|n| n.0).unwrap_or_else(|| self.d.user_name(user, guild));
         let (face, nh) = if s.full { (Face::Big, self.px(36.0)) } else { (Face::Name, line) };
         let nw = self.tw(&name, face).min(iw - self.px(60.0));
         out.push(Part { r: Rect::new(ix, y, nw + 1, nh), k: Pk::Label(name, face, col), act: None });
@@ -2563,7 +2566,7 @@ impl App {
             self.tag(&mut out, "BOT", ix + nw + self.px(8.0), y + nh / 2);
         }
         y += nh;
-        let mut under = known.handle();
+        let mut under = self.handle_of(&known);
         let pronouns = pick(&own.pronouns, &base.pronouns);
         if !pronouns.is_empty() {
             under += &format!(", {pronouns}");
@@ -2643,7 +2646,7 @@ impl App {
             } else {
                 rows.extend(friends.into_iter().map(|u| {
                     let act = Act::FullProfile(u.id);
-                    (Pk::Avatar(Box::new(u.clone())), u.display().to_string(), u.handle(), act)
+                    (Pk::Avatar(Box::new(u.clone())), u.display().to_string(), self.handle_of(u), act)
                 }));
             }
             for (icon, name, sub, act) in rows {
@@ -2700,7 +2703,7 @@ impl App {
                 y += th;
             }
         }
-        if !pr.connected_accounts.is_empty() {
+        if !pr.connected_accounts.is_empty() && !self.cfg.streamer {
             y += self.px(6.0);
             head(&mut out, &mut y, "Elsewhere");
             for a in &pr.connected_accounts {
@@ -2738,6 +2741,26 @@ impl App {
                 rx += rw + gap;
             }
             y += h + gap;
+        }
+        if !preview && !self.cfg.streamer {
+            y += self.px(6.0);
+            let act = Some(self.note_ask(user));
+            match self.d.notes.get(&user).cloned() {
+                Some(note) => {
+                    head(&mut out, &mut y, "Private note");
+                    let runs = [Run { text: note, st: 0, span: None }];
+                    let tb = self.rich(&runs, t.fonts.size, c.text, iw, guild, false);
+                    let (tw, th) = (tb.w, tb.h);
+                    out.push(Part { r: Rect::new(ix, y, tw, th), k: Pk::Text(tb, c.text), act });
+                    y += th;
+                }
+                None => {
+                    let s = "Add a private note";
+                    let r = Rect::new(ix, y, self.tw(s, Face::Small) + 1, line);
+                    out.push(Part { r, k: Pk::Label(s.into(), Face::Small, c.link), act });
+                    y += line;
+                }
+            }
         }
         (out, y)
     }
@@ -2809,13 +2832,14 @@ impl App {
     }
 
     /// The card inside `r`, only to look at.
-    pub fn preview_card(&mut self, cv: &mut Canvas, r: Rect, s: &Sheet, name: Option<String>) {
+    pub fn preview_card(&mut self, cv: &mut Canvas, r: Rect, s: &Sheet, name: Option<(String, Id)>) {
+        let guild = name.as_ref().map_or(0, |n| n.1);
         let (out, y) = self.profile_parts(s, r.w, name);
         let r = Rect::new(r.x, r.y, r.w, (y + self.px(12.0)).min(r.h));
         self.panel(cv, r);
         let old = cv.push_clip(r.inset(self.px(3.0)));
         let n = self.hits.len();
-        self.parts_view(cv, &out, (r.x, r.y), r, 0, 0);
+        self.parts_view(cv, &out, (r.x, r.y), r, 0, guild);
         self.hits.truncate(n);
         cv.clip = old;
     }

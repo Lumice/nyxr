@@ -200,6 +200,7 @@ impl App {
                 let known = self.d.guild(g).and_then(|g| g.roles.get(&id)).map(|r| r.name.clone());
                 known.or_else(|| was("name")).or_else(|| Some(opt("role_name")))
             }
+            40..=42 if self.cfg.streamer => Some("(hidden)".into()),
             40..=42 => was("code").or_else(|| Some(e.target_id.clone())),
             50..=52 | 60..=62 | 90..=92 => was("name"),
             72..=75 => chan(opt("channel_id").parse().unwrap_or(id)),

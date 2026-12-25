@@ -1,0 +1,70 @@
+size 1180 760
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 1200
+right 30 124
+wait 100
+press Admin(*Overview)
+wait 800
+shot overview.png
+press Admin(*SystemChannel)
+wait 200
+shot overview-channels.png
+press Do(*system_channel_id*String
+wait 800
+press Do(*system_channel_flags
+wait 800
+press Do(*default_message_notifications*Number(1)
+wait 800
+press Do(*verification_level*Number(3)
+wait 800
+wheel -3000
+wait 100
+press Do(*explicit_content_filter*Number(2)
+wait 800
+wheel -3000
+wait 100
+press Ask(*Invite link
+type night-relay
+key enter
+wait 900
+wheel -3000
+wait 100
+shot overview-bottom.png
+check overview
+press Sure("Remove the invite
+wait 100
+press Do(
+wait 900
+press Admin(*Stickers)
+wait 900
+shot stickers.png
+press PickSticker
+wait 900
+press Ask(*title: "Rename sticker 0"
+key ctrl+back
+type Big wave
+key enter
+wait 900
+press Ask(*title: "Tags of Big wave"
+key ctrl+back
+type sea, swell
+key enter
+wait 900
+press Ask(*title: "Describe Big wave"
+type Said at dawn
+key enter
+wait 900
+shot stickers-after.png
+check stickers
+press Sure("Delete Big wave
+wait 100
+press Do(
+wait 900
+theme dusk
+wait 200
+shot stickers-dusk.png

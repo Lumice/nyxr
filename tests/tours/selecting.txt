@@ -33,6 +33,7 @@ hold code
 release
 hold code
 release
+shot passage.png
 check passage
 key ctrl+c
 type mine

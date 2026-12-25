@@ -42,6 +42,12 @@ needs the `livekit-server` program and the Python packages `livekit` and `numpy`
 | `src/group.rs` | Group direct messages |
 | `src/folders.rs` | Server folders and the order of servers |
 | `src/me.rs` | Your own settings and profile |
+| `src/here.rs` | Your profile in one server |
+| `src/keys.rs` | Keyboard shortcuts |
+| `src/notify.rs` | Muting and notification levels |
+| `src/notes.rs`, `src/devices.rs` | Private notes, signed-in devices |
+| `src/streamer.rs` | What streamer mode hides |
+| `src/server.rs`, `src/webhooks.rs` | Server settings and stickers, webhooks |
 | `src/text.rs` | Message formatting, text shaping and fonts |
 | `src/ask.rs` | Asking for names and roles without going over the limit |
 | `src/tips.rs` | Who reacted |
