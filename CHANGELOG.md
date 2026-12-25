@@ -29,6 +29,13 @@
 - History that failed to load can be asked for again in place.
 - Fixed: after a lost connection, messages could appear twice, out of order or not
   at all, and a sent message could seem to be still on its way.
+- Bookmark messages from their menu. They follow your account, and the inbox lists
+  them, with a copy of what they said.
+- Hide or show the link previews of a message, where you may.
+- All of Fluxer's own commands, such as `/me`, `/nick`, `/msg`, `/gif` and `/ban`,
+  with suggestions while you type.
+- Read older pinned messages. Pick a recent search again, or clear them. They stay
+  on this computer, and signing out removes them.
 - Typing takes about a quarter of the processor time it did.
 - Small windows keep the buttons, menus and settings within reach, and long menus
   scroll.

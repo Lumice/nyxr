@@ -72,7 +72,8 @@ Unofficial. Not made or endorsed by Fluxer.
 - Soft sounds for calls and notifications, each with a switch
 - Message formatting, spoilers, link previews, mentions, notifications
 - A question before a link or video leads to a site you didn't see named
-- Member list, message search with filters, and pinned messages
+- Member list, message search with filters, pinned messages and bookmarks
+- Slash commands such as `/me`, `/nick`, `/msg` and `/gif`
 - Select and copy text across messages
 - Full profiles, and a clear tag on bots and webhooks
 - Your own profile, status, notifications and privacy settings, and a

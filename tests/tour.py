@@ -12,6 +12,13 @@ import argparse, concurrent.futures, json, os, pathlib, re, socket, subprocess, 
 HERE = pathlib.Path(__file__).resolve().parent
 # Requests each tour has to make: a pattern for "METHOD path body".
 EXPECT = {
+    "previews": [r'PATCH /channels/\d+/messages/\d+ \{"flags": 4\}', r'PATCH /channels/\d+/messages/\d+ \{"flags": 0\}'],
+    "older": [r'GET /channels/\d+/messages/pins .*"before": "2026-01-02T00:00:00.000Z"'],
+    "commands": [r'POST /channels/\d+/messages .*"content": "_opens the gate_"', r'POST /channels/\d+/messages .*"content": "\|\|the answer\|\|"',
+                 r'POST /channels/\d+/messages .*"content": "the gate is open".*"tts": true', r'PATCH /guilds/\d+/members/@me .*"nick": "Night watch"',
+                 r'POST /channels/\d+/messages .*"content": "bring the key"', r'log where private: Juniper', r'log composer invalid: "/msg @not-a-person a private note"'],
+    "bookmarks": [r'POST /users/@me/saved-messages .*"channel_id": "\d+", "message_id": "\d+"', r'GET /users/@me/favorites .*"cursor": "next\+page"',
+                  r'log where bookmarked: general', r'DELETE /users/@me/saved-messages/\d+ ', r'DELETE /users/@me/favorites/\d+ '],
     "keyboard": [r'log target login: Some\(\(Login', r'log target code: Some\(\(CopyText', r'copied "WXYZ-1234"',
                  r'log target start: Some\(\(View\(Favs', r'log target direct: Some\(\(View\(Dms', r'log where direct: .+',
                  r'log target older: .*MsgMenu', r'log target menu: Some\(\(Reply', r'log target forward: Some\(\(Forward',
@@ -301,6 +308,10 @@ def run(tour, binary, out, verbose=False, server_args=()):
     sent += re.findall("^(?:copied |opened |log ).*", p.stdout, re.M)
     bad += [f"no request like {e}" for e in EXPECT.get(tour.stem, []) if not any(re.search(e, s) for s in sent)]
     bad += [f"must not be sent: {s}" for s in sent if any(re.search(n, s) for n in NEVER)]
+    if tour.stem == "commands" and any('"content": "/msg' in s or "/bans/" in s for s in sent):
+        bad.append("a private command went to chat or a cancelled ban was submitted")
+    if tour.stem == "older" and sum(s.startswith("POST /search/messages ") and '"content": "weather"' in s for s in sent) != 2:
+        bad.append("the recent search did not run again")
     if tour.stem == "forward":
         posts = [(x[1], x[2]) for x in log if isinstance(x, list) and x[0] == "POST" and x[1].endswith("/messages")]
         forwards = [(path, body) for path, body in posts if "message_reference" in body]

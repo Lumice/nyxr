@@ -136,6 +136,7 @@ pub enum Ev {
     Passive {
         channels: Vec<(Id, Id)>,
     },
+    Bookmarks(crate::bookmarks::News),
     FavChanged,
     FavNew(Box<Favorite>),
     FavGone(Vec<Id>),
@@ -180,6 +181,7 @@ pub enum Ev {
         res: Res<Box<Profile>>,
     },
     MemberList(Box<MemberListEv>),
+    Pins(Instant, Res<Pins>),
     Found {
         q: String,
         page: u32,
@@ -249,6 +251,7 @@ pub enum Ev {
     Posted(Id, Res<Box<Channel>>),
     /// A direct message channel that was asked for by name.
     Direct(Box<Channel>),
+    CommandDm(Id, Box<Channel>, String),
     Image(u64, Option<Decoded>),
     Clipboard(Clip),
     /// Fluxer didn't take a new order, and how it was before.
@@ -282,6 +285,7 @@ pub enum Clip {
 pub struct Http {
     pub(crate) agent: ureq::Agent,
     pub presigned: bool,
+    pub dms_disabled: bool,
     pub api: String,
     pub media: String,
     pub gateway: String,
@@ -349,6 +353,7 @@ impl Http {
             hosts: vec![],
             limits: Value::Null,
             presigned: false,
+            dms_disabled: false,
             token: Mutex::default(),
             expired: None,
             per_server: None,
@@ -382,6 +387,7 @@ impl Http {
             per_server: crate::here::gate(&v["limits"]),
             hosts: crate::jump::hosts(&v, instance),
             limits: v["limits"].clone(),
+            dms_disabled: v["community"]["direct_messages_disabled"] == true,
             presigned: v["features"]["presigned_attachment_uploads"] == true,
             token: Mutex::new(String::new()),
             expired: None,
@@ -1037,6 +1043,12 @@ pub fn skipped(name: &str, e: &serde_json::Error) -> String {
 }
 
 fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
+    if matches!(name, "FAVORITE_ITEM_CREATE" | "FAVORITE_ITEM_UPDATE" | "FAVORITE_ITEM_DELETE") {
+        if let Some(ev) = crate::bookmarks::event(name, d) {
+            tx(ev);
+            return;
+        }
+    }
     let d = (name, d);
     fn p<T: DeserializeOwned>((name, d): (&str, &str)) -> Option<T> {
         match serde_json::from_str(d) {

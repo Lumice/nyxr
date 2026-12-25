@@ -20,7 +20,7 @@ const QUIET: [i64; 6] = [5 * MINUTE, 10 * MINUTE, HOUR, DAY, 7 * DAY, 28 * DAY];
 /// How long a ban can last. 0 is for ever.
 const BANS: [i64; 5] = [0, DAY, 7 * DAY, 30 * DAY, 365 * DAY];
 /// From how far back messages are deleted with a ban.
-const WIPE: [i64; 5] = [0, HOUR, DAY, 3 * DAY, 7 * DAY];
+pub const WIPE: [i64; 7] = [0, HOUR, 6 * HOUR, 12 * HOUR, DAY, 3 * DAY, 7 * DAY];
 const SLOW: [i64; 9] = [0, 5, 10, 30, MINUTE, 5 * MINUTE, 15 * MINUTE, HOUR, 6 * HOUR];
 /// Offered until there are reasons of one's own.
 const REASONS: [&str; 3] = ["Spam", "Harassment", "Advertising"];
@@ -182,7 +182,7 @@ fn act(d: Do) -> Act {
 
 impl Data {
     /// What this account may do to someone.
-    fn deeds(&self, g: Id, u: Id) -> Vec<Deed> {
+    pub fn deeds(&self, g: Id, u: Id) -> Vec<Deed> {
         let Some(guild) = self.guild(g).filter(|_| self.outranks(g, u)) else { return vec![] };
         let roles = guild.members.get(&u).map(|m| m.roles.as_slice()).unwrap_or_default();
         // Fluxer doesn't let anyone time out an administrator.

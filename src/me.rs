@@ -357,6 +357,7 @@ impl App {
             Flip::Smooth => self.cfg.smooth = !self.cfg.smooth,
             Flip::Streamer => {
                 self.cfg.streamer = !self.cfg.streamer;
+                self.offer();
                 self.lay.clear();
             }
             Flip::Push => self.set_push(),

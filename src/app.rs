@@ -315,6 +315,7 @@ pub enum Act {
     /// How loud someone is, as a row to drag in.
     Volume(Id),
     Device(Box<crate::calls::Device>),
+    Bookmark(crate::bookmarks::Action),
     Inbox(crate::inbox::Do),
     CheckUpdates,
     News(bool),
@@ -457,9 +458,12 @@ pub struct Search {
     pub done: Option<String>,
     pub hits: Vec<Message>,
     pub total: u32,
-    page: u32,
+    pub before: Option<String>,
+    pub pin_request: Option<Instant>,
+    pub page: u32,
     pub error: Option<String>,
     pub scroll: f32,
+    pub history: Option<Box<crate::recent::History>>,
     /// What could stand for the last word, and which line is chosen.
     pub offers: Vec<crate::find::Offer>,
     pub pick: Option<usize>,
@@ -1412,6 +1416,12 @@ impl App {
         let c = self.ed.cursor();
         let line = self.ed.with_buffer(|b| b.lines.get(c.line).map(|l| l.text().to_string()).unwrap_or_default());
         let Some(before) = line.get(..c.index) else { return };
+        if c.line == 0 && before.trim_start().starts_with('/') {
+            self.comp = self.slash_complete(before);
+            if self.comp.is_some() {
+                return;
+            }
+        }
         let Some(start) = before.rfind([':', '@', '#']) else { return };
         let word = before[start + 1..].to_lowercase();
         let glued = before[..start].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == ':');
@@ -1563,7 +1573,12 @@ impl App {
         if content.is_empty() && self.files.is_empty() || self.slow_left(self.chan) > 0 {
             return;
         }
-        let mut body = json!({"content": content});
+        let mut body = if content.starts_with('/') {
+            let Some(body) = self.slash_body(&content) else { return };
+            body
+        } else {
+            json!({"content":content})
+        };
         if !self.files.is_empty() {
             body["attachments"] = crate::attach::listed(&self.files).into();
         }
@@ -1655,6 +1670,9 @@ impl App {
         self.stash(old);
         self.typed_at = None;
         self.chan = id;
+        if self.search.as_ref().is_some_and(|s| s.focus) {
+            self.offer();
+        }
         (self.sel, self.picks) = (None, None);
         self.cfg.last = id;
         // A thread nobody follows is forgotten on the way out.
@@ -1781,7 +1799,7 @@ impl App {
         log.loading = true;
         log.want = Some(request);
         log.error = None;
-        let mut path = format!("/channels/{channel}/messages?limit={PAGE}");
+        let mut path = format!("/channels/{channel}/messages?limit={PAGE}&with_saved=true");
         match at {
             At::Newest => {}
             At::Before(id) => path += &format!("&before={id}"),
@@ -1951,7 +1969,7 @@ impl App {
     }
 
     /// Sends the search in the field, or asks for its next page.
-    fn find(&mut self, more: bool) {
+    pub fn find(&mut self, more: bool) {
         let (chan, guild) = (self.chan, self.guild_of(self.chan));
         let Some(s) = &self.search else { return };
         let q = if more { s.done.clone().unwrap_or_default() } else { s.q.trim().to_string() };
@@ -1960,6 +1978,9 @@ impl App {
         }
         let page = if more { s.page + 1 } else { 1 };
         let body = crate::find::body(&self.d, &q, guild, chan);
+        if !more && body.is_ok() {
+            self.remember_search(&q);
+        }
         let s = self.search.as_mut().unwrap();
         if !more {
             s.hits.clear();
@@ -2113,6 +2134,7 @@ impl App {
             }
             Ev::Ready(r) => self.ready(*r),
             Ev::Resumed => {
+                self.refresh_bookmarks();
                 self.ask.cut(Instant::now());
                 self.offline = None;
                 self.listen_again();
@@ -2213,10 +2235,12 @@ impl App {
             }
             Ev::Places(r) => self.join_reply(r),
             Ev::Groups(r) => self.group_reply(r),
+            Ev::Bookmarks(n) => self.bookmark_news(n),
             Ev::Mentions { path, res } => self.mentions_came(path, res),
             Ev::MentionGone(id) => self.unmention(id),
             Ev::Delete { channel, ids } => {
                 ids.iter().for_each(|id| self.unmention(*id));
+                self.bookmark_deleted(&ids);
                 self.unpick(&ids);
                 if let Some(c) = self.d.channels.get_mut(&channel).filter(|c| c.is_thread()) {
                     c.message_count = c.message_count.saturating_sub(ids.len() as u32);
@@ -2537,6 +2561,7 @@ impl App {
             Ev::HereSaved(guild, r) => self.here_saved(guild, r),
             Ev::UserUp(u) => self.user_up(*u),
             Ev::Note(n) => self.note_came(n),
+            Ev::Pins(now, res) => self.pins_came(now, res),
             Ev::Found { q, page, res } => {
                 if let Ok(f) = &res {
                     for m in &f.messages {
@@ -2545,8 +2570,9 @@ impl App {
                     }
                 }
                 let mut threads = vec![];
-                let mut all = lists(&mut self.search, &mut self.popup);
-                let Some((s, _)) = all.find(|(s, _)| s.done.as_ref() == Some(&q) && s.page == page) else { return };
+                let Some(s) = self.search.as_mut().filter(|s| s.done.as_ref() == Some(&q) && s.page == page) else {
+                    return;
+                };
                 s.busy = false;
                 match res {
                     Ok(f) if f.indexing => {
@@ -2561,7 +2587,6 @@ impl App {
                     }
                     Err(e) => s.error = Some(e),
                 }
-                drop(all);
                 threads.into_iter().for_each(|t| self.put_channel(t));
                 self.all();
             }
@@ -2612,6 +2637,11 @@ impl App {
                     }
                 }
                 self.all();
+            }
+            Ev::CommandDm(from, c, text) => {
+                let id = c.id;
+                self.on_ev(Ev::ChannelUp(c));
+                self.send_direct(from, id, text);
             }
             Ev::Direct(c) => {
                 let id = c.id;
@@ -2776,6 +2806,7 @@ impl App {
         self.screen = Screen::Main;
         // Messages may have been missed, so history is fetched again.
         self.logs.clear();
+        self.refresh_bookmarks();
         self.people = None;
         self.forum_anew();
         self.asked.clear();
@@ -2916,6 +2947,7 @@ impl App {
             return;
         }
         if mine && matches!(m.kind, 0 | 19) {
+            m.saved.get_or_insert(false);
             self.cool_from(chan, 0);
         }
         let blocked = self.d.blocked(m.author.id);
@@ -3106,6 +3138,7 @@ impl App {
                 self.popup = Some(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
             }
             Act::Device(d) => self.set_device(*d),
+            Act::Bookmark(a) => self.bookmark_act(a),
             Act::Inbox(d) => self.inbox_act(d),
             Act::CheckUpdates => self.check_updates(true),
             Act::News(all) => {
@@ -3431,6 +3464,8 @@ impl App {
             Act::Logout => {
                 let _ = std::fs::remove_file(token_path());
                 crate::compose::forget_saved();
+                crate::recent::forget();
+                self.search = None;
                 self.drafts_read = false;
                 self.leave();
                 (self.popup, self.under) = (None, None);
@@ -3485,22 +3520,9 @@ impl App {
                 self.lay.forget_found();
             }
             Act::Offer(i) => self.take_offer(i),
+            Act::MoreFound if matches!(self.popup, Some(Popup::Pins(_))) => self.pins(true),
             Act::MoreFound => self.find(true),
-            Act::Pins => {
-                let q = format!("pins {}", self.chan);
-                self.lay.forget_found();
-                self.under = None;
-                self.popup =
-                    Some(Popup::Pins(Search { busy: true, page: 1, done: Some(q.clone()), ..Default::default() }));
-                let path = format!("/channels/{}/messages/pins", self.chan);
-                self.net.side(move |h| {
-                    let res = h.get::<Pins>(&path).map(|p| {
-                        let messages: Vec<Message> = p.items.into_iter().map(|i| i.message).collect();
-                        Box::new(Found { total: messages.len() as u32, messages, ..Default::default() })
-                    });
-                    Some(Ev::Found { q, page: 1, res })
-                });
-            }
+            Act::Pins => self.pins(false),
             Act::Complete(i) => self.accept(i),
             Act::GuildMenu(g) => {
                 let level = self.d.gset.get(&g).map_or(3, |s| s.message_notifications);
@@ -3717,6 +3739,7 @@ impl App {
             items.insert(0, ("Copy selection".into(), Act::CopyText(self.selected())));
         }
         items.push(crate::admin::gap());
+        items.push(self.bookmark_entry(&m));
         self.kept_ask();
         let known = |s: &&Emoji| self.d.guilds.iter().any(|g| g.stickers.iter().any(|o| o.id == s.id));
         for s in m.stickers.iter().filter(known) {
@@ -3736,7 +3759,7 @@ impl App {
                 fav(&a.filename, Keep::file(chan, id, a.id, &a.media.url));
             }
         }
-        for (n, e) in m.embeds.iter().enumerate() {
+        for (n, e) in m.embeds.iter().enumerate().filter(|_| !m.previews_hidden()) {
             if e.image.is_some() || e.video.is_some() || e.thumbnail.is_some() {
                 fav(if e.kind == "gifv" { "this GIF" } else { "this preview" }, Keep::embed(chan, id, n, e));
             }
@@ -4662,6 +4685,9 @@ fn amend(m: &mut Message, p: MessagePatch) {
     }
     if let Some(a) = p.attachments {
         m.attachments = a;
+    }
+    if let Some(flags) = p.flags {
+        m.flags = flags;
     }
     if let Some(p) = p.pinned {
         m.pinned = p;

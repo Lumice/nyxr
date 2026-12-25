@@ -59,6 +59,7 @@ pub struct Offer {
     pub about: String,
     /// What takes the place of the last word.
     put: String,
+    recent: bool,
 }
 
 /// The words of a search. Quotes hold several together.
@@ -242,7 +243,7 @@ impl Data {
             };
             let one = |f: &Filter| {
                 let put = format!("{minus}{}:", f.0);
-                Offer { label: put.clone(), about: f.1.into(), put }
+                Offer { recent: false, label: put.clone(), about: f.1.into(), put }
             };
             return FILTERS.iter().filter(fits).map(one).collect();
         };
@@ -250,7 +251,7 @@ impl Data {
         let key = format!("{}{}", if not { "-" } else { "" }, f.0);
         let one = |label: String, about: String, v: &str| {
             let v = if v.contains(char::is_whitespace) { format!("\"{v}\"") } else { v.to_string() };
-            Offer { label, about, put: format!("{key}:{v} ") }
+            Offer { recent: false, label, about, put: format!("{key}:{v} ") }
         };
         let fixed = |all: &[(&str, &str)]| -> Vec<Offer> {
             let fits = all.iter().filter(|v| v.0.starts_with(&low));
@@ -303,6 +304,7 @@ impl Data {
                 let year = crate::local(crate::now()).5;
                 if low.is_empty() {
                     v.push(Offer {
+                        recent: false,
                         label: format!("{year}-"),
                         about: "year, month and day: 2026-12-31".into(),
                         put: format!("{key}:{year}-"),
@@ -325,7 +327,7 @@ impl App {
         let Some(s) = &self.search else { return };
         let asked = s.done.as_deref() == Some(s.q.trim());
         let on = s.focus && !asked;
-        let offers = if on { self.d.offers(&s.q, guild, chan) } else { vec![] };
+        let mut offers = if on { self.d.offers(&s.q, guild, chan) } else { vec![] };
         let last = words(&s.q).pop().and_then(filter);
         // A name that is still being typed is worth nothing by itself, so the first
         // line is chosen for it. Anything else waits for an arrow key.
@@ -344,6 +346,26 @@ impl App {
                 self.ask_for_names(guild, &name.trim_start_matches('@').to_lowercase());
             }
         }
+        if on && !half {
+            let query = self.search.as_ref().unwrap().q.clone();
+            if let Some(history) = self.history() {
+                let found = history.matches(crate::recent::scope(guild, chan), &query);
+                if !found.is_empty() {
+                    let mut recent: Vec<_> = found
+                        .into_iter()
+                        .map(|q| Offer { label: q.clone(), about: "Recent".into(), put: q, recent: true })
+                        .collect();
+                    recent.push(Offer {
+                        label: "Clear recent searches".into(),
+                        about: String::new(),
+                        put: String::new(),
+                        recent: true,
+                    });
+                    recent.append(&mut offers);
+                    offers = recent;
+                }
+            }
+        }
         if let Some(s) = &mut self.search {
             (s.offers, s.pick) = (offers, sel);
         }
@@ -353,6 +375,17 @@ impl App {
     pub fn take_offer(&mut self, i: usize) {
         let Some(s) = &mut self.search else { return };
         let Some(o) = s.offers.get(i) else { return };
+        if o.recent {
+            if o.put.is_empty() {
+                self.remember_search("");
+                self.offer();
+                self.all();
+            } else {
+                s.q.clone_from(&o.put);
+                self.find(false);
+            }
+            return;
+        }
         let keep = s.q.len() - words(&s.q).pop().map_or(0, str::len);
         s.q.truncate(keep);
         s.q += &o.put;
@@ -396,10 +429,12 @@ impl App {
         let t = self.theme.clone();
         let c = &t.colors;
         let (rh, p, gap) = (self.px(28.0), self.px(4.0), self.px(8.0));
-        let r = Rect::new(under.x, under.bottom() + p, under.w, offers.len() as i32 * rh + 2 * p);
+        let n = ((self.size.1 - under.bottom() - 3 * p) / rh).max(1) as usize;
+        let start = (pick.unwrap_or(0) + 1).saturating_sub(n);
+        let r = Rect::new(under.x, under.bottom() + p, under.w, offers.len().min(n) as i32 * rh + 2 * p);
         self.panel(cv, r);
-        for (i, o) in offers.into_iter().enumerate() {
-            let row = Rect::new(r.x + p, r.y + p + i as i32 * rh, r.w - 2 * p, rh);
+        for (i, o) in offers.into_iter().enumerate().skip(start).take(n) {
+            let row = Rect::new(r.x + p, r.y + p + (i - start) as i32 * rh, r.w - 2 * p, rh);
             let on = pick == Some(i);
             if on || self.hot(&row) {
                 cv.rrect(row, self.px(t.shape.radius as f32), if on { c.selected } else { c.hover });

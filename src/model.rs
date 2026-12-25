@@ -449,12 +449,13 @@ pub struct Message {
     pub member: Option<Member>,
     #[serde(rename = "type")]
     pub kind: u8,
-    #[serde(deserialize_with = "nul")]
+    #[serde(deserialize_with = "message_flags")]
     pub flags: u32,
     #[serde(deserialize_with = "nul")]
     pub content: String,
     pub edited_timestamp: Option<String>,
     pub pinned: bool,
+    pub saved: Option<bool>,
     #[serde(deserialize_with = "oid")]
     pub webhook_id: Id,
     pub mention_everyone: bool,
@@ -478,6 +479,22 @@ pub struct Message {
     #[serde(deserialize_with = "nul")]
     pub nonce: serde_json::Value,
     pub poll: Option<Box<crate::polls::Poll>>,
+}
+
+fn patch_flags<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
+    Ok(Option::<Snow>::deserialize(d)?.and_then(|s| s.0.try_into().ok()))
+}
+
+fn message_flags<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    Ok(patch_flags(d)?.unwrap_or_default())
+}
+
+pub const SUPPRESS_EMBEDS: u32 = 1 << 2;
+
+impl Message {
+    pub fn previews_hidden(&self) -> bool {
+        self.flags & SUPPRESS_EMBEDS != 0
+    }
 }
 
 /// What a message answers, but not what that one answered in turn: nothing shows it,
@@ -530,6 +547,8 @@ pub struct MessagePatch {
     pub attachments: Option<Vec<Attachment>>,
     pub mentions: Option<Vec<User>>,
     pub pinned: Option<bool>,
+    #[serde(deserialize_with = "patch_flags")]
+    pub flags: Option<u32>,
     pub call: Option<Call>,
     pub thread: Option<Box<Channel>>,
     pub poll: Option<Box<crate::polls::Poll>>,
@@ -977,12 +996,14 @@ pub struct MemberListEv {
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct Pin {
+    pub pinned_at: Option<String>,
     pub message: Message,
 }
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct Pins {
+    pub has_more: bool,
     pub items: Vec<Pin>,
 }
 

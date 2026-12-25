@@ -2505,7 +2505,7 @@ impl App {
         let tail = m.edited_timestamp.is_some().then_some("(edited)");
         let own = Snapshot {
             content: m.content.clone(),
-            embeds: m.embeds.clone(),
+            embeds: if m.previews_hidden() { Vec::new() } else { m.embeds.clone() },
             attachments: m.attachments.clone(),
             stickers: m.stickers.clone(),
         };
@@ -2881,14 +2881,14 @@ impl App {
         let head = self.px(40.0);
         std::mem::swap(&mut self.lay.found, &mut self.lay.pinned);
         let hs = self.lay_hits(s, w - 2 * edge);
-        let all = if hs.is_empty() { self.px(34.0) } else { self.hits_height(s, &hs) + gap };
+        let all = if hs.is_empty() && !s.has_more() { self.px(34.0) } else { self.hits_height(s, &hs) + gap };
         let h = (head + all + edge).min(self.size.1 * 7 / 10);
         let r = Rect::new(right - gap - w, top, w, h);
         self.panel(cv, r);
         let (x, tw) = (r.x + self.px(12.0) + edge, r.w - 2 * self.px(12.0) - 2 * edge);
         self.txt(cv, "Pinned messages", x, r.y + head / 2, tw, Face::Name, c.bright);
         let view = Rect::new(r.x + edge, r.y + head, r.w - 2 * edge, r.h - head - edge);
-        if hs.is_empty() {
+        if hs.is_empty() && !s.has_more() {
             let (note, col) = match &s.error {
                 Some(e) => (e.as_str(), c.danger),
                 _ if s.busy => ("Loading", c.muted),
@@ -2936,7 +2936,7 @@ impl App {
     }
 
     fn hits_height(&self, s: &Search, hs: &[i32]) -> i32 {
-        let more = (s.hits.len() as u32) < s.total;
+        let more = s.has_more();
         let line = self.px(30.0);
         line + hs.iter().sum::<i32>() + self.px(8.0) * hs.len() as i32 + if more { self.px(44.0) } else { 0 }
     }
@@ -2948,13 +2948,18 @@ impl App {
         let (pad, head, gap, line) = (self.px(12.0), self.px(26.0), self.px(8.0), self.px(30.0));
         let (x, w) = (view.x + pad, view.w - 2 * pad);
         let guild = self.guild_of(self.chan);
-        let more = (s.hits.len() as u32) < s.total;
+        let more = s.has_more();
         let all = self.hits_height(s, hs);
         s.scroll = s.scroll.min((all - view.h).max(0) as f32);
         let mut y = view.y - s.scroll as i32;
         let old = cv.push_clip(view);
-        let count =
-            if s.total == 1 { "1 message".into() } else { format!("{} messages", s.total.max(s.hits.len() as u32)) };
+        let count = if s.before.is_some() {
+            format!("{} loaded", s.hits.len())
+        } else if s.total == 1 {
+            "1 message".into()
+        } else {
+            format!("{} messages", s.total.max(s.hits.len() as u32))
+        };
         self.txt(cv, &count, x, y + line / 2, w, Face::Small, c.muted);
         y += line;
         let blocks = std::mem::take(&mut self.lay.found.0);
@@ -2988,8 +2993,12 @@ impl App {
             let r = Rect::new(x, y + self.px(4.0), w, self.px(34.0));
             if s.busy {
                 self.centre(cv, "Loading", r, Face::Ui, c.muted);
-            } else {
-                self.button(cv, r, "Show more", Act::MoreFound, false);
+            } else if !r.intersect(&view).empty() {
+                let label = if s.error.is_some() { "Try again" } else { "Show more" };
+                self.button(cv, r, label, Act::MoreFound, false);
+                if let Some(h) = self.hits.last_mut() {
+                    h.r = h.r.intersect(&view);
+                }
             }
         }
         cv.clip = old;
