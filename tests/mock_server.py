@@ -1083,7 +1083,7 @@ class S(socketserver.ThreadingTCPServer):
 
     def handle_error(self, request, client_address):
         # A client that hangs up is normal.
-        if not isinstance(sys.exception(), OSError):
+        if not isinstance(sys.exc_info()[1], OSError):
             super().handle_error(request, client_address)
 
 
