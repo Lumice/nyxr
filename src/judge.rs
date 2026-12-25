@@ -385,7 +385,7 @@ impl App {
     pub fn case_key(&mut self, e: &KeyIn) {
         let Some(Popup::Case(c)) = &mut self.popup else { return };
         match e.k {
-            K::Enter => return self.sentence(),
+            K::Enter => return,
             K::Tab => {
                 let n = c.can.len();
                 let i = c.can.iter().position(|d| *d == c.deed).unwrap_or(0);

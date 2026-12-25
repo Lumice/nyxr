@@ -9,6 +9,10 @@
 - Click the number of listeners on a stage you are in to see who they are.
 - Send files over 100 MB, with progress and a way to cancel, where the instance
   allows it.
+- Use the keyboard everywhere: Tab, the arrows and Enter reach buttons, menus,
+  messages and pickers. Questions start on the safe answer.
+- Clearer words for signing in, for codes that expired or were declined, and for
+  empty conversations and searches.
 
 ## 0.4.0
 

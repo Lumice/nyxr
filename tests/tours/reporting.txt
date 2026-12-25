@@ -68,6 +68,10 @@ wait 500
 press Report(Block
 wait 150
 key enter
+key up
+target cancel
+key up
+key enter
 wait 500
 shot report-blocked.png
 key esc

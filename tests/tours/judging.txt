@@ -26,6 +26,7 @@ wait 100
 shot judge-ban.png
 check ban
 key enter
+press Judge(Go
 wait 500
 shot judge-undo.png
 check undo
@@ -38,6 +39,7 @@ press Judge(Open(*Quiet
 wait 400
 press Judge(Why("Spam, again
 key enter
+press Judge(Go
 wait 500
 press-right Profile(1003
 wait 100
@@ -90,6 +92,7 @@ wait 400
 shot judge-many.png
 press Judge(Why("Spam
 key enter
+press Judge(Go
 wait 900
 toast
 press Admin(*Bans
@@ -106,6 +109,7 @@ key enter
 wait 600
 shot judge-id.png
 key enter
+press Judge(Go
 wait 500
 press Admin(*Log(0, 0
 wait 500

@@ -680,10 +680,12 @@ fn login(h: &Http, tx: &Tx) -> Res<()> {
                 tx(Ev::LoggedIn(t));
                 return Ok(());
             }
-            _ => return Err("The sign-in was declined or expired.".into()),
+            ("denied", _) => return Err("Sign-in declined. Sign in again for a new code.".into()),
+            ("expired", _) => break,
+            _ => return Err("Sign-in failed. Try signing in again.".into()),
         }
     }
-    Err("The sign-in code expired.".into())
+    Err("Code expired. Sign in again for a new code.".into())
 }
 
 #[derive(serde::Deserialize)]

@@ -1057,6 +1057,7 @@ pub struct App {
     pub mouse: (i32, i32),
     pub focused: bool,
     pub hits: Vec<Hit>,
+    pub keyboard: Option<Box<crate::keyboard::Keyboard>>,
     /// Everything on screen that lights up under the pointer.
     pub glows: std::cell::RefCell<Vec<Rect>>,
     pub side_scroll: f32,
@@ -1178,6 +1179,7 @@ impl App {
             mouse: (-1, -1),
             focused: true,
             hits: Vec::new(),
+            keyboard: None,
             glows: Default::default(),
             people: None,
             binding: None,
@@ -3739,6 +3741,7 @@ impl App {
 
     /// Returns whether the pointer is over something clickable.
     pub fn pointer(&mut self, x: i32, y: i32) -> bool {
+        self.keyboard_end();
         let old = std::mem::replace(&mut self.mouse, (x, y));
         let click = self.hit(x, y).is_some_and(|h| !matches!(h.act, Act::Row | Act::Block));
         // The bar of a server stands beside it, that of a message above it.
@@ -3788,6 +3791,7 @@ impl App {
     }
 
     pub fn click(&mut self, right: bool) {
+        self.keyboard_end();
         let (x, y) = self.mouse;
         let hit = self.hit(x, y).map(|h| (h.act.clone(), h.alt.clone()));
         let outside = !matches!(hit, Some((ref a, _)) if !matches!(a, Act::Close));
@@ -3821,6 +3825,7 @@ impl App {
     /// The left button went down. Over messages the click waits for the
     /// release, because it may become a text selection.
     pub fn down(&mut self) {
+        self.keyboard_end();
         let (x, y) = self.mouse;
         if let Some(Hit { act: Act::Volume(u), r, .. }) = self.hit(x, y) {
             self.slide = Some((*u, self.track(r)));
@@ -3964,7 +3969,11 @@ impl App {
     }
 
     pub fn wheel(&mut self, dy: f32) {
-        let (x, y) = self.mouse;
+        self.keyboard_end();
+        self.wheel_at(dy, self.mouse);
+    }
+
+    pub fn wheel_at(&mut self, dy: f32, (x, y): (i32, i32)) {
         match &mut self.popup {
             Some(
                 Popup::Picker { scroll, .. }
@@ -4048,11 +4057,18 @@ impl App {
             self.all();
             return true;
         }
-        self.capture_key(e) || self.shortcut(e)
+        let used = self.capture_key(e) || self.shortcut(e);
+        if used && self.popup.is_some() {
+            self.keyboard_start();
+        }
+        used
     }
 
     /// Any other key.
     pub fn plain_key(&mut self, e: KeyIn) {
+        if self.navigate(&e) {
+            return;
+        }
         if self.screen != Screen::Main {
             if e.k == K::Enter && matches!(self.screen, Screen::Login { busy: false, .. }) {
                 self.act(Act::Login);
@@ -4065,6 +4081,9 @@ impl App {
         }
         if self.pick_key(&e) {
             return;
+        }
+        if e.k == K::Esc && self.search.is_some() && self.comp.is_none() {
+            return self.act(Act::CloseSearch);
         }
         if self.sel.is_some() && e.k == K::Esc {
             self.sel = None;
@@ -4237,14 +4256,6 @@ impl App {
         }
         if e.k == K::Esc {
             return self.close();
-        }
-        // The confirmation to block someone after a report.
-        if e.k == K::Enter && matches!(self.under.as_deref(), Some(Popup::Report(_))) {
-            if let Some(Popup::Menu { items, .. }) = &self.popup {
-                if let Some((_, a @ Act::Do(_))) = items.first() {
-                    return self.act(a.clone());
-                }
-            }
         }
         let hits = match &self.popup {
             Some(Popup::Switcher { q, .. }) => self.switch_items(q),

@@ -193,6 +193,29 @@ impl Canvas<'_> {
         }
     }
 
+    /// A rounded border that leaves the content inside alone.
+    pub fn outline(&mut self, r: Rect, rad: i32, t: i32, c: Color) {
+        if r.w < 2 * t || r.h < 2 * t || !self.visible(&r) {
+            return;
+        }
+        let rad = rad.min(r.w / 2).min(r.h / 2).max(t);
+        for y in [r.y, r.bottom() - t] {
+            self.fill(Rect::new(r.x + rad, y, r.w - 2 * rad, t), c);
+        }
+        for x in [r.x, r.right() - t] {
+            self.fill(Rect::new(x, r.y + rad, t, r.h - 2 * rad), c);
+        }
+        for y in 0..rad {
+            for x in 0..rad {
+                let a = corner(x, y, rad) - corner(x - t, y - t, rad - t);
+                for px in [r.x + x, r.right() - x - 1] {
+                    self.blend(px, r.y + y, c, a);
+                    self.blend(px, r.bottom() - y - 1, c, a);
+                }
+            }
+        }
+    }
+
     pub fn boxed(&mut self, r: Rect, rad: i32, t: i32, border: Color, bg: Color) {
         self.rrect(r, rad, border);
         self.rrect(r.inset(t), (rad - t).max(0), bg);
