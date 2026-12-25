@@ -217,7 +217,8 @@ impl Encoder {
                 let nv = pixels == Pixels::Nv12;
                 let stride = pic.stride;
                 let rows = if nv { h + h / 2 } else { h };
-                if stride < if nv { w } else { 2 * w } || (stride as usize) * rows as usize > pic.data.len() {
+                let width = if nv { w } else { 2 * w };
+                if stride < width || (rows - 1) as u64 * stride as u64 + width as u64 > pic.data.len() as u64 {
                     return Err("Incomplete camera picture.".into());
                 }
                 src[0] = pic.data.as_ptr();
@@ -293,6 +294,25 @@ mod tests {
         assert_eq!(fit(3840, 2160), (1920, 1080));
         assert_eq!(fit(1080, 1920), (606, 1080));
         assert_eq!(fit(801, 601), (800, 600));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_pixels_are_required_on_the_last_camera_row() {
+        use crate::os::{CameraFrame, Pixels};
+        let Ok(mut e) = Encoder::camera((64, 32)) else { return };
+        for (pixels, stride, rows) in [(Pixels::Yuyv, 129, 32), (Pixels::Nv12, 65, 48)] {
+            let mut data = vec![128; stride * rows];
+            for row in data.chunks_exact_mut(stride) {
+                row[stride - 1] = 0;
+            }
+            let frame = |n| CameraFrame { size: (64, 32), stride: stride as i32, pixels, data: &data[..n] };
+            assert!(e.convert(frame(data.len() - 2)).is_err());
+            e.convert(frame(data.len() - 1)).unwrap();
+            let mut p = Picture::default();
+            e.mirror(&mut p);
+            assert!(p.planes.iter().flatten().all(|&b| b == 128), "{pixels:?}");
+        }
     }
 
     #[cfg(target_os = "linux")]

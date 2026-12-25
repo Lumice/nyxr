@@ -73,7 +73,7 @@ pub(super) struct Share {
 
 impl Drop for Share {
     fn drop(&mut self) {
-        self.slot.stop.store(true, Relaxed);
+        self.stop();
         (self.tell)(self.feed.news(self.no, false));
     }
 }
@@ -354,6 +354,10 @@ impl Run {
 }
 
 impl Share {
+    pub fn stop(&self) {
+        self.slot.stop.store(true, Relaxed);
+    }
+
     pub fn whole(&self) {
         self.slot.whole.store(true, Relaxed);
     }

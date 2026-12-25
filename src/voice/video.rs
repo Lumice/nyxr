@@ -403,8 +403,13 @@ impl Screen {
     }
     pub fn hide(&self) {
         self.asleep.store(true, Relaxed);
-        *self.pic.lock().unwrap() = Picture::default();
-        self.set(State::Waiting);
+        self.clear(State::Waiting);
+    }
+    pub(super) fn clear(&self, state: State) -> bool {
+        let mut pic = self.pic.lock().unwrap();
+        *pic = Picture::default();
+        self.fresh.store(false, Relaxed);
+        self.set(state)
     }
     pub fn fresh(&self) -> bool {
         self.fresh.load(Relaxed)
@@ -530,7 +535,7 @@ impl<T: Fn(), N: Fn()> Player<T, N> {
             }
             if held && Instant::now() >= due {
                 (held, last) = (false, Instant::now());
-                self.publish();
+                self.publish(stop);
             }
         }
     }
@@ -562,22 +567,23 @@ impl<T: Fn(), N: Fn()> Player<T, N> {
         Ok(new)
     }
 
-    fn publish(&mut self) {
+    fn publish(&mut self, stop: &AtomicBool) {
         let Some(d) = &mut self.dec else { return };
         let given = {
             let mut p = self.screen.pic.lock().unwrap();
-            if self.screen.asleep.load(Relaxed) {
+            if stop.load(Relaxed) || self.screen.asleep.load(Relaxed) {
                 return;
             }
-            d.give(&mut p)
+            if let Err(e) = d.give(&mut p) {
+                drop(p);
+                return self.stuck(&e, true);
+            }
+            self.screen.set(State::Playing);
+            !self.screen.fresh.swap(true, Relaxed)
         };
-        if let Err(e) = given {
-            return self.stuck(&e, true);
-        }
         self.bad = 0;
-        self.screen.set(State::Playing);
         // One word about it is enough until it has been drawn.
-        if !self.screen.fresh.swap(true, Relaxed) {
+        if given {
             self.told = Some(Instant::now());
             (self.tell)();
         } else if self.told.is_some_and(|t| t.elapsed() > UNSEEN) && !self.screen.asleep.swap(true, Relaxed) {

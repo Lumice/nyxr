@@ -21,6 +21,17 @@
 - Search with `from:@me`, `mentions:@me`, ranges of dates such as
   `during:2026-12-01..2026-12-24`, kinds of authors and previews, and
   `sort:relevance`.
+- Search your friends, requests and blocked people, and see who is online.
+- For each server, choose whether role mentions and `@everyone` reach you, and
+  whether your phone gets notifications. Change how long a mute lasts.
+- Groups show who owns them, and the owner can hand one to another member.
+- Fixed: a call kept an old microphone or picture after a move to another channel or
+  a change of permissions.
+- Fixed: cameras and shared screens got stuck after quick switches or a missing
+  answer from the voice server.
+- Fixed: some Linux cameras had good pictures refused.
+- Fixed: notification settings showed the wrong level for servers left at their
+  default.
 
 ## 0.4.0
 
