@@ -498,6 +498,8 @@ mod tests {
         assert_eq!(d.inbox_unread(), [3]);
         assert!(!d.lit(1) && d.lit(3));
         d.channels.get_mut(&1).unwrap().parent_id = 3;
+        assert!(!d.lit(1) && !d.inbox_unread().contains(&1));
+        d.reads.insert(1, (50, 1));
         assert!(d.lit(1) && d.inbox_unread().contains(&1));
     }
 }
