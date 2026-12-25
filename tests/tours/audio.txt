@@ -17,7 +17,7 @@ wait 500
 audio halfway
 check halfway
 shot player.png
-theme dusk
+theme page
 wait 300
 shot player-light.png
 press Audio(*test.wav*None
