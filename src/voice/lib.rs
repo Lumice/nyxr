@@ -9,7 +9,7 @@ use std::ptr::null;
 type Res<T> = Result<T, String>;
 
 /// SAFETY: `T` must be the function pointer type of `name` in the library.
-unsafe fn find<T: Copy>(lib: *mut c_void, name: &str) -> Res<T> {
+pub unsafe fn find<T: Copy>(lib: *mut c_void, name: &str) -> Res<T> {
     let p = crate::os::symbol(lib, name);
     if p.is_null() {
         return Err(format!("{name} is missing"));

@@ -1,0 +1,105 @@
+size 1180 820
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 1200
+# Not without being in the call.
+press Watch(
+watching too soon
+shot outside.png
+press Voice(
+wait 900
+talking 1003
+wait 100
+hover Watch(
+shot live.png
+press Watch(
+watching opened
+shot waiting.png
+check waiting
+screen 1920 1080
+shot picture.png
+check picture
+# Another size in the middle.
+screen 1000 1400
+check tall
+shot tall.png
+screen 3440 1440
+shot wide.png
+check wide
+screen 1920 1080
+hover StopWatching
+shot stop.png
+press WatchFull(true
+shot full.png
+check full
+press-right WatchFull(false
+shot menu.png
+slide Volume( 25
+volumes theirs
+release
+key esc
+check menu gone
+key esc
+watching made smaller
+shot smaller.png
+check smaller
+# On the picture itself.
+click 700 300
+shot full-again.png
+screen 1000 1400
+shot full-tall.png
+check full tall
+screen foreign
+shot full-foreign.png
+key esc
+shot foreign.png
+check foreign
+screen broken
+shot broken.png
+check broken
+screen waiting
+theme dusk
+shot dusk-waiting.png
+screen 1920 1080
+shot dusk.png
+theme page
+shot page.png
+theme wired
+size 520 640
+shot narrow.png
+check narrow
+size 1180 820 150
+shot large.png
+check large
+size 1180 820
+press StopWatching
+watching stopped
+shot stopped.png
+check stopped
+press Watch(
+screen 1920 1080
+watching again
+press Leave
+wait 300
+watching left
+shot left.png
+check left
+press Voice(
+wait 900
+talking 1003
+press Watch(
+screen 1920 1080
+# Its owner goes to another channel.
+key ctrl+k
+type open eve
+key enter
+wait 900
+type !hands
+key enter
+wait 900
+watching they went
+check they went

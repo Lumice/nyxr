@@ -1,6 +1,7 @@
 //! Only the fields the interface uses are deserialised; everything else in a
 //! payload is skipped without being stored.
 
+use crate::mark::Mark;
 use serde::{de, Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;
 
@@ -850,8 +851,8 @@ impl From<Member> for Mem {
 #[derive(Clone, PartialEq, Debug)]
 pub enum MemberRow {
     Group(String, u32),
-    /// Who, whether they are here, and what they say they are doing.
-    Person(Id, bool, String),
+    /// Who, whether they are here if that is known, and what they say they are doing.
+    Person(Id, Option<Mark>, String),
 }
 
 #[derive(Deserialize, Default)]

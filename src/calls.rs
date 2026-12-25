@@ -153,12 +153,13 @@ fn refusal(code: &str) -> Option<&'static str> {
 }
 
 impl App {
-    fn tell_voice(&self) {
+    pub fn tell_voice(&self) {
         let Some(c) = &self.voice.call else { return };
         let guild = (c.guild != 0).then(|| c.guild.to_string());
         let mut d = json!({
             "guild_id": guild, "channel_id": c.chan.to_string(), "self_mute": self.voice.muted || self.voice.deaf,
             "self_deaf": self.voice.deaf, "self_video": false, "self_stream": false, "is_mobile": false,
+            "viewer_stream_keys": self.watch_keys(),
         });
         if !c.conn.is_empty() {
             d["connection_id"] = json!(c.conn);
@@ -181,9 +182,11 @@ impl App {
         match &mut self.voice.call {
             // Within a server, and with an answer to the last request, one can walk over.
             Some(v) if v.guild == guild && guild != 0 && !v.conn.is_empty() => {
+                self.watch = None;
                 (v.chan, v.live, v.until, v.greeted) = (chan, false, until, None);
                 v.queued = None;
                 if let Some(s) = &v.sound {
+                    s.watch(None);
                     s.bitrate(rate(bits));
                 }
             }
@@ -233,6 +236,7 @@ impl App {
     /// Leaves without a sound. Says whether we really were in the call.
     fn quit(&mut self) -> bool {
         let Some(c) = self.voice.call.take() else { return false };
+        self.watch = None;
         let conn = (!c.conn.is_empty()).then_some(&c.conn);
         let guild = (c.guild != 0).then(|| c.guild.to_string());
         self.net.gateway(4, json!({"guild_id": guild, "channel_id": null, "connection_id": conn}));
@@ -313,7 +317,11 @@ impl App {
         }
         let (tx, no) = (self.net.tx.clone(), c.no);
         match voice::Call::start(grant, choice, volumes, self.sounds.cues(), move |n| tx(Ev::Voice(no, n))) {
-            Ok(s) => c.sound = Some(s),
+            Ok(s) => {
+                // Someone was quick.
+                s.watch(self.watch.as_ref().map(|w| w.screen.clone()));
+                c.sound = Some(s);
+            }
             Err(e) => self.hung_up(&format!("The call can't start: {e}.")),
         }
         self.all();
@@ -338,6 +346,7 @@ impl App {
             }
             News::Failed(why) => return self.hung_up(&format!("The call ended: {why}.")),
             News::Trouble(why) => return self.say(why),
+            News::Picture => return self.watch_news(),
             News::Talking(mut who, own) => {
                 who.retain(|u| *u != me);
                 if own {
@@ -375,6 +384,7 @@ impl App {
         if self.d.heard_of(v) {
             self.all();
             self.compare(before);
+            self.check_watch();
         }
         if !ours {
             return;
@@ -382,6 +392,7 @@ impl App {
         self.part_changed(part);
         if chan == 0 {
             // Our own leaving has already been dealt with.
+            self.watch = None;
             if self.voice.call.take().is_some_and(|c| c.greeted.is_some()) {
                 self.cue(Cue::Lost);
             }
@@ -390,6 +401,7 @@ impl App {
         }
         if let Some(c) = self.voice.call.as_mut().filter(|c| c.chan != chan) {
             (c.chan, c.greeted) = (chan, None);
+            self.check_watch();
         }
         if muted != was {
             self.cue(if muted { Cue::Mute } else { Cue::Unmute });
@@ -409,6 +421,7 @@ impl App {
         if !over {
             self.compare(before);
         }
+        self.check_watch();
         let rings = !over && c.ringing.contains(&self.d.me.id);
         let here = self.voice.call.as_ref().is_some_and(|c| c.chan == id);
         match &self.voice.ring {
@@ -603,6 +616,9 @@ impl App {
         if self.d.channels.get(&chan).is_some_and(|c| c.kind == 13) {
             v.extend(self.stage_items(at));
         }
+        if ours && at.self_stream && u != self.d.me.id {
+            v.push(("Watch their screen".into(), Act::Watch(at.connection_id.clone())));
+        }
         if g == 0 || u == self.d.me.id {
             return v;
         }
@@ -726,9 +742,18 @@ impl App {
             self.sign(cv, s, Rect::new(right - w, r.y, w, r.h), Face::Small, c.faint);
             right -= w + self.px(8.0);
         }
+        let mut watch = None;
         for (s, _) in [(part, listens), ("live", v.self_stream)].into_iter().filter(|w| w.1).rev() {
             let w = self.tw(s, Face::Small);
-            self.txt(cv, s, right - w, cy, w, Face::Small, if s == "live" { c.accent } else { c.faint });
+            let live = s == "live";
+            let at = Rect::new(right - w - self.px(6.0), r.y, w + self.px(10.0), r.h);
+            let col = match (live, live && self.hot(&at)) {
+                (_, true) => c.bright,
+                (true, _) => c.accent,
+                _ => c.faint,
+            };
+            self.txt(cv, s, right - w, cy, w, Face::Small, col);
+            watch = watch.or((live && v.user_id != self.d.me.id).then_some(at));
             right -= w + self.px(8.0);
         }
         let name = self.d.user_name(v.user_id, v.guild_id);
@@ -738,6 +763,9 @@ impl App {
         self.txt(cv, &name, x, cy, right - x, Face::Ui, col);
         let (act, alt) = (Act::Profile(v.user_id), Some(Act::PersonMenu(v.user_id)));
         self.hits.push(Hit { r: r.intersect(&list), act, alt });
+        if let Some(at) = watch {
+            self.on(at.intersect(&list), Act::Watch(v.connection_id));
+        }
     }
 }
 

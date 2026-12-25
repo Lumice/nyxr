@@ -837,6 +837,8 @@ class H(BaseHTTPRequestHandler):
                 gid = q.get("guild_id")
                 there = next((x for g in GUILDS if g["id"] == gid for x in g["members"] if x["user"] is u), None)
                 return self.out({"user": u, "user_profile": MINE, "timezone_offset": None, "guild_member": there, "guild_member_profile": THERE.get(gid)})
+            # Long enough to see the card before and after.
+            time.sleep(.15)
             return self.out({"user": u, "user_profile": {"bio": "Keeps the **relay** running. Ask me about <#%s> or https://example.org" % RELAY["id"], "pronouns": "they/them",
                 "banner": "b1" if int(m[1]) % 2 else None, "accent_color": 0x3355aa}, "guild_member": next((x for g in GUILDS if g["id"] == q.get("guild_id") for x in g["members"] if x["user"] is u), None),
                 "guild_member_profile": None, "profile_badges": [{"key": "x", "label": "Staff"}], "mutual_friends": [USERS[2], USERS[3]],

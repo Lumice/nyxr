@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Watch the screen that someone shares in a call: press "live" next to their name.
+  It is shown above the chat or in the whole window. Linux only for now.
+- Pictures show whether someone is online, away or busy, each with a shape of its
+  own. Themes can set the colours `online` and `idle`.
+- A profile shows what is already known at once, and the rest comes in smoothly.
 - Search offers its filters, people, channels and values while you type. New
   filters: mentions, before, after, on, pinned, link, filename, ext and order.
   "-" before one leaves out, and quotes find an exact phrase.

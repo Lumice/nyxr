@@ -20,6 +20,8 @@ emoji and the official app a real account, so read this as a rough picture, not
 a benchmark. Memory is PSS: shared memory is split between the programs using it.
 In a voice call nyxr takes about 30 MB and 14% of one core, most of it for
 taking out noise.
+Watching a 1080p screen adds about 25 MB, and 10% of a core in the chat or 22% at
+full size.
 
 Unofficial. Not made or endorsed by Fluxer.
 
@@ -52,6 +54,8 @@ Unofficial. Not made or endorsed by Fluxer.
 - Favourite channels and saved media, in sync with your account
 - Voice channels and calls, with noise and echo removal that run on your
   computer, and a volume for each person
+- Watch the screen that someone shares in a call, in the chat or in the whole
+  window, with its sound at a volume of its own (Linux only)
 - Push to talk, your own loudness, and a way to try the microphone
 - Calls also work where a network blocks UDP, over TCP or through a relay with TLS,
   if the voice server offers that
@@ -81,12 +85,13 @@ Unofficial. Not made or endorsed by Fluxer.
 - Eight themes, light and dark, your own from three colours, and separate sizes
   for text, emoji and reactions
 
-Not yet: video, screen sharing, and the list of who listens to a stage. Making
-folders, or moving a server into or out of one. Filtering public servers by
-category. Adding a comment to a forwarded message. Files over 100 MB can't be
-attached. Signing another device out (Fluxer asks for your password, which nyxr
-never does). The key for push to talk works while the nyxr window has focus:
-niri, for one, offers programs no keys beyond that.
+Not yet: cameras, sharing your own screen, watching screens on Windows, and the
+list of who listens to a stage. Making folders, or moving a server into or out
+of one. Filtering public servers by category. Adding a comment to a forwarded
+message. Files over 100 MB can't be attached. Signing another device out (Fluxer
+asks for your password, which nyxr never does). The key for push to talk works
+while the nyxr window has focus: niri, for one, offers programs no keys beyond
+that.
 
 | | |
 | --- | --- |
@@ -107,7 +112,8 @@ Optional programs it uses when present: `wl-clipboard` (paste and copy),
 save).
 Calls need `libopus` and the PulseAudio client library, which most desktops
 already have, and PipeWire or PulseAudio. The list of microphones and speakers
-needs `pactl`.
+needs `pactl`. Watching a shared screen needs FFmpeg's `libavcodec`, version 61, 62
+or 63, with H.264 or VP8.
 
 ### Windows
 
@@ -123,6 +129,7 @@ What is different from Linux:
 
 - Settings, themes and the session are in `%APPDATA%\nyxr`, pictures in
   `%LOCALAPPDATA%\nyxr`. Where this page says `~/.config/nyxr`, read the first.
+- Shared screens can't be watched yet.
 - It needs none of the programs above. Only `mpv` is still used for videos when it
   is in your `PATH`.
 - The themes use fonts that come with Windows, Segoe UI and Consolas, unless you

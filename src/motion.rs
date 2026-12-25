@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 const STEP: Duration = Duration::from_millis(8);
 /// How long a popup or another channel takes to appear.
 const APPEAR: f32 = 0.12;
+/// How long the rest of a profile takes to come in.
+const FILL: f32 = 0.2;
 /// What moves towards a place gets two thirds nearer in this time.
 const PULL: f32 = 0.045;
 
@@ -36,13 +38,16 @@ pub struct Motion {
     /// Where the popup is, and what it covers while it appears.
     covered: Option<(Rect, Vec<u32>)>,
     panel: Rect,
+    /// When the rest of a profile came, and the part of the window it changes.
+    filled: Option<Instant>,
+    pub card: Rect,
     /// The markers beside the servers: how tall they are and will be.
     bars: Vec<(Place, f32, f32)>,
 }
 
 /// How far along something is that began then, fast at first.
-fn along(since: Instant) -> f32 {
-    let left = (1.0 - since.elapsed().as_secs_f32() / APPEAR).max(0.0);
+fn along(since: Instant, takes: f32) -> f32 {
+    let left = (1.0 - since.elapsed().as_secs_f32() / takes).max(0.0);
     1.0 - left * left
 }
 
@@ -56,7 +61,7 @@ fn part(way: f32, secs: f32) -> f32 {
 }
 
 /// Mixes two pixels, `a` from 0 to 256.
-fn mix(from: u32, to: u32, a: u32) -> u32 {
+pub fn mix(from: u32, to: u32, a: u32) -> u32 {
     let rb = ((from & 0xff00ff) * (256 - a) + (to & 0xff00ff) * a) >> 8 & 0xff00ff;
     let g = ((from & 0xff00) * (256 - a) + (to & 0xff00) * a) >> 8 & 0xff00;
     rb | g
@@ -133,6 +138,11 @@ impl App {
             m.popup = Some(t).filter(|t| !over(*t));
             busy |= m.popup.is_some();
         }
+        if let Some(t) = m.filled {
+            self.dirty = self.dirty.union(&m.card);
+            m.filled = Some(t).filter(|t| t.elapsed().as_secs_f32() < FILL);
+            busy |= m.filled.is_some();
+        }
         if let Some((_, until)) = &self.toast {
             let shown = crate::app::TOAST.saturating_sub(until.saturating_duration_since(now));
             if shown.as_secs_f32() < APPEAR + 0.05 {
@@ -156,7 +166,7 @@ impl App {
         match &self.toast {
             Some((_, until)) if self.moves() => {
                 let left = until.saturating_duration_since(Instant::now());
-                1.0 - along(Instant::now() - crate::app::TOAST.saturating_sub(left))
+                1.0 - along(Instant::now() - crate::app::TOAST.saturating_sub(left), APPEAR)
             }
             _ => 0.0,
         }
@@ -202,7 +212,7 @@ impl App {
     /// Another channel comes out of the background.
     pub fn chat_fade(&mut self, cv: &mut Canvas, area: Rect) {
         if let Some(t) = self.motion.chan {
-            let a = (1.0 - along(t)) * 170.0;
+            let a = (1.0 - along(t, APPEAR)) * 170.0;
             cv.fill(area, with_alpha(self.theme.colors.bg, a as u8));
         }
     }
@@ -233,13 +243,25 @@ impl App {
         if kinds[0] == was[0] {
             return;
         }
-        self.motion.popup = None;
+        (self.motion.popup, self.motion.filled) = (None, None);
         self.stop_wheel();
         // What was below another popup was there already.
         if kinds[0].is_some() && kinds[0] != was[1] && self.moves() {
             self.motion.popup = Some(Instant::now());
             self.move_on();
         }
+    }
+
+    /// The rest of the profile on show has come.
+    pub fn card_fills(&mut self) {
+        if self.moves() {
+            self.motion.filled = Some(Instant::now());
+            self.move_on();
+        }
+    }
+    /// How far it has come in, while it does.
+    pub fn card_filled(&self) -> Option<f32> {
+        self.motion.filled.map(|t| along(t, FILL)).filter(|a| *a < 1.0)
     }
 
     /// The popup is about to cover this part.
@@ -262,7 +284,7 @@ impl App {
     /// The popup is drawn: lets it shine through and lowers it a little.
     pub fn popup_fade(&mut self, cv: &mut Canvas) {
         let (Some((r, old)), Some(t)) = (self.motion.covered.take(), self.motion.popup) else { return };
-        let done = along(t);
+        let done = along(t, APPEAR);
         let (a, low) = ((done * 256.0) as u32, ((1.0 - done) * self.px(10.0) as f32) as i32);
         // From the bottom, because every row takes from one above it.
         for y in (0..r.h).rev() {

@@ -20,6 +20,9 @@ const HOLD: Duration = Duration::from_millis(300);
 /// How long we are still heard after the key is let go, so that no word is cut short.
 const LINGER: Duration = Duration::from_millis(200);
 
+/// Together with a user, this stands for the sound of the screen they share.
+pub const SCREEN: u64 = 1 << 62;
+
 /// What the threads of a call share.
 #[derive(Default)]
 pub struct Shared {
@@ -317,8 +320,11 @@ impl Shared {
     pub fn talking(&self) -> Vec<u64> {
         let now = Instant::now();
         let lines = self.lines.lock().unwrap();
-        let mut v: Vec<u64> =
-            lines.values().filter(|v| v.heard.is_some_and(|t| now < t + HOLD)).map(|v| v.user).collect();
+        let mut v: Vec<u64> = lines
+            .values()
+            .filter(|v| v.user & SCREEN == 0 && v.heard.is_some_and(|t| now < t + HOLD))
+            .map(|v| v.user)
+            .collect();
         v.sort_unstable();
         v.dedup();
         v

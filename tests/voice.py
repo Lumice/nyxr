@@ -63,7 +63,8 @@ class Peer:
         if self.secret:
             opt = rtc.KeyProviderOptions(shared_key=self.secret.encode(), ratchet_window_size=0)
             e2ee = rtc.E2EEOptions(key_provider_options=opt)
-        await self.lk.connect(self.url, token(self.who, self.room), rtc.RoomOptions(auto_subscribe=True, encryption=e2ee))
+        # Like Fluxer, this locks sound and pictures, but not the messages between clients.
+        await self.lk.connect(self.url, token(self.who, self.room), rtc.RoomOptions(auto_subscribe=True, e2ee=e2ee))
         self.src = rtc.AudioSource(48000, 1)
         t = rtc.LocalAudioTrack.create_audio_track("microphone", self.src)
         opt = rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE)
@@ -95,14 +96,70 @@ class Peer:
         await self.lk.disconnect()
 
 
+class Sharer(Peer):
+    """The same, sharing a screen of one colour that changes, with a pitch of its own."""
+
+    async def share(self, codec, w=1280, h=720):
+        self.hellos, self.colour = [], (200, 40, 40)
+
+        @self.lk.on("data_received")
+        def _(d):
+            self.hellos.append((d.participant.identity, d.topic, json.loads(d.data)))
+
+        self.w, self.h = w, h
+        self.film = rtc.VideoSource(self.w, self.h, is_screencast=True)
+        t = rtc.LocalVideoTrack.create_video_track("screen", self.film)
+        opt = rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_SCREENSHARE, video_codec=codec, simulcast=False)
+        self.screen = await self.lk.local_participant.publish_track(t, opt)
+        self.sound = rtc.AudioSource(48000, 1)
+        t = rtc.LocalAudioTrack.create_audio_track("screen_audio", self.sound)
+        await self.lk.local_participant.publish_track(t, rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_SCREENSHARE_AUDIO))
+        self.jobs = [asyncio.ensure_future(self.show()), asyncio.ensure_future(self.play())]
+
+    async def show(self):
+        n = 0
+        while True:
+            f = np.zeros((self.h, self.w, 4), np.uint8)
+            f[:] = (*self.colour, 255)
+            # Something that moves, and something hard to pack.
+            f[300:340, n * 8 % 1200:][:, :40] = 255
+            f[:64] = np.random.randint(0, 255, (64, self.w, 1), np.uint8)
+            self.film.capture_frame(rtc.VideoFrame(self.w, self.h, rtc.VideoBufferType.RGBA, f.tobytes()))
+            n += 1
+            await asyncio.sleep(1 / 30)
+
+    async def play(self):
+        i = 0
+        while True:
+            t = np.arange(i, i + 480) / 48000
+            i += 480
+            await self.sound.capture_frame(rtc.AudioFrame((np.sin(2 * math.pi * 1100 * t) * 9000).astype(np.int16).tobytes(), 48000, 1, 480))
+
+    async def stop(self):
+        [j.cancel() for j in self.jobs]
+        await super().stop()
+
+
 class Nyxr:
     def __init__(self, exe, url, room, who, secret, pitch, seconds=60, speak=True, hold=False, **env):
         self.name = room
         self.file = tempfile.mktemp(suffix=".f32")
         call = f"{url} {token(who, room, speak)} {secret or '-'} {pitch} {seconds} {self.file} orders{' hold' * hold}"
+        self.out = tempfile.mktemp(suffix=".txt")
         self.p = subprocess.Popen(
             [exe, "--ignored", "--nocapture", "--exact", "voice::tests::call_someone"],
-            env={**os.environ, "NYXR_CALL": call, **env}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+            env={**os.environ, "NYXR_CALL": call, **env}, stdin=subprocess.PIPE, stdout=open(self.out, "w"), text=True)
+
+    def look(self):
+        """What is on show: state, width, height, the mean of the three planes, and whether it is paused."""
+        n = open(self.out).read().count("look ")
+        self.say("look")
+        for _ in range(100):
+            time.sleep(0.02)
+            v = [l.split() for l in open(self.out).read().splitlines() if l.startswith("look ")]
+            if len(v) > n:
+                l = v[-1]
+                return l[1], int(l[2]), int(l[3]), [int(x.strip("[],")) for x in l[4:7]], l[-1] == "true"
 
     def say(self, line):
         self.p.stdin.write(line + "\n")
@@ -119,7 +176,9 @@ class Nyxr:
 
     def stop(self):
         self.p.stdin.close()
-        out = self.p.stdout.read()
+        self.p.wait(10)
+        out = open(self.out).read()
+        os.remove(self.out)
         if "-k" in sys.argv:
             os.replace(self.file, f"/tmp/claude-1000/{self.name}.f32")
         self.p.wait(10)
@@ -239,6 +298,77 @@ async def stage(exe, url):
     await peer.stop()
 
 
+def yuv(rgb):
+    """What a browser makes of a colour."""
+    r, g, b = rgb
+    return [16 + (66 * r + 129 * g + 25 * b) / 256, 128 + (-38 * r - 74 * g + 112 * b) / 256, 128 + (112 * r - 94 * g - 18 * b) / 256]
+
+
+def near(got, rgb):
+    return all(abs(a - b) < 14 for a, b in zip(got, yuv(rgb)))
+
+
+def understood(m):
+    """What Fluxer's own client asks of this message before it takes it."""
+    d = m["d"]
+    names = {"opus", "AV1", "H265", "H264", "VP9", "VP8"}
+    return (m["op"] == 1 and d["protocol"] == "livekit" and d["data"]["mode"] == "livekit-sfu" and 0 < len(d["codecs"]) <= 16
+            and all(c["name"] in names and c["type"] == ("audio" if c["name"] == "opus" else "video") and 0 <= c["payload_type"] <= 255
+                    and 0 <= c.get("rtx_payload_type", 0) <= 255 and 0 <= c["priority"] <= 65535 and {type(c.get(k, True)) for k in ("encode", "decode")} == {bool} for c in d["codecs"])
+            and d["rtc_connection_id"] is None and d["experiments"] == [])
+
+
+async def film(exe, url, name, codec, secret, **env):
+    """Watching a shared screen."""
+    peer = Sharer(url, name, "user_77_a", secret, 700)
+    await peer.start()
+    await peer.share(codec)
+    n = Nyxr(exe, url, name, "user_55_b", secret, 440, **env)
+    await asyncio.sleep(4)
+    quiet = share(n.since(n.mark() - 384000), 1100)
+    check(f"{name}: nothing of the screen before it is watched", quiet < 0.1, f"{quiet:.3f}")
+    hello = [m for who, topic, m in peer.hellos if who == "user_55_b" and topic == "fluxer.rtc.codec-negotiation.v1"]
+    can = {c["name"] for m in hello for c in m["d"]["codecs"] if c.get("decode")} if hello else set()
+    check(f"{name}: says what it can show", bool(hello) and all(map(understood, hello)) and can == {"opus", "H264", "VP8"}, f"{len(hello)} {sorted(can)}")
+    before = len(peer.hellos)
+    for _ in range(2):
+        await peer.lk.local_participant.publish_data(json.dumps(hello[0]) if hello else "{}", topic="fluxer.rtc.codec-negotiation.v1")
+        await asyncio.sleep(0.7)
+    check(f"{name}: answers a hello once", len(peer.hellos) == before + 1, f"{len(peer.hellos) - before}")
+    n.say("watch a")
+    await asyncio.sleep(3)
+    got = await asyncio.to_thread(n.look)
+    check(f"{name}: shows the screen", got[:3] == ("Playing", 1280, 720) and near(got[3], peer.colour), str(got))
+    at = n.mark()
+    for i in range(3):
+        peer.colour = [(40, 180, 60), (30, 60, 200), (220, 220, 220)][i]
+        await asyncio.sleep(1.6 if env else 0.9)
+        got = await asyncio.to_thread(n.look)
+        check(f"{name}: and what changes on it", got[0] == "Playing" and near(got[3], peer.colour), str(got))
+    s = n.since(at)
+    a, b = share(s, 1100), share(s, 700)
+    check(f"{name}: with its sound, next to the voice", a > 0.25 and b > 0.25, f"{a:.3f} {b:.3f}")
+    if not env:
+        # A window nobody sees needs no pictures, and shows them again when it is seen.
+        await asyncio.sleep(4.5)
+        slept = await asyncio.to_thread(n.look)
+        peer.colour = (200, 40, 40)
+        await asyncio.sleep(1.5)
+        got = await asyncio.to_thread(n.look)
+        check(f"{name}: pauses unseen and goes on", slept[4] and not got[4] and near(got[3], peer.colour), f"{slept} {got}")
+    n.say("unwatch")
+    await asyncio.sleep(1)
+    at = n.mark()
+    await asyncio.sleep(1)
+    a = share(n.since(at), 1100)
+    check(f"{name}: silent when it is closed", a < 0.1, f"{a:.3f}")
+    out = n.stop()
+    check(f"{name}: nothing went wrong", "Trouble" not in out and "Again" not in out and "Failed" not in out)
+    if BAD or "-v" in sys.argv:
+        print(name, out[-6000:])
+    await peer.stop()
+
+
 async def key(exe, url):
     """Push to talk, and the sounds of the program itself."""
     peer, n = await pair(exe, url, "key", None, None, hold=True)
@@ -327,6 +457,77 @@ async def whole(url, port=17899):
     shutil.rmtree(d)
 
 
+class Cost:
+    """What a program takes of the computer: megabytes of its own, and seconds of processor time by thread."""
+
+    def __init__(self, pid):
+        # What it wrote itself, and parts of files such as libraries, which the system may drop when it needs room.
+        maps = open(f"/proc/{pid}/smaps_rollup").read()
+        self.mb, self.files = (int(maps.split(k)[1].split()[0]) / 1024 for k in ("Private_Dirty:", "Private_Clean:"))
+        self.at, self.cpu = time.time(), {}
+        for t in os.listdir(f"/proc/{pid}/task"):
+            name, rest = open(f"/proc/{pid}/task/{t}/stat").read().split(" (", 1)[1].rsplit(") ", 1)
+            v = rest.split()
+            self.cpu[name] = self.cpu.get(name, 0) + (int(v[11]) + int(v[12])) / os.sysconf("SC_CLK_TCK")
+
+    def since(self, old):
+        by = {k: 100 * (v - old.cpu.get(k, 0)) / (self.at - old.at) for k, v in self.cpu.items()}
+        return f"{sum(by.values()):.1f} % of a core, " + " ".join(f"{k} {v:.1f}" for k, v in sorted(by.items(), key=lambda x: -x[1])[:4])
+
+
+async def eyes(url, port=17898):
+    """The client itself, from "live" in the sidebar to a picture of 1080p, and what that costs. NYXR_BIN names another build."""
+    d = tempfile.mkdtemp()
+    os.mkdir(d + "/nyxr")
+    open(d + "/nyxr/config.toml", "w").write(f'instance = "http://127.0.0.1:{port}"\nnoise_removal = false\necho_removal = false\n')
+    second = "wait 1000\n"
+    steps = ["press Voice(\n" + second * 11, "press Watch(\n" + second * 11, "size 1920 1080\npress WatchFull(true\n" + second * 9 + "watching large\nshot shown.png\n",
+             "press StopWatching\nsize 1180 820\n" + "press Watch(\nwait 1500\npress StopWatching\nwait 200\n" * 4 + second * 9]
+    start = "size 1180 820\nwait 300\npress Login\nwait 3000\nkey ctrl+k\ntype off\nkey enter\nwait 900\n"
+    # Each step says when it begins.
+    open(d + "/script", "w").write(start + "".join(f"watching step\n{s}" for s in steps) + "watching step\n")
+    mock = subprocess.Popen([os.environ.get("MOCK_PYTHON", "/usr/bin/python3"), ROOT + "/tests/mock_server.py", "--port", str(port), "--voice", url, KEY, SECRET], stdout=subprocess.PIPE)
+    SERVERS.append(mock)
+    mock.stdout.readline()
+    env = {**os.environ, "XDG_CONFIG_HOME": d, "XDG_CACHE_HOME": d}
+    app = subprocess.Popen([os.environ.get("NYXR_BIN", ROOT + "/target/debug/nyxr"), "--script", d + "/script"], env=env, cwd=d, stdout=open(d + "/out", "w"))
+    steps_done = lambda: open(d + "/out").read().count("log watching step")
+
+    async def step(n):
+        while steps_done() < n and app.poll() is None:
+            await asyncio.sleep(0.1)
+
+    await step(1)
+    log = []
+    while not log:
+        await asyncio.sleep(0.25)
+        log = [x[2]["channel_id"] for x in json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/log")) if x[:2] == ["WS", 4]]
+    # This one is "live" in the fake Fluxer.
+    peer = Sharer(url, log[0], "user_1003_c1003", "the-room-key", 700)
+    await peer.start()
+    await peer.share(H264, 1920, 1080)
+    seen = []
+    for n, name in enumerate(["in the call", "in the chat", "filling 1920x1080", "closed again"]):
+        await step(n + 1)
+        # Until it has settled.
+        await asyncio.sleep(11 if n == 3 else 4)
+        a = Cost(app.pid)
+        await asyncio.sleep(4)
+        b = Cost(app.pid)
+        seen.append(b.mb)
+        print(f"     {name}: {b.mb:.1f} MB and {b.files:.1f} MB of files, {b.since(a)}")
+    await asyncio.to_thread(app.wait, 20)
+    out = open(d + "/out").read()
+    check("the whole client: shows a screen", "log watching large: Playing 1920x1080" in out, out.strip())
+    # The library stays loaded, which takes most of this.
+    check("the whole client: gives the memory back", seen[3] - seen[0] < 8, f"{seen[3] - seen[0]:+.1f} MB")
+    if "-v" in sys.argv:
+        shutil.copy(d + "/shown.png", tempfile.gettempdir() + "/nyxr-shown.png")
+    await peer.stop()
+    shutil.rmtree(d)
+
+
+H264, VP8 = rtc.VideoCodec.H264, rtc.VideoCodec.VP8
 SERVERS = []
 # To see that the test would notice an echo.
 ECHO = "false" if "--with-echo" in sys.argv else "true"
@@ -375,8 +576,9 @@ def serve(exe, port, relay=None):
 async def main():
     subprocess.run(["cargo", "build"], cwd=ROOT, check=True)
     build = subprocess.run(["cargo", "test", "--no-run", "--message-format=json"], cwd=ROOT, stdout=subprocess.PIPE, check=True)
-    exe = [json.loads(l).get("executable") for l in build.stdout.splitlines()]
-    exe = [e for e in exe if e][-1]
+    # There are other tests too, and their order changes.
+    made = [json.loads(l) for l in build.stdout.splitlines()]
+    exe = next(m["executable"] for m in made if m.get("executable") and m["profile"]["test"] and m["target"]["kind"] == ["bin"])
     ssl = certificate()
     _, other = serve(sys.argv[1], 17880), serve(sys.argv[1], 17890)
     serve(sys.argv[1], 17870, ssl)
@@ -385,12 +587,15 @@ async def main():
     cases = [case(talk, exe, url, None), case(talk, exe, url, "a-secret-of-the-room"), case(stranger, exe, url), case(whole, url),
              case(around, exe, url, "without UDP", 1, NYXR_SHUT="udp"),
              case(around, exe, "ws://127.0.0.1:17870", "only TLS", 3, NYXR_SHUT="udp tcp", NYXR_ROOT=ssl + "/cert", NYXR_RELAY_PORT="17873"),
-             case(stage, exe, url), case(key, exe, url), case(restart, exe, 17890, other)]
+             case(stage, exe, url), case(key, exe, url), case(restart, exe, 17890, other),
+             case(film, exe, url, "h264", H264, None), case(film, exe, url, "h264 locked", H264, "s"),
+             case(film, exe, url, "vp8 locked", VP8, "s"), case(film, exe, url, "h264 with losses", H264, "s", NYXR_LOSE="4"),
+             case(eyes, url)]
     # -o NAME runs one of them.
     one = sys.argv[sys.argv.index("-o") + 1] if "-o" in sys.argv else None
     try:
         # Not all at once: a computer that is too busy sounds bad.
-        for some in (cases[:4], cases[4:]):
+        for some in (cases[:4], cases[4:9], cases[9:13], cases[13:]):
             await asyncio.gather(*[c() for c in some if one in (None, c.func.__name__)])
     finally:
         for p in SERVERS:

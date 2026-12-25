@@ -9,6 +9,7 @@ use crate::friends::Circle;
 use crate::images::Store;
 use crate::keep::{Keep, Kept};
 use crate::maker::{self, Maker};
+use crate::mark::Mark;
 use crate::me;
 use crate::model::*;
 use crate::net::{enc, At, Clip, Ev, Net, Tx};
@@ -267,6 +268,12 @@ pub enum Act {
     Deafen,
     /// Declines the call that rings.
     Ignore,
+    /// Shows the screen that a connection shares.
+    Watch(String),
+    StopWatching,
+    /// Whether it fills the window.
+    WatchFull(bool),
+    WatchMenu,
     /// How loud someone is, as a row to drag in.
     Volume(Id),
     Device(Box<crate::calls::Device>),
@@ -881,6 +888,7 @@ pub struct App {
     pub pending: Vec<Pending>,
     pub voice: crate::calls::Voices,
     pub talk: crate::talk::Talk,
+    pub watch: Option<crate::watch::Watch>,
     pub sounds: crate::sounds::Sounds,
     pub toast: Option<(String, Instant)>,
     pub offline: Option<String>,
@@ -949,6 +957,16 @@ pub struct App {
 
 const PAGE: usize = 50;
 
+impl People {
+    /// What the list says about someone in it.
+    pub fn mark(&self, u: Id) -> Option<Mark> {
+        self.rows.values().find_map(|r| match r {
+            MemberRow::Person(id, m, _) if *id == u => *m,
+            _ => None,
+        })
+    }
+}
+
 impl App {
     pub fn new(net: Net, cfg: Config, scale: f32) -> App {
         let (theme, err) = match theme::load(&cfg.theme) {
@@ -991,6 +1009,7 @@ impl App {
             pending: Vec::new(),
             voice: Default::default(),
             talk: Default::default(),
+            watch: None,
             sounds: Default::default(),
             toast: None,
             offline: None,
@@ -1691,19 +1710,20 @@ impl App {
                 self.d.users.insert(m.user_id, x.user.clone());
                 met |= g.meet(m.user_id, x);
             }
-            let on = !matches!(pr.status.as_str(), "" | "offline" | "invisible");
-            let row = (m.user_id, pr.custom_status.map(|c| c.text).unwrap_or_default());
+            let mark = Mark::from(&pr);
+            let on = mark != Mark::Away;
+            let row = (m.user_id, mark, pr.custom_status.map(|c| c.text).unwrap_or_default());
             if on { &mut here } else { &mut away }.push(row);
         }
         let guild = p.guild;
         let mut rows = Vec::new();
-        for (name, on, mut v) in [("Online", true, here), ("Offline", false, away)] {
+        for (name, mut v) in [("Online", here), ("Offline", away)] {
             if v.is_empty() {
                 continue;
             }
             v.sort_by_key(|r| self.d.user_name(r.0, guild).to_lowercase());
             rows.push(MemberRow::Group(name.into(), v.len() as u32));
-            rows.extend(v.into_iter().map(|(u, s)| MemberRow::Person(u, on, s)));
+            rows.extend(v.into_iter().map(|(u, m, s)| MemberRow::Person(u, Some(m), s)));
         }
         if let Some(p) = &mut self.people {
             p.total = rows.len();
@@ -1753,8 +1773,8 @@ impl App {
                     let id = m.member.user.id;
                     self.d.users.insert(id, m.member.user.clone());
                     met |= guild.meet(id, m.member);
-                    let here = !matches!(pr.status.as_str(), "" | "offline" | "invisible");
-                    MemberRow::Person(id, here, pr.custom_status.map(|c| c.text).unwrap_or_default())
+                    let mark = Mark::from(&pr);
+                    MemberRow::Person(id, Some(mark), pr.custom_status.map(|c| c.text).unwrap_or_default())
                 } else {
                     continue;
                 };
@@ -2084,7 +2104,9 @@ impl App {
             Ev::Here(h) => {
                 if self.d.friends.contains_key(&h.user.id) {
                     self.d.here.insert(h.user.id, h.presence);
-                    if matches!(self.popup, Some(Popup::Friends { .. })) {
+                    if self.popup.is_none() {
+                        self.dirty = self.dirty.union(&self.area_side).union(&self.area_right);
+                    } else {
                         self.all();
                     }
                 }
@@ -2367,6 +2389,7 @@ impl App {
                 if let Some(Popup::Profile(s)) = top.or(self.under.as_deref_mut()) {
                     if s.user == user {
                         s.data = Some(res);
+                        self.card_fills();
                     }
                 }
                 self.all();
@@ -2457,6 +2480,7 @@ impl App {
                 self.order_guilds();
             }
         }
+        self.check_watch();
     }
 
     fn settings(&mut self, mut s: Settings) {
@@ -2809,6 +2833,13 @@ impl App {
             Act::Mute => self.hush_self(false),
             Act::Deafen => self.hush_self(true),
             Act::Ignore => self.ignore(),
+            Act::Watch(conn) => self.watch(&conn),
+            Act::StopWatching => self.stop_watching(),
+            Act::WatchFull(on) => drop(self.watch_size(on)),
+            Act::WatchMenu => {
+                let items = self.watch_items();
+                self.popup = Some(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
+            }
             Act::Device(d) => self.set_device(*d),
             Act::Inbox(d) => self.inbox_act(d),
             Act::Servers(d) => self.join_act(d),
@@ -3760,6 +3791,7 @@ impl App {
                     self.act(Act::Edit(id));
                 }
             }
+            (K::Esc, _) if self.watch_size(false) => {}
             (K::Esc, _) => {
                 if self.reply.is_some() || self.editing.is_some() {
                     self.act(Act::CancelCtx);
