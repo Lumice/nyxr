@@ -144,6 +144,11 @@ fn play(bytes: &[u8], ports: &Ports, ctl: &Control) -> Result<(), String> {
     Ok(())
 }
 
+/// Fluxer rounds to whole seconds and gives a short clip at least one.
+fn duration(samples: usize) -> u64 {
+    ((samples as u64 + 24000) / 48000).max(1)
+}
+
 fn clock(seconds: u64) -> String {
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
@@ -239,7 +244,7 @@ impl App {
         let act = if inline { Act::Audio(clip.url.clone(), None) } else { Act::Play(clip.original.clone()) };
         self.hits.push(Hit { r: play.intersect(&area), act, alt: alt.clone() });
         let left = play.right() + pad;
-        let seconds = if len > 0 { len.div_ceil(48000) as u64 } else { clip.duration };
+        let seconds = if len > 0 { duration(len) } else { clip.duration };
         let stamp = if len > 0 && r.w > self.px(230.0) {
             format!("{} / {}", clock(pos as u64 / 48000), clock(seconds))
         } else if seconds == 0 {
@@ -299,6 +304,13 @@ impl App {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn playback_keeps_the_duration_shown_before_starting() {
+        assert_eq!(duration(1200 * 48), 1);
+        assert_eq!(duration(1500 * 48), 2);
+        assert_eq!(duration(100 * 48), 1);
+    }
 
     #[test]
     fn only_voice_messages_keep_a_waveform_when_the_codec_needs_another_player() {

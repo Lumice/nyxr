@@ -33,7 +33,7 @@ struct Control {
 struct Take {
     bytes: Arc<Vec<u8>>,
     wave: Vec<u8>,
-    duration: usize,
+    duration: u64,
 }
 
 pub struct Recorder {
@@ -129,7 +129,7 @@ fn record(choice: voice::Choice, ctl: &Control, seconds: u64, limit: u64) -> Res
     }
     let last = encoder.encode(&[0.; FRAME]).ok_or(fail)?;
     page(&mut bytes, 4, frames * FRAME + usize::from(skip), frames + 2, &last);
-    Ok(Take { bytes: Arc::new(bytes), wave: waveform(&power), duration: (frames + 25) / 50 })
+    Ok(Take { bytes: Arc::new(bytes), wave: waveform(&power), duration: super::duration(frames * FRAME) })
 }
 
 impl App {
@@ -241,7 +241,7 @@ impl App {
                 original: String::new(),
                 name: "Voice message".into(),
                 wave: t.wave.clone(),
-                duration: t.duration as u64,
+                duration: t.duration,
             };
             self.audio_view(cv, Rect::new(r.x, r.y, end - r.x, r.h), r, &clip, 0);
             self.button(cv, button(0), "Send", Act::Record(Record::Send), true);
