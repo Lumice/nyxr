@@ -100,6 +100,20 @@ pub fn mix(from: u32, to: u32, a: u32) -> u32 {
     rb | g
 }
 
+/// Mixes what is there with a picture that was at `r`, `a` as in `mix`.
+fn lay_over(cv: &mut Canvas, r: &Rect, was: &[u32], a: u32) {
+    let part = r.intersect(&cv.clip);
+    // What is empty may lie outside of either picture.
+    if part.empty() {
+        return;
+    }
+    let n = part.w as usize;
+    for y in part.y..part.bottom() {
+        let (to, from) = ((y * cv.w + part.x) as usize, ((y - r.y) * r.w + part.x - r.x) as usize);
+        cv.buf[to..to + n].iter_mut().zip(&was[from..from + n]).for_each(|(p, w)| *p = mix(*w, *p, a));
+    }
+}
+
 impl App {
     pub fn moves(&self) -> bool {
         self.cfg.smooth && (!self.headless || self.motion.test)
@@ -139,13 +153,13 @@ impl App {
         let d = part(m.wheel, secs);
         if d != 0.0 {
             m.wheel -= d;
-            busy |= m.wheel != 0.0;
             // The pointer may have moved on to something else since.
             let was = std::mem::replace(&mut self.mouse, self.motion.spot);
             self.wheel(d);
             self.mouse = was;
         }
         let m = &mut self.motion;
+        busy |= m.wheel != 0.0;
         if m.rise != 0.0 {
             m.rise -= part(m.rise, secs);
             busy |= m.rise != 0.0;
@@ -217,7 +231,8 @@ impl App {
                 if left.as_secs_f32() < LEAVE {
                     return (1.0 - left.as_secs_f32() / LEAVE).powi(2);
                 }
-                1.0 - along(Instant::now() - crate::app::TOAST.saturating_sub(left), APPEAR)
+                let shown = crate::app::TOAST.saturating_sub(left).as_secs_f32();
+                (1.0 - shown / APPEAR).max(0.0).powi(3)
             }
             _ => 0.0,
         }
@@ -308,12 +323,8 @@ impl App {
 
     /// Lets it fade over what was below it.
     pub fn popup_gone(&mut self, cv: &mut Canvas) {
-        let Some((r, was, t)) = &self.motion.going else { return };
-        let (a, part) = ((along(*t, LEAVE) * 256.0) as u32, r.intersect(&cv.clip));
-        for y in part.y..part.bottom() {
-            let (to, from) = ((y * cv.w + part.x) as usize, ((y - r.y) * r.w + part.x - r.x) as usize);
-            let n = part.w as usize;
-            cv.buf[to..to + n].iter_mut().zip(&was[from..from + n]).for_each(|(p, w)| *p = mix(*w, *p, a));
+        if let Some((r, was, t)) = &self.motion.going {
+            lay_over(cv, r, was, (along(*t, LEAVE) * 256.0) as u32);
         }
     }
 
@@ -399,6 +410,27 @@ mod tests {
                 steps += 1;
             }
             assert!(steps < 50, "{way} took {steps} steps");
+        }
+    }
+
+    /// While a closed popup fades, the window can shrink, or something beside it change.
+    #[test]
+    fn a_popup_goes_whatever_is_repainted() {
+        let r = Rect::new(80, 10, 20, 50);
+        for (w, h, clip) in [
+            (100, 60, Rect::new(0, 0, 100, 60)),
+            (100, 60, Rect::new(0, 20, 30, 40)),
+            (100, 60, Rect::new(90, 50, 10, 10)),
+            (50, 30, Rect::new(0, 0, 50, 30)),
+            (90, 20, Rect::new(0, 0, 90, 20)),
+        ] {
+            let mut buf = vec![0; (w * h) as usize];
+            lay_over(&mut Canvas { buf: &mut buf, w, clip }, &r, &vec![0xffffff; (r.w * r.h) as usize], 0);
+            let seen = r.intersect(&clip);
+            for (i, p) in buf.iter().enumerate() {
+                let (x, y) = (i as i32 % w, i as i32 / w);
+                assert_eq!(*p != 0, seen.contains(x, y), "{x} {y} of {w} {h}");
+            }
         }
     }
 

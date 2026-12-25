@@ -90,7 +90,7 @@ impl Win {
             return;
         }
         let Ok(mut buf) = surf.buffer_mut() else { return };
-        self.app.motion.kept = buf.age() != 0;
+        self.app.motion.kept = matches!(buf.age(), 1 | 2);
         let full = Rect::new(0, 0, w, h);
         let dirty = std::mem::take(&mut self.app.dirty).intersect(&full);
         let clip = match buf.age() {
@@ -165,7 +165,11 @@ impl ApplicationHandler<Ev> for Win {
         {
             self.app.motion.paced = matches!(win.window_handle().map(|h| h.as_raw()), Ok(RawWindowHandle::Wayland(_)));
         }
-        if let Some(hz) = win.current_monitor().and_then(|m| m.refresh_rate_millihertz()).filter(|hz| *hz >= 30_000) {
+        if let Some(hz) = win
+            .current_monitor()
+            .and_then(|m| m.refresh_rate_millihertz())
+            .filter(|hz| (30_000..=1_000_000).contains(hz))
+        {
             self.app.motion.step = std::time::Duration::from_secs_f64(1000.0 / f64::from(hz));
         }
         self.win = Some((win, surf));

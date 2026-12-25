@@ -94,6 +94,9 @@ impl Canvas<'_> {
 
     /// The pixels of a part, row by row.
     pub fn copy(&self, r: Rect) -> Vec<u32> {
+        if r.empty() {
+            return Vec::new();
+        }
         let rows = (r.y..r.bottom()).map(|y| (y * self.w + r.x) as usize);
         rows.flat_map(|at| &self.buf[at..at + r.w.max(0) as usize]).copied().collect()
     }
