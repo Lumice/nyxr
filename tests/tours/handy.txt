@@ -78,3 +78,13 @@ key esc
 wait 200
 shot square.png
 check square
+type !role
+key enter
+wait 700
+type !ping
+key enter
+wait 700
+move 600 5
+wait 50
+shot called.png
+check called

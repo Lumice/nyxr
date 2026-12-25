@@ -656,3 +656,19 @@ fn direct_messages_open_the_last_one() {
     d.a.act(Act::View(Place::Dms));
     assert_eq!((d.a.chan, d.a.place), (300, Place::Dms));
 }
+
+/// Messages of the history don't say which server they are from.
+#[test]
+fn a_role_of_mine_calls_me() {
+    let mut d = desk();
+    let g = d.a.d.guilds.iter_mut().find(|g| g.id == TEA).unwrap();
+    g.members
+        .insert(ME, Mem { nick: String::new(), roles: vec![7], avatar: String::new(), no_avatar: false, quiet: 0 });
+    let mut m = msg(990, GENERAL, MIRA);
+    m.guild_id = 0;
+    assert!(!d.a.d.calls_me(&m));
+    m.mention_roles = vec![8];
+    assert!(!d.a.d.calls_me(&m));
+    m.mention_roles = vec![8, 7];
+    assert!(d.a.d.calls_me(&m));
+}

@@ -144,7 +144,7 @@ impl App {
         let t = self.theme.clone();
         let c = &t.colors;
         let places = self.places(&f.q, &f.picked);
-        let (rh, p, field) = (self.px(32.0), self.px(10.0), self.px(38.0));
+        let (rh, p, field) = (self.px(32.0), self.px(12.0), self.px(36.0));
         let w = self.px(460.0).min(self.size.0 - 2 * p);
         let h = 2 * field + 4 * p + places.len().max(1) as i32 * rh;
         let r = Rect::new((self.size.0 - w) / 2, (self.size.1 / 6).min(self.size.1 - h).max(0), w, h);

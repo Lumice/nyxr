@@ -3,6 +3,7 @@
 
 use crate::app::{Act, App, Hit, Popup, Zoom};
 use crate::canvas::{Canvas, Img, Rect};
+use crate::icons::Sign;
 use crate::net::{Clip, Ev, Tx};
 use crate::view::{bytes, Face};
 use serde_json::{json, Value};
@@ -363,17 +364,21 @@ impl App {
                 self.hits.push(Hit { r, act: Act::FileMenu(id), alt: Some(Act::FileMenu(id)) });
                 let (name, size) = (self.files[i].name.clone(), bytes(self.files[i].data.len() as u64));
                 let (x, tw) = (r.x + self.px(8.0), r.w - self.px(36.0));
-                self.txt(cv, &name, x, r.y + r.h / 2 - self.px(10.0), tw, Face::Small, c.text);
-                self.txt(cv, &size, x, r.y + r.h / 2 + self.px(10.0), tw, Face::Small, c.muted);
+                self.txt(cv, &name, x, r.y + r.h / 2 - self.px(8.0), tw, Face::Small, c.text);
+                self.txt(cv, &size, x, r.y + r.h / 2 + self.px(8.0), tw, Face::Small, c.muted);
             }
-            let side = self.px(20.0);
-            let x = Rect::new(r.right() - side - self.px(3.0), r.y + self.px(3.0), side, side);
+            let (side, off) = (self.px(24.0), self.px(4.0));
+            let x = Rect::new(r.right() - side - off, r.y + off, side, side);
             // Readable on top of a picture.
             cv.rrect(x, rad.min(side / 2), c.bg);
-            self.button(cv, x, "x", Act::Unattach(i), false);
-            let more = Rect::new(x.x, r.bottom() - side - self.px(3.0), side, side);
+            self.cross(cv, x, Act::Unattach(i));
+            let more = Rect::new(x.x, r.bottom() - side - off, side, side);
             cv.rrect(more, rad.min(side / 2), c.bg);
-            self.button(cv, more, "\u{2026}", Act::FileMenu(id), false);
+            if self.cfg.icons {
+                self.sign_button(cv, more, Sign::More, Act::FileMenu(id));
+            } else {
+                self.button(cv, more, "\u{2026}", Act::FileMenu(id), false);
+            }
             // What has been said about it.
             let (spoiler, about) = (self.files[i].spoiler, !self.files[i].about.is_empty());
             let said = match (spoiler, about) {
@@ -382,8 +387,9 @@ impl App {
                 (false, true) => "text",
                 _ => continue,
             };
-            let sw = (self.tw(said, Face::Tag) + self.px(8.0)).min(more.x - r.x - self.px(6.0));
-            let tag = Rect::new(r.x + self.px(3.0), r.bottom() - side - self.px(1.0), sw, side - self.px(2.0));
+            let sw = (self.tw(said, Face::Tag) + self.px(8.0)).min(more.x - r.x - 2 * off);
+            let h = self.px(16.0);
+            let tag = Rect::new(r.x + off, r.bottom() - h - off, sw, h);
             cv.rrect(tag, rad.min(tag.h / 2), c.accent);
             self.centre(cv, said, tag, Face::Tag, c.on_accent);
         }

@@ -171,6 +171,7 @@ pub enum Act {
     FavGif(Box<Gif>),
     Fav(Box<Favorite>),
     UnFav(Id),
+    AskUnFav(Id),
     FavEmoji(Emoji),
     FavSticker(Id),
     Faces(Faces),
@@ -608,6 +609,17 @@ impl Data {
 
     pub fn mentions(&self, id: Id) -> u32 {
         self.reads.get(&id).map_or(0, |r| r.1)
+    }
+
+    /// Whether a message names this account, one of its roles, or everyone.
+    pub fn calls_me(&self, m: &Message) -> bool {
+        // Messages of the history don't say which server they are from.
+        let guild = self.channels.get(&m.channel_id).map_or(m.guild_id, |c| c.guild_id);
+        let mine = self.guild(guild).and_then(|g| g.members.get(&self.me.id));
+        m.mentions.iter().any(|u| u.id == self.me.id)
+            || m.mention_everyone
+            || m.mention_here
+            || mine.is_some_and(|me| m.mention_roles.iter().any(|r| me.roles.contains(r)))
     }
 
     fn pings_me(&self, m: &Message) -> bool {
@@ -3088,7 +3100,15 @@ impl App {
             }
             Act::CopyText(t) => self.copy(&t),
             Act::Keep(k) => self.keep(*k, true),
-            Act::Star(k) => self.keep(*k, false),
+            Act::Star(k) => match self.stars.find(&k) {
+                Some(id @ 1..) => self.act(Act::AskUnFav(id)),
+                _ => self.keep(*k, false),
+            },
+            Act::AskUnFav(id) => {
+                let (x, y) = self.mouse;
+                let items = vec![("Remove from favourites".into(), Act::UnFav(id)), ("Keep it".into(), Act::Close)];
+                self.over(Popup::Menu { x, y, items });
+            }
             Act::MsgMenu(id) => self.msg_menu(id),
             Act::ChanMenu(id) => {
                 let fav = self.d.prefs.channels.iter().any(|c| c.channel == id);
@@ -4403,6 +4423,7 @@ impl App {
         }
         if self.focused {
             let mut done: Vec<u64> = Vec::new();
+            self.imgs.only(&self.anims);
             for (k, r) in std::mem::take(&mut self.anims) {
                 let Some(a) = self.imgs.anim(k) else { continue };
                 if !done.contains(&k) && a.next <= now {

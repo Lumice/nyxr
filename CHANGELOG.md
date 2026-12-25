@@ -26,6 +26,10 @@
 - Replies show more clearly who and what they answer.
 - A double click in a text field takes the word, a third the line, and shift
   extends the selection.
+- A message that mentions you, one of your roles or everyone is highlighted as a
+  whole. Roles were missing before.
+- GIFs keep their speed. Those scrolled out of view used to slow down the others.
+- Removing a favourite GIF asks first.
 - Muted channels are dimmer.
 - Favourite emoji and stickers, shared with your Fluxer account: right-click one in
   the picker.
@@ -34,6 +38,7 @@
   above took over halfway.
 - Profile pictures can be round or square, whatever the theme says.
 - `:heart:` and other emoji names from messages turn into emoji.
+- Text, pictures and buttons line up better all over the window.
 - Messages fade in the same way when you go back to a server.
 
 **Calls**

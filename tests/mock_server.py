@@ -789,6 +789,10 @@ class H(BaseHTTPRequestHandler):
                 for i, (d, s) in enumerate([(1, "are you there?"), (2, "the cable is in"), (2, "come and look")]):
                     x = message(DMS[d]["id"], DMS[d]["recipients"][0], s, 0)
                     threading.Timer(.2 + .1 * i, lambda x=x: self.post(x)).start()
+            # One of the roles of this account.
+            if text == "!role":
+                role = next(x for g in GUILDS if any(c["id"] == m[1] for c in g["channels"]) for x in g["members"] if x["user"] is ME)["roles"][0]
+                threading.Timer(.2, lambda: self.post(message(m[1], USERS[1], f"<@&{role}> the relay is down again, and this message is long enough that it takes more than one line in a window of this size", mention_roles=[role]))).start()
             if text == "!links":
                 threading.Timer(.2, lambda: self.post(message(m[1], USERS[1], links(), 0))).start()
             if text == "!ping":
