@@ -24,3 +24,22 @@ jobs:
         run: |
           awk -v v="## ${GITHUB_REF_NAME#v}" '$0==v{on=1;next} /^## /{on=0} on' CHANGELOG.md > notes.md
           gh release create "$GITHUB_REF_NAME" nyxr-*.tar.gz nyxr-*.sha256 --title "nyxr ${GITHUB_REF_NAME#v}" --notes-file notes.md
+  windows:
+    # It adds to the release that the first job makes.
+    needs: build
+    runs-on: windows-latest
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo build --release --locked
+      - name: Pack and publish
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          d=nyxr-$GITHUB_REF_NAME-x86_64-windows
+          mkdir -p $d/assets
+          cp target/release/nyxr.exe README.md CHANGELOG.md LICENSE $d
+          cp assets/voice.LICENSE assets/opus.LICENSE $d/assets
+          7z a $d.zip $d
+          sha256sum $d.zip > $d.zip.sha256
+          gh release upload "$GITHUB_REF_NAME" $d.zip $d.zip.sha256

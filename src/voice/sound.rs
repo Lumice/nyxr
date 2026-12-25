@@ -3,10 +3,11 @@
 //! everyone and plays that.
 
 use super::cues::{Cues, Turn, TAIL};
-use super::lib::{Opus, Pulse};
+use super::lib::Opus;
 use super::line::Line;
 use crate::denoise::{Denoiser, STEP};
 use crate::echo::{Echo, Played};
+use crate::os::Sound;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
@@ -157,7 +158,7 @@ pub fn listen(opus: Opus, sh: &Shared, mut send: impl FnMut(Frame)) -> Result<()
         std::thread::sleep(Duration::from_millis(50));
     }
     let ports = sh.ports.lock().unwrap().clone();
-    let mut mic = if ports.tone.is_none() { Some(Pulse::open(true, &ports.mic)?) } else { None };
+    let mut mic = if ports.tone.is_none() { Some(Sound::open(true, &ports.mic)?) } else { None };
     let mut pace = Pace(Instant::now());
     let mut bits = sh.bits.load(Relaxed);
     let mut enc = opus.encoder(bits)?;
@@ -239,7 +240,7 @@ pub fn listen(opus: Opus, sh: &Shared, mut send: impl FnMut(Frame)) -> Result<()
 pub fn play(sh: &Shared) -> Result<(), String> {
     let turn = sh.turn.load(Relaxed);
     let ports = sh.ports.lock().unwrap().clone();
-    let mut out = if ports.tone.is_none() { Some(Pulse::open(false, &ports.out)?) } else { None };
+    let mut out = if ports.tone.is_none() { Some(Sound::open(false, &ports.out)?) } else { None };
     let mut file = match ports.file.as_str() {
         "" => None,
         f => std::fs::File::create(f).ok(),
@@ -324,7 +325,7 @@ impl Check {
         crate::net::spawn("microphone", move || {
             let mut mic = match ports.tone {
                 Some(_) => None,
-                None => match Pulse::open(true, &ports.mic) {
+                None => match Sound::open(true, &ports.mic) {
                     Ok(m) => Some(m),
                     Err(e) => return tell(Err(e)),
                 },
@@ -407,7 +408,7 @@ impl Chime {
         let over = Arc::new(AtomicBool::new(false));
         let (stop, device) = (over.clone(), device.to_string());
         crate::net::spawn("ring", move || {
-            let Ok(mut out) = Pulse::open(false, &device) else { return };
+            let Ok(mut out) = Sound::open(false, &device) else { return };
             // Two soft notes, then a rest.
             for i in 0u64.. {
                 if stop.load(Relaxed) {

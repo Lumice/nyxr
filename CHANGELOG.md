@@ -33,6 +33,7 @@
 - Voice channels and calls: join, mute, deafen, ring a friend, see who talks, a
   volume for each person, and a choice of microphone and speakers. As their roles
   allow, moderators can mute people, move them or take them out.
+- nyxr runs on Windows 10 and 11.
 - Noise removal for your microphone. It runs on your computer.
 - Buttons have icons. Rest the pointer on one for its name and key. Settings, Look
   brings the words back.

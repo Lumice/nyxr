@@ -15,16 +15,14 @@ mod wire;
 pub use cues::{Cue, Cues};
 pub use sound::{Check, Chime, Ports};
 
-use crate::net::{dial, poll, spawn, Sock};
+use crate::net::{dial, spawn, Sock};
+use crate::os::{poll, raw, watch, Wake};
 use detour::Detour;
 use lib::Opus;
 use line::Line;
 use sound::{Frame, Shared, Voice};
 use std::collections::HashMap;
-use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, UdpSocket};
-use std::os::fd::AsRawFd;
-use std::os::unix::net::UnixStream;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
@@ -84,7 +82,7 @@ enum Order {
 /// A call, until it is dropped.
 pub struct Call {
     orders: mpsc::Sender<Order>,
-    wake: UnixStream,
+    wake: Wake,
     shared: Arc<Shared>,
 }
 
@@ -107,15 +105,12 @@ impl Call {
         shared.bits.store(choice.bits, Relaxed);
         let (orders, rx) = mpsc::channel();
         let (frames_tx, frames) = mpsc::channel();
-        let (wake, waked) = UnixStream::pair().map_err(|e| e.to_string())?;
-        for s in [&wake, &waked] {
-            s.set_nonblocking(true).map_err(|e| e.to_string())?;
-        }
+        let (wake, waked) = Wake::pair().map_err(|e| e.to_string())?;
         let tell: Arc<dyn Fn(News) + Send + Sync> = Arc::new(tell);
 
         *shared.ports.lock().unwrap() = choice.ports;
         let (sh, t) = (shared.clone(), tell.clone());
-        let nudge = wake.try_clone().map_err(|e| e.to_string())?;
+        let nudge = wake.again().map_err(|e| e.to_string())?;
         sound::start(
             "microphone",
             shared.clone(),
@@ -123,7 +118,7 @@ impl Call {
             move || {
                 sound::listen(opus, &sh, |f| {
                     let _ = frames_tx.send(f);
-                    let _ = (&nudge).write(&[0]);
+                    nudge.ring();
                 })
             },
         );
@@ -131,7 +126,7 @@ impl Call {
         sound::start("speakers", shared.clone(), move |e| t(News::Trouble(e)), move || sound::play(&sh));
 
         let sh = shared.clone();
-        let nudge = wake.try_clone().map_err(|e| e.to_string())?;
+        let nudge = wake.again().map_err(|e| e.to_string())?;
         spawn("call", move || {
             let talking = (vec![], false);
             let mut run = Run {
@@ -156,7 +151,7 @@ impl Call {
 
     fn order(&self, o: Order) {
         let _ = self.orders.send(o);
-        let _ = (&self.wake).write(&[0]);
+        self.wake.ring();
     }
     pub fn quiet(&self, muted: bool, deaf: bool) {
         self.shared.muted.store(muted || deaf, Relaxed);
@@ -199,7 +194,7 @@ impl Call {
 impl Drop for Call {
     fn drop(&mut self) {
         self.shared.over.store(true, Relaxed);
-        let _ = (&self.wake).write(&[0]);
+        self.wake.ring();
     }
 }
 
@@ -216,9 +211,9 @@ struct Run {
     shared: Arc<Shared>,
     orders: mpsc::Receiver<Order>,
     frames: mpsc::Receiver<Frame>,
-    wake: UnixStream,
+    wake: Wake,
     /// The other end of `wake`, for threads that look for another way.
-    nudge: UnixStream,
+    nudge: Wake,
     tell: Arc<dyn Fn(News) + Send + Sync>,
     volumes: HashMap<u64, f32>,
     talking: (Vec<u64>, bool),
@@ -468,21 +463,17 @@ impl Run {
     }
 
     fn rest(&self, until: Instant) {
-        let mut fds = [libc::pollfd { fd: self.wake.as_raw_fd(), events: libc::POLLIN, revents: 0 }];
-        poll(&mut fds, until.saturating_duration_since(Instant::now()));
-        self.drain();
-    }
-    fn drain(&self) {
-        let mut sink = [0; 64];
-        while matches!((&self.wake).read(&mut sink), Ok(n) if n > 0) {}
+        poll(&mut [self.wake.watch()], until.saturating_duration_since(Instant::now()));
+        self.wake.drain();
     }
 
     fn connect(&mut self, grant: &mut Grant, was_live: &mut bool) -> End {
         let secret = grant.key.as_deref().map(crypto::Secret::new);
         let base = grant.endpoint.trim_end_matches('/');
         let url = format!(
-            "{base}/rtc?access_token={}&auto_subscribe=0&sdk=rust&version=2.0.0&protocol=15&os=Linux",
-            grant.token
+            "{base}/rtc?access_token={}&auto_subscribe=0&sdk=rust&version=2.0.0&protocol=15&os={}",
+            grant.token,
+            crate::os::NAME
         );
         let mut ws = match dial(&url) {
             Ok(w) => w,
@@ -556,7 +547,7 @@ impl Run {
                 }
             }
             // The person.
-            self.drain();
+            self.wake.drain();
             if self.shared.over.load(Relaxed) {
                 let _ = ws.send(Ws::binary(wire::leave()));
                 let _ = ws.close(None);
@@ -650,16 +641,12 @@ impl Run {
             }
             let blocked = blocked(&mut ws);
 
-            let read = |fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
-            let mut fds = vec![read(ws_fd), read(self.wake.as_raw_fd())];
-            if blocked {
-                fds[0].events |= libc::POLLOUT;
-            }
-            fds.extend(s.up.socks.iter().chain(&s.down.socks).map(|k| read(k.0.as_raw_fd())));
+            let mut fds = vec![watch(ws_fd, blocked), self.wake.watch()];
+            fds.extend(s.up.socks.iter().chain(&s.down.socks).map(|k| watch(raw(&k.0), false)));
             let mut until = next_ping.min(s.up.due).min(s.down.due);
             for d in s.up.detours.iter().chain(&s.down.detours) {
                 let (fd, more) = d.waits();
-                fds.push(libc::pollfd { events: libc::POLLIN | if more { libc::POLLOUT } else { 0 }, ..read(fd) });
+                fds.push(watch(fd, more));
                 until = d.due().map_or(until, |t| until.min(t));
             }
             until = detour.map_or(until, |t| until.min(t));
@@ -686,14 +673,14 @@ impl Run {
         let tag = name.clone();
         leg.tried.push(name);
         let (side, found) = (leg.side, found.clone());
-        let Ok(nudge) = self.nudge.try_clone() else { return };
+        let Ok(nudge) = self.nudge.again() else { return };
         if direct && shut("tcp") {
             return;
         }
         spawn("detour", move || match f() {
             Ok(d) => {
                 let _ = found.send((side, d));
-                let _ = (&nudge).write(&[0]);
+                nudge.ring();
             }
             Err(e) if cfg!(test) => println!("no way around by {tag}: {e}"),
             Err(_) => {}

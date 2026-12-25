@@ -2,12 +2,12 @@
 //! TCP or TLS to a relay (TURN, RFC 8656), which goes on with UDP from there. They are
 //! only opened when UDP hasn't worked for a moment.
 
+use crate::os::{raw, Fd};
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 use std::collections::VecDeque;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, ToSocketAddrs};
-use std::os::fd::{AsRawFd, RawFd};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use str0m::net::{Protocol, TcpType};
@@ -277,9 +277,9 @@ impl Detour {
     }
 
     /// What to wait for: its handle, and whether there is something left to send.
-    pub fn waits(&self) -> (RawFd, bool) {
+    pub fn waits(&self) -> (Fd, bool) {
         let more = !self.wait.is_empty() || matches!(&self.link, Link::Tls(s) if s.conn.wants_write());
-        (self.link.tcp().as_raw_fd(), more)
+        (raw(self.link.tcp()), more)
     }
     pub fn due(&self) -> Option<Instant> {
         self.relay.as_ref().map(|t| t.renew)

@@ -250,9 +250,7 @@ pub fn run(path: &str) {
             }
             "cpu" => {
                 // Since the last time this was asked.
-                let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
-                unsafe { libc::clock_gettime(libc::CLOCK_PROCESS_CPUTIME_ID, &mut t) };
-                let now = t.tv_sec as f64 * 1000.0 + t.tv_nsec as f64 / 1e6;
+                let now = crate::os::cpu();
                 println!("cpu {arg}: {:.1} ms", now - cpu);
                 cpu = now;
             }

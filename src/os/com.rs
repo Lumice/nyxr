@@ -1,0 +1,156 @@
+//! Just enough COM, the way Windows hands out its larger parts, to open files and
+//! sound devices. An object is a pointer to a table of functions, so a function is
+//! found by its place in that table. The places are fixed for all time and written
+//! down in the headers named next to them.
+
+use super::windows::text;
+use std::ffi::c_void;
+use std::path::PathBuf;
+use std::ptr::null_mut;
+use windows_sys::core::{GUID, HRESULT};
+use windows_sys::Win32::System::Com::*;
+use windows_sys::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
+use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+
+type Res<T> = Result<T, HRESULT>;
+
+/// This thread uses COM, until it is dropped.
+pub struct Com(bool);
+
+impl Com {
+    /// For dialogs and everything else that has a window.
+    pub fn start() -> Com {
+        Com::with(COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE)
+    }
+    /// For sound.
+    pub fn free() -> Com {
+        Com::with(COINIT_MULTITHREADED)
+    }
+    fn with(how: i32) -> Com {
+        // SAFETY: no preconditions. Undone by the same thread, as this holds no Send.
+        Com(unsafe { CoInitializeEx(null_mut(), how as u32) } >= 0)
+    }
+}
+impl Drop for Com {
+    fn drop(&mut self) {
+        if self.0 {
+            // SAFETY: goes with a CoInitializeEx that worked.
+            unsafe { CoUninitialize() };
+        }
+    }
+}
+
+/// An object, let go of when dropped. Never null.
+pub struct Obj(*mut c_void);
+
+impl Drop for Obj {
+    fn drop(&mut self) {
+        // SAFETY: place 2 of every object, Release.
+        unsafe { self.at::<unsafe extern "system" fn(*mut c_void) -> u32>(2)(self.0) };
+    }
+}
+
+impl Obj {
+    pub fn make(class: &GUID, kind: &GUID) -> Res<Obj> {
+        // SAFETY: valid ids and a valid place for the result.
+        unsafe { Obj::got(|p| CoCreateInstance(class, null_mut(), CLSCTX_ALL, kind, p)) }
+    }
+    /// Takes an object that `f` puts into the place it is given.
+    pub fn got(f: impl FnOnce(*mut *mut c_void) -> HRESULT) -> Res<Obj> {
+        let mut p = null_mut();
+        ok(f(&mut p))?;
+        if p.is_null() {
+            return Err(-1);
+        }
+        Ok(Obj(p))
+    }
+    pub fn ptr(&self) -> *mut c_void {
+        self.0
+    }
+    /// The function at place `n`.
+    ///
+    /// # Safety
+    /// `F` must be the type of that function, and gets `ptr()` first.
+    pub unsafe fn at<F: Copy>(&self, n: usize) -> F {
+        const { assert!(size_of::<F>() == size_of::<usize>()) };
+        let table = *self.0.cast::<*const *const c_void>();
+        std::mem::transmute_copy(&*table.add(n))
+    }
+}
+
+pub fn ok(r: HRESULT) -> Res<()> {
+    if r < 0 {
+        Err(r)
+    } else {
+        Ok(())
+    }
+}
+
+/// Reads a text and frees it.
+///
+/// # Safety
+/// `p` must be null or a text from COM that ends with zero.
+pub unsafe fn taken(p: *mut u16) -> String {
+    let s = text(p);
+    CoTaskMemFree(p.cast());
+    s
+}
+
+/// The window to put a dialog on: ours, if it is in front.
+fn owner() -> *mut c_void {
+    // SAFETY: no preconditions, and a valid place for the result.
+    unsafe {
+        let w = GetForegroundWindow();
+        let mut pid = 0;
+        let thread = GetWindowThreadProcessId(w, &mut pid);
+        if pid == GetCurrentProcessId() && thread != GetCurrentThreadId() {
+            w
+        } else {
+            null_mut()
+        }
+    }
+}
+
+type Get<T> = unsafe extern "system" fn(*mut c_void, *mut T) -> HRESULT;
+type Set<T> = unsafe extern "system" fn(*mut c_void, T) -> HRESULT;
+type With<A, T> = unsafe extern "system" fn(*mut c_void, A, *mut T) -> HRESULT;
+
+/// Asks for files. None picked is not a mistake.
+pub fn pick(many: bool) -> Result<Vec<PathBuf>, String> {
+    let _com = Com::start();
+    choose(many).map_err(|e| format!("Windows could not show its file dialog ({e:#x})."))
+}
+
+fn choose(many: bool) -> Res<Vec<PathBuf>> {
+    const DIALOG: GUID = GUID::from_u128(0xdc1c5a9c_e88a_4dde_a5a1_60f82a20aef7);
+    const I_OPEN: GUID = GUID::from_u128(0xd57c7288_d4ad_4768_be02_9d969532d960);
+    // FOS_NOCHANGEDIR, FOS_FORCEFILESYSTEM, FOS_FILEMUSTEXIST, FOS_ALLOWMULTISELECT
+    const HOW: u32 = 0x8 | 0x40 | 0x1000;
+    const MANY: u32 = 0x200;
+    /// ERROR_CANCELLED as COM says it.
+    const CANCELLED: HRESULT = 0x8007_04c7_u32 as HRESULT;
+    const SIGDN_FILESYSPATH: i32 = 0x8005_8000_u32 as i32;
+    // SAFETY: IFileOpenDialog, IShellItemArray and IShellItem in shobjidl_core.h.
+    unsafe {
+        let d = Obj::make(&DIALOG, &I_OPEN)?;
+        let mut now = 0u32;
+        ok(d.at::<Get<u32>>(10)(d.ptr(), &mut now))?;
+        ok(d.at::<Set<u32>>(9)(d.ptr(), now | HOW | if many { MANY } else { 0 }))?;
+        match d.at::<Set<*mut c_void>>(3)(d.ptr(), owner()) {
+            CANCELLED => return Ok(vec![]),
+            r => ok(r)?,
+        }
+        let list = Obj::got(|p| d.at::<Get<*mut c_void>>(27)(d.ptr(), p))?;
+        let mut n = 0u32;
+        ok(list.at::<Get<u32>>(7)(list.ptr(), &mut n))?;
+        let mut out = vec![];
+        for i in 0..n {
+            let item = Obj::got(|p| list.at::<With<u32, *mut c_void>>(8)(list.ptr(), i, p))?;
+            let mut s: *mut u16 = null_mut();
+            if item.at::<With<i32, *mut u16>>(5)(item.ptr(), SIGDN_FILESYSPATH, &mut s) >= 0 {
+                out.push(PathBuf::from(taken(s)));
+            }
+        }
+        Ok(out)
+    }
+}

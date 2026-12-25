@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Walks the real client through a fake Fluxer without opening a window.
 
-Usage: tour.py [--bin target/debug/nyxr] [--only NAME] [--out DIR]
+Usage: tour.py [--bin target/debug/nyxr] [--only NAME] [--out DIR] [--jobs N]
 Every file in tests/tours runs at the same time, each with its own server and
 settings. A tour fails if the client crashes, a partial repaint differs from a
 full one, a request is wrong or missing, or the session reaches the media host.
@@ -111,7 +111,8 @@ def run(tour, binary, out):
         conf = pathlib.Path(d, "nyxr")
         conf.mkdir()
         (conf / "config.toml").write_text(f'instance = "{base}"\n')
-        env = {**os.environ, "XDG_CONFIG_HOME": d, "XDG_CACHE_HOME": d + "/cache"}
+        env = {**os.environ, "XDG_CONFIG_HOME": d, "XDG_CACHE_HOME": d + "/cache",
+               "APPDATA": d, "LOCALAPPDATA": str(pathlib.Path(d, "cache"))}
         server = subprocess.Popen([sys.executable, HERE / "mock_server.py", "--port", str(port), *(["--lose"] if tour.stem == "returning" else [])], stdout=subprocess.PIPE, text=True)
         try:
             server.stdout.readline()
@@ -122,6 +123,8 @@ def run(tour, binary, out):
             return tour.stem, ["took longer than 90 seconds"]
         finally:
             server.kill()
+        if not (conf / "session").exists():
+            bad.append("the session was not saved")
     if p.returncode:
         bad.append(f"exit {p.returncode}: {p.stderr.strip()[-600:]}")
     bad += [x for x in p.stderr.splitlines() if "skipped an event" in x]
@@ -146,11 +149,12 @@ ap.add_argument("--bin", default=HERE.parent / "target/debug/nyxr")
 ap.add_argument("--only")
 ap.add_argument("--verbose", action="store_true", help="show what the client said and asked for")
 ap.add_argument("--out", type=pathlib.Path)
+ap.add_argument("--jobs", type=int, default=12, help="how many tours run at the same time")
 opt = ap.parse_args()
 tours = [t for t in sorted((HERE / "tours").glob("*.txt")) if opt.only in (None, t.stem)]
 if not tours:
     sys.exit("no such tour")
-with concurrent.futures.ThreadPoolExecutor(12) as pool:
+with concurrent.futures.ThreadPoolExecutor(opt.jobs) as pool:
     results = list(pool.map(lambda t: run(t, pathlib.Path(opt.bin).resolve(), opt.out and opt.out.resolve()), tours))
 for name, bad in results:
     print(f"{'FAIL' if bad else 'ok  '} {name}")

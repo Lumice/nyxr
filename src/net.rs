@@ -5,13 +5,11 @@
 use crate::images::{self, Decoded, ImgReq};
 use crate::keep::{Keep, Kept};
 use crate::model::*;
+use crate::os::{poll, watch, Wake};
 use crate::stage::StageEv;
 use serde::de::DeserializeOwned;
 use serde_json::{json, value::RawValue, Value};
-use std::io::{Read, Write};
 use std::net::TcpStream;
-use std::os::fd::AsRawFd;
-use std::os::unix::net::UnixStream;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 use tungstenite::{protocol::WebSocketConfig, stream::MaybeTlsStream, Message as Ws, WebSocket};
@@ -241,13 +239,13 @@ pub struct Http {
     pub per_server: Option<Vec<Vec<String>>>,
 }
 
-const UA: &str = concat!("nyxr/", env!("CARGO_PKG_VERSION"), " (Linux)");
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn agent() -> ureq::Agent {
     ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
             .http_status_as_error(false)
-            .user_agent(UA)
+            .user_agent(format!("nyxr/{VERSION} ({})", crate::os::NAME))
             .timeout_connect(Some(Duration::from_secs(10)))
             .timeout_global(Some(Duration::from_secs(120)))
             .max_idle_connections(4)
@@ -397,12 +395,12 @@ pub struct Net {
     api: mpsc::Sender<Job>,
     post: mpsc::Sender<Job>,
     img: mpsc::Sender<ImgReq>,
-    cmd: Option<(mpsc::Sender<Value>, UnixStream)>,
+    cmd: Option<(mpsc::Sender<Value>, Wake)>,
     pub tx: Tx,
 }
 
 pub fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
-    let _ = std::thread::Builder::new().name(name.into()).stack_size(512 << 10).spawn(f);
+    let _ = std::thread::Builder::new().name(name.into()).stack_size(crate::os::STACK).spawn(f);
 }
 
 impl Net {
@@ -451,15 +449,14 @@ impl Net {
     pub fn gateway(&self, op: u8, d: Value) {
         if let Some((tx, wake)) = &self.cmd {
             let _ = tx.send(json!({"op": op, "d": d}));
-            let _ = (&*wake).write_all(&[1]);
+            wake.ring();
         }
     }
 
     pub fn connect(&mut self, token: String) {
         self.http.set_token(&token);
         let (tx, rx) = mpsc::channel();
-        let Ok((a, b)) = UnixStream::pair() else { return };
-        let _ = b.set_nonblocking(true);
+        let Ok((a, b)) = Wake::pair() else { return };
         self.cmd = Some((tx, a));
         let (url, ev) = (self.http.gateway.clone(), self.tx.clone());
         spawn("gateway", move || gateway(url, token, rx, b, ev));
@@ -529,7 +526,7 @@ struct Session {
     me: Id,
 }
 
-fn gateway(url: String, token: String, rx: mpsc::Receiver<Value>, wake: UnixStream, tx: Tx) {
+fn gateway(url: String, token: String, rx: mpsc::Receiver<Value>, wake: Wake, tx: Tx) {
     let mut ses = Session { id: String::new(), seq: None, me: 0 };
     let mut delay = 1;
     loop {
@@ -547,12 +544,6 @@ fn gateway(url: String, token: String, rx: mpsc::Receiver<Value>, wake: UnixStre
         std::thread::sleep(Duration::from_secs(delay));
         delay = (delay * 2).min(60);
     }
-}
-
-pub fn poll(fds: &mut [libc::pollfd], timeout: Duration) {
-    let ms = timeout.as_millis().min(i32::MAX as u128) as i32 + 1;
-    // SAFETY: fds is a valid, exclusively borrowed slice for the call.
-    unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, ms) };
 }
 
 pub type Sock = WebSocket<MaybeTlsStream<TcpStream>>;
@@ -582,26 +573,19 @@ pub fn dial(url: &str) -> Res<Sock> {
 }
 
 /// Makes a web socket never wait, and gives what to poll instead.
-pub fn nonblocking(ws: &Sock) -> Option<i32> {
+pub fn nonblocking(ws: &Sock) -> Option<crate::os::Fd> {
     let tcp = match ws.get_ref() {
         MaybeTlsStream::Plain(s) => s,
         MaybeTlsStream::Rustls(s) => &s.sock,
         _ => return None,
     };
     tcp.set_nonblocking(true).ok()?;
-    Some(tcp.as_raw_fd())
+    Some(crate::os::raw(tcp))
 }
 
 const HEARTBEAT_GRACE: Duration = Duration::from_secs(12);
 
-fn run_gateway(
-    url: &str,
-    token: &str,
-    rx: &mpsc::Receiver<Value>,
-    wake: &UnixStream,
-    tx: &Tx,
-    ses: &mut Session,
-) -> End {
+fn run_gateway(url: &str, token: &str, rx: &mpsc::Receiver<Value>, wake: &Wake, tx: &Tx, ses: &mut Session) -> End {
     let sep = if url.contains('?') { "&" } else { "/?" };
     let mut ws = match dial(&format!("{url}{sep}v=1&encoding=json")) {
         Ok(w) => w,
@@ -699,21 +683,15 @@ fn run_gateway(
         if let Some(t) = unacked {
             until = until.min(t + HEARTBEAT_GRACE);
         }
-        let out = if blocked { libc::POLLOUT } else { 0 };
-        let mut fds = [
-            libc::pollfd { fd, events: libc::POLLIN | out, revents: 0 },
-            libc::pollfd { fd: wake.as_raw_fd(), events: libc::POLLIN, revents: 0 },
-        ];
-        poll(&mut fds, until.saturating_duration_since(Instant::now()));
-        let mut sink = [0; 64];
-        while matches!((&*wake).read(&mut sink), Ok(n) if n > 0) {}
+        poll(&mut [watch(fd, blocked), wake.watch()], until.saturating_duration_since(Instant::now()));
+        wake.drain();
     }
 }
 
 fn identify(token: &str) -> Value {
     json!({"op": 2, "d": {
         "token": token,
-        "properties": {"os": "Linux", "browser": "nyxr", "device": "desktop", "e2ee_capable": true},
+        "properties": {"os": crate::os::NAME, "browser": "nyxr", "device": "desktop", "e2ee_capable": true},
         // Merged reactions, threads, and the Favorites collection.
         "flags": 1 << 1 | 1 << 2 | 1 << 4 | 1 << 5,
         // Things this client doesn't show, so they never cross the network.
@@ -980,7 +958,7 @@ pub fn fake(api: String) -> (Net, mpsc::Receiver<Ev>, mpsc::Receiver<Value>) {
     let tx = Mutex::new(tx);
     let mut net = Net::start(http, Arc::new(move |e| drop(tx.lock().unwrap().send(e))));
     let (cmd, sent) = mpsc::channel();
-    net.cmd = Some((cmd, UnixStream::pair().unwrap().0));
+    net.cmd = Some((cmd, Wake::pair().unwrap().0));
     (net, rx, sent)
 }
 

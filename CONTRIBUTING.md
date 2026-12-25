@@ -23,6 +23,15 @@ test with a script on a real account.
 - **Privacy.** The session is sent to the API and gateway only, never to the
   media host. The tour checks this.
 
+Code that asks where it runs belongs in `src/os/`, once for each system and under the
+same name. From Linux you can check the other half, with the `x86_64-pc-windows-gnu`
+target of Rust, a MinGW compiler and CMake:
+
+    cargo clippy --all-targets --target x86_64-pc-windows-gnu -- -D warnings
+
+On Windows, `cargo test -- --ignored time` checks your real speakers and microphone:
+it plays a second of silence and listens for a second.
+
 Changed something in `src/voice/`? `tests/voice.py LIVEKIT_SERVER` holds real
 calls against LiveKit on your computer, without your microphone or speakers. It
 needs the `livekit-server` program and the Python packages `livekit` and `numpy`.
@@ -67,4 +76,5 @@ needs the `livekit-server` program and the Python packages `livekit` and `numpy`
 | `src/model.rs` | What Fluxer sends |
 | `src/theme.rs`, `src/prefs.rs` | Themes, synced favourites |
 | `src/tint.rs`, `src/maker.rs` | Contrast and colour sums, making and sharing themes |
+| `src/os/` | Everything that depends on the system: `unix.rs`, `pulse.rs`, and the rest for Windows |
 | `src/window.rs`, `src/script.rs` | The real window, and the one for tests |

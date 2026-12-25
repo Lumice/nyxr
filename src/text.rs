@@ -448,8 +448,7 @@ impl Installed {
         let list = |regions: &[&str]| -> &'static [&'static str] {
             let mut v: Vec<&'static str> = Vec::new();
             for r in regions {
-                for f in ["Noto Sans CJK", "Noto Sans", "Source Han Sans", "Noto Serif CJK"] {
-                    let name = format!("{f} {r}");
+                for name in crate::os::cjk(r) {
                     if db.faces().any(|x| x.families.iter().any(|(n, _)| *n == name)) {
                         // Built once per run, so leaking a few names is fine.
                         v.push(name.leak());
@@ -509,7 +508,8 @@ fn ct(c: Color) -> CtColor {
 
 impl Fonts {
     pub fn new() -> Fonts {
-        let (locale, pristine) = FontSystem::new().into_locale_and_db();
+        let (locale, mut pristine) = FontSystem::new().into_locale_and_db();
+        crate::os::stand_ins(&mut pristine);
         Fonts {
             fs: Self::system(&locale, &pristine),
             pristine,
@@ -1046,5 +1046,21 @@ mod font_tests {
                 was = c.index;
             }
         }
+    }
+
+    #[test]
+    fn an_emoji_is_drawn_in_colour() {
+        let mut f = Fonts::new();
+        if !f.fs.db().faces().any(|x| x.families.iter().any(|(n, _)| n == EMOJI_FONT)) {
+            if cfg!(windows) {
+                panic!("Windows always has one");
+            }
+            return;
+        }
+        let clip = Rect::new(0, 0, 60, 60);
+        let mut buf = vec![0xff00_0000; 60 * 60];
+        f.text(&mut Canvas { buf: &mut buf, w: 60, clip }, "🎉", 4, 30, 50, "Noto Sans", 32.0, false, 0xffff_ffff);
+        let coloured = buf.iter().filter(|p| (*p >> 16 & 255).abs_diff(*p & 255) > 40).count();
+        assert!(coloured > 50, "{coloured} pixels");
     }
 }

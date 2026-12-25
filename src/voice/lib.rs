@@ -1,31 +1,16 @@
-//! The two system libraries of a call: Opus packs sound, and PulseAudio's simple
-//! interface (which PipeWire speaks too) reaches the microphone and the speakers.
-//! They are loaded when a call starts, so nyxr runs without them, builds without
-//! them, and has nothing of them in memory outside a call.
+//! Opus, which packs the sound of a call. On Linux it is loaded when a call starts,
+//! so nyxr runs without it, builds without it, and has nothing of it in memory
+//! outside a call. On Windows it is part of the program.
 
-use std::ffi::{c_char, c_int, c_void, CString};
-use std::ptr::{null, null_mut};
+use crate::os::library;
+use std::ffi::{c_int, c_void};
+use std::ptr::null;
 
 type Res<T> = Result<T, String>;
 
-/// Looks a library up, and its functions. It is never closed again: dlopen counts,
-/// and a second call finds it where it was.
-fn open(names: &[&str], what: &str) -> Res<*mut c_void> {
-    for n in names {
-        let n = CString::new(*n).map_err(|e| e.to_string())?;
-        // SAFETY: a C string; loading these well-known libraries has no side effects we depend on.
-        let h = unsafe { libc::dlopen(n.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
-        if !h.is_null() {
-            return Ok(h);
-        }
-    }
-    Err(format!("{what} is not installed ({})", names[0]))
-}
-
 /// SAFETY: `T` must be the function pointer type of `name` in the library.
 unsafe fn find<T: Copy>(lib: *mut c_void, name: &str) -> Res<T> {
-    let c = CString::new(name).map_err(|e| e.to_string())?;
-    let p = libc::dlsym(lib, c.as_ptr());
+    let p = crate::os::symbol(lib, name);
     if p.is_null() {
         return Err(format!("{name} is missing"));
     }
@@ -56,7 +41,7 @@ const LONGEST: usize = 5760;
 
 impl Opus {
     pub fn load() -> Res<Opus> {
-        let l = open(&["libopus.so.0", "libopus.so"], "Opus, which packs the sound of a call,")?;
+        let l = library(&["libopus.so.0", "libopus.so"], "Opus, which packs the sound of a call,")?;
         // SAFETY: the types are those in opus.h.
         unsafe {
             Ok(Opus {
@@ -176,99 +161,34 @@ impl Drop for Decoder {
     }
 }
 
-// ---- PulseAudio ----
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-#[repr(C)]
-struct Spec {
-    format: c_int,
-    rate: u32,
-    channels: u8,
-}
-
-#[repr(C)]
-struct Buffer {
-    max: u32,
-    target: u32,
-    prebuf: u32,
-    minreq: u32,
-    fragment: u32,
-}
-
-type New = unsafe extern "C" fn(
-    *const c_char,
-    *const c_char,
-    c_int,
-    *const c_char,
-    *const c_char,
-    *const Spec,
-    *const c_void,
-    *const Buffer,
-    *mut c_int,
-) -> *mut c_void;
-
-/// A stream from the microphone or to the speakers.
-pub struct Pulse {
-    p: *mut c_void,
-    read: unsafe extern "C" fn(*mut c_void, *mut c_void, usize, *mut c_int) -> c_int,
-    write: unsafe extern "C" fn(*mut c_void, *const c_void, usize, *mut c_int) -> c_int,
-    free: Destroy,
-}
-
-impl Pulse {
-    /// An empty `device` is the one the system would pick.
-    pub fn open(mic: bool, device: &str) -> Res<Pulse> {
-        let l = open(&["libpulse-simple.so.0", "libpulse-simple.so"], "PulseAudio's library")?;
-        let c = |s: &str| CString::new(s).map_err(|e| e.to_string());
-        let (app, dev) = (c("nyxr")?, c(device)?);
-        let name = c(if mic { "Microphone" } else { "Voice call" })?;
-        let channels = if mic { 1 } else { 2 };
-        // 5: 32-bit floats, little end first.
-        let spec = Spec { format: 5, rate: 48000, channels };
-        let ms = |n: u32| n * 48 * 4 * u32::from(channels);
-        let any = u32::MAX;
-        let buf = Buffer { max: any, target: ms(40), prebuf: any, minreq: any, fragment: ms(10) };
-        // SAFETY: the types are those in pulse/simple.h, and everything passed outlives the call.
-        unsafe {
-            let new: New = find(l, "pa_simple_new")?;
-            let (read, write, free) =
-                (find(l, "pa_simple_read")?, find(l, "pa_simple_write")?, find(l, "pa_simple_free")?);
-            let mut err = 0;
-            let p = new(
-                null(),
-                app.as_ptr(),
-                if mic { 2 } else { 1 },
-                if device.is_empty() { null() } else { dev.as_ptr() },
-                name.as_ptr(),
-                &spec,
-                null(),
-                &buf,
-                &mut err,
-            );
-            if p.is_null() {
-                let what = if mic { "microphone" } else { "speakers" };
-                // 5: there is no such thing.
-                let why = if err == 5 { "not found".into() } else { format!("error {err}") };
-                return Err(format!("could not open the {what}: {why}"));
+    #[test]
+    fn a_tone_comes_out_of_opus_again() {
+        let opus = match Opus::load() {
+            Ok(o) => o,
+            // On Linux it is optional.
+            Err(e) if cfg!(unix) => return eprintln!("skipped: {e}"),
+            Err(e) => panic!("{e}"),
+        };
+        let (mut enc, mut dec) = (opus.encoder(64000).unwrap(), opus.decoder().unwrap());
+        let mut out = vec![];
+        for n in 0..50 {
+            let tone: Vec<f32> = (0..960).map(|i| ((n * 960 + i) as f32 * 0.0576).sin() * 0.3).collect();
+            let packet = enc.encode(&tone).unwrap();
+            assert_eq!(opus.length(&packet), Some(960));
+            match n {
+                // One is lost.
+                30 => dec.conceal(None, 960, &mut out),
+                _ => dec.decode(&packet, &mut out),
             }
-            Ok(Pulse { p, read, write, free })
         }
-    }
-
-    /// Waits until `out` is full.
-    pub fn read(&mut self, out: &mut [f32]) -> bool {
-        // SAFETY: the buffer is valid for its size in bytes.
-        unsafe { (self.read)(self.p, out.as_mut_ptr().cast(), size_of_val(out), null_mut()) == 0 }
-    }
-    /// Waits until there is room for `sound`.
-    pub fn write(&mut self, sound: &[f32]) -> bool {
-        // SAFETY: as above.
-        unsafe { (self.write)(self.p, sound.as_ptr().cast(), size_of_val(sound), null_mut()) == 0 }
-    }
-}
-
-impl Drop for Pulse {
-    fn drop(&mut self) {
-        // SAFETY: made by pa_simple_new, freed once.
-        unsafe { (self.free)(self.p) };
+        assert_eq!(out.len(), 50 * 960 * 2);
+        let late = &out[40 * 960 * 2..];
+        let rms = (late.iter().map(|s| s * s).sum::<f32>() / late.len() as f32).sqrt();
+        assert!((0.17..0.25).contains(&rms), "{rms}");
+        assert_eq!(opus.length(&[]), None);
     }
 }

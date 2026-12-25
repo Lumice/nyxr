@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/nyxr.svg" width="112" alt=""></p>
 <h1 align="center">nyxr</h1>
-<p align="center">A small native client for <a href="https://fluxer.com">Fluxer</a> on Linux.</p>
+<p align="center">A small native client for <a href="https://fluxer.com">Fluxer</a> on Linux and Windows.</p>
 
 ![The Wired theme](docs/wired.png)
 
@@ -95,6 +95,32 @@ Optional programs it uses when present: `wl-clipboard` (paste and copy),
 Calls need `libopus` and the PulseAudio client library, which most desktops
 already have, and PipeWire or PulseAudio. The list of microphones and speakers
 needs `pactl`.
+
+### Windows
+
+nyxr runs on 64-bit Windows 10 and 11. This is new and has been tried much less than
+the Linux version, so please report what goes wrong. Download the zip file of the latest release,
+unpack it where you like and start `nyxr.exe`. There is nothing to install. To
+remove it, delete it and the two folders below. Nobody has signed the program, so
+Windows may warn you the first time: choose "More info", then "Run anyway".
+
+To build it you need Rust, the C++ build tools of Visual Studio, and CMake.
+
+What is different from Linux:
+
+- Settings, themes and the session are in `%APPDATA%\nyxr`, pictures in
+  `%LOCALAPPDATA%\nyxr`. Where this page says `~/.config/nyxr`, read the first.
+- It needs none of the programs above. Only `mpv` is still used for videos when it
+  is in your `PATH`.
+- The themes use fonts that come with Windows, Segoe UI and Consolas, unless you
+  install the ones they name. Emoji look the way Windows draws them, but flat.
+- While a notification is on screen there is an icon next to the clock. A click on
+  either opens the channel.
+- Without a choice in the settings, calls use the devices that Windows has set for
+  communication. Windows may turn other programs down during a call. You can change
+  that in its sound settings, under "Communications".
+
+### First start
 
 Sign in with the button and approve the code in your browser. The session is
 stored in `~/.config/nyxr/session`, readable only by you.
@@ -192,4 +218,5 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Changes are listed in
 
 [AGPL-3.0-or-later](LICENSE). Noise removal uses
 [DPDFNet](https://github.com/ceva-ip/DPDFNet) by Ceva under
-[Apache-2.0](assets/voice.LICENSE).
+[Apache-2.0](assets/voice.LICENSE). The program for Windows contains
+[Opus](https://opus-codec.org) under a [BSD licence](assets/opus.LICENSE).

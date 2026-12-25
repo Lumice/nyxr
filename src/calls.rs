@@ -476,7 +476,7 @@ impl App {
         if self.headless {
             return;
         }
-        self.net.side(|_| Some(Ev::Devices(devices())));
+        self.net.side(|_| Some(Ev::Devices(crate::os::devices())));
     }
 
     /// Takes another microphone or other speakers, also in the middle of a call.
@@ -755,32 +755,6 @@ fn rate(channel: i32) -> i32 {
         // More than this can't be heard in one voice.
         channel.clamp(8000, 128_000)
     }
-}
-
-/// The sound devices there are, as PulseAudio and PipeWire tell it.
-fn devices() -> Vec<Device> {
-    #[derive(Deserialize)]
-    struct Found {
-        name: String,
-        #[serde(default)]
-        description: String,
-    }
-    let ask = |mic: bool| {
-        let what = if mic { "sources" } else { "sinks" };
-        let out = std::process::Command::new("pactl").args(["-f", "json", "list", what]).output();
-        let found: Vec<Found> = out.ok().and_then(|o| serde_json::from_slice(&o.stdout).ok()).unwrap_or_default();
-        // What the speakers play can be recorded too, but nobody means that.
-        let real = found.into_iter().filter(|f| !f.name.ends_with(".monitor"));
-        real.map(|f| Device {
-            mic,
-            name: if f.description.is_empty() { f.name.clone() } else { f.description },
-            id: f.name,
-        })
-        .collect::<Vec<_>>()
-    };
-    let mut v = ask(true);
-    v.extend(ask(false));
-    v
 }
 
 #[cfg(test)]

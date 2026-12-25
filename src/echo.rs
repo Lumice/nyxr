@@ -198,8 +198,8 @@ impl Echo {
             self.left = *near;
             self.near = *near;
             self.echo.fill(0.0);
-            for i in 0..STEP {
-                self.rest[i] = near[i] * self.window[STEP + i] * self.window[STEP + i];
+            for ((rest, x), w) in self.rest.iter_mut().zip(near.iter()).zip(&self.window[STEP..]) {
+                *rest = x * w * w;
             }
             *near = out;
             return;

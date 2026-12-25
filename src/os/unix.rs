@@ -1,0 +1,298 @@
+//! Linux: libc, and small programs that every desktop has.
+
+use crate::calls::Device;
+use crate::net::{spawn, Clip, Ev, Tx};
+use std::ffi::{c_void, CString};
+use std::io::{Read, Write};
+use std::os::fd::{AsRawFd, RawFd};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+pub const NAME: &str = "Linux";
+/// The stack of our threads.
+pub const STACK: usize = 512 << 10;
+
+// ---- the program ----
+
+/// Called first, before any other thread exists.
+pub fn start() {
+    // Few arenas and a fixed mmap threshold keep freed memory from lingering.
+    // SAFETY: called before any other thread exists.
+    unsafe {
+        libc::mallopt(libc::M_ARENA_MAX, 2);
+        libc::mallopt(libc::M_MMAP_THRESHOLD, 128 << 10);
+        libc::mallopt(libc::M_TRIM_THRESHOLD, 256 << 10);
+    }
+}
+
+/// Hands freed heap pages back to the system.
+pub fn give_back_memory() {
+    // SAFETY: malloc_trim has no preconditions.
+    unsafe { libc::malloc_trim(0) };
+}
+
+/// Lets go of the memory of data in the program file. It is read from there again
+/// when it is needed.
+pub fn let_go(data: &'static [u8]) {
+    const PAGE: usize = 4096;
+    let from = data.as_ptr() as usize;
+    let (start, end) = (from.next_multiple_of(PAGE), (from + data.len()) / PAGE * PAGE);
+    // SAFETY: only whole pages of data that nobody ever writes to, so the system
+    // can bring them back unchanged.
+    unsafe { libc::madvise(start as *mut _, end - start, libc::MADV_DONTNEED) };
+}
+
+/// How much of a processor this program has used, in milliseconds.
+pub fn cpu() -> f64 {
+    let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: a valid place for the result.
+    unsafe { libc::clock_gettime(libc::CLOCK_PROCESS_CPUTIME_ID, &mut t) };
+    t.tv_sec as f64 * 1000.0 + t.tv_nsec as f64 / 1e6
+}
+
+/// Local (day number, hour, minute, day, month 0-11, year).
+pub fn local(secs: i64) -> (i64, i32, i32, i32, usize, i32) {
+    let t = secs as libc::time_t;
+    // SAFETY: tm is plain data and localtime_r only writes to it.
+    let tm = unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&t, &mut tm);
+        tm
+    };
+    let day = (secs + tm.tm_gmtoff).div_euclid(86400);
+    (day, tm.tm_hour, tm.tm_min, tm.tm_mday, tm.tm_mon.clamp(0, 11) as usize, tm.tm_year + 1900)
+}
+
+// ---- files ----
+
+fn xdg(var: &str, fallback: &str) -> PathBuf {
+    // Tests can't get at anyone's own files, not even by mistake.
+    if cfg!(test) {
+        return PathBuf::from("/dev/null/nyxr");
+    }
+    let base = std::env::var_os(var).map(PathBuf::from).filter(|p| p.is_absolute());
+    base.unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(fallback)).join("nyxr")
+}
+pub fn config_dir() -> PathBuf {
+    xdg("XDG_CONFIG_HOME", ".config")
+}
+pub fn cache_dir() -> PathBuf {
+    xdg("XDG_CACHE_HOME", ".cache")
+}
+
+/// Makes a new file that only this person can read.
+pub fn private_file(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)
+}
+
+// ---- waiting ----
+
+pub use libc::pollfd as Watched;
+pub type Fd = RawFd;
+
+/// Wakes a thread that waits for its sockets.
+pub struct Wake(UnixStream);
+
+impl Wake {
+    /// The two ends: one to ring, one to wait for.
+    pub fn pair() -> std::io::Result<(Wake, Wake)> {
+        let (a, b) = UnixStream::pair()?;
+        a.set_nonblocking(true)?;
+        b.set_nonblocking(true)?;
+        Ok((Wake(a), Wake(b)))
+    }
+    pub fn again(&self) -> std::io::Result<Wake> {
+        self.0.try_clone().map(Wake)
+    }
+    pub fn ring(&self) {
+        let _ = (&self.0).write(&[0]);
+    }
+    pub fn drain(&self) {
+        let mut sink = [0; 64];
+        while matches!((&self.0).read(&mut sink), Ok(n) if n > 0) {}
+    }
+    pub fn watch(&self) -> Watched {
+        watch(self.0.as_raw_fd(), false)
+    }
+}
+
+pub fn raw(s: &impl AsRawFd) -> Fd {
+    s.as_raw_fd()
+}
+/// Waits for something to read, and if `out` for room to write.
+pub fn watch(fd: Fd, out: bool) -> Watched {
+    Watched { fd, events: libc::POLLIN | if out { libc::POLLOUT } else { 0 }, revents: 0 }
+}
+pub fn poll(fds: &mut [Watched], timeout: Duration) {
+    let ms = timeout.as_millis().min(i32::MAX as u128) as i32 + 1;
+    // SAFETY: fds is a valid, exclusively borrowed slice for the call.
+    unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, ms) };
+}
+
+// ---- the desktop ----
+
+fn detach(mut c: Command) {
+    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    if let Ok(mut child) = c.spawn() {
+        spawn("wait", move || {
+            let _ = child.wait();
+        });
+    }
+}
+
+pub fn open_url(u: &str) {
+    let mut c = Command::new("xdg-open");
+    c.arg(u);
+    detach(c);
+}
+
+/// Plays a video in mpv. False when there is no mpv.
+pub fn mpv(u: &str) -> bool {
+    let mpv = std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join("mpv").is_file()));
+    if mpv {
+        let mut c = Command::new("mpv");
+        c.args(["--force-window=immediate", "--", u]);
+        detach(c);
+    }
+    mpv
+}
+
+pub fn copy(s: &str) {
+    if let Ok(mut c) = Command::new("wl-copy").stdin(Stdio::piped()).stdout(Stdio::null()).spawn() {
+        if let Some(mut i) = c.stdin.take() {
+            let _ = i.write_all(s.as_bytes());
+        }
+        let _ = c.wait();
+    }
+}
+
+pub fn paste(tx: &Tx) {
+    let run = |args: &[&str]| Command::new("wl-paste").args(args).stderr(Stdio::null()).output().map(|o| o.stdout);
+    let Ok(types) = run(&["-l"]) else {
+        return tx(Ev::Failed("Pasting needs wl-clipboard installed.".into()));
+    };
+    let types = String::from_utf8_lossy(&types).into_owned();
+    let has = |t: &str| types.lines().any(|l| l == t);
+    if has("text/plain") || has("text/plain;charset=utf-8") || has("UTF8_STRING") {
+        if let Ok(b) = run(&["-n", "-t", "text"]) {
+            tx(Ev::Clipboard(Clip::Text(String::from_utf8_lossy(&b).into_owned())));
+        }
+        return;
+    }
+    for (mime, name) in [
+        ("image/png", "image.png"),
+        ("image/jpeg", "image.jpg"),
+        ("image/gif", "image.gif"),
+        ("image/webp", "image.webp"),
+    ] {
+        if has(mime) {
+            if let Ok(data) = run(&["-t", mime]) {
+                tx(Ev::Clipboard(Clip::File { name: name.into(), data }));
+            }
+            return;
+        }
+    }
+}
+
+/// Uses whichever desktop file dialog is installed.
+pub fn pick(many: bool) -> Result<Vec<PathBuf>, String> {
+    let tries: [(&str, &[&str]); 2] = [
+        ("kdialog", &["--getopenfilename", ".", "--multiple", "--separate-output"]),
+        ("zenity", &["--file-selection", "--multiple", "--separator=\n"]),
+    ];
+    for (prog, args) in tries {
+        let args = args.iter().filter(|a| many || **a != "--multiple");
+        let Ok(o) = Command::new(prog).args(args).stderr(Stdio::null()).output() else { continue };
+        let found = String::from_utf8_lossy(&o.stdout).into_owned();
+        return Ok(found.lines().filter(|l| !l.is_empty()).map(PathBuf::from).collect());
+    }
+    Err("Attaching files needs kdialog or zenity installed.".into())
+}
+
+/// Shows a notification until it is gone. True if it was clicked.
+pub fn notify(title: &str, body: &str) -> bool {
+    // Notification bodies may be read as markup.
+    let body = body.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let out = Command::new("notify-send")
+        .args(["-a", "nyxr", "-t", "8000", "-A", "default=Open", "--", title, &body])
+        .output();
+    out.is_ok_and(|o| o.stdout.starts_with(b"default"))
+}
+
+/// For what goes wrong before there is a window. Opened from a menu there is no
+/// terminal to read this in.
+pub fn complain(msg: &str) {
+    eprintln!("nyxr: {msg}");
+    let _ = Command::new("notify-send").args(["-a", "nyxr", "nyxr", msg]).status();
+}
+
+/// What only this system knows about a window.
+pub fn dress(a: winit::window::WindowAttributes) -> winit::window::WindowAttributes {
+    winit::platform::wayland::WindowAttributesExtWayland::with_name(a, "nyxr", "nyxr")
+}
+/// Brings the window to the front.
+pub fn raise(w: &winit::window::Window) {
+    w.focus_window();
+}
+
+// ---- fonts ----
+
+/// Fonts to use in place of those the themes name. Linux has or can get all of them.
+pub fn stand_ins(_: &mut cosmic_text::fontdb::Database) {}
+
+/// What fonts for a region of Chinese, Japanese or Korean are called.
+pub fn cjk(region: &str) -> Vec<String> {
+    ["Noto Sans CJK", "Noto Sans", "Source Han Sans", "Noto Serif CJK"].map(|f| format!("{f} {region}")).into()
+}
+
+// ---- calls ----
+
+/// Looks a library up. It is never closed again: dlopen counts, and a second call
+/// finds it where it was.
+pub fn library(names: &[&str], what: &str) -> Result<*mut c_void, String> {
+    for n in names {
+        let n = CString::new(*n).map_err(|e| e.to_string())?;
+        // SAFETY: a C string; loading these well-known libraries has no side effects we depend on.
+        let h = unsafe { libc::dlopen(n.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
+        if !h.is_null() {
+            return Ok(h);
+        }
+    }
+    Err(format!("{what} is not installed ({})", names[0]))
+}
+
+/// Finds a function in a library, or null.
+pub fn symbol(lib: *mut c_void, name: &str) -> *mut c_void {
+    let Ok(c) = CString::new(name) else { return std::ptr::null_mut() };
+    // SAFETY: a library from `library`, which stays open, and a C string.
+    unsafe { libc::dlsym(lib, c.as_ptr()) }
+}
+
+/// The sound devices there are, as PulseAudio and PipeWire tell it.
+pub fn devices() -> Vec<Device> {
+    #[derive(serde::Deserialize)]
+    struct Found {
+        name: String,
+        #[serde(default)]
+        description: String,
+    }
+    let ask = |mic: bool| {
+        let what = if mic { "sources" } else { "sinks" };
+        let out = Command::new("pactl").args(["-f", "json", "list", what]).output();
+        let found: Vec<Found> = out.ok().and_then(|o| serde_json::from_slice(&o.stdout).ok()).unwrap_or_default();
+        // What the speakers play can be recorded too, but nobody means that.
+        let real = found.into_iter().filter(|f| !f.name.ends_with(".monitor"));
+        real.map(|f| Device {
+            mic,
+            name: if f.description.is_empty() { f.name.clone() } else { f.description },
+            id: f.name,
+        })
+        .collect::<Vec<_>>()
+    };
+    let mut v = ask(true);
+    v.extend(ask(false));
+    v
+}

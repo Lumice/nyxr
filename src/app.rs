@@ -712,11 +712,10 @@ pub fn token_path() -> std::path::PathBuf {
 
 fn save_token(t: &str) -> std::io::Result<()> {
     use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
     std::fs::create_dir_all(crate::config_dir())?;
     let tmp = token_path().with_extension("tmp");
     let _ = std::fs::remove_file(&tmp);
-    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
+    let mut f = crate::os::private_file(&tmp)?;
     f.write_all(t.as_bytes())?;
     std::fs::rename(tmp, token_path())
 }
@@ -2636,14 +2635,9 @@ impl App {
         }
         let title = text::line(&title).into_owned();
         let body: String = text::line(body).chars().take(200).collect();
-        // Notification bodies may be read as markup.
-        let body = body.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
         let tx: Tx = self.net.tx.clone();
         crate::net::spawn("notify", move || {
-            let out = std::process::Command::new("notify-send")
-                .args(["-a", "nyxr", "-t", "8000", "-A", "default=Open", "--", &title, &body])
-                .output();
-            if chan != 0 && out.is_ok_and(|o| o.stdout.starts_with(b"default")) {
+            if crate::os::notify(&title, &body) && chan != 0 {
                 tx(Ev::OpenChannel(chan));
             }
         });

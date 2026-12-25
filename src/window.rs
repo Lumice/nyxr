@@ -36,10 +36,7 @@ pub fn run() {
     let http = match Http::discover(&cfg.instance) {
         Ok(h) => h,
         Err(e) => {
-            // Opened from a menu there is no terminal to read this in.
-            let msg = format!("Can't reach {}: {e}", cfg.instance);
-            eprintln!("nyxr: {msg}");
-            let _ = std::process::Command::new("notify-send").args(["-a", "nyxr", "nyxr", &msg]).status();
+            crate::os::complain(&format!("Can't reach {}: {e}", cfg.instance));
             std::process::exit(1);
         }
     };
@@ -128,8 +125,7 @@ impl ApplicationHandler<Ev> for Win {
             .with_title("nyxr")
             .with_inner_size(winit::dpi::LogicalSize::new(1100.0, 740.0))
             .with_min_inner_size(winit::dpi::LogicalSize::new(380.0, 300.0));
-        let attrs = winit::platform::wayland::WindowAttributesExtWayland::with_name(attrs, "nyxr", "nyxr");
-        let win = Rc::new(el.create_window(attrs).expect("could not open a window"));
+        let win = Rc::new(el.create_window(crate::os::dress(attrs)).expect("could not open a window"));
         win.set_ime_allowed(true);
         let ctx = softbuffer::Context::new(el.owned_display_handle()).expect("display");
         let surf = Surface::new(&ctx, win.clone()).expect("window surface");
@@ -149,7 +145,7 @@ impl ApplicationHandler<Ev> for Win {
 
     fn user_event(&mut self, _: &ActiveEventLoop, e: Ev) {
         if let (Ev::OpenChannel(_), Some((w, _))) = (&e, &self.win) {
-            w.focus_window();
+            crate::os::raise(w);
         }
         self.app.on_ev(e);
     }
@@ -168,6 +164,8 @@ impl ApplicationHandler<Ev> for Win {
                 }
                 self.draw();
             }
+            // Windows says this of a window that is put away.
+            WindowEvent::Resized(s) if s.width == 0 || s.height == 0 => {}
             WindowEvent::Resized(s) => {
                 let k = a.base;
                 a.resize(s.width as i32, s.height as i32, k);

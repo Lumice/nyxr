@@ -4,9 +4,9 @@
 //! them, and nobody else gets them. Outside a call the speakers are opened for the
 //! sound alone and closed right after it.
 
-use super::lib::Pulse;
 use super::sound::soft;
 use crate::denoise::STEP;
+use crate::os::Sound;
 use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -122,7 +122,7 @@ impl Cues {
         let Some(mut turn) = self.take() else { return };
         let device = device.to_string();
         crate::net::spawn("sound", move || {
-            let Ok(mut out) = Pulse::open(false, &device) else {
+            let Ok(mut out) = Sound::open(false, &device) else {
                 return turn.cues.now.lock().unwrap().list.clear();
             };
             let mut quiet = 0;

@@ -25,3 +25,17 @@ jobs:
       - run: cargo test --locked
       - run: cargo build --locked
       - run: /usr/bin/python3 tests/tour.py
+  windows:
+    runs-on: windows-latest
+    # Python reads the tours as UTF-8 then, as it does on Linux.
+    env: { PYTHONUTF8: "1" }
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal -c clippy && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo test --locked -- --ignored what_is_copied
+      - run: cargo build --locked
+      - run: python -m pip install pillow
+      - run: python tests/tour.py --jobs 2
