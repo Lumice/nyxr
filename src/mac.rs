@@ -87,3 +87,35 @@ pub fn choose_files(many: bool) -> Result<Vec<PathBuf>, String> {
     }
     Ok(String::from_utf8_lossy(&out.stdout).lines().filter(|l| !l.is_empty()).map(PathBuf::from).collect())
 }
+
+/// Persist the hardware UID: names can collide and numeric IDs change on reconnect.
+pub fn device_uid(id: u32) -> Option<String> {
+    use objc2_core_audio::{
+        kAudioDevicePropertyDeviceUID, kAudioObjectPropertyElementMain, kAudioObjectPropertyScopeGlobal,
+        AudioObjectGetPropertyData, AudioObjectPropertyAddress,
+    };
+    use objc2_core_foundation::{CFRetained, CFString};
+    use std::ptr::{null, NonNull};
+    let address = AudioObjectPropertyAddress {
+        mSelector: kAudioDevicePropertyDeviceUID,
+        mScope: kAudioObjectPropertyScopeGlobal,
+        mElement: kAudioObjectPropertyElementMain,
+    };
+    let mut uid: *const CFString = null();
+    let mut size = std::mem::size_of_val(&uid) as u32;
+    // SAFETY: DeviceUID writes one owned CFString reference into the pointer-sized buffer.
+    unsafe {
+        if AudioObjectGetPropertyData(
+            id,
+            NonNull::from(&address),
+            0,
+            null(),
+            NonNull::from(&mut size),
+            NonNull::from(&mut uid).cast(),
+        ) != 0
+        {
+            return None;
+        }
+        Some(CFRetained::from_raw(NonNull::new(uid.cast_mut())?).to_string())
+    }
+}

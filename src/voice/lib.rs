@@ -303,7 +303,7 @@ mod core {
     use super::Res;
     use coreaudio::audio_unit::audio_format::LinearPcmFlags;
     use coreaudio::audio_unit::macos_helpers::{
-        audio_unit_from_device_id_uninitialized, get_default_device_id, get_device_id_from_name,
+        audio_unit_from_device_id_uninitialized, get_audio_device_ids, get_default_device_id,
     };
     use coreaudio::audio_unit::render_callback::{self, data};
     use coreaudio::audio_unit::{AudioUnit, Element, SampleFormat, Scope, StreamFormat};
@@ -381,7 +381,13 @@ mod core {
     impl Pulse {
         /// An empty `device` is the one the system would pick.
         pub fn open(mic: bool, device: &str) -> Res<Pulse> {
-            let id = if device.is_empty() { get_default_device_id(mic) } else { get_device_id_from_name(device, mic) };
+            let id = if device.is_empty() {
+                get_default_device_id(mic)
+            } else {
+                get_audio_device_ids()
+                    .ok()
+                    .and_then(|ids| ids.into_iter().find(|&id| crate::mac::device_uid(id).as_deref() == Some(device)))
+            };
             let Some(id) = id.filter(|id| *id != 0) else {
                 let what = if mic { "microphone" } else { "speakers" };
                 return Err(format!("could not open the {what}: not found"));

@@ -647,8 +647,8 @@ fn devices() -> Vec<Device> {
         for id in get_audio_device_ids().unwrap_or_default() {
             for (mic, scope) in [(true, Scope::Input), (false, Scope::Output)] {
                 if get_audio_device_supports_scope(id, scope).unwrap_or(false) {
-                    if let Ok(name) = get_device_name(id) {
-                        v.push(Device { mic, id: name.clone(), name });
+                    if let (Ok(name), Some(uid)) = (get_device_name(id), crate::mac::device_uid(id)) {
+                        v.push(Device { mic, id: uid, name });
                     }
                 }
             }
