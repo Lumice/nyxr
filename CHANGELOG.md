@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+**Windows calls**
+
+- Watch a shared screen or share a monitor or window you choose in the Windows
+  picker on Windows 10 version 1903 or later and Windows 11.
+
 **Moderation and servers**
 
 - Time out, kick or ban from one window, with a reason, a length and what else is

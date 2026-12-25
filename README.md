@@ -4,8 +4,8 @@
 
 ![The Wired theme](docs/wired.png)
 
-nyxr draws on the CPU, so it uses no graphics memory of its own, and it sleeps
-when nothing happens. It is a single 21 MB program with no browser
+nyxr draws on the CPU and sleeps when nothing happens. Only sharing a screen
+on Windows needs graphics memory. It is a single 21 MB program with no browser
 inside.
 
 | | nyxr | Official desktop app |
@@ -58,9 +58,9 @@ Unofficial. Not made or endorsed by Fluxer.
 - Favourite channels, emoji, stickers and saved media, in sync with your account
 - Voice channels and calls, with noise and echo removal that run on your
   computer, and a volume for each person. Drag people to another channel
-- Share one screen or window on Linux, up to 1080p and 30 frames a second
+- Share one screen or window, up to 1080p and 30 frames a second
 - Watch the screen that someone shares in a call, in the chat or in the whole
-  window, or floating where you like, with zoom and its own volume (Linux only)
+  window, or floating where you like, with zoom and its own volume
 - Push to talk, your own loudness, and a way to try the microphone
 - Calls also work where a network blocks UDP, over TCP or through a relay with TLS,
   if the voice server offers that
@@ -91,9 +91,8 @@ Unofficial. Not made or endorsed by Fluxer.
 - Eight themes, light and dark, your own from three colours, and separate sizes
   for text, emoji and reactions
 
-Not yet: cameras, sharing or watching screens on Windows, and the
-list of who listens to a stage. Making folders, or moving a server into or out
-of one. Filtering public servers by category. Adding a comment to a forwarded
+Not yet: cameras and the list of who listens to a stage. Making folders, or moving a
+server into or out of one. Filtering public servers by category. Adding a comment to a forwarded
 message. Files over 100 MB can't be attached. Signing another device out (Fluxer
 asks for your password, which nyxr never does). The key for push to talk works
 while the nyxr window has focus: niri, for one, offers programs no keys beyond
@@ -132,7 +131,7 @@ screen or window in the desktop dialog. Use **Stop sharing** to end it.
 The microphone stays separate. Sound from the screen isn't sent. If the call
 reconnects, choose again to resume sharing.
 
-Sharing uses the ScreenCast portal (xdg-desktop-portal and a backend for your
+On Linux, sharing uses the ScreenCast portal (xdg-desktop-portal and a backend for your
 desktop), libsystemd for the session bus and PipeWire for the picture. It needs
 a PipeWire library with `pw_loop_iterate`, and a source that offers shared
 memory. FFmpeg's `libswscale` resizes the picture and `libavcodec` (61, 62 or
@@ -153,7 +152,12 @@ What is different from Linux:
 
 - Settings, themes and the session are in `%APPDATA%\nyxr`, pictures in
   `%LOCALAPPDATA%\nyxr`. Where this page says `~/.config/nyxr`, read the first.
-- Sharing and watching screens are not available yet.
+- On Windows 10 version 1903 or later and Windows 11, use **Share screen** and
+  choose a monitor or window in the Windows picker. Windows marks what you
+  share. Closing that window stops the share. To watch, click **live** next
+  to a person's name.
+- nyxr sends VP8 and can show VP8 and H.264. On Windows N, install the Media
+  Feature Pack under Optional features and restart Windows to watch H.264.
 - It needs none of the programs above. Only `mpv` is still used for videos when it
   is in your `PATH`.
 - The themes use fonts that come with Windows, Segoe UI and Consolas, unless you
@@ -281,6 +285,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Changes are listed in
 [AGPL-3.0-or-later](LICENSE). Noise removal uses
 [DPDFNet](https://github.com/ceva-ip/DPDFNet) by Ceva under
 [Apache-2.0](assets/voice.LICENSE). The program for Windows contains
-[Opus](https://opus-codec.org) under a [BSD licence](assets/opus.LICENSE).
+[Opus](https://opus-codec.org) under a [BSD licence](assets/opus.LICENSE)
+and the [VP8 encoder and decoder](https://github.com/AlakazamLabs/vp8).
 A release lists the libraries inside it, with their licences, in
 `THIRD-PARTY.txt` and `THIRD-PARTY-rust.html`.

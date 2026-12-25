@@ -154,3 +154,50 @@ fn choose(many: bool) -> Res<Vec<PathBuf>> {
         Ok(out)
     }
 }
+
+/// Optional system code. Keep the module alive until its last object is gone.
+pub struct Dll(*mut c_void);
+
+impl Dll {
+    pub fn load(name: &str) -> Res<Self> {
+        use windows_sys::Win32::System::LibraryLoader::{LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
+        // SAFETY: a terminated name. Only look in the system directory.
+        let module = unsafe { LoadLibraryExW(super::wide(name).as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32) };
+        if module.is_null() {
+            Err(0x8007007e_u32 as i32)
+        } else {
+            Ok(Self(module))
+        }
+    }
+
+    /// SAFETY: F is the signature from the SDK, used only while this DLL lives.
+    pub unsafe fn function<F: Copy>(&self, name: &std::ffi::CStr) -> Res<F> {
+        use windows_sys::Win32::System::LibraryLoader::GetProcAddress;
+        let f = GetProcAddress(self.0, name.as_ptr().cast()).ok_or(0x8007007f_u32 as i32)?;
+        const { assert!(size_of::<F>() == size_of::<usize>()) };
+        Ok(std::mem::transmute_copy(&f))
+    }
+}
+impl Drop for Dll {
+    fn drop(&mut self) {
+        // SAFETY: one reference from LoadLibraryExW.
+        unsafe { windows_sys::Win32::Foundation::FreeLibrary(self.0) };
+    }
+}
+
+impl Obj {
+    /// SAFETY: null or a new reference returned by COM.
+    pub unsafe fn take(p: *mut c_void) -> Option<Obj> {
+        if p.is_null() {
+            None
+        } else {
+            Some(Self(p))
+        }
+    }
+
+    pub fn query(&self, id: &GUID) -> Res<Obj> {
+        type Query = unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT;
+        // SAFETY: all interfaces begin with IUnknown.
+        unsafe { Obj::got(|out| self.at::<Query>(0)(self.ptr(), id, out)) }
+    }
+}

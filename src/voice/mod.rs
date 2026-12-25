@@ -88,7 +88,7 @@ enum Order {
     Volume(u64, f32),
     Grant(Grant),
     Watch(Option<Arc<Screen>>),
-    Share(Option<u64>),
+    Share(Option<share::Request>),
 }
 
 /// A call, until it is dropped.
@@ -205,7 +205,12 @@ impl Call {
         self.order(Order::Watch(s));
     }
     pub fn share(&self, no: Option<u64>) {
-        self.order(Order::Share(no));
+        let request = no.map(|no| share::Request {
+            no,
+            #[cfg(windows)]
+            picker: if cfg!(test) { Ok(None) } else { crate::os::Picker::choose().map(Some) },
+        });
+        self.order(Order::Share(request));
     }
     /// The screen is seen again after it was not.
     pub fn seen(&self) {
@@ -513,7 +518,7 @@ impl Run {
                                 Order::Grant(g) => (grant, tries) = (g, 0),
                                 Order::Volume(u, v) => drop(self.volumes.insert(u, v)),
                                 Order::Watch(w) => self.watching = w,
-                                Order::Share(Some(no)) => (self.tell)(News::Sharing(no, false)),
+                                Order::Share(Some(request)) => (self.tell)(News::Sharing(request.no, false)),
                                 Order::Share(None) => {}
                                 Order::Muted(_) => {}
                             }

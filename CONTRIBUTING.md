@@ -39,6 +39,21 @@ Add `-o sending` to check just screen sharing. The test binary generates a
 moving picture and a second client decodes it. The sharing tour checks the
 buttons and gateway messages. Neither opens the desktop picker.
 
+Windows sends VP8 too, so both versions can watch each other. The two
+Windows-only VP8 crates share code and need no build tools. Media Foundation
+decodes H.264 on demand. Windows Graphics Capture uses Direct3D only while
+sharing. Keep the picker on the window thread and leave the capture border on.
+
+The Windows test job runs the generated picture tests with `cargo test`.
+These cover the two pixel conversions, VP8 with and without encryption and,
+where installed, the system H.264 decoder with LiveKit frames. They never
+capture the desktop. To check the picker on Windows 10 (1903+) or 11, use a
+test call and a window with no private information. Cancel the picker first,
+then share the window, resize it and close it. Check the picture on a second
+client and check that the border goes away. Repeat with a monitor and Stop
+sharing. Disconnect mid-share and check that reconnecting asks you to choose
+again before anyone can see your screen.
+
 Added a library? `python3 tools/licences.py x86_64-unknown-linux-gnu` collects the
 licence texts for a release, and says if one is missing.
 

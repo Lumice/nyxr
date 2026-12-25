@@ -13,6 +13,10 @@ mod clip;
 #[cfg(windows)]
 mod com;
 #[cfg(windows)]
+mod h264;
+#[cfg(windows)]
+mod screencast;
+#[cfg(windows)]
 mod wasapi;
 #[cfg(windows)]
 mod windows;
@@ -20,6 +24,8 @@ mod windows;
 pub use {
     clip::{copy, paste},
     com::pick,
+    h264::{has_h264, H264},
+    screencast::{capture, Picker},
     wasapi::{devices, Sound},
     windows::*,
 };
@@ -45,7 +51,7 @@ pub struct Desktop<'a> {
     pub data: &'a [u8],
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn capture(
     _: &std::sync::atomic::AtomicBool,
     _: impl FnMut(Option<Desktop>) -> Result<(), String>,
