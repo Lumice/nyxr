@@ -25,6 +25,10 @@ pub struct Encoder {
     frame: *mut Frame,
     packet: *mut Packet,
     scaler: Ptr,
+    #[cfg(target_os = "linux")]
+    jpeg: Option<super::Decoder>,
+    #[cfg(target_os = "linux")]
+    format: Option<i32>,
     scale: Scale,
     free: unsafe extern "C" fn(Ptr),
     writable: unsafe extern "C" fn(*mut Frame) -> i32,
@@ -43,6 +47,9 @@ fn fit(w: i32, h: i32) -> (i32, i32) {
 
 impl Encoder {
     pub fn new(source: (i32, i32, bool)) -> Res<Self> {
+        Self::start(source, false)
+    }
+    fn start(source: (i32, i32, bool), camera: bool) -> Res<Self> {
         let (w, h, bgr) = source;
         if !(1..=16384).contains(&w) || !(1..=16384).contains(&h) {
             return Err("Invalid screen size.".into());
@@ -79,23 +86,30 @@ impl Encoder {
                 frame: (av.frame)(),
                 packet: (av.packet)(),
                 scaler: null_mut(),
+                #[cfg(target_os = "linux")]
+                jpeg: None,
+                #[cfg(target_os = "linux")]
+                format: None,
             };
             if e.ctx.is_null() || e.frame.is_null() || e.packet.is_null() {
-                return Err("No memory for screen sharing.".into());
+                return Err("No memory for video.".into());
             }
             // BGRA or RGBA to YUV420P, bilinear if it needs to shrink.
-            e.scaler = scaler(w, h, if bgr { 28 } else { 26 }, x, y, 0, 2, null_mut(), null_mut(), std::ptr::null());
+            if !camera {
+                e.scaler =
+                    scaler(w, h, if bgr { 28 } else { 26 }, x, y, 0, 2, null_mut(), null_mut(), std::ptr::null());
+            }
             let f = &mut *e.frame;
             (f.w, f.h, f.format) = (x, y, 0);
-            if e.scaler.is_null() || buffer(f, 32) < 0 {
-                return Err("Could not make room for a screen.".into());
+            if (!camera && e.scaler.is_null()) || buffer(f, 32) < 0 {
+                return Err("Could not make room for video.".into());
             }
             let dims = CString::new(format!("{x}x{y}")).unwrap();
             for (k, val) in [
                 (c"video_size", &*dims),
                 (c"pixel_format", c"yuv420p"),
                 (c"time_base", c"1/30"),
-                (c"b", c"4500000"),
+                (c"b", if camera { c"1700000" } else { c"4500000" }),
                 (c"threads", c"1"),
                 (c"deadline", c"realtime"),
                 (c"cpu-used", c"16"),
@@ -121,7 +135,7 @@ impl Encoder {
         // for exactly the output size requested from the scaler.
         unsafe {
             if (self.writable)(self.frame) < 0 {
-                return Err("No memory for screen sharing.".into());
+                return Err("No memory for video.".into());
             }
             let f = &*self.frame;
             let src = [data.as_ptr(), std::ptr::null(), std::ptr::null(), std::ptr::null()];
@@ -154,12 +168,104 @@ impl Encoder {
             }
             self.pts += 1;
             if (self.send)(self.ctx, self.frame) < 0 || (self.receive)(self.ctx, self.packet) < 0 {
-                return Err("Could not encode the screen.".into());
+                return Err("Could not encode the video.".into());
             }
             let p = &*self.packet;
             let data = std::slice::from_raw_parts(p.data, p.size as usize).to_vec();
             (self.av.packet_empty)(self.packet);
             Ok(data)
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Encoder {
+    pub fn camera((w, h): (i32, i32)) -> Res<Self> {
+        if !(32..=1280).contains(&w) || !(32..=720).contains(&h) || (w | h) & 1 != 0 {
+            return Err("Unsupported camera size.".into());
+        }
+        Self::start((w, h, false), true)
+    }
+
+    pub fn convert(&mut self, pic: crate::os::CameraFrame) -> Res<()> {
+        use crate::os::Pixels;
+        let (w, h) = self.size;
+        if pic.size != self.size {
+            return Err("The camera changed size.".into());
+        }
+        let mut src = [std::ptr::null(); 8];
+        let mut lines = [0; 8];
+        let format = match pic.pixels {
+            Pixels::Mjpeg => {
+                if self.jpeg.is_none() {
+                    self.jpeg = Some(super::Decoder::named(self.av, None)?);
+                }
+                let d = self.jpeg.as_mut().unwrap();
+                if !d.decode(pic.data)? {
+                    return Err("Incomplete JPEG from the camera.".into());
+                }
+                // SAFETY: the decoder owns this frame until the next decode.
+                let f = unsafe { &*d.frame };
+                if (f.w, f.h) != self.size || !matches!(f.format, 0 | 4 | 5 | 12..=14) {
+                    return Err("Unsupported JPEG from the camera.".into());
+                }
+                src = f.data.map(|p| p.cast_const());
+                lines = f.line;
+                f.format
+            }
+            pixels => {
+                let nv = pixels == Pixels::Nv12;
+                let stride = pic.stride;
+                let rows = if nv { h + h / 2 } else { h };
+                if stride < if nv { w } else { 2 * w } || (stride as usize) * rows as usize > pic.data.len() {
+                    return Err("Incomplete camera picture.".into());
+                }
+                src[0] = pic.data.as_ptr();
+                lines[0] = stride;
+                if nv {
+                    lines[1] = stride;
+                    src[1] = pic.data[stride as usize * h as usize..].as_ptr();
+                    23 // AV_PIX_FMT_NV12
+                } else {
+                    1
+                } // AV_PIX_FMT_YUYV422
+            }
+        };
+        // SAFETY: the input planes above live through sws_scale. The output
+        // belongs to the encoder and has the same even width and height.
+        unsafe {
+            if self.format != Some(format) {
+                let s = library(&[&format!("libswscale.so.{}", self.av.version - 53)], "libswscale")?;
+                let scaler: unsafe extern "C" fn(i32, i32, i32, i32, i32, i32, i32, Ptr, Ptr, *const f64) -> Ptr =
+                    find(s, "sws_getContext")?;
+                (self.free)(self.scaler);
+                self.scaler = scaler(w, h, format, w, h, 0, 2, null_mut(), null_mut(), std::ptr::null());
+                self.format = Some(format);
+            }
+            if self.scaler.is_null() || (self.writable)(self.frame) < 0 {
+                return Err("No room for camera video.".into());
+            }
+            let f = &*self.frame;
+            if (self.scale)(self.scaler, src.as_ptr(), lines.as_ptr(), 0, h, f.data.as_ptr(), f.line.as_ptr()) != h {
+                return Err("Could not convert the camera picture.".into());
+            }
+        }
+        Ok(())
+    }
+
+    /// Reverse only the window's copy, never the encoder's.
+    pub fn mirror(&self, p: &mut super::Picture) {
+        // SAFETY: av_frame_get_buffer allocated an even-sized YUV420P frame.
+        let f = unsafe { &*self.frame };
+        (p.w, p.h, p.full) = (f.w as usize, f.h as usize, false);
+        for (i, to) in p.planes.iter_mut().enumerate() {
+            let (w, h) = if i == 0 { (p.w, p.h) } else { (p.w / 2, p.h / 2) };
+            to.resize(w * h, 0);
+            for (y, row) in to.chunks_exact_mut(w).enumerate() {
+                let from = unsafe { std::slice::from_raw_parts(f.data[i].add(y * f.line[i] as usize), w) };
+                row.copy_from_slice(from);
+                row.reverse();
+            }
         }
     }
 }
@@ -186,6 +292,53 @@ mod tests {
         assert_eq!(fit(3840, 2160), (1920, 1080));
         assert_eq!(fit(1080, 1920), (606, 1080));
         assert_eq!(fit(801, 601), (800, 600));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn camera_formats_and_mirror() {
+        use crate::os::{CameraFrame, Pixels};
+        let Ok(mut e) = Encoder::camera((64, 32)) else { return };
+        let mut p = Picture::default();
+        for pixels in [Pixels::Yuyv, Pixels::Nv12, Pixels::Mjpeg] {
+            let mut data = vec![];
+            let stride = if pixels == Pixels::Yuyv { 144 } else { 80 };
+            if pixels == Pixels::Mjpeg {
+                let rgb: Vec<_> =
+                    (0..64 * 32).flat_map(|i| if i % 64 < 32 { [255u8, 0, 0] } else { [255, 255, 255] }).collect();
+                image::codecs::jpeg::JpegEncoder::new(&mut data)
+                    .encode(&rgb, 64, 32, image::ExtendedColorType::Rgb8)
+                    .unwrap();
+            } else {
+                for _ in 0..32 {
+                    if pixels == Pixels::Nv12 {
+                        data.extend([82; 32]);
+                        data.extend([235; 32]);
+                    } else {
+                        data.extend([82, 90, 82, 240].repeat(16));
+                        data.extend([235, 128, 235, 128].repeat(16));
+                    }
+                    data.extend([0; 16]);
+                }
+                if pixels == Pixels::Nv12 {
+                    for _ in 0..16 {
+                        data.extend([90, 240].repeat(16));
+                        data.extend([128; 32]);
+                        data.extend([0; 16]);
+                    }
+                }
+            }
+            let frame = |n| CameraFrame { size: (64, 32), stride, pixels, data: &data[..n] };
+            assert!(e.convert(frame(4)).is_err());
+            e.convert(frame(data.len())).unwrap();
+            e.mirror(&mut p);
+            assert!(p.planes[0][0] > 220 && p.planes[0][63].abs_diff(82) < 6, "{pixels:?}");
+            assert!(p.planes[1][31].abs_diff(90) < 6 && p.planes[2][31] > 220);
+            let mut d = Decoder::new(e.av, Codec::Vp8).unwrap();
+            assert!(d.decode(&e.pack(true).unwrap()).unwrap());
+            d.give(&mut p).unwrap();
+            assert!(p.planes[0][63] > 220 && p.planes[0][0].abs_diff(82) < 8);
+        }
     }
 
     #[test]

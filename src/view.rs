@@ -469,6 +469,7 @@ impl App {
             self.tip_view(cv);
             self.hint_view(cv);
         }
+        self.request_video();
         self.haul_view(cv);
         self.carry_view(cv);
         self.popup_gone(cv);

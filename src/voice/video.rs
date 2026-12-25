@@ -198,7 +198,7 @@ impl Av {
 #[cfg(not(windows))]
 struct Decoder {
     av: Av,
-    codec: Codec,
+    codec: Option<Codec>,
     ctx: *mut c_void,
     packet: *mut Packet,
     /// The latest picture, and room for the next: asking for one clears what was there.
@@ -209,13 +209,17 @@ struct Decoder {
 #[cfg(not(windows))]
 impl Decoder {
     fn new(av: Av, codec: Codec) -> Res<Decoder> {
-        let name = std::ffi::CString::new(codec.name()).map_err(|e| e.to_string())?;
+        Self::named(av, Some(codec))
+    }
+
+    fn named(av: Av, codec: Option<Codec>) -> Res<Decoder> {
+        let name = std::ffi::CString::new(codec.map_or("mjpeg", Codec::name)).unwrap();
         // SAFETY: each pointer comes from the library and is checked before it is used.
         // What was made is freed by Drop, which takes null.
         unsafe {
             let c = (av.find)(name.as_ptr());
             if c.is_null() {
-                return Err(format!("libavcodec has no {}", codec.name()));
+                return Err(format!("libavcodec has no {}", name.to_string_lossy()));
             }
             let (frame, next) = ((av.frame)(), (av.frame)());
             let d = Decoder { av, codec, ctx: (av.new)(c), packet: (av.packet)(), frame, next };
@@ -246,7 +250,7 @@ impl Decoder {
             let sent = (self.av.send)(self.ctx, self.packet);
             (self.av.packet_empty)(self.packet);
             if sent != 0 {
-                return Err(format!("this is no {} ({sent})", self.codec.name()));
+                return Err(format!("this is no {} ({sent})", self.codec.map_or("mjpeg", Codec::name)));
             }
             let mut any = false;
             // The latest is all that counts.
@@ -329,6 +333,8 @@ pub enum State {
 pub struct Screen {
     /// Fluxer's name for the connection that shares it, and whose that is.
     pub conn: String,
+    pub camera: bool,
+    pub local: bool,
     pub user: u64,
     pub pic: Mutex<Picture>,
     #[cfg(windows)]
@@ -346,6 +352,8 @@ impl Screen {
     pub fn new(conn: &str, user: u64) -> Screen {
         Screen {
             conn: conn.into(),
+            camera: false,
+            local: false,
             user,
             pic: Mutex::default(),
             #[cfg(windows)]
@@ -355,6 +363,12 @@ impl Screen {
             asleep: AtomicBool::new(false),
             lost: AtomicBool::new(false),
         }
+    }
+    pub fn local(user: u64) -> Arc<Self> {
+        Arc::new(Self { camera: true, local: true, ..Self::new("", user) })
+    }
+    pub fn camera(conn: &str, user: u64) -> Arc<Self> {
+        Arc::new(Self { camera: true, ..Self::new(conn, user) })
     }
     pub fn state(&self) -> State {
         [State::Waiting, State::Playing, State::Foreign, State::Broken][self.state.load(Relaxed) as usize]
@@ -367,6 +381,19 @@ impl Screen {
     pub fn drawn(&self) -> bool {
         self.fresh.store(false, Relaxed);
         self.asleep.swap(false, Relaxed)
+    }
+    pub fn hide(&self) {
+        self.asleep.store(true, Relaxed);
+        *self.pic.lock().unwrap() = Picture::default();
+        self.set(State::Waiting);
+    }
+    pub fn fresh(&self) -> bool {
+        self.fresh.load(Relaxed)
+    }
+    #[cfg(target_os = "linux")]
+    pub fn preview(&self) -> bool {
+        self.set(State::Playing);
+        !self.fresh.swap(true, Relaxed)
     }
     /// For tests: a picture without a call.
     pub fn show(&self, p: Picture) {
@@ -395,6 +422,7 @@ pub struct Reel {
     tx: mpsc::Sender<Piece>,
     waiting: Arc<AtomicUsize>,
     skipped: bool,
+    stop: Arc<AtomicBool>,
 }
 
 impl Reel {
@@ -407,14 +435,16 @@ impl Reel {
         let (tx, rx) = mpsc::channel();
         let waiting = Arc::new(AtomicUsize::new(0));
         let left = waiting.clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        let done = stop.clone();
         crate::net::spawn("screen", move || {
             let mut p = Player { screen, secret, tell, nudge, dec: None, need: true, asked: None, bad: 0, told: None };
-            p.run(&rx, &left);
+            p.run(&rx, &left, &done);
             // What it took goes back to the system.
             drop(p);
             crate::give_back_memory();
         });
-        Reel { tx, waiting, skipped: false }
+        Reel { tx, waiting, skipped: false, stop }
     }
 
     /// What comes next doesn't follow what came last.
@@ -428,6 +458,12 @@ impl Reel {
         p.gap |= std::mem::take(&mut self.skipped);
         self.waiting.fetch_add(p.cost(), Relaxed);
         let _ = self.tx.send(p);
+    }
+}
+
+impl Drop for Reel {
+    fn drop(&mut self) {
+        self.stop.store(true, Relaxed);
     }
 }
 
@@ -447,10 +483,13 @@ struct Player<T, N> {
 }
 
 impl<T: Fn(), N: Fn()> Player<T, N> {
-    fn run(&mut self, rx: &mpsc::Receiver<Piece>, waiting: &AtomicUsize) {
+    fn run(&mut self, rx: &mpsc::Receiver<Piece>, waiting: &AtomicUsize, stop: &AtomicBool) {
         let mut held = false;
         let mut last = Instant::now() - APART;
         loop {
+            if stop.load(Relaxed) {
+                return;
+            }
             let due = last + APART;
             let wait = match (held, self.need) {
                 (true, _) => due.saturating_duration_since(Instant::now()),
@@ -487,7 +526,11 @@ impl<T: Fn(), N: Fn()> Player<T, N> {
             Some(s) => s.open_picture(p.codec, &p.data).ok_or("it is locked with another key")?,
             None => p.data.to_vec(),
         };
-        if self.dec.as_ref().is_none_or(|d| d.codec != p.codec) {
+        #[cfg(not(windows))]
+        let codec = Some(p.codec);
+        #[cfg(windows)]
+        let codec = p.codec;
+        if self.dec.as_ref().is_none_or(|d| d.codec != codec) {
             self.dec = None;
             #[cfg(not(windows))]
             let d = Decoder::new(Av::load()?, p.codec)?;
@@ -502,7 +545,13 @@ impl<T: Fn(), N: Fn()> Player<T, N> {
 
     fn publish(&mut self) {
         let Some(d) = &mut self.dec else { return };
-        let given = d.give(&mut self.screen.pic.lock().unwrap());
+        let given = {
+            let mut p = self.screen.pic.lock().unwrap();
+            if self.screen.asleep.load(Relaxed) {
+                return;
+            }
+            d.give(&mut p)
+        };
         if let Err(e) = given {
             return self.stuck(&e, true);
         }
@@ -701,7 +750,7 @@ mod queue {
     #[test]
     fn what_waits_has_a_limit() {
         let (tx, rx) = mpsc::channel();
-        let mut r = Reel { tx, waiting: Arc::default(), skipped: false };
+        let mut r = Reel { tx, waiting: Arc::default(), skipped: false, stop: Arc::default() };
         let piece = |n: usize| Piece { codec: Codec::Vp8, data: vec![0; n].into(), key: true, gap: false };
         (0..200).for_each(|_| r.push(piece(10)));
         assert_eq!(rx.try_iter().count(), BEHIND / LEAST + 1);
