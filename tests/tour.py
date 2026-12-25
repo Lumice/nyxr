@@ -12,6 +12,8 @@ import argparse, concurrent.futures, json, os, pathlib, re, socket, subprocess, 
 HERE = pathlib.Path(__file__).resolve().parent
 # Requests each tour has to make: a pattern for "METHOD path body".
 EXPECT = {
+    "audio": [r'GET /files/voice.wav', r'GET /files/test.wav', r'log audio halfway: [345] / 6',
+              r'log audio switched: [01] / 6', r'log audio gone: idle', r'opened .*/files/other.flac'],
     "keyboard": [r'log target login: Some\(\(Login', r'log target code: Some\(\(CopyText', r'copied "WXYZ-1234"',
                  r'log target start: Some\(\(View\(Favs', r'log target direct: Some\(\(View\(Dms', r'log where direct: .+',
                  r'log target older: .*MsgMenu', r'log target menu: Some\(\(Reply', r'log target forward: Some\(\(Forward',

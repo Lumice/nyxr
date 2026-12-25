@@ -678,6 +678,10 @@ class H(BaseHTTPRequestHandler):
                 if path.endswith(".sha256"):
                     data = (hashlib.sha256(data).hexdigest() + "  " + path.split("/")[-1][:-7] + "\n").encode()
                 return self.out(data, kind="application/octet-stream")
+            if path in ("/files/voice.wav", "/files/test.wav"):
+                import mock_audio
+                LOG.append(["GET", path, {}])
+                return self.out(mock_audio.file(), kind="audio/wav")
             if path == "/log":
                 return self.out(LOG)
             if "a0" in path or path == "/files/broken":
@@ -821,6 +825,10 @@ class H(BaseHTTPRequestHandler):
             if text == "!role":
                 role = next(x for g in GUILDS if any(c["id"] == m[1] for c in g["channels"]) for x in g["members"] if x["user"] is ME)["roles"][0]
                 threading.Timer(.2, lambda: self.post(message(m[1], USERS[1], f"<@&{role}> the relay is down again, and this message is long enough that it takes more than one line in a window of this size", mention_roles=[role]))).start()
+            if text == "!audio":
+                import mock_audio
+                for item in mock_audio.messages(BASE, snow, message, m[1], USERS):
+                    self.post(item)
             if text == "!links":
                 threading.Timer(.2, lambda: self.post(message(m[1], USERS[1], links(), 0))).start()
             if text == "!ping":

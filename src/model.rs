@@ -365,6 +365,10 @@ pub struct Media {
 #[derive(Deserialize, Clone, Default)]
 #[serde(default)]
 pub struct Attachment {
+    #[serde(deserialize_with = "oid")]
+    pub duration: u64,
+    #[serde(deserialize_with = "nul")]
+    pub waveform: String,
     #[serde(deserialize_with = "id")]
     pub id: Id,
     pub filename: String,
@@ -426,6 +430,8 @@ pub struct Reaction {
 #[derive(Deserialize, Clone, Default)]
 #[serde(default)]
 pub struct Snapshot {
+    #[serde(deserialize_with = "nul")]
+    pub flags: u32,
     #[serde(deserialize_with = "nul")]
     pub content: String,
     #[serde(deserialize_with = "nul")]

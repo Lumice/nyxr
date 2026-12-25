@@ -8,6 +8,7 @@ mod app;
 mod ask;
 mod attach;
 mod audience;
+mod audio;
 mod calls;
 mod canvas;
 mod compose;

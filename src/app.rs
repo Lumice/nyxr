@@ -131,6 +131,7 @@ pub enum Act {
     Collapse(Id),
     Url(String),
     Play(String),
+    Audio(String, Option<(i32, i32)>),
     /// Says where a link leads before it opens, and then opens it, always or once.
     Out(crate::links::Way),
     Go(crate::links::Way, bool),
@@ -994,6 +995,7 @@ pub struct App {
     pub large: Option<crate::canvas::Img>,
     pub pending: Vec<Pending>,
     pub voice: crate::calls::Voices,
+    pub player: Option<Box<crate::audio::Player>>,
     pub talk: crate::talk::Talk,
     pub watch: Option<crate::watch::Watch>,
     /// Where the screen floats, and what it covers.
@@ -1135,6 +1137,7 @@ impl App {
             large: None,
             pending: Vec::new(),
             voice: Default::default(),
+            player: None,
             talk: Default::default(),
             watch: None,
             floats: None,
@@ -1642,6 +1645,7 @@ impl App {
         let old = self.chan;
         self.stash(old);
         self.typed_at = None;
+        self.player = None;
         self.chan = id;
         (self.sel, self.picks) = (None, None);
         self.cfg.last = id;
@@ -2100,6 +2104,7 @@ impl App {
                 self.all();
             }
             Ev::LoggedOut => {
+                self.player = None;
                 self.stop_camera();
                 self.stop_sharing();
                 let _ = std::fs::remove_file(token_path());
@@ -2294,6 +2299,7 @@ impl App {
                 if self.chan != 0 && !self.d.channels.contains_key(&self.chan) {
                     // From a thread, back to where it was.
                     let up = gone.filter(|c| c.is_thread()).map_or(0, |c| c.parent_id);
+                    self.player = None;
                     self.chan = 0;
                     if self.d.channels.contains_key(&up) {
                         self.open(up);
@@ -2336,6 +2342,7 @@ impl App {
                     self.place = Place::Dms;
                 }
                 if !self.d.channels.contains_key(&self.chan) {
+                    self.player = None;
                     self.chan = 0;
                 }
                 self.all();
@@ -2721,6 +2728,7 @@ impl App {
             self.stash(self.chan);
         }
         self.load_drafts();
+        self.player = None;
         self.chan = 0;
         if self.d.channels.contains_key(&want) {
             self.open(want);
@@ -3068,6 +3076,7 @@ impl App {
             Act::Url(u) if self.own_link(&u) => self.follow_link(&u),
             Act::Url(u) | Act::Play(u) if self.headless => println!("opened {u}"),
             Act::Url(u) => crate::open_url(&u),
+            Act::Audio(url, bar) => self.audio_click(url, bar),
             Act::Play(u) => crate::play(&u),
             Act::Out(w) => self.over(Popup::Way(w)),
             Act::Go(w, always) => self.go(w, always),
@@ -3351,6 +3360,7 @@ impl App {
                 self.drafts_read = false;
                 self.leave();
                 (self.popup, self.under) = (None, None);
+                self.player = None;
                 self.screen = Screen::Leaving;
                 self.net.sign_out();
                 self.all();
@@ -4405,6 +4415,7 @@ impl App {
             self.motion.at.filter(|_| !self.motion.paced),
             self.toast_wake(),
             self.voice_wake(),
+            self.player.as_ref().map(|p| p.wake),
             self.poll_wake(),
             self.updates.at,
         ]
@@ -4438,6 +4449,7 @@ impl App {
         let now = Instant::now();
         self.send_asks();
         self.voice_tick(now);
+        self.audio_tick(now);
         if self.toast_wake().is_some_and(|t| t <= now) {
             self.toast_moves();
         }

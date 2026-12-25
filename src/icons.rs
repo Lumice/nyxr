@@ -38,6 +38,8 @@ pub enum Sign {
     Float,
     Dock,
     Stop,
+    PlayAudio,
+    StopAudio,
     Camera,
     CameraOff,
     Cameras,
@@ -349,6 +351,8 @@ impl Sign {
             Sign::ShareScreen => ("share", "Share screen", None, SHARE),
             Sign::ScreenSound => ("sound", "Stop sharing sound", None, SPEAKER),
             Sign::StopSharing => ("stop", "Stop sharing", None, END_SHARE),
+            Sign::PlayAudio => ("play", "Play audio", None, &[Full(&[(6., 3.), (21., 12.), (6., 21.)])]),
+            Sign::StopAudio => ("stop", "Stop audio", None, &[Full(&[(5., 5.), (19., 5.), (19., 19.), (5., 19.)])]),
             Sign::Stop => ("stop", "Stop watching", None, CROSS),
             Sign::Mute => ("mute", "Mute", Some(Cmd::Mute), MIC),
             Sign::Unmute => ("unmute", "Unmute", Some(Cmd::Mute), NO_MIC),
@@ -549,7 +553,7 @@ impl App {
 mod tests {
     use super::*;
 
-    const ALL: [Sign; 52] = [
+    const ALL: [Sign; 54] = [
         Sign::Favourites,
         Sign::Messages,
         Sign::Add,
@@ -576,6 +580,8 @@ mod tests {
         Sign::Float,
         Sign::Dock,
         Sign::Stop,
+        Sign::PlayAudio,
+        Sign::StopAudio,
         Sign::Camera,
         Sign::CameraOff,
         Sign::Cameras,

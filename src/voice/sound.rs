@@ -251,15 +251,44 @@ pub fn listen(opus: Opus, sh: &Shared, turn: u32, mut send: impl FnMut(Frame)) -
     Ok(())
 }
 
+/// Calls and message playback use the same device, or a paced sink in scripts.
+pub struct Speakers {
+    device: Option<Sound>,
+    file: Option<std::fs::File>,
+    pace: Pace,
+}
+
+impl Speakers {
+    pub fn open(ports: &Ports) -> Result<Self, String> {
+        let device = if ports.tone.is_none() { Some(Sound::open(false, &ports.out)?) } else { None };
+        let file = match ports.file.as_str() {
+            "" => None,
+            f => std::fs::File::create(f).ok(),
+        };
+        Ok(Self { device, file, pace: Pace(Instant::now()) })
+    }
+
+    /// One 10 ms step of stereo sound.
+    pub fn write(&mut self, mix: &[f32; 2 * STEP]) -> Result<(), String> {
+        if let Some(o) = &mut self.device {
+            if !o.write(mix) {
+                return Err("the speakers stopped".into());
+            }
+        } else {
+            self.pace.step();
+            if let Some(f) = &mut self.file {
+                use std::io::Write;
+                let _ = f.write_all(&mix.iter().flat_map(|s| s.to_le_bytes()).collect::<Vec<u8>>());
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Plays everyone until the call is over or other speakers are chosen.
 pub fn play(sh: &Shared, turn: u32) -> Result<(), String> {
     let ports = sh.ports.lock().unwrap().clone();
-    let mut out = if ports.tone.is_none() { Some(Sound::open(false, &ports.out)?) } else { None };
-    let mut file = match ports.file.as_str() {
-        "" => None,
-        f => std::fs::File::create(f).ok(),
-    };
-    let mut pace = Pace(Instant::now());
+    let mut out = Speakers::open(&ports)?;
     let mut mix = [0.0; 2 * STEP];
     let mut cues: Option<Turn> = None;
     // Steps since the last sound of our own.
@@ -297,20 +326,7 @@ pub fn play(sh: &Shared, turn: u32) -> Result<(), String> {
         if let Some(air) = &mut *sh.air.lock().unwrap() {
             air.push(&mix);
         }
-        match &mut out {
-            Some(o) => {
-                if !o.write(&mix) {
-                    return Err("the speakers stopped".into());
-                }
-            }
-            None => {
-                pace.step();
-                if let Some(f) = &mut file {
-                    use std::io::Write;
-                    let _ = f.write_all(&mix.iter().flat_map(|s| s.to_le_bytes()).collect::<Vec<u8>>());
-                }
-            }
-        }
+        out.write(&mix)?;
     }
 }
 

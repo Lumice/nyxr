@@ -116,6 +116,7 @@ pub fn run(path: &str) {
                 let l = a.log().scroll;
                 println!("log moving {arg}: {}, scroll {l}, rise {}", a.motion.at.is_some(), a.motion.rise);
             }
+            "audio" => println!("log audio {arg}: {}", a.audio_status()),
             "playing" => println!("log playing {arg}: {}", a.anims.len()),
             // Loading takes as long as the machine is busy.
             "until-playing" => (playing, wait) = (n[0] as usize, 15000),

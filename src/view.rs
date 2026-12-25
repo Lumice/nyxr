@@ -69,6 +69,7 @@ pub(crate) enum Pk {
     Centre(String, Face, Color),
     /// The star on a picture, which shows while the pointer is there.
     Star(Box<Keep>),
+    Audio(Box<crate::audio::Clip>),
     /// The card for an invite code, drawn from what is known by then.
     Invite(String),
     /// The line from someone's picture up to what they answer.
@@ -431,6 +432,9 @@ impl App {
         self.dots.clear();
         self.minute = None;
         self.polls_unseen();
+        if let Some(p) = &mut self.player {
+            p.area = Rect::default();
+        }
         self.check_audience();
         let whole = cv.clip == Rect::new(0, 0, self.size.0, self.size.1);
         let (day, hour, min, ..) = crate::local(crate::now());
@@ -1744,6 +1748,7 @@ impl App {
                     }
                 }
                 Pk::Centre(s, face, col) => self.centre(cv, s, pr, *face, *col),
+                Pk::Audio(clip) => self.audio_view(cv, pr, area, clip, msg),
                 Pk::Invite(code) => self.invite_card(cv, pr, code, area),
                 Pk::Text(b, col) => {
                     let mut sel = Vec::new();
@@ -2201,6 +2206,10 @@ impl App {
                 out.push(Part { r, k: Pk::Centre(s, Face::Ui, c.muted), act: None });
                 y = r.bottom() + self.px(6.0);
                 continue;
+            } else if let Some(clip) = crate::audio::Clip::from_file(a, s.flags) {
+                let r = Rect::new(x, y + self.px(2.0), w.min(self.px(340.0)), self.px(52.0));
+                out.push(Part { r, k: Pk::Audio(clip), act: None });
+                y = r.bottom() + self.px(6.0);
             } else if ((img && k != "image/svg+xml") || vid) && a.media.width > 0 && a.media.height > 0 {
                 let from = out.len();
                 y = self.media(out, &a.media, x, y + self.px(2.0), w, &a.media.url, false, vid);
@@ -2446,6 +2455,7 @@ impl App {
         }
         let tail = m.edited_timestamp.is_some().then_some("(edited)");
         let own = Snapshot {
+            flags: m.flags,
             content: m.content.clone(),
             embeds: m.embeds.clone(),
             attachments: m.attachments.clone(),

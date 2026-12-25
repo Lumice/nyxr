@@ -484,17 +484,21 @@ impl Http {
     }
 
     pub fn media_bytes(&self, url: &str) -> Res<Vec<u8>> {
+        self.media(url)?.with_config().limit(24 << 20).read_to_vec().map_err(|e| e.to_string())
+    }
+
+    pub fn media(&self, url: &str) -> Res<ureq::Body> {
         let mut rq = self.agent.get(url);
         // Some instances serve attachments from the API, which needs the token.
         // It must never go anywhere else.
         if url.starts_with(&format!("{}/", self.api)) {
             rq = rq.header("Authorization", self.token.lock().unwrap().clone());
         }
-        let mut r = rq.call().map_err(|e| e.to_string())?;
+        let r = rq.call().map_err(|e| e.to_string())?;
         if !r.status().is_success() {
             return Err(format!("HTTP {}", r.status()));
         }
-        r.body_mut().with_config().limit(24 << 20).read_to_vec().map_err(|e| e.to_string())
+        Ok(r.into_body())
     }
 }
 
