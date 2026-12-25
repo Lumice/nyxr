@@ -138,6 +138,7 @@ pub fn run(path: &str) {
                 }
                 println!("playback: {frames} advances ({:.1} ms CPU)", crate::os::cpu() - start_cpu);
             }
+            "audio" => println!("log audio {arg}: {}", a.audio_status()),
             "playing" => println!("log playing {arg}: {}", a.anims.len()),
             // Loading takes as long as the machine is busy.
             "until-playing" => (playing, wait) = (n[0] as usize, 15000),

@@ -697,6 +697,11 @@ fn typing_repaints_just_the_editor_until_the_text_wraps() {
     let mut d = desk();
     d.open(GENERAL, 990..1001);
     d.paint();
+    // The first letter takes the place of the microphone button.
+    d.a.typed("o");
+    assert_eq!(d.a.dirty, Rect::new(0, 0, 1100, 740));
+    d.paint();
+    assert!(!d.a.hits.iter().any(|h| matches!(h.act, Act::Record(_))));
     let editor = d.a.area_ed;
     assert!(!editor.empty());
     d.a.typed("hello");
@@ -879,4 +884,40 @@ fn restricted_destinations_never_open_through_a_jump_or_voice() {
     assert!(matches!(d.a.popup, Some(Popup::Gate(RANDOM, crate::age::Gate::Channel(RANDOM), _))));
     d.a.act(Act::Close);
     assert_eq!(d.a.chan, GENERAL);
+}
+
+#[test]
+fn recording_needs_permission_to_attach_and_stops_when_it_is_lost() {
+    use crate::admin::{ATTACH, SEND};
+    use crate::audio::Record;
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let guild = d.a.d.guilds.iter_mut().find(|g| g.id == TEA).unwrap();
+    guild.members.insert(ME, Default::default());
+    guild.roles.insert(TEA, from(json!({"id":"10","permissions": (1u64 << SEND).to_string()})));
+    d.paint();
+    assert!(!d.a.hits.iter().any(|h| matches!(h.act, Act::Record(Record::Start))));
+    d.a.act(Act::Record(Record::Start));
+    assert!(d.a.recorder.is_none());
+    let allow = |d: &mut Desk| {
+        let guild = d.a.d.guilds.iter_mut().find(|g| g.id == TEA).unwrap();
+        guild.roles.get_mut(&TEA).unwrap().permissions ^= 1 << ATTACH;
+    };
+    allow(&mut d);
+    d.a.act(Act::Record(Record::Start));
+    assert!(d.a.recorder.is_some());
+    // A new session after a lost connection keeps what is being recorded.
+    d.on(Ev::Ready(Box::new(from(ready()))));
+    assert!(d.a.recorder.is_some());
+    d.a.act(Act::Open(RANDOM));
+    assert!(d.a.recorder.is_none());
+    d.a.open(GENERAL);
+    let guild = d.a.d.guilds.iter_mut().find(|g| g.id == TEA).unwrap();
+    guild.members.insert(ME, Default::default());
+    guild.roles.insert(TEA, from(json!({"id":"10","permissions": ((1u64 << SEND) | (1 << ATTACH)).to_string()})));
+    d.a.act(Act::Record(Record::Start));
+    assert!(d.a.recorder.is_some());
+    allow(&mut d);
+    d.a.tick();
+    assert!(d.a.recorder.is_none());
 }

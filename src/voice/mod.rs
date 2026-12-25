@@ -17,14 +17,14 @@ mod sound;
 mod video;
 mod wire;
 
-pub use cues::{Cue, Cues};
-pub use sound::{Check, Chime, Ports, SCREEN};
+pub use cues::{Cue, Cues, TAIL};
+pub use sound::{soft, Check, Chime, Microphone, Ports, Speakers, SCREEN};
 pub use video::{formats, look, Picture, Screen, State};
 
 use crate::net::{dial, spawn, Sock};
 use crate::os::{poll, raw, watch, Wake};
 use detour::Detour;
-use lib::Opus;
+pub(crate) use lib::{Decoder, Opus};
 use line::Line;
 use share::Feed;
 use sound::{Frame, Shared, Voice};

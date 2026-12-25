@@ -131,6 +131,8 @@ pub enum Act {
     Collapse(Id),
     Url(String),
     Play(String),
+    Audio(String, Option<(i32, i32)>),
+    Record(crate::audio::Record),
     /// Says where a link leads before it opens, and then opens it, always or once.
     Out(crate::links::Way),
     Go(crate::links::Way, bool),
@@ -1016,6 +1018,9 @@ pub struct App {
     pub large: Option<crate::canvas::Img>,
     pub pending: Vec<Pending>,
     pub voice: crate::calls::Voices,
+    pub player: Option<Box<crate::audio::Player>>,
+    pub recorder: Option<Box<crate::audio::Recorder>>,
+    pub max_recording: u64,
     pub talk: crate::talk::Talk,
     pub watch: Option<crate::watch::Watch>,
     /// Where the screen floats, and what it covers.
@@ -1159,6 +1164,9 @@ impl App {
             large: None,
             pending: Vec::new(),
             voice: Default::default(),
+            player: None,
+            recorder: None,
+            max_recording: 0,
             talk: Default::default(),
             watch: None,
             floats: None,
@@ -1378,6 +1386,9 @@ impl App {
             self.want_ack();
         } else {
             self.let_go();
+            if self.recorder.is_some() {
+                self.record_click(crate::audio::Record::Stop);
+            }
             self.save_drafts();
             // Nothing animates in the background, so its memory can go too.
             self.fonts.trim();
@@ -1607,7 +1618,7 @@ impl App {
         self.save_drafts();
     }
 
-    fn post(&mut self, mut body: Value, files: Vec<(String, crate::upload::Source)>, shown: String) {
+    pub(crate) fn post(&mut self, mut body: Value, files: Vec<(String, crate::upload::Source)>, shown: String) {
         if self.chan == 0 {
             return;
         }
@@ -1689,6 +1700,7 @@ impl App {
         let old = self.chan;
         self.stash(old);
         self.typed_at = None;
+        self.stop_audio();
         self.chan = id;
         if self.search.as_ref().is_some_and(|s| s.focus) {
             self.offer();
@@ -2179,6 +2191,7 @@ impl App {
                 self.net.disconnected();
                 self.offline = None;
                 self.typing.clear();
+                self.stop_audio();
                 self.stop_camera();
                 self.stop_sharing();
                 let _ = std::fs::remove_file(token_path());
@@ -2396,6 +2409,7 @@ impl App {
                 if self.chan != 0 && !self.d.channels.contains_key(&self.chan) {
                     // From a thread, back to where it was.
                     let up = gone.filter(|c| c.is_thread()).map_or(0, |c| c.parent_id);
+                    self.stop_audio();
                     self.chan = 0;
                     if self.d.channels.contains_key(&up) {
                         self.open(up);
@@ -2441,6 +2455,7 @@ impl App {
                     self.place = Place::Dms;
                 }
                 if !self.d.channels.contains_key(&self.chan) {
+                    self.stop_audio();
                     self.chan = 0;
                 }
                 self.all();
@@ -2786,6 +2801,7 @@ impl App {
         self.stars = Kept::default();
         self.polls.session = r.session_id;
         let limits = &self.net.http.limits;
+        self.max_recording = crate::attach::limit(limits, &r.traits, "max_voice_message_duration", 1200);
         let max_file = crate::attach::max_size(limits, &r.traits);
         let max_message = crate::attach::limit(limits, &r.traits, "max_message_length", 2000);
         // An instance that names no limits is taken to have none.
@@ -2798,6 +2814,7 @@ impl App {
         if old.me.id != self.d.me.id {
             if old.me.id != 0 {
                 // A different account signed in after the session ended.
+                self.stop_audio();
                 self.stash(0);
                 self.drafts.clear();
                 self.drafts_read = false;
@@ -2853,9 +2870,13 @@ impl App {
             self.stash(self.chan);
         }
         self.load_drafts();
+        // What was recorded in this channel outlives a lost connection.
+        let recorder = self.recorder.take();
+        self.stop_audio();
         self.chan = 0;
         if self.d.channels.contains_key(&want) {
             self.open(want);
+            self.recorder = recorder.filter(|_| self.chan == want);
         } else if want != 0 {
             // Perhaps a thread that isn't followed.
             self.fetch_thread(want, 0, true);
@@ -3223,6 +3244,8 @@ impl App {
             Act::Url(u) if self.own_link(&u) => self.follow_link(&u),
             Act::Url(u) | Act::Play(u) if self.headless => println!("opened {u}"),
             Act::Url(u) => crate::open_url(&u),
+            Act::Record(a) => self.record_click(a),
+            Act::Audio(url, bar) => self.audio_click(url, bar),
             Act::Play(u) => crate::play(&u),
             Act::Out(w) => self.over(Popup::Way(w)),
             Act::Go(w, always) => self.go(w, always),
@@ -3519,6 +3542,7 @@ impl App {
                 self.drafts_read = false;
                 self.leave();
                 (self.popup, self.under) = (None, None);
+                self.stop_audio();
                 self.screen = Screen::Leaving;
                 self.net.sign_out();
                 self.all();
@@ -4304,6 +4328,12 @@ impl App {
                 _ => {}
             }
         }
+        if self.recorder.is_some() {
+            if e.k == K::Esc {
+                self.act(Act::Record(crate::audio::Record::Discard));
+            }
+            return;
+        }
         if self.in_forum() && self.forum_key(&e) {
             return;
         }
@@ -4360,13 +4390,15 @@ impl App {
                     if let Some(t) = cut {
                         self.copy(&t);
                     }
-                    let offered = self.comp.is_some();
+                    let (offered, empty) = (self.comp.is_some(), self.ed_text.is_empty());
                     self.edited();
                     // A change in height moves the conversation. Suggestions also reach above the editor.
                     let same = self.ed.with_buffer(|b| {
                         let lines = b.layout_runs().take(10).count().max(1) as i32;
                         lines <= 9 && lines * b.metrics().line_height as i32 == self.area_ed.h
                     });
+                    // The microphone button is only there beside an empty line.
+                    let same = same && empty == self.ed_text.is_empty();
                     if same && !self.area_ed.empty() && !offered && self.comp.is_none() {
                         self.dirty = self.dirty.union(&self.area_ed);
                     } else {
@@ -4585,6 +4617,8 @@ impl App {
             self.motion.at.filter(|_| !self.motion.paced),
             self.toast_wake(),
             self.voice_wake(),
+            self.player.as_ref().map(|p| p.wake),
+            self.recorder.as_ref().and_then(|r| r.wake),
             self.poll_wake(),
             self.status_at,
             self.updates.at,
@@ -4623,6 +4657,8 @@ impl App {
             self.send_asks();
         }
         self.voice_tick(now);
+        self.audio_tick(now);
+        self.record_tick(now);
         if self.toast_wake().is_some_and(|t| t <= now) {
             self.toast_moves();
         }

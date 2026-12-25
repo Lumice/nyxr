@@ -29,6 +29,10 @@
 - History that failed to load can be asked for again in place.
 - Fixed: after a lost connection, messages could appear twice, out of order or not
   at all, and a sent message could seem to be still on its way.
+- Record a voice message, listen to it, and then send it or throw it away. Recording
+  stops when you leave the window.
+- Play voice messages, WAV and Ogg Opus files in the chat. Click the bars to move to
+  another place.
 - Bookmark messages from their menu. They follow your account, and the inbox lists
   them, with a copy of what they said.
 - Hide or show the link previews of a message, where you may.

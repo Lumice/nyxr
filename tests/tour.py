@@ -23,6 +23,10 @@ EXPECT = {
     "status": [r'PATCH /users/@me/settings .*"status": "dnd", "status_resets_at": "20.*"status_resets_to": "online"',
                r'PATCH /users/@me/settings .*"emoji_id": "5004".*"expires_at": "20.*"text": "watching"',
                r'PATCH /users/@me/settings .*"custom_status": null', r'PATCH /users/@me/settings .*"status": "idle", "status_resets_at": null, "status_resets_to": null'],
+    "recording": [r'log audio preview: [01] / [1-9]', r'log audio discarded: idle', r'GET /files/voice-message.ogg',
+                  r'log audio own: [01] / [1-9]', r'log audio finished: idle'],
+    "audio": [r'GET /files/voice.wav', r'GET /files/test.wav', r'log audio halfway: [345] / 6',
+              r'log audio switched: [01] / 6', r'log audio gone: idle', r'opened .*/files/other.flac'],
     "keyboard": [r'log target login: Some\(\(Login', r'log target code: Some\(\(CopyText', r'copied "WXYZ-1234"',
                  r'log target start: Some\(\(View\(Favs', r'log target direct: Some\(\(View\(Dms', r'log where direct: .+',
                  r'log target older: .*MsgMenu', r'log target menu: Some\(\(Reply', r'log target forward: Some\(\(Forward',
@@ -318,6 +322,8 @@ def run(tour, binary, out, verbose=False, server_args=()):
         bad.append("a private command went to chat or a cancelled ban was submitted")
     if tour.stem == "older" and sum(s.startswith("POST /search/messages ") and '"content": "weather"' in s for s in sent) != 2:
         bad.append("the recent search did not run again")
+    if tour.stem == "recording" and sum("voice-message.ogg" in s and s.startswith("POST ") for s in sent) != 1:
+        bad.append("expected exactly one voice message")
     if tour.stem == "forward":
         posts = [(x[1], x[2]) for x in log if isinstance(x, list) and x[0] == "POST" and x[1].endswith("/messages")]
         forwards = [(path, body) for path, body in posts if "message_reference" in body]

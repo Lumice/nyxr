@@ -111,6 +111,17 @@ pub struct Encoder {
 unsafe impl Send for Encoder {}
 
 impl Encoder {
+    /// Samples to skip at the start of an Ogg Opus recording.
+    pub fn delay(&self) -> Res<u16> {
+        let mut samples: c_int = 0;
+        // SAFETY: OPUS_GET_LOOKAHEAD takes a pointer to a writable opus_int32.
+        let result = unsafe { (self.opus.enc_ctl)(self.p, 4027, &mut samples as *mut c_int) };
+        if result != 0 || !(0..960).contains(&samples) {
+            return Err("Couldn't measure the Opus encoder delay.".into());
+        }
+        Ok(samples as u16)
+    }
+
     pub fn bitrate(&mut self, bits: i32) {
         // SAFETY: OPUS_SET_BITRATE takes one int.
         unsafe { (self.opus.enc_ctl)(self.p, 4002, bits as c_int) };

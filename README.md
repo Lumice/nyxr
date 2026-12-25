@@ -73,6 +73,7 @@ Unofficial. Not made or endorsed by Fluxer.
 - Message formatting, spoilers, link previews, mentions, notifications
 - A question before a link or video leads to a site you didn't see named
 - Member list, message search with filters, pinned messages and bookmarks
+- Voice messages: record, listen and send, and play the ones you get
 - Slash commands such as `/me`, `/nick`, `/msg` and `/gif`
 - Select and copy text across messages
 - Full profiles, and a clear tag on bots and webhooks

@@ -71,6 +71,7 @@ pub(crate) enum Pk {
     Centre(String, Face, Color),
     /// The star on a picture, which shows while the pointer is there.
     Star(Box<Keep>),
+    Audio(Box<crate::audio::Clip>),
     /// The card for an invite code, drawn from what is known by then.
     Invite(String),
     /// The line from someone's picture up to what they answer.
@@ -434,6 +435,9 @@ impl App {
         self.dots.clear();
         self.minute = None;
         self.polls_unseen();
+        if let Some(p) = &mut self.player {
+            p.area = Rect::default();
+        }
         self.check_audience();
         let whole = cv.clip == Rect::new(0, 0, self.size.0, self.size.1);
         let (day, hour, min, ..) = crate::local(crate::now());
@@ -1216,22 +1220,30 @@ impl App {
             self.pick_bar(cv, r);
             return r.y - self.px(8.0);
         }
+        if self.recorder.is_some() {
+            let h = self.px(52.0);
+            let r = Rect::new(area.x + pad, area.bottom() - foot - h, area.w - 2 * pad, h);
+            self.record_view(cv, r);
+            return r.y - self.px(8.0);
+        }
         let (inner, small) = (self.px(8.0), self.px(4.0));
         // What is written stands below what was written.
         let ex = area.x + self.px(TEXT);
         let (iw, gw) = (self.px(32.0), self.px(40.0));
+        // The microphone makes way for what is written, but keeps the rest where it is.
+        let voice = self.can_record();
+        let mic = voice && self.files.is_empty() && self.ed_text.is_empty() && self.editing.is_none();
         // All three tabs are also available from the emoji button.
         let room = area.right() - pad - inner - ex;
-        let compact = room - 2 * iw - gw - 3 * small < self.px(72.0);
-        let separate = room - iw - small < self.px(48.0);
-        let ew = room
-            - if separate {
-                0
-            } else if compact {
-                iw + small
-            } else {
-                2 * iw + gw + 3 * small
-            };
+        let tight = room - if voice { iw + small } else { 0 };
+        let compact = tight - 2 * iw - gw - 3 * small < self.px(72.0);
+        let separate = tight - iw - small < self.px(48.0);
+        let ew = if separate {
+            room
+        } else {
+            let tools = if compact { iw + small } else { 2 * iw + gw + 3 * small };
+            (if mic { tight } else { room }) - tools
+        };
         let changed = self.ed.with_buffer(|b| b.size().0 != Some(ew.max(40) as f32));
         if changed {
             self.ed.with_buffer_mut(|b| b.set_size(Some(ew.max(40) as f32), None));
@@ -1312,6 +1324,11 @@ impl App {
                 Some(s) => self.sign_button(cv, r, s, Act::Picker(tab, None)),
                 None => self.button(cv, r, "GIF", Act::Picker(tab, None), false),
             }
+        }
+
+        if mic {
+            let r = Rect::new(bx - iw, by + small, iw, btn - 2 * small);
+            self.sign_button(cv, r, Sign::Record, Act::Record(crate::audio::Record::Start));
         }
 
         let vis = Rect::new(ex, y + (box_h - shown * lh) / 2, ew, shown * lh);
@@ -1800,6 +1817,7 @@ impl App {
                     }
                 }
                 Pk::Centre(s, face, col) => self.centre(cv, s, pr, *face, *col),
+                Pk::Audio(clip) => self.audio_view(cv, pr, area, clip, msg),
                 Pk::Invite(code) => self.invite_card(cv, pr, code, area),
                 Pk::Text(b, col) => {
                     let mut sel = Vec::new();
@@ -2257,6 +2275,10 @@ impl App {
                 out.push(Part { r, k: Pk::Centre(s, Face::Ui, c.muted), act: None });
                 y = r.bottom() + self.px(6.0);
                 continue;
+            } else if let Some(clip) = crate::audio::Clip::from_file(a, s.flags) {
+                let r = Rect::new(x, y + self.px(2.0), w.min(self.px(340.0)), self.px(52.0));
+                out.push(Part { r, k: Pk::Audio(clip), act: None });
+                y = r.bottom() + self.px(6.0);
             } else if ((img && k != "image/svg+xml") || vid) && a.media.width > 0 && a.media.height > 0 {
                 let from = out.len();
                 y = self.media(out, &a.media, x, y + self.px(2.0), w, &a.media.url, false, vid);
@@ -2516,6 +2538,7 @@ impl App {
         }
         let tail = m.edited_timestamp.is_some().then_some("(edited)");
         let own = Snapshot {
+            flags: m.flags,
             content: m.content.clone(),
             embeds: if m.previews_hidden() { Vec::new() } else { m.embeds.clone() },
             attachments: m.attachments.clone(),

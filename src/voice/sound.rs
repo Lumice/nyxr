@@ -251,15 +251,44 @@ pub fn listen(opus: Opus, sh: &Shared, turn: u32, mut send: impl FnMut(Frame)) -
     Ok(())
 }
 
+/// Calls and message playback use the same device, or a paced sink in scripts.
+pub struct Speakers {
+    device: Option<Sound>,
+    file: Option<std::fs::File>,
+    pace: Pace,
+}
+
+impl Speakers {
+    pub fn open(ports: &Ports) -> Result<Self, String> {
+        let device = if ports.tone.is_none() { Some(Sound::open(false, &ports.out)?) } else { None };
+        let file = match ports.file.as_str() {
+            "" => None,
+            f => std::fs::File::create(f).ok(),
+        };
+        Ok(Self { device, file, pace: Pace(Instant::now()) })
+    }
+
+    /// One 10 ms step of stereo sound.
+    pub fn write(&mut self, mix: &[f32; 2 * STEP]) -> Result<(), String> {
+        if let Some(o) = &mut self.device {
+            if !o.write(mix) {
+                return Err("the speakers stopped".into());
+            }
+        } else {
+            self.pace.step();
+            if let Some(f) = &mut self.file {
+                use std::io::Write;
+                let _ = f.write_all(&mix.iter().flat_map(|s| s.to_le_bytes()).collect::<Vec<u8>>());
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Plays everyone until the call is over or other speakers are chosen.
 pub fn play(sh: &Shared, turn: u32) -> Result<(), String> {
     let ports = sh.ports.lock().unwrap().clone();
-    let mut out = if ports.tone.is_none() { Some(Sound::open(false, &ports.out)?) } else { None };
-    let mut file = match ports.file.as_str() {
-        "" => None,
-        f => std::fs::File::create(f).ok(),
-    };
-    let mut pace = Pace(Instant::now());
+    let mut out = Speakers::open(&ports)?;
     let mut mix = [0.0; 2 * STEP];
     let mut cues: Option<Turn> = None;
     // Steps since the last sound of our own.
@@ -297,20 +326,7 @@ pub fn play(sh: &Shared, turn: u32) -> Result<(), String> {
         if let Some(air) = &mut *sh.air.lock().unwrap() {
             air.push(&mix);
         }
-        match &mut out {
-            Some(o) => {
-                if !o.write(&mix) {
-                    return Err("the speakers stopped".into());
-                }
-            }
-            None => {
-                pace.step();
-                if let Some(f) = &mut file {
-                    use std::io::Write;
-                    let _ = f.write_all(&mix.iter().flat_map(|s| s.to_le_bytes()).collect::<Vec<u8>>());
-                }
-            }
-        }
+        out.write(&mix)?;
     }
 }
 
@@ -335,6 +351,52 @@ impl Shared {
     }
 }
 
+/// A microphone outside a call, for checking levels or recording a message.
+pub struct Microphone {
+    device: Option<Sound>,
+    pitch: Option<u32>,
+    pace: Pace,
+    phase: f32,
+    noise: Option<Denoiser>,
+    even: Even,
+    settings: Arc<Shared>,
+}
+
+impl Microphone {
+    pub fn open(choice: &super::Choice) -> Result<Self, String> {
+        let settings = Arc::new(Shared::default());
+        settings.clean.store(choice.clean, Relaxed);
+        settings.gain.store(choice.gain, Relaxed);
+        Self::new(&choice.ports, settings)
+    }
+
+    fn new(ports: &Ports, settings: Arc<Shared>) -> Result<Self, String> {
+        let device = if ports.tone.is_some() { None } else { Some(Sound::open(true, &ports.mic)?) };
+        Ok(Self {
+            device,
+            pitch: ports.tone,
+            pace: Pace(Instant::now()),
+            phase: 0.0,
+            noise: None,
+            even: Even(1.0),
+            settings,
+        })
+    }
+
+    pub fn read(&mut self, step: &mut [f32; STEP]) -> Result<(), String> {
+        if let Some(m) = &mut self.device {
+            if !m.read(step) {
+                return Err("the microphone stopped".into());
+            }
+        } else {
+            self.pace.step();
+            tone(step, &mut self.phase, self.pitch);
+        }
+        polish(step, &mut self.noise, &mut self.even, &self.settings);
+        Ok(())
+    }
+}
+
 /// A look at how loud the microphone is, without sending or playing it.
 pub struct Check(Arc<Shared>);
 
@@ -346,30 +408,16 @@ impl Check {
         sh.gain.store(gain, Relaxed);
         let s = sh.clone();
         crate::net::spawn("microphone", move || {
-            let mut mic = match ports.tone {
-                Some(_) => None,
-                None => match Sound::open(true, &ports.mic) {
-                    Ok(m) => Some(m),
-                    Err(e) => return tell(Err(e)),
-                },
+            let mut mic = match Microphone::new(&ports, s.clone()) {
+                Ok(m) => m,
+                Err(e) => return tell(Err(e)),
             };
-            let (mut pace, mut phase) = (Pace(Instant::now()), 0.0);
-            let (mut noise, mut even) = (None, Even(1.0));
             let (mut top, mut n) = (0.0f32, 0);
             let mut step = [0.0; STEP];
             while !s.over.load(Relaxed) {
-                match &mut mic {
-                    Some(m) => {
-                        if !m.read(&mut step) {
-                            return tell(Err("the microphone stopped".into()));
-                        }
-                    }
-                    None => {
-                        pace.step();
-                        tone(&mut step, &mut phase, ports.tone);
-                    }
+                if let Err(e) = mic.read(&mut step) {
+                    return tell(Err(e));
                 }
-                polish(&mut step, &mut noise, &mut even, &s);
                 top = top.max(rms(&step));
                 n += 1;
                 if n == 10 {

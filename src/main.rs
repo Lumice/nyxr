@@ -9,6 +9,7 @@ mod app;
 mod ask;
 mod attach;
 mod audience;
+mod audio;
 mod bookmarks;
 mod calls;
 mod canvas;
