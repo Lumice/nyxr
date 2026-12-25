@@ -45,7 +45,8 @@ fn mac_key(mut e: KeyIn, cmd: bool) -> KeyIn {
         K::Left | K::Right | K::Back | K::Del => e.ctrl |= e.alt,
         _ => {}
     }
-    e.alt = false;
+    // One line takes a word for Option and everything for Cmd.
+    e.alt = e.alt && !cmd && e.k == K::Back;
     e
 }
 
@@ -182,10 +183,14 @@ impl ApplicationHandler<Ev> for Win {
     }
 
     fn user_event(&mut self, _: &ActiveEventLoop, e: Ev) {
-        if let (Ev::OpenChannel(_), Some((w, _))) = (&e, &self.win) {
-            w.focus_window();
+        if let Ev::OpenChannel(c) = &e {
+            if let Some((w, _)) = &self.win {
+                w.focus_window();
+            }
             if self.app.d.channels.is_empty() {
-                // The click started us, and there is nothing to open yet.
+                // The click started us. Once connected we go where we last were, so
+                // make that the place.
+                self.app.cfg.last = *c;
                 return;
             }
         }
@@ -340,7 +345,14 @@ mod tests {
         assert!(press(K::Left, "", true, false) == (K::Home, none(), false, false));
         assert!(press(K::Right, "", true, false) == (K::End, none(), false, false));
         assert!(press(K::Left, "", false, true) == (K::Left, none(), true, false));
-        assert!(press(K::Back, "", false, true) == (K::Back, none(), true, false));
+        assert!(press(K::Back, "", false, true) == (K::Back, none(), true, true));
+        let rub = |alt: bool| {
+            let mut q = "two words ".to_string();
+            let e = KeyIn { k: K::Back, text: none(), ctrl: !alt, shift: false, alt };
+            crate::app::edit_line(&mut q, &mac_key(e, !alt));
+            q
+        };
+        assert_eq!((rub(true).as_str(), rub(false).as_str()), ("two ", ""));
         assert!(press(K::Char, "[", true, false) == (K::Left, none(), false, true));
         assert!(press(K::Char, "@", false, true) == (K::Char, "@".into(), false, false));
         assert!(press(K::Char, "[", false, true) == (K::Char, "[".into(), false, false));

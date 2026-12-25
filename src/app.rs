@@ -3656,6 +3656,12 @@ pub fn edit_key(ed: &mut Editor<'static>, fonts: &mut Fonts, e: &KeyIn, many: bo
 
 pub fn edit_line(q: &mut String, e: &KeyIn) -> bool {
     match e.k {
+        K::Back if e.ctrl && e.alt => {
+            let left = q.trim_end();
+            let end =
+                left.rfind(char::is_whitespace).map_or(0, |i| i + left[i..].chars().next().map_or(0, char::len_utf8));
+            q.truncate(end);
+        }
         K::Back if e.ctrl => q.clear(),
         K::Back => {
             q.pop();
