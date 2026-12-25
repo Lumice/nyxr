@@ -229,8 +229,8 @@ impl Audio {
         if self.bytes.len() >= block {
             // Discard whole old blocks after a stall. Keep partial samples.
             let at = (self.bytes.len() / block).saturating_sub(3) * block;
-            for (dst, src) in out.iter_mut().zip(self.bytes[at..].chunks_exact(2)) {
-                *dst += f32::from(i16::from_le_bytes([src[0], src[1]])) / 32768.;
+            for (dst, src) in out.iter_mut().zip(self.bytes[at..].as_chunks::<2>().0) {
+                *dst += f32::from(i16::from_le_bytes(*src)) / 32768.;
             }
             self.bytes.drain(..at + block);
         }
@@ -327,10 +327,10 @@ mod tests {
         audio.mix(&mut out, true).unwrap();
         writer.write_all(&pair[321..]).unwrap();
         audio.mix(&mut out, true).unwrap();
-        assert!(out.chunks_exact(2).all(|p| p == [0.5, -0.5]));
+        assert!(out.as_chunks::<2>().0.iter().all(|p| *p == [0.5, -0.5]));
         writer.write_all(&pair).unwrap();
         audio.mix(&mut out, false).unwrap();
-        assert!(out.chunks_exact(2).all(|p| p == [0.5, -0.5]));
+        assert!(out.as_chunks::<2>().0.iter().all(|p| *p == [0.5, -0.5]));
     }
 
     fn app(id: u64, pid: u32) -> Value {
