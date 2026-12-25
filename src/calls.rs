@@ -18,6 +18,9 @@ const SPEAK: u8 = 21;
 const MUTE: u8 = 22;
 const MOVE: u8 = 24;
 
+/// The loudest someone can be made, in percent.
+const MAX: i32 = 200;
+
 /// How long Fluxer may take to answer a request to join.
 const ANSWER: Duration = Duration::from_secs(12);
 /// How long a call rings.
@@ -426,21 +429,52 @@ impl App {
             s.echo(self.cfg.echo);
         }
     }
-    /// How loud someone is, in percent. 0 `by` puts it back.
-    pub fn set_volume(&mut self, u: Id, by: i32) {
-        let v = self.cfg.volumes.get(&u).copied().unwrap_or(100);
-        let v = if by == 0 { 100 } else { (v + by).clamp(0, 200) };
+    /// How loud someone is, in percent.
+    pub fn volume(&self, u: Id) -> i32 {
+        self.cfg.volumes.get(&u).copied().unwrap_or(100)
+    }
+    /// The line that a volume moves along, within its row.
+    pub fn track(&self, row: &Rect) -> Rect {
+        let (p, h) = (self.px(10.0), self.px(4.0));
+        Rect::new(row.x + p, row.bottom() - self.px(15.0) - h / 2, row.w - 2 * p, h)
+    }
+    /// The pointer drags a volume. It is heard at once, and saved on release.
+    pub fn slide_to(&mut self, x: i32) {
+        let Some((u, line)) = self.slide else { return };
+        let v = percent(x - line.x, line.w);
+        if v == self.volume(u) {
+            return;
+        }
         if v == 100 {
             self.cfg.volumes.remove(&u);
         } else {
             self.cfg.volumes.insert(u, v);
         }
-        self.cfg.save();
         if let Some(s) = self.voice.call.as_ref().and_then(|c| c.sound.as_ref()) {
             s.volume(u, v as f32 / 100.0);
         }
-        let name = self.d.user_name(u, self.voice.call.as_ref().map_or(0, |c| c.guild));
-        self.say(format!("{name}: {v}%"));
+        self.all();
+    }
+    /// The row in a menu that sets how loud someone is.
+    pub fn volume_row(&mut self, cv: &mut Canvas, row: Rect, u: Id) {
+        let t = self.theme.clone();
+        let c = &t.colors;
+        let v = self.volume(u);
+        let line = self.track(&row);
+        let (cy, now) = (row.y + self.px(15.0), format!("{v}%"));
+        let w = self.tw(&now, Face::Small);
+        self.txt(cv, "Volume", line.x, cy, line.w - w - self.px(8.0), Face::Ui, c.text);
+        self.txt(cv, &now, line.right() - w, cy, w, Face::Small, c.muted);
+        let (round, knob) = (line.h / 2, self.px(12.0));
+        let at = line.x + line.w * v / MAX;
+        cv.rrect(line, round, c.border);
+        cv.rrect(Rect { w: at - line.x, ..line }, round, c.accent);
+        // Where normal is.
+        let (tick, long) = (self.px(2.0), self.px(10.0));
+        let mid = line.y + line.h / 2;
+        cv.fill(Rect::new(line.x + line.w / 2 - tick / 2, mid - long / 2, tick, long), c.faint);
+        cv.rrect(Rect::new(at - knob / 2, mid - knob / 2, knob, knob), knob / 2, c.bright);
+        self.on(row, Act::Volume(u));
     }
 
     /// What can be done with someone in a voice channel.
@@ -450,12 +484,7 @@ impl App {
         let (chan, g) = (at.channel_id, at.guild_id);
         let ours = self.voice.call.as_ref().is_some_and(|c| c.chan == chan);
         if ours && u != self.d.me.id {
-            let now = self.cfg.volumes.get(&u).copied().unwrap_or(100);
-            v.push(("Louder".into(), Act::Volume(u, 20)));
-            v.push(("Quieter".into(), Act::Volume(u, -20)));
-            if now != 100 {
-                v.push((format!("Normal volume (now {now}%)"), Act::Volume(u, 0)));
-            }
+            v.push(("Volume".into(), Act::Volume(u)));
         }
         if g == 0 || u == self.d.me.id {
             return v;
@@ -589,6 +618,12 @@ impl App {
     }
 }
 
+/// The volume at `x` on a line `w` long, in steps of 5.
+fn percent(x: i32, w: i32) -> i32 {
+    let v = x as f32 / w.max(1) as f32 * MAX as f32;
+    ((v / 5.0).round() as i32 * 5).clamp(0, MAX)
+}
+
 /// The bits per second to send, from what a channel allows. Direct messages say nothing.
 fn rate(channel: i32) -> i32 {
     if channel <= 0 {
@@ -644,6 +679,12 @@ mod tests {
         assert_eq!(d.in_voice(2).len(), 1);
         assert!(d.heard_of(state("a", 0, 4)));
         assert!(d.voices.is_empty());
+    }
+
+    #[test]
+    fn a_volume_goes_from_silent_to_double() {
+        assert_eq!([-50, 0, 88, 100, 101, 200, 900].map(|x| percent(x, 200)), [0, 0, 90, 100, 100, 200, 200]);
+        assert_eq!(percent(5, 0), 200);
     }
 
     #[test]

@@ -2666,15 +2666,26 @@ impl App {
         for (s, _) in items {
             w = w.max(self.tw(s, Face::Ui) + self.px(34.0));
         }
+        let tall = |a: &Act| if matches!(a, Act::Volume(_)) { rh * 5 / 3 } else { rh };
+        if items.iter().any(|(_, a)| matches!(a, Act::Volume(_))) {
+            w = w.max(self.px(220.0));
+        }
         let w = w.min(self.px(360.0));
-        let h = items.len() as i32 * rh + 2 * p;
+        let h = items.iter().map(|(_, a)| tall(a)).sum::<i32>() + 2 * p;
         let r = Rect::new(x.min(self.size.0 - w - p).max(0), y.min(self.size.1 - h - p).max(0), w, h);
         self.panel(cv, r);
         // A question: the thing to confirm, then the way out.
         let asks = items.len() == 2 && matches!(items[1].1, Act::Close);
+        let mut y = r.y + p;
         for (i, (s, a)) in items.iter().enumerate() {
-            let row = Rect::new(r.x + p, r.y + p + i as i32 * rh, r.w - 2 * p, rh);
-            let hot = self.hot(&row);
+            let row = Rect::new(r.x + p, y, r.w - 2 * p, tall(a));
+            y += row.h;
+            if let Act::Volume(u) = a {
+                self.volume_row(cv, row, *u);
+                continue;
+            }
+            // While a volume is dragged, nothing else lights up.
+            let hot = self.hot(&row) && self.slide.is_none();
             if hot {
                 cv.rrect(row, self.px(t.shape.radius as f32), c.selected);
             }

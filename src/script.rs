@@ -4,6 +4,7 @@
 //! `$chan` stands for the open channel),
 //! drag-text TEXT (selects the message text containing it), wheel N, travel -1|1, type TEXT, key NAME, theme NAME, focus 0|1, attach TEXT,
 //! check NAME (partial repaints match a full one), shot FILE, text, log, lit, typing, where, strangers, speed, mem,
+//! slide ACTION PERCENT (holds a row, drags to that part of its width and stays there until `release`),
 //! talking ID ID (these people are heard in our call, which works from then on).
 
 use crate::app::{App, Config, KeyIn, K};
@@ -53,6 +54,24 @@ pub fn run(path: &str) {
                 if cmd != "hover" {
                     a.click(cmd == "press-right");
                 }
+            }
+            "slide" => {
+                paint(&mut a, &mut buf);
+                let (what, part) = arg.rsplit_once(' ').expect("slide ACTION PERCENT");
+                let part: i32 = part.parse().expect("a percentage");
+                let Some(r) = a.hits.iter().rev().find(|h| named(&h.act, what)).map(|h| h.r) else {
+                    eprintln!("nothing to slide for {what}");
+                    std::process::exit(1);
+                };
+                a.pointer(r.x + r.w / 2, r.y + r.h / 2);
+                a.down();
+                paint(&mut a, &mut buf);
+                a.pointer(r.x + r.w * part / 100, r.y + r.h / 2);
+                a.pull();
+            }
+            "volumes" => {
+                let saved = Config::load().volumes;
+                println!("log volumes {arg}: now {:?}, saved {saved:?}", a.cfg.volumes);
             }
             "drag-text" => {
                 // Selects one whole piece of text the way a hand would.

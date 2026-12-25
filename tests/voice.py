@@ -213,7 +213,8 @@ async def whole(url, port=17899):
     d = tempfile.mkdtemp()
     os.mkdir(d + "/nyxr")
     open(d + "/nyxr/config.toml", "w").write(f'instance = "http://127.0.0.1:{port}"\nnoise_removal = false\necho_removal = {ECHO}\n')
-    open(d + "/script", "w").write("size 1000 700\nwait 300\npress Login\nwait 4000\nkey ctrl+k\ntype off\nkey enter\nwait 900\npress Voice(\n" + "wait 1000\n" * 11)
+    open(d + "/script", "w").write("size 1000 700\nwait 300\npress Login\nwait 4000\nkey ctrl+k\ntype off\nkey enter\nwait 900\npress Voice(\n" + "wait 1000\n" * 8
+                                 + "press-right Profile(1001)\nwait 200\nslide Volume(1001 25\nrelease\n" + "wait 1000\n" * 5)
     mock = subprocess.Popen([os.environ.get("MOCK_PYTHON", "/usr/bin/python3"), ROOT + "/tests/mock_server.py", "--port", str(port), "--voice", url, KEY, SECRET], stdout=subprocess.PIPE)
     SERVERS.append(mock)
     mock.stdout.readline()
@@ -231,9 +232,14 @@ async def whole(url, port=17899):
     await peer.start()
     await asyncio.sleep(5)
     a = share(peer.since(time.time() - 1.5), 440)
-    b = np.abs(np.frombuffer(open(d + "/heard", "rb").read()[-384000:], np.float32)).mean()
+    loud = lambda: np.abs(np.frombuffer(open(d + "/heard", "rb").read()[-384000:], np.float32)).mean()
+    b = loud()
     check("the whole client: heard without echo", a > 0.95, f"{a:.3f}")
     check("the whole client: hears the other side", b > 0.05, f"{b:.3f}")
+    # By now the script has turned them down to about 45 %.
+    await asyncio.sleep(5)
+    less = loud() / b
+    check("the whole client: a volume can be turned down", 0.35 < less < 0.55, f"{less:.2f}")
     await asyncio.to_thread(app.wait, 20)
     await peer.stop()
     shutil.rmtree(d)

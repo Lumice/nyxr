@@ -27,9 +27,21 @@ check silence
 press-right Profile(1001)
 wait 200
 shot person.png
-press Volume(1001, 20
-wait 200
-shot louder.png
+slide Volume(1001 25
+check dragging
+shot volume.png
+volumes held
+slide Volume(1001 100
+release
+check loudest
+volumes loud
+slide Volume(1001 50
+release
+volumes normal
+slide Volume(1001 0
+release
+volumes silent
+key esc
 press Settings(
 wait 300
 press Settings(Voice

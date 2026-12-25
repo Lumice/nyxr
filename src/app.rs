@@ -220,7 +220,8 @@ pub enum Act {
     Deafen,
     /// Declines the call that rings.
     Ignore,
-    Volume(Id, i32),
+    /// How loud someone is, as a row to drag in.
+    Volume(Id),
     Device(Box<crate::calls::Device>),
 }
 
@@ -688,6 +689,8 @@ pub struct App {
     pub flash: Option<(Id, Instant)>,
     press: Option<(i32, i32)>,
     dragged: bool,
+    /// Whose volume is being dragged, and the line it moves along.
+    pub slide: Option<(Id, Rect)>,
     /// The last click on a message: when, where, and which in a row.
     clicked: Option<(Instant, (i32, i32), u8)>,
     /// When a selection held at the edge scrolls on.
@@ -827,6 +830,7 @@ impl App {
             flash: None,
             press: None,
             dragged: false,
+            slide: None,
             clicked: None,
             pull_at: None,
             area_right: Rect::default(),
@@ -2325,7 +2329,7 @@ impl App {
         }
         let full = matches!(a, Act::FullProfile(_));
         match a {
-            Act::Block | Act::Row => {}
+            Act::Block | Act::Row | Act::Volume(_) => {}
             Act::Voice(id) => {
                 self.open(id);
                 if self.d.can_in(id, 20) {
@@ -2338,7 +2342,6 @@ impl App {
             Act::Mute => self.hush_self(false),
             Act::Deafen => self.hush_self(true),
             Act::Ignore => self.ignore(),
-            Act::Volume(u, by) => self.set_volume(u, by),
             Act::Device(d) => self.set_device(*d),
             Act::View(p) => {
                 self.place = p;
@@ -2975,6 +2978,10 @@ impl App {
     /// release, because it may become a text selection.
     pub fn down(&mut self) {
         let (x, y) = self.mouse;
+        if let Some(Hit { act: Act::Volume(u), r, .. }) = self.hit(x, y) {
+            self.slide = Some((*u, self.track(r)));
+            return self.slide_to(x);
+        }
         if matches!(self.hit(x, y), Some(Hit { act: Act::Grab, .. })) {
             (self.press, self.dragged) = (Some((x, y)), false);
         } else if self.popup.is_none() && self.screen == Screen::Main && self.area_msgs.contains(x, y) {
@@ -2999,6 +3006,9 @@ impl App {
 
     /// The pointer moved with the left button down.
     pub fn pull(&mut self) {
+        if self.slide.is_some() {
+            return self.slide_to(self.mouse.0);
+        }
         let Some((x, y)) = self.press else { return };
         let (mx, my) = self.mouse;
         if !self.dragged && (mx - x).abs().max((my - y).abs()) < self.px(4.0) {
@@ -3034,6 +3044,9 @@ impl App {
     }
 
     pub fn up(&mut self) {
+        if self.slide.take().is_some() {
+            return self.cfg.save();
+        }
         let Some(at) = self.press.take() else { return };
         self.pull_at = None;
         if self.popup.is_some() {

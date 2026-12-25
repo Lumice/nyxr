@@ -24,8 +24,13 @@ hold code
 release
 hold code
 release
-shot word.png
 key ctrl+c
+shot word.png
+wait 500
+hold code
+release
+hold code
+release
 hold code
 release
 check passage
