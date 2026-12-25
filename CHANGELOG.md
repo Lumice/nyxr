@@ -64,6 +64,9 @@
   move stop while the window is hidden.
 - Small windows keep the buttons, menus and settings within reach, and long menus
   scroll.
+- Muted channels are easier to read, and still dimmer than the others. In a muted
+  server or category, only the channels you muted yourself are dimmed.
+- Fixed: the member list said "Loading" forever where you may not see the members.
 - Fixed: names written from right to left could cover the text beside them.
 - Fixed: a call kept an old microphone or picture after a move to another channel or
   a change of permissions.

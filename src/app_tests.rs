@@ -1080,3 +1080,20 @@ fn sticker_suggestions_only_send_the_chosen_sticker() {
     a.typed("/sticker");
     assert!(a.comp.is_none());
 }
+
+#[test]
+fn a_forbidden_member_list_does_not_claim_to_load() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let see = |d: &mut Desk, bits: u64| {
+        let guild = d.a.d.guilds.iter_mut().find(|g| g.id == TEA).unwrap();
+        guild.members.insert(ME, Default::default());
+        guild.roles.insert(TEA, from(json!({"id": "10", "permissions": bits.to_string()})));
+        let chan = d.a.d.channels[&GENERAL].clone();
+        d.a.people_hidden(&chan)
+    };
+    assert!(see(&mut d, 1 << 10));
+    assert!(!see(&mut d, 1 << 10 | 1 << 54));
+    assert!(!see(&mut d, 1 << 3));
+    assert!(!d.a.people_hidden(&Channel::default()));
+}

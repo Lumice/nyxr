@@ -1,0 +1,10 @@
+size 1100 740
+wait 300
+press Login
+wait 3000
+click 30 230
+wait 900
+theme dusk
+shot muted-dusk.png
+theme page
+shot muted-page.png

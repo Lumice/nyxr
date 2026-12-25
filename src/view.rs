@@ -953,8 +953,8 @@ impl App {
                 continue;
             }
             let on = id == self.chan;
-            let muted = self.d.muted(id);
-            let dim = crate::tint::mix(c.faint, c.sidebar, 0.45);
+            let muted = self.d.hushed(id);
+            let dim = crate::tint::mix(c.muted, c.sidebar, 0.35);
             let unread = self.d.lit(id) && !on;
             let rad = self.px(t.shape.radius as f32);
             if on {
@@ -2795,6 +2795,11 @@ impl App {
 
     // ---- right side ----
 
+    /// Fluxer doesn't answer when the member list isn't for this account.
+    pub fn people_hidden(&self, chan: &Channel) -> bool {
+        chan.guild_id != 0 && !chan.is_thread() && !self.d.can_in(chan.id, crate::admin::PEOPLE)
+    }
+
     fn people_view(&mut self, cv: &mut Canvas, area: Rect) {
         let t = self.theme.clone();
         let c = &t.colors;
@@ -2828,7 +2833,8 @@ impl App {
             }
         }
         if total == 0 {
-            self.txt(cv, "Loading", area.x + 2 * pad, self.px(24.0), area.w, Face::Small, c.muted);
+            let s = if self.people_hidden(&chan) { "You can't see the members here." } else { "Loading" };
+            self.txt(cv, s, area.x + 2 * pad, self.px(24.0), area.w - 3 * pad, Face::Small, c.muted);
         }
         for (i, row) in rows {
             let r = Rect::new(area.x + pad, top + i as i32 * rh - scroll, area.w - 2 * pad, rh);

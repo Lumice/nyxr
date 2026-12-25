@@ -38,12 +38,13 @@ pub const HURRY: u8 = 52;
 pub const PINS: u8 = 51;
 
 /// The permissions a role page lists, by bit.
+pub const PEOPLE: u8 = 54;
 pub const PERMS: [(&str, &[(u8, &str)]); 5] = [
     (
         "Everyday",
         &[
             (10, "See channels"),
-            (54, "See the member list"),
+            (PEOPLE, "See the member list"),
             (INVITE, "Create invites"),
             (OWN_NICK, "Change their own nickname"),
             (43, "Add emoji and stickers"),
