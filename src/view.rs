@@ -3416,7 +3416,8 @@ impl App {
         }
         let items = all;
         // A message with many files can have dozens of actions. Scroll before the lines touch.
-        let rh = ((self.size.1 - 4 * p) / items.len().max(1) as i32).clamp(self.px(22.0), self.px(30.0));
+        let fit = (self.size.1 - 4 * p) / items.len().max(1) as i32;
+        let rh = if fit >= self.px(t.fonts.size + 3.0) { fit.min(self.px(30.0)) } else { self.px(22.0) };
         let mut w = self.px(150.0);
         for (s, _) in &items {
             w = w.max(self.tw(s, Face::Ui) + self.px(34.0));
