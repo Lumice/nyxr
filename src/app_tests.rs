@@ -847,3 +847,36 @@ fn formatting_keeps_the_selection_and_paste_uses_its_label() {
         assert_eq!(a.ed_text, "https://example.net");
     }
 }
+
+#[test]
+fn quick_reactions_use_available_favourites_without_moving_reply() {
+    let mut d = desk();
+    d.open(GENERAL, 970..1001);
+    d.a.d.prefs.emoji = vec!["custom:10:999".into(), "unicode:wave".into()];
+    d.a.d.prefs.frequent = vec!["unicode:wave".into(), "unicode:heart".into()];
+    d.paint();
+    let area = d.a.area_msgs;
+    d.a.pointer(area.x + 120, area.y + area.h / 2);
+    d.paint();
+    let reply = |a: &App| a.hits.iter().find(|h| matches!(h.act, Act::Reply(_))).unwrap().r;
+    let before = reply(&d.a);
+    let quick: Vec<_> =
+        d.a.hits
+            .iter()
+            .filter_map(|h| match &h.act {
+                Act::Quick(id, e) => Some((*id, e.clone())),
+                _ => None,
+            })
+            .collect();
+    assert_eq!(quick.len(), 3);
+    for ((_, e), name) in quick.iter().zip(["wave", "heart", "thumbsup"]) {
+        assert_eq!(Some(e.name.as_str()), text::emoji_named(name));
+    }
+    d.a.act(Act::Flip(me::Flip::QuickReactions));
+    d.paint();
+    assert!(!d.a.hits.iter().any(|h| matches!(h.act, Act::Quick(..))));
+    assert_eq!(reply(&d.a), before);
+    let (id, e) = quick[0].clone();
+    d.a.act(Act::Quick(id, e));
+    assert!(d.a.log().msgs.iter().find(|m| m.id == id).unwrap().reactions[0].me);
+}

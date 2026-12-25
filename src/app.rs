@@ -137,6 +137,7 @@ pub enum Act {
     Zoom(Box<Zoom>),
     Spoiler(Id),
     React(Id, Emoji),
+    Quick(Id, Emoji),
     Reply(Id),
     ReplyMention(bool),
     Edit(Id),
@@ -697,6 +698,7 @@ pub struct Config {
     pub echo: bool,
     /// Whether buttons have icons instead of words.
     pub icons: bool,
+    pub quick_reactions: bool,
     pub faces: Faces,
     /// Whether things glide instead of jumping.
     pub smooth: bool,
@@ -759,6 +761,7 @@ impl Config {
             strength: loud("noise_strength").min(100),
             echo: on("echo_removal"),
             icons: on("icons"),
+            quick_reactions: on("quick_reactions"),
             faces: match t.get("faces").and_then(|v| v.as_str()) {
                 Some("round") => Faces::Round,
                 Some("square") => Faces::Square,
@@ -822,6 +825,7 @@ impl Config {
         t.insert("streamer".into(), self.streamer.into());
         t.insert("echo_removal".into(), self.echo.into());
         t.insert("icons".into(), self.icons.into());
+        t.insert("quick_reactions".into(), self.quick_reactions.into());
         match self.faces {
             Faces::Theme => {}
             Faces::Round => drop(t.insert("faces".into(), "round".into())),
@@ -3076,7 +3080,7 @@ impl App {
                 self.revealed.insert(m);
                 self.lay.forget(m);
             }
-            Act::React(id, e) => {
+            Act::React(id, e) | Act::Quick(id, e) => {
                 let me = self.d.me.id;
                 let chan = self.chan;
                 let on = self

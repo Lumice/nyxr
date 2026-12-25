@@ -1691,7 +1691,8 @@ impl App {
             if self.shift && self.may_delete(m) {
                 acts.push((Sign::Delete, Act::Delete(m.id)));
             }
-            if self.d.can_react(m.channel_id) {
+            let react = self.d.can_react(m.channel_id);
+            if react {
                 acts.push((Sign::React, Act::Picker(Tab::Emoji, Some(m.id))));
             }
             if self.d.silenced(m.channel_id).is_none() && !matches!(m.kind, 18 | 21) {
@@ -1700,10 +1701,22 @@ impl App {
             acts.push((Sign::More, Act::MsgMenu(m.id)));
             let n = acts.len() as i32;
             let y = (r.y - bh / 2).max(self.area_msgs.y + self.px(2.0));
-            let bar = Rect::new(r.right() - self.px(EDGE) - n * bw, y, n * bw, bh);
+            let x = r.right() - self.px(EDGE) - n * bw;
+            let cell = self.px(32.0);
+            let room = (x - r.x - self.px(EDGE)) / cell;
+            let quick = if react && self.cfg.quick_reactions && room > 0 {
+                self.quick_reactions(room.min(3) as usize)
+            } else {
+                Vec::new()
+            };
+            let extra = quick.len() as i32 * cell;
+            let bar = Rect::new(x - extra, y, n * bw + extra, bh);
             cv.boxed(bar, self.px(t.shape.radius as f32), self.px(1.0), c.border, c.raised);
+            for (i, e) in quick.into_iter().enumerate() {
+                self.quick_button(cv, Rect::new(bar.x + i as i32 * cell, y, cell, bh), m.id, e);
+            }
             for (i, (s, a)) in acts.into_iter().enumerate() {
-                self.sign_button(cv, Rect::new(bar.x + i as i32 * bw, bar.y, bw, bh), s, a);
+                self.sign_button(cv, Rect::new(x + i as i32 * bw, y, bw, bh), s, a);
             }
             bar
         }
