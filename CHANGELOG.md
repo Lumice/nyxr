@@ -13,8 +13,9 @@
   messages and pickers. Questions start on the safe answer.
 - Clearer words for signing in, for codes that expired or were declined, and for
   empty conversations and searches.
-- On Linux, share the sound of your other apps along with a screen. The call itself
-  is left out, and you can turn the sound off without stopping the picture.
+- Share the sound of your other apps along with a screen, on Linux and Windows 11.
+  The call itself is left out, and you can turn the sound off without stopping the
+  picture. On Windows this has not been tried on a real computer yet.
 - Watch screens and cameras on macOS, when they are sent in VP8.
 - Choose whether a reply mentions its author. Shift-click Reply to leave the
   mention out. People's own wishes about this are followed.

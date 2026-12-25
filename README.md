@@ -61,8 +61,8 @@ Unofficial. Not made or endorsed by Fluxer.
   computer, and a volume for each person. Drag people to another channel
 - Watch cameras in voice channels and direct calls. Send your own on Linux
   and Windows
-- Share one screen or window, up to 1080p and 30 frames a second. On Linux, the
-  sound of your other apps can go with it
+- Share one screen or window, up to 1080p and 30 frames a second. The
+  sound of your other apps can go with it on Linux and on Windows 11
 - Watch the screen that someone shares in a call, in the chat or in the whole
   window, or floating where you like, with zoom and its own volume
 - Push to talk, your own loudness, and a way to try the microphone
@@ -97,9 +97,8 @@ Unofficial. Not made or endorsed by Fluxer.
 - Eight themes, light and dark, your own from three colours, and separate sizes
   for text, emoji and reactions
 
-Not yet: sharing a screen or camera on macOS, or watching one in H.264 there. The
-sound of a shared screen on Windows. Files over 100 MB in the first message of a
-forum post. Signing another device out (Fluxer asks for your password, which nyxr
+Not yet: sharing a screen or camera on macOS, or watching one in H.264 there. Files
+over 100 MB in the first message of a forum post. Signing another device out (Fluxer asks for your password, which nyxr
 never does). The key for push to talk works while the nyxr window has focus: niri,
 for one, offers programs no keys beyond that.
 
@@ -148,9 +147,10 @@ screen or window in the desktop dialog. Use **Stop sharing** to end it.
 The microphone stays separate. If the call reconnects, choose again to resume
 sharing.
 
-On Linux, choose **Include sound from other apps** to send that too. It is
+Choose **Include sound from other apps** to send that too. It is
 everything your other apps play, not only the window you picked, and never the
-call itself. You can turn it off without stopping the picture. This needs PipeWire
+call itself. You can turn it off without stopping the picture. On Windows this
+needs Windows 11, or Server 2022. On Linux it needs PipeWire
 with WirePlumber, `pw-dump`, `pw-record` and coreutils. If nyxr can't be sure
 that the call stays out of it, it sends no sound.
 

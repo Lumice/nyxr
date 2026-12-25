@@ -1554,7 +1554,8 @@ impl App {
         self.ed.delete_range(start, end);
         self.ed.set_cursor(start);
         self.insert(&ins);
-        self.comp = None;
+        // After the sticker command come the stickers themselves.
+        self.comp.take_if(|c| !c.stickers);
     }
 
     /// Turns what was typed into what Fluxer expects.

@@ -43,7 +43,7 @@ pub use {
     com::pick,
     h264::{has_h264, H264},
     screencast::{capture, Picker},
-    wasapi::{devices, Sound},
+    wasapi::{can_share_sound, devices, screen_sound, Sound},
     windows::*,
 };
 
@@ -80,18 +80,20 @@ pub fn cameras() -> Result<Vec<(String, String)>, String> {
     Err(NO_CAMERA.into())
 }
 
+#[cfg(any(windows, test))]
+mod loopback;
 #[cfg(target_os = "linux")]
 mod screen_sound;
 #[cfg(target_os = "linux")]
 pub use screen_sound::screen_sound;
 
 /// Sends 20 ms at a time, 48 kHz interleaved stereo, excluding this process.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn screen_sound(
     _: &std::sync::atomic::AtomicBool,
     _: impl FnMut(&[f32; 1920]) -> Result<(), String>,
 ) -> Result<(), String> {
-    Err("Sharing sound is only available on Linux.".into())
+    Err("Sharing sound isn't available on this system.".into())
 }
 
 #[cfg(target_os = "linux")]

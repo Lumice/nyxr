@@ -1068,6 +1068,11 @@ fn sticker_suggestions_only_send_the_chosen_sticker() {
     assert_eq!(a.pending[0].body["sticker_ids"], json!([TEA.to_string()]));
     assert!(a.pending[0].body.get("content").is_none());
     assert!(a.ed_text.is_empty());
+    a.typed("/stick");
+    a.accept(0);
+    assert_eq!(a.ed_text, "/sticker ");
+    assert!(a.comp.as_ref().is_some_and(|c| c.stickers));
+    a.set_editor("");
     a.typed("text /sticker");
     assert!(a.comp.is_none());
     a.editing = Some(990);
