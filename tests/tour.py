@@ -60,6 +60,7 @@ EXPECT = {
     "format": [r'log composer bold: "\*\*letters\*\*"', r'log composer underline: "__letters__"',
                r'(PUT|DELETE) /channels/\d+/messages/\d+/reactions/[^: ]+/@me', r'PUT /channels/\d+/messages/\d+/reactions/blobcat:5001/@me',
                r'log composer reacted: ""', r'POST /channels/\d+/messages .*"sticker_ids": \["7002"\]', r'log composer sent: ""'],
+    "muted": [r'COUNTS /gateway \{"guild_ids": \["\d+"\]'],
     "marking": [r'log marked word: Some\("quick"\)', r'log marked line: Some\("the quick brown fox"\)', r'log marked reach: Some\("the q', r'log marked pulled: Some\("the quick brown fox"\)', r'log marked typed over: None'],
     "judging": [r'PATCH /guilds/\d+/members/1003 .*"communication_disabled_until": "20[^"]*", "!why": "Spam, again"', r'PATCH /guilds/\d+/members/1003 .*"communication_disabled_until": null',
                 r'PUT /guilds/\d+/bans/1003 .*"ban_duration_seconds": 604800, "delete_message_seconds": 86400, "reason": "Spam, again", "!why": "Spam, again"', r'DELETE /guilds/\d+/bans/1003 ',

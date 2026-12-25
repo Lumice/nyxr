@@ -1483,6 +1483,9 @@ class H(BaseHTTPRequestHandler):
             ids, q = f["d"].get("user_ids"), f["d"].get("query", "").lower()
             found = [m for m in g["members"] if (m["user"]["id"] in ids if ids else m["user"]["username"].lower().startswith(q))]
             self.event("GUILD_MEMBERS_CHUNK", {"guild_id": g["id"], "members": found, "chunk_index": 0, "chunk_count": 1, "nonce": f["d"].get("nonce")})
+        elif f["op"] == 15:
+            LOG.append(["COUNTS", "/gateway", f["d"]])
+            self.event("GUILD_COUNTS_UPDATE", {"counts": [{"guild_id": g, "member_count": 1284, "online_count": 97} for g in f["d"]["guild_ids"]]})
         elif f["op"] == 14:
             for gid, sub in f["d"]["subscriptions"].items():
                 for cid, ranges in sub.get("stage_audience", {}).items():

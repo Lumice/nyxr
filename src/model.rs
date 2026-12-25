@@ -345,6 +345,7 @@ pub struct GuildIn {
     pub joined_at: String,
     #[serde(deserialize_with = "nul")]
     pub member_count: u32,
+    pub online_count: Option<u32>,
     pub unavailable: bool,
 }
 
@@ -1103,6 +1104,8 @@ pub struct Guild {
     /// What the server wants people to be notified about.
     pub level: i32,
     pub large: bool,
+    /// Who is online, and everyone.
+    pub count: Option<(u32, u32)>,
 }
 impl Guild {
     /// Remembers someone. Says whether they look different from before.

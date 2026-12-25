@@ -1079,6 +1079,8 @@ pub struct App {
     pub grid_busy: bool,
     /// Beginnings of names that suggestions were asked for.
     asked: HashSet<(Id, Id)>,
+    /// The server whose people were last counted, and when.
+    pub counted: Option<(Id, Instant)>,
     /// Linked threads that were asked for.
     pub linked: HashSet<Id>,
     pub ask: Asker,
@@ -1208,6 +1210,7 @@ impl App {
             stars: Kept::default(),
             grid_busy: false,
             asked: HashSet::new(),
+            counted: None,
             linked: HashSet::new(),
             ask: Asker::default(),
             revealed: HashSet::new(),
@@ -1808,6 +1811,7 @@ impl App {
 
     /// Whatever was asked while the line was dead never reached the gateway.
     fn listen_again(&mut self) {
+        self.counted = None;
         let here = self.guild_of(self.chan);
         let mut subs = serde_json::Map::new();
         for g in self.trail.iter().map(|c| self.guild_of(*c)).filter(|g| *g != 0) {
@@ -2592,6 +2596,7 @@ impl App {
             }
             Ev::Messages { request, channel, at, res } => self.messages(request, channel, at, res),
             Ev::MemberList(e) => self.people_came(*e),
+            Ev::Counts(c) => self.people_counted(c),
             Ev::Done(r) => self.done(r),
             Ev::SignedIn(r) => {
                 self.devices = Some(r);
@@ -2798,6 +2803,7 @@ impl App {
             joined,
             level: g.properties.default_message_notifications.unwrap_or(was.0),
             large: was.1 || g.member_count > 250 || large,
+            count: g.online_count.map(|n| (n, g.member_count)),
         };
         match old {
             Some(i) => self.d.guilds[i] = g,
@@ -4649,6 +4655,7 @@ impl App {
             self.poll_wake(),
             self.status_at,
             self.updates.at,
+            self.count_wake(),
         ]
         .into_iter()
         .flatten()
@@ -4683,6 +4690,7 @@ impl App {
         if self.offline.is_none() {
             self.send_asks();
         }
+        self.count_people(now);
         self.voice_tick(now);
         self.audio_tick(now);
         self.record_tick(now);

@@ -14,6 +14,7 @@ mod bookmarks;
 mod calls;
 mod canvas;
 mod compose;
+mod counts;
 mod denoise;
 mod devices;
 #[cfg(target_os = "linux")]

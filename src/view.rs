@@ -856,7 +856,14 @@ impl App {
                 tw -= w;
             }
         }
-        self.txt(cv, &title, area.x + edge, hh / 2, tw, Face::Name, c.bright);
+        let count = if let Place::Guild(g) = place { self.d.guild(g).and_then(|g| g.count) } else { None };
+        let mut mid = hh / 2;
+        if let Some((online, members)) = count {
+            mid -= self.px(8.0);
+            let s = crate::counts::label(online, members);
+            self.txt(cv, &s, area.x + edge, hh / 2 + self.px(10.0), tw, Face::Small, c.muted);
+        }
+        self.txt(cv, &title, area.x + edge, mid, tw, Face::Name, c.bright);
         self.rule(cv, area.x, hh, area.w - line);
 
         let chans: Vec<Id> = match place {

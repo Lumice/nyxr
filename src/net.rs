@@ -181,6 +181,7 @@ pub enum Ev {
         res: Res<Box<Profile>>,
     },
     MemberList(Box<MemberListEv>),
+    Counts(Vec<crate::counts::Count>),
     Pins(Instant, Res<Pins>),
     Found {
         q: String,
@@ -1120,6 +1121,7 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
         "MESSAGE_REACTION_ADD" => p(d).map(|ev| Ev::Reaction { ev, add: true }),
         "MESSAGE_REACTION_REMOVE" => p(d).map(|ev| Ev::Reaction { ev, add: false }),
         "GUILD_MEMBER_LIST_UPDATE" => p(d).map(|m| Ev::MemberList(Box::new(m))),
+        "GUILD_COUNTS_UPDATE" => p::<crate::counts::Counts>(d).map(|c| Ev::Counts(c.counts)),
         "MESSAGE_ACK" => p(d).map(Ev::Ack),
         "RECENT_MENTION_DELETE" => p::<Mix>(d).map(|x| Ev::MentionGone(x.message_id)),
         "CHANNEL_RECIPIENT_ADD" => p(d).map(|x| Ev::Groups(crate::group::Reply::Joined(x))),
