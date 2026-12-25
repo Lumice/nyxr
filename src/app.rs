@@ -1396,6 +1396,7 @@ impl App {
             }
             self.save_drafts();
             // Nothing animates in the background, so its memory can go too.
+            self.imgs.only(&[]);
             self.fonts.trim();
             crate::give_back_memory();
         }
@@ -4663,7 +4664,7 @@ impl App {
         if self.dots_move() {
             v = Some(v.map_or(self.dot_at, |v| v.min(self.dot_at)));
         }
-        if self.focused {
+        if self.focused && !self.voice.hidden {
             for (k, _) in &self.anims {
                 if let Some(a) = self.imgs.anim(*k) {
                     v = Some(v.map_or(a.next, |v| v.min(a.next)));
@@ -4674,7 +4675,7 @@ impl App {
     }
 
     fn dots_move(&self) -> bool {
-        self.focused && self.cfg.animate && !self.dots.is_empty()
+        self.focused && !self.voice.hidden && self.cfg.animate && !self.dots.is_empty()
     }
 
     pub fn tick(&mut self) {
@@ -4762,9 +4763,8 @@ impl App {
         if n != self.typing.len() {
             self.all();
         }
-        if self.focused {
+        if self.focused && !self.voice.hidden {
             let mut done: Vec<u64> = Vec::new();
-            self.imgs.only(&self.anims);
             for (k, r) in std::mem::take(&mut self.anims) {
                 let Some(a) = self.imgs.anim(k) else { continue };
                 if !done.contains(&k) && a.next <= now {

@@ -58,6 +58,8 @@
 - Send `+:wave:` to react to the last message, or to the one you are replying to.
 - Type `/sticker` and a word to find a sticker without opening the picker.
 - Typing takes about a quarter of the processor time it did.
+- Shared screens and cameras take less work to draw at half size, and pictures that
+  move stop while the window is hidden.
 - Small windows keep the buttons, menus and settings within reach, and long menus
   scroll.
 - Fixed: names written from right to left could cover the text beside them.

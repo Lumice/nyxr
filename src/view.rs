@@ -500,6 +500,8 @@ impl App {
                 self.anims.push((k, r));
             }
         }
+        // Scrolling the last animation away may leave no next tick.
+        self.imgs.only(&self.anims);
         self.imgs.evict();
         let frame = self.imgs.frame;
         self.lay.lays.retain(|_, l| l.2 + 1 >= frame);
