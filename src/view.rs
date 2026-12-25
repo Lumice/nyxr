@@ -126,9 +126,9 @@ impl Face {
 /// A guild's channels in sidebar order: loose ones, then each category. Every
 /// channel is followed by the threads in it that matter here.
 pub fn guild_rows(d: &Data, g: Id, collapsed: &HashSet<Id>, open: Id) -> Vec<Id> {
-    let shown = |c: &&Channel| c.guild_id == g && (matches!(c.kind, 0 | 2 | 4 | 5 | 998) || c.is_forum());
+    let shown = |c: &&Channel| c.guild_id == g && (matches!(c.kind, 0 | 2 | 4 | 5 | 13 | 998) || c.is_forum());
     let mut all: Vec<&Channel> = d.channels.values().filter(shown).collect();
-    all.sort_by_key(|c| (c.kind == 2, c.position, c.id));
+    all.sort_by_key(|c| (c.is_voice(), c.position, c.id));
     let cats: HashSet<Id> = all.iter().filter(|c| c.kind == 4).map(|c| c.id).collect();
     let mut out: Vec<Id> = all.iter().filter(|c| c.kind != 4 && !cats.contains(&c.parent_id)).map(|c| c.id).collect();
     for cat in all.iter().filter(|c| c.kind == 4) {
@@ -690,8 +690,14 @@ impl App {
         let mut rows: Vec<(Id, Option<String>)> = Vec::new();
         for id in chans {
             rows.push((id, None));
-            if matches!(place, Place::Guild(_)) && self.d.channels.get(&id).is_some_and(|c| c.kind == 2) {
-                rows.extend(self.d.in_voice(id).iter().map(|v| (id, Some(v.connection_id.clone()))));
+            let Some(ch) = self.d.channels.get(&id).filter(|c| c.is_voice() && matches!(place, Place::Guild(_))) else {
+                continue;
+            };
+            let there = if ch.kind == 13 { self.d.on_stage(id) } else { self.d.in_voice(id) };
+            rows.extend(there.iter().map(|v| (id, Some(v.connection_id.clone()))));
+            if self.d.stages.get(&id).is_some_and(|s| s.listeners > 0) {
+                // The audience has a row together.
+                rows.push((id, Some(String::new())));
             }
         }
         let own = self.px(44.0);
@@ -716,6 +722,11 @@ impl App {
                 continue;
             }
             if let Some(conn) = who {
+                if conn.is_empty() {
+                    let s = format!("{} listening", self.d.stages.get(&id).map_or(0, |s| s.listeners));
+                    let x = r.x + self.px(24.0);
+                    self.txt(cv, &s, x, r.y + r.h / 2, r.right() - x, Face::Small, c.faint);
+                }
                 self.voice_row(cv, r, list, &conn);
                 continue;
             }
@@ -763,15 +774,18 @@ impl App {
             if !on {
                 right -= self.typing_view(cv, id, right, cy, list);
             }
-            let there = if ch.kind == 2 || ch.is_dm() { self.d.in_voice(id).len() } else { 0 };
+            let there = if ch.is_voice() || ch.is_dm() { self.d.in_voice(id).len() } else { 0 };
             let count = match (ch.is_dm(), ch.user_limit) {
                 (true, _) if there > 0 => "in a call".to_string(),
+                _ if ch.kind == 13 => {
+                    self.d.stages.get(&id).and_then(|s| s.topic.as_ref()).map_or("", |_| "live").to_string()
+                }
                 (false, 1..) => format!("{there}/{}", ch.user_limit),
                 _ => String::new(),
             };
             if !count.is_empty() {
                 let w = self.tw(&count, Face::Small);
-                let tint = match (on, ch.is_dm()) {
+                let tint = match (on, ch.is_dm() || ch.kind == 13) {
                     (true, _) => col,
                     (_, true) => c.accent,
                     _ => c.faint,
@@ -820,7 +834,7 @@ impl App {
             }
             let act = match ch.kind {
                 998 => Act::Block,
-                2 => Act::Voice(id),
+                2 | 13 => Act::Voice(id),
                 _ => Act::Open(id),
             };
             self.hits.push(Hit { r: hit, act, alt: Some(Act::ChanMenu(id)) });
@@ -878,7 +892,8 @@ impl App {
             x = r.right() + self.px(8.0);
         }
         let nw = self.txt(cv, &name, x, hh / 2, end - x, Face::Name, c.bright);
-        let topic = text::plain(&self.veil(&ch.topic), &|s| self.d.mention(s, ch.guild_id).0);
+        let about = self.d.stages.get(&ch.id).and_then(|s| s.topic.as_ref()).unwrap_or(&ch.topic);
+        let topic = text::plain(&self.veil(about), &|s| self.d.mention(s, ch.guild_id).0);
         let mut right = end;
         let mut tools = vec![(Sign::Search, Act::Search, self.search.as_ref().is_some_and(|s| !s.pins))];
         if self.can_follow(&ch) {
@@ -896,8 +911,8 @@ impl App {
         }
         let ours = self.voice.call.as_ref().is_some_and(|c| c.chan == ch.id);
         match ch.kind {
-            1..=3 if ours => tools.push((Sign::Leave, Act::Leave, true)),
-            2 => tools.push((Sign::Join, Act::Join(ch.id), false)),
+            1..=3 | 13 if ours => tools.push((Sign::Leave, Act::Leave, true)),
+            2 | 13 => tools.push((Sign::Join, Act::Join(ch.id), false)),
             1 | 3 if !self.d.in_voice(ch.id).is_empty() => tools.push((Sign::JoinCall, Act::Join(ch.id), false)),
             1 | 3 => tools.push((Sign::Call, Act::Call(ch.id), false)),
             _ => {}
@@ -1990,6 +2005,11 @@ impl App {
                 7 => format!("{who} joined"),
                 12 => format!("{who} followed an announcement channel"),
                 18 => format!("{who} started a thread: {}", m.content),
+                27 => format!("{who} started the stage: {}", m.content),
+                28 => format!("The stage is over: {}", m.content),
+                29 => format!("{who} went on stage"),
+                30 => format!("{who} raised a hand"),
+                31 => format!("{who} changed what the stage is about: {}", m.content),
                 21 => "The message this thread started from is gone.".into(),
                 _ if m.content.is_empty() => format!("{who} did something this version can't show"),
                 _ => m.content.clone(),
@@ -3303,12 +3323,19 @@ mod tests {
     #[test]
     fn sidebar_order() {
         let mut d = Data::default();
-        for (id, kind, position, parent_id) in
-            [(1, 4, 1, 0), (2, 0, 0, 1), (3, 2, 0, 1), (4, 0, 5, 1), (5, 0, 9, 0), (6, 4, 0, 0), (7, 13, 0, 0)]
-        {
+        for (id, kind, position, parent_id) in [
+            (1, 4, 1, 0),
+            (2, 0, 0, 1),
+            (3, 2, 0, 1),
+            (4, 0, 5, 1),
+            (5, 0, 9, 0),
+            (6, 4, 0, 0),
+            (7, 14, 0, 0),
+            (8, 13, 0, 1),
+        ] {
             d.channels.insert(id, Channel { id, kind, position, parent_id, guild_id: 9, ..Default::default() });
         }
-        assert_eq!(guild_rows(&d, 9, &HashSet::new(), 0), [5, 6, 1, 2, 4, 3]);
+        assert_eq!(guild_rows(&d, 9, &HashSet::new(), 0), [5, 6, 1, 2, 4, 3, 8]);
         assert_eq!(guild_rows(&d, 9, &HashSet::from([1]), 0), [5, 6, 1]);
         // Folded away, except for what is open or new.
         assert_eq!(guild_rows(&d, 9, &HashSet::from([1]), 4), [5, 6, 1, 4]);

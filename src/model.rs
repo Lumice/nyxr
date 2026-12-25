@@ -216,10 +216,14 @@ impl Channel {
     }
     /// Channels that hold messages and that this client can open.
     pub fn has_text(&self) -> bool {
-        matches!(self.kind, 0 | 1 | 2 | 3 | 5 | 999) || self.is_thread()
+        matches!(self.kind, 0 | 1 | 2 | 3 | 5 | 13 | 999) || self.is_thread()
     }
     pub fn is_thread(&self) -> bool {
         matches!(self.kind, 10..=12)
+    }
+    /// Channels of a server where people talk: voice channels and stages.
+    pub fn is_voice(&self) -> bool {
+        matches!(self.kind, 2 | 13)
     }
     /// Channels that hold posts, each of them a thread.
     pub fn is_forum(&self) -> bool {
@@ -246,6 +250,7 @@ impl Channel {
             4 => "",
             5 => "!",
             10..=12 => "/",
+            13 => "^",
             15 | 16 => "=",
             998 => ">",
             _ => "#",
@@ -307,6 +312,10 @@ pub struct GuildIn {
     /// Who is in its voice channels. Missing where that isn't part of the news.
     #[serde(deserialize_with = "nul")]
     pub voice_states: Option<Vec<VoiceState>>,
+    #[serde(deserialize_with = "nul")]
+    pub stage_instances: Vec<crate::stage::Live>,
+    #[serde(deserialize_with = "nul")]
+    pub stage_counts: Vec<crate::stage::Count>,
     /// Missing for a server that is only being looked at.
     #[serde(deserialize_with = "nul")]
     pub joined_at: String,
@@ -644,6 +653,10 @@ pub struct VoiceState {
     pub self_mute: bool,
     pub self_deaf: bool,
     pub self_stream: bool,
+    /// These two together say what someone does in a stage, see `part`.
+    pub suppress: bool,
+    #[serde(deserialize_with = "nul")]
+    pub request_to_speak_timestamp: String,
     #[serde(deserialize_with = "nul")]
     pub version: u64,
     #[serde(deserialize_with = "nul")]

@@ -41,6 +41,12 @@ Unofficial. Not made or endorsed by Fluxer.
 - Favourite channels and saved media, in sync with your account
 - Voice channels and calls, with noise and echo removal that run on your
   computer, and a volume for each person
+- Push to talk, your own loudness, and a way to try the microphone
+- Calls also work where a network blocks UDP, over TCP or through a relay with TLS,
+  if the voice server offers that
+- Stage channels: listen, raise your hand, speak when invited, and run a stage if
+  your roles allow
+- Soft sounds for calls and notifications, each with a switch
 - Message formatting, spoilers, link previews, mentions, notifications
 - A question before a link or video leads to a site you didn't see named
 - Member list, message search with filters, and pinned messages
@@ -64,10 +70,11 @@ Unofficial. Not made or endorsed by Fluxer.
 - Eight themes, light and dark, your own from three colours, and separate sizes
   for text, emoji and reactions
 
-Not yet: video, screen sharing and stage channels. Making folders, or moving a
-server into or out of one. Filtering public servers by category. Signing another
-device out (Fluxer asks for your password, which nyxr never does). Calls need
-UDP, which some work and school networks block.
+Not yet: video, screen sharing, and the list of who listens to a stage. Making
+folders, or moving a server into or out of one. Filtering public servers by
+category. Signing another device out (Fluxer asks for your password, which nyxr
+never does). The key for push to talk works while the nyxr window has focus:
+niri, for one, offers programs no keys beyond that.
 
 | | |
 | --- | --- |
@@ -105,6 +112,7 @@ pasting, Up, Shift+Enter and Esc stay as they are.
 | Ctrl+U | Show or hide the member list |
 | Ctrl+Shift+M | Mute or unmute yourself in a call |
 | Ctrl+Shift+D | Deafen: hear nobody and be muted |
+| Right Ctrl, held | Speak, with push to talk on. Pick another key in Settings, Voice |
 | Ctrl+C | Copy the selected text |
 | Ctrl+S | Saved media |
 | Ctrl+G | GIFs |

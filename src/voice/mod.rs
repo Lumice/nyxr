@@ -5,14 +5,18 @@
 //! in memory.
 
 mod crypto;
+mod cues;
+mod detour;
 mod lib;
 mod line;
 mod sound;
 mod wire;
 
-pub use sound::{Chime, Ports};
+pub use cues::{Cue, Cues};
+pub use sound::{Check, Chime, Ports};
 
 use crate::net::{dial, poll, spawn, Sock};
+use detour::Detour;
 use lib::Opus;
 use line::Line;
 use sound::{Frame, Shared, Voice};
@@ -49,6 +53,10 @@ pub struct Choice {
     /// Take the noise out of the microphone.
     pub clean: bool,
     pub echo: bool,
+    /// A key has to be held to be heard.
+    pub push: bool,
+    /// How loud the own voice is sent, in percent.
+    pub gain: i32,
     pub bits: i32,
     pub ports: Ports,
 }
@@ -85,14 +93,17 @@ impl Call {
         grant: Grant,
         choice: Choice,
         volumes: HashMap<u64, f32>,
+        cues: Arc<Cues>,
         tell: impl Fn(News) + Send + Sync + 'static,
     ) -> Result<Call, String> {
         let opus = Opus::load()?;
-        let shared = Arc::new(Shared::default());
+        let shared = Arc::new(Shared { cues, ..Shared::default() });
         shared.muted.store(choice.muted || choice.deaf, Relaxed);
         shared.deaf.store(choice.deaf, Relaxed);
         shared.clean.store(choice.clean, Relaxed);
         shared.echo.store(choice.echo, Relaxed);
+        shared.push.store(choice.push, Relaxed);
+        shared.gain.store(choice.gain, Relaxed);
         shared.bits.store(choice.bits, Relaxed);
         let (orders, rx) = mpsc::channel();
         let (frames_tx, frames) = mpsc::channel();
@@ -120,9 +131,21 @@ impl Call {
         sound::start("speakers", shared.clone(), move |e| t(News::Trouble(e)), move || sound::play(&sh));
 
         let sh = shared.clone();
+        let nudge = wake.try_clone().map_err(|e| e.to_string())?;
         spawn("call", move || {
-            let mut run =
-                Run { opus, shared: sh, orders: rx, frames, wake: waked, tell, volumes, talking: (vec![], false) };
+            let talking = (vec![], false);
+            let mut run = Run {
+                opus,
+                shared: sh,
+                orders: rx,
+                frames,
+                wake: waked,
+                nudge,
+                tell,
+                volumes,
+                talking,
+                blocked: false,
+            };
             if let Some(why) = run.keep(grant) {
                 (run.tell)(News::Failed(why));
             }
@@ -145,6 +168,16 @@ impl Call {
     }
     pub fn echo(&self, on: bool) {
         self.shared.echo.store(on, Relaxed);
+    }
+    /// Whether a key has to be held to be heard.
+    pub fn push(&self, on: bool) {
+        self.shared.push.store(on, Relaxed);
+    }
+    pub fn hold(&self, on: bool) {
+        self.shared.held.store(on, Relaxed);
+    }
+    pub fn gain(&self, percent: i32) {
+        self.shared.gain.store(percent, Relaxed);
     }
     pub fn bitrate(&self, bits: i32) {
         self.shared.bits.store(bits, Relaxed);
@@ -184,9 +217,13 @@ struct Run {
     orders: mpsc::Receiver<Order>,
     frames: mpsc::Receiver<Frame>,
     wake: UnixStream,
+    /// The other end of `wake`, for threads that look for another way.
+    nudge: UnixStream,
     tell: Arc<dyn Fn(News) + Send + Sync>,
     volumes: HashMap<u64, f32>,
     talking: (Vec<u64>, bool),
+    /// UDP didn't get through before, so there is no point in waiting for it again.
+    blocked: bool,
 }
 
 /// One of the two WebRTC connections.
@@ -200,7 +237,14 @@ struct Leg {
     up: bool,
     /// Candidates that came before the description they belong to.
     early: Vec<Candidate>,
-    described: bool,
+    /// When both sides had described themselves.
+    described: Option<Instant>,
+    /// The server's addresses for UDP and TCP.
+    udp: Vec<SocketAddr>,
+    tcp: Vec<SocketAddr>,
+    /// Ways around a network that blocks UDP, and those tried already.
+    detours: Vec<Detour>,
+    tried: Vec<String>,
 }
 
 impl Leg {
@@ -214,7 +258,20 @@ impl Leg {
             .set_reordering_size_audio(4)
             .set_reordering_timeout_audio(Some(Duration::from_millis(40)))
             .build(now);
-        Leg { side, rtc, socks: vec![], due: now, events: vec![], up: false, early: vec![], described: false }
+        Leg {
+            side,
+            rtc,
+            socks: vec![],
+            due: now,
+            events: vec![],
+            up: false,
+            early: vec![],
+            described: None,
+            udp: vec![],
+            tcp: vec![],
+            detours: vec![],
+            tried: vec![],
+        }
     }
 
     /// Sends what is waiting and collects what happened. str0m wants this after every change.
@@ -226,7 +283,10 @@ impl Leg {
                     return Ok(());
                 }
                 Output::Transmit(t) => {
-                    if let Some((s, _)) = self.socks.iter().find(|s| s.1 == t.source) {
+                    let way = self.detours.iter_mut().find(|d| (d.proto(), d.mine) == (t.proto, t.source));
+                    if let Some(d) = way {
+                        d.send(&t.contents, t.destination);
+                    } else if let Some((s, _)) = self.socks.iter().find(|s| s.1 == t.source && !shut("udp")) {
                         // A packet that can't be sent is a lost packet.
                         let _ = s.send_to(&t.contents, t.destination);
                     }
@@ -250,20 +310,45 @@ impl Leg {
                 }
             }
         }
+        let mut came = vec![];
+        self.detours.retain_mut(|d| {
+            let fine = d.pump().is_ok();
+            let (proto, mine) = (d.proto(), d.mine);
+            came.extend(std::iter::from_fn(|| d.next()).map(|(from, data)| (proto, from, mine, data)));
+            fine
+        });
+        for (proto, source, destination, data) in came {
+            let Ok(contents) = data[..].try_into() else { continue };
+            let input = Input::Receive(Instant::now(), Receive { proto, source, destination, contents });
+            if self.rtc.accepts(&input) {
+                self.rtc.handle_input(input).map_err(|e| e.to_string())?;
+                self.pump()?;
+            }
+        }
         let now = Instant::now();
         if now >= self.due {
             self.rtc.handle_input(Input::Timeout(now)).map_err(|e| e.to_string())?;
             self.pump()?;
         }
+        // Sent now, not when something else wakes us.
+        self.detours.retain_mut(|d| d.pump().is_ok());
         Ok(())
     }
 
     /// Adds a way to reach the server, and says which of our addresses to tell it.
     fn reach(&mut self, c: Candidate) -> Result<Option<String>, String> {
-        if !self.described {
+        if self.described.is_none() {
             self.early.push(c);
             return Ok(None);
         }
+        if c.proto() == Protocol::Tcp {
+            // Kept for when UDP doesn't work.
+            self.tcp.push(c.addr());
+            self.rtc.add_remote_candidate(c);
+            return self.pump().map(|()| None);
+        }
+        self.udp.push(c.addr());
+        self.detours.iter_mut().for_each(|d| d.meet(c.addr()));
         // The address this machine would use for it. This sends nothing.
         let any: IpAddr = if c.addr().is_ipv4() { [0; 4].into() } else { [0; 16].into() };
         let mine = UdpSocket::bind((any, 0)).and_then(|s| s.connect(c.addr()).and_then(|()| s.local_addr()));
@@ -283,11 +368,39 @@ impl Leg {
         self.pump()?;
         Ok(line)
     }
+
+    /// When to look for a way around, or None while there is no need.
+    fn detour_at(&self, blocked: bool) -> Option<(Instant, Instant)> {
+        let since = self.described.filter(|_| !self.up)?;
+        let direct = since + if blocked { Duration::ZERO } else { UDP_FIRST };
+        Some((direct, direct + TCP_FIRST))
+    }
+
+    /// Takes a way around into use, and gives our end of it.
+    fn take(&mut self, mut d: Detour) -> Result<Option<String>, String> {
+        if self.up {
+            return Ok(None);
+        }
+        let own = d.candidate()?;
+        self.udp.iter().for_each(|p| d.meet(*p));
+        let line = own.to_sdp_string();
+        self.detours.push(d);
+        self.rtc.add_local_candidate(own);
+        self.pump()?;
+        Ok(Some(line))
+    }
+}
+
+/// For tests: networks that let less through. NYXR_SHUT holds "udp", or "udp tcp".
+fn shut(what: &str) -> bool {
+    cfg!(test) && std::env::var("NYXR_SHUT").is_ok_and(|v| v.contains(what))
 }
 
 /// `user_{user}_{connection}`
 fn user_of(identity: &str) -> u64 {
-    identity.strip_prefix("user_").and_then(|s| s.split('_').next()).and_then(|s| s.parse().ok()).unwrap_or(0)
+    // Whoever listens to a stage gets the speakers as `m:{user}`.
+    let user = identity.strip_prefix("user_").or(identity.strip_prefix("m:"));
+    user.and_then(|s| s.split('_').next()).and_then(|s| s.parse().ok()).unwrap_or(0)
 }
 
 /// Which person's track each part of an offer carries.
@@ -307,6 +420,9 @@ fn tracks_in(sdp: &str) -> HashMap<Mid, (String, String)> {
 
 /// How long to wait for a connection to come up.
 const PATIENCE: Duration = Duration::from_secs(15);
+/// How long to try UDP alone, and then how long to try TCP before asking a relay.
+const UDP_FIRST: Duration = Duration::from_millis(2500);
+const TCP_FIRST: Duration = Duration::from_millis(1500);
 
 impl Run {
     /// Connects, and again when that breaks, until the call is over or it is no use.
@@ -381,16 +497,20 @@ impl Run {
             up: Leg::new(Side::Up),
             down: Leg::new(Side::Down),
             pending: None,
+            offers: 0,
             me: String::new(),
             mic: None,
             track: String::new(),
-            cid: format!("nyxr-{:016x}", fastrand()),
+            cid: String::new(),
             people: HashMap::new(),
             mids: HashMap::new(),
             trailer: vec![],
             live: false,
             out: vec![],
+            speak: false,
+            relays: vec![],
         };
+        let (found, ways) = mpsc::channel();
         let began = Instant::now();
         let (mut ping_every, mut ping_wait) = (Duration::from_secs(10), Duration::from_secs(20));
         let mut next_ping = began + ping_every;
@@ -457,6 +577,8 @@ impl Run {
                         let _ = ws.flush();
                         return End::Moved(g);
                     }
+                    // Nothing changes, but whoever asked waits for word.
+                    Order::Grant(_) if s.live => (self.tell)(News::Live),
                     Order::Grant(_) => {}
                 }
             }
@@ -468,7 +590,14 @@ impl Run {
                     return End::Again(e);
                 }
             }
-            me &= !self.shared.muted.load(Relaxed);
+            me &= s.speak && !self.shared.muted.load(Relaxed);
+            while let Ok((side, d)) = ways.try_recv() {
+                match s.leg(side).take(d) {
+                    Ok(Some(line)) => s.out.push(wire::candidate(side, &line)),
+                    Ok(None) => {}
+                    Err(e) => return End::Again(e),
+                }
+            }
             for leg in [&mut s.up, &mut s.down] {
                 if let Err(e) = leg.receive() {
                     return End::Again(e);
@@ -482,8 +611,26 @@ impl Run {
                 *was_live = true;
                 (self.tell)(News::Live);
             }
-            if !s.live && now > began + PATIENCE {
-                return End::Again("sound can't get through: is UDP blocked on this network?".into());
+            let mut detour = None;
+            for leg in [&mut s.up, &mut s.down] {
+                // What brought a connection up tells what this network lets through.
+                self.blocked |= leg.up && !leg.detours.is_empty();
+                let Some((direct, relayed)) = leg.detour_at(self.blocked) else { continue };
+                if now >= direct {
+                    for to in leg.tcp.clone() {
+                        self.look(leg, to.to_string(), &found, move || Detour::direct(to));
+                    }
+                }
+                if now >= relayed {
+                    for (r, url) in s.relays.iter().flat_map(|r| r.urls.iter().map(move |u| (r.clone(), u.clone()))) {
+                        self.look(leg, url.clone(), &found, move || Detour::relayed(&url, &r.user, &r.secret));
+                    }
+                }
+                detour = detour.into_iter().chain([direct, relayed].into_iter().filter(|t| *t > now)).min();
+            }
+            let late = |l: &Leg| l.described.is_some_and(|t| !l.up && now > t + PATIENCE);
+            if !s.live && now > began + PATIENCE + UDP_FIRST || late(&s.up) || late(&s.down) {
+                return End::Again("sound can't get through this network".into());
             }
             let talking = (self.shared.talking(), me);
             if talking != self.talking {
@@ -510,6 +657,12 @@ impl Run {
             }
             fds.extend(s.up.socks.iter().chain(&s.down.socks).map(|k| read(k.0.as_raw_fd())));
             let mut until = next_ping.min(s.up.due).min(s.down.due);
+            for d in s.up.detours.iter().chain(&s.down.detours) {
+                let (fd, more) = d.waits();
+                fds.push(libc::pollfd { events: libc::POLLIN | if more { libc::POLLOUT } else { 0 }, ..read(fd) });
+                until = d.due().map_or(until, |t| until.min(t));
+            }
+            until = detour.map_or(until, |t| until.min(t));
             if !self.talking.0.is_empty() {
                 // To notice when they stop.
                 until = until.min(now + Duration::from_millis(100));
@@ -518,21 +671,70 @@ impl Run {
         }
     }
 
+    /// Tries one way around in a thread of its own, once.
+    fn look(
+        &self,
+        leg: &mut Leg,
+        name: String,
+        found: &mpsc::Sender<(Side, Detour)>,
+        f: impl FnOnce() -> Result<Detour, String> + Send + 'static,
+    ) {
+        if leg.tried.contains(&name) || name.starts_with("stun") {
+            return;
+        }
+        let direct = !name.starts_with("turn");
+        let tag = name.clone();
+        leg.tried.push(name);
+        let (side, found) = (leg.side, found.clone());
+        let Ok(nudge) = self.nudge.try_clone() else { return };
+        if direct && shut("tcp") {
+            return;
+        }
+        spawn("detour", move || match f() {
+            Ok(d) => {
+                let _ = found.send((side, d));
+                let _ = (&nudge).write(&[0]);
+            }
+            Err(e) if cfg!(test) => println!("no way around by {tag}: {e}"),
+            Err(_) => {}
+        });
+    }
+
+    /// The server lets us speak from now on, or no longer.
+    fn may(&self, s: &mut Session, speak: bool) {
+        if s.speak == speak {
+            return;
+        }
+        s.speak = speak;
+        self.shared.speak.store(speak, Relaxed);
+        s.track.clear();
+        s.cid.clear();
+        if speak {
+            s.cid = format!("nyxr-{:016x}", fastrand());
+            s.out.push(wire::add_microphone(&s.cid, self.shared.muted.load(Relaxed), s.secret.is_some()));
+        }
+    }
+
     fn signal(&self, s: &mut Session, sig: Signal) -> Result<(), String> {
         let text = |e: &dyn std::fmt::Display| format!("the voice server said something strange: {e}");
         match sig {
-            Signal::Join { me, others, trailer, .. } => {
+            Signal::Join { me, others, trailer, relays, .. } => {
                 s.me = me.sid;
                 s.trailer = trailer;
-                s.out.push(wire::add_microphone(&s.cid, self.shared.muted.load(Relaxed), s.secret.is_some()));
+                s.relays = relays;
+                self.may(s, me.speak.unwrap_or(true));
                 self.people(s, others);
             }
             Signal::People(p) => self.people(s, p),
-            Signal::Published { cid, sid } if cid == s.cid => {
+            Signal::Published { cid, sid } if cid == s.cid && s.speak => {
                 s.track = sid;
                 // It may have changed since the track was announced.
                 s.out.push(wire::mute(&s.track, self.shared.muted.load(Relaxed)));
                 let mut change = s.up.rtc.sdp_api();
+                // What we published before we lost the right to speak is over.
+                if let Some(old) = s.mic.take() {
+                    change.set_direction(old, Direction::Inactive);
+                }
                 let mid = change.add_media(
                     MediaKind::Audio,
                     Direction::SendOnly,
@@ -544,7 +746,9 @@ impl Run {
                 s.up.pump()?;
                 s.pending = Some(pending);
                 s.mic = Some(mid);
-                s.out.push(wire::description(true, &offer.to_sdp_string(), 1));
+                // The answer to a number that was there before gets lost.
+                s.offers += 1;
+                s.out.push(wire::description(true, &offer.to_sdp_string(), s.offers));
             }
             Signal::Published { .. } => {}
             Signal::Answer(sdp) => {
@@ -565,10 +769,10 @@ impl Run {
                 struct Init {
                     candidate: String,
                 }
-                // Those over TCP and with hidden addresses are of no use here.
+                // Those with hidden addresses are of no use here.
                 let c = serde_json::from_str::<Init>(&json).ok();
                 let c = c.and_then(|c| Candidate::from_sdp_string(&c.candidate).ok());
-                if let Some(c) = c.filter(|c| c.proto() == Protocol::Udp) {
+                if let Some(c) = c.filter(|c| matches!(c.proto(), Protocol::Udp | Protocol::Tcp)) {
                     s.reach(side, c)?;
                 }
             }
@@ -584,6 +788,9 @@ impl Run {
     fn people(&self, s: &mut Session, people: Vec<Person>) {
         for p in people {
             if p.sid == s.me {
+                if let Some(speak) = p.speak {
+                    self.may(s, speak);
+                }
                 continue;
             }
             let user = user_of(&p.identity);
@@ -641,7 +848,7 @@ impl Run {
             }
         }
         // Without anyone to hear, the server may leave our half for later.
-        s.live |= s.up.up && s.down.up;
+        s.live |= s.down.up && (s.up.up || !s.speak);
         Ok(())
     }
 }
@@ -661,6 +868,8 @@ struct Session {
     up: Leg,
     down: Leg,
     pending: Option<SdpPendingOffer>,
+    /// How often we have offered.
+    offers: u64,
     /// The server's name for us.
     me: String,
     mic: Option<Mid>,
@@ -673,6 +882,8 @@ struct Session {
     trailer: Vec<u8>,
     live: bool,
     out: Vec<Vec<u8>>,
+    speak: bool,
+    relays: Vec<wire::Relay>,
 }
 
 impl Session {
@@ -692,7 +903,7 @@ impl Session {
     fn described(&mut self, side: Side) -> Result<(), String> {
         let leg = self.leg(side);
         leg.pump()?;
-        leg.described = true;
+        leg.described.get_or_insert_with(Instant::now);
         for c in std::mem::take(&mut leg.early) {
             self.reach(side, c)?;
         }
@@ -701,7 +912,7 @@ impl Session {
 
     /// Sends a bit of our voice.
     fn send(&mut self, f: Frame) -> Result<(), String> {
-        let Some(mid) = self.mic.filter(|_| self.up.up && !f.data.is_empty()) else { return Ok(()) };
+        let Some(mid) = self.mic.filter(|_| self.speak && self.up.up && !f.data.is_empty()) else { return Ok(()) };
         let data = match &self.secret {
             Some(k) => k.seal(&f.data).ok_or("could not encrypt")?,
             None => f.data,
@@ -730,9 +941,11 @@ mod tests {
         let grant =
             Grant { endpoint: v[0].into(), token: v[1].into(), key: Some(v[2].to_string()).filter(|k| k != "-") };
         let ports = Ports { tone: Some(v[3].parse().unwrap()), file: v[5].into(), ..Ports::default() };
-        let choice = Choice { bits: 64000, ports, ..Choice::default() };
+        let choice = Choice { bits: 64000, gain: 100, push: v.get(7).is_some(), ports, ..Choice::default() };
+        let cues = Arc::new(Cues::default());
+        cues.volume.store(100, Relaxed);
         let began = Instant::now();
-        let call = Call::start(grant, choice, HashMap::new(), move |n| {
+        let call = Call::start(grant, choice, HashMap::new(), cues.clone(), move |n| {
             println!("{:.2} {n:?}", began.elapsed().as_secs_f32());
         });
         let call = call.unwrap();
@@ -747,6 +960,9 @@ mod tests {
                 "mute" => call.quiet(true, false),
                 "deaf" => call.quiet(true, true),
                 "open" => call.quiet(false, false),
+                "hold" => call.hold(true),
+                "let go" => call.hold(false),
+                "sound" => cues.add(Cue::Lost),
                 _ => std::thread::sleep(Duration::from_millis(50)),
             }
         }
@@ -763,6 +979,7 @@ mod tests {
         assert_eq!(t.len(), 1);
         assert_eq!(t[&Mid::from("1")], ("PA_a".to_string(), "TR_b".to_string()));
         assert_eq!(user_of("user_123_abc"), 123);
+        assert_eq!(user_of("m:123"), 123);
         assert_eq!(user_of("someone"), 0);
     }
 }

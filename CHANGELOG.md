@@ -44,6 +44,15 @@
 - A slider for how loud each person is.
 - Fixed: selecting in one paragraph also marked the others of the message.
 - Echo removal: without headphones, the others no longer hear themselves.
+- Push to talk, with a key of your choice while the window has focus. Channels that
+  ask for it get it by themselves.
+- Calls get through networks that block UDP, over TCP or a relay with TLS.
+- How loud others hear you can be set, and the microphone tried without playing it.
+- Stage channels: listen, raise a hand, accept or decline an invitation to speak.
+  Whoever runs a stage can start and end it, invite people and move them back.
+- Short sounds for muting, deafening, joining, leaving, people who come and go, a
+  call that breaks off, and new messages. Calls and messages each have a switch,
+  and there is a volume for both. Others never hear them.
 - Threads: start them from a message or on their own, follow, mute, rename,
   archive, lock and delete them, and find archived ones.
 - Forums: posts with tags and pictures, sorting, search, and writing new posts.

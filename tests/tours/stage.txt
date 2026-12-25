@@ -1,0 +1,116 @@
+size 1000 760
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type open eve
+key enter
+wait 900
+shot stage-before.png
+press Join(
+wait 300
+shot stage-line.png
+wait 1500
+talking 1004
+wait 200
+cues listening
+shot stage-listening.png
+check listening
+press Do(*voice-states/@me*timestamp": String("20
+wait 400
+shot stage-hand.png
+press Do(*voice-states/@me*timestamp": Null
+wait 400
+press Do(*voice-states/@me*timestamp": String("20
+wait 400
+type !invite
+key enter
+wait 500
+cues invited
+shot stage-invited.png
+check invited
+press Do(*voice-states/@me*Bool(true)
+wait 400
+cues declined
+wait 1500
+type !invite
+key enter
+wait 500
+press Do(*voice-states/@me*Bool(false)
+wait 500
+talking 1000 1004
+wait 200
+cues speaking
+shot stage-speaking.png
+check speaking
+press-right Profile(1000
+wait 200
+shot stage-own-menu.png
+press Do(*voice-states/@me*Bool(true)
+wait 600
+cues stepped down
+press Leave
+wait 400
+key ctrl+k
+type gen
+key enter
+wait 1200
+press-right Profile(1004
+wait 100
+press Admin(*Person
+wait 200
+press Admin(*Channels
+wait 200
+press Ask(*title: "New stage"
+type Night talk
+key enter
+wait 500
+key esc
+key esc
+key ctrl+k
+type night talk
+key enter
+wait 700
+press Join(
+wait 700
+talking
+wait 200
+cues runs it
+shot stage-may-speak.png
+press-right Voice($chan
+wait 100
+shot stage-menu.png
+press Ask(*What is this stage about
+type Owls
+key enter
+wait 600
+talking
+wait 100
+cues started
+type !hands
+key enter
+wait 500
+theme dusk
+wait 300
+shot stage-running.png
+check running
+press-right Profile(1002
+wait 100
+shot stage-person-menu.png
+press Do(*voice-states/1002*Bool(false)
+wait 400
+press-right Profile(1003
+wait 100
+press Do(*voice-states/1003*Bool(true)
+wait 400
+shot stage-invited-other.png
+press-right Voice($chan
+wait 100
+press Sure(*End the stage
+wait 200
+press Do(
+wait 600
+cues ended
+shot stage-over.png
+press Leave
+wait 300

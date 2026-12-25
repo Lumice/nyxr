@@ -120,6 +120,16 @@ pub struct Person {
     pub identity: String,
     pub gone: bool,
     pub tracks: Vec<Track>,
+    /// Whether they may publish a microphone, where the server says so.
+    pub speak: Option<bool>,
+}
+
+/// A server that passes sound on for those who can't reach the voice server.
+#[derive(Default, Debug, Clone, PartialEq)]
+pub struct Relay {
+    pub urls: Vec<String>,
+    pub user: String,
+    pub secret: String,
 }
 
 #[derive(Default, Debug, Clone, PartialEq)]
@@ -153,6 +163,19 @@ impl Person {
                     }
                     p.tracks.push(t);
                 }
+                11 => {
+                    let (mut may, mut only) = (false, vec![]);
+                    for (n, v) in v.msg() {
+                        match (n, v) {
+                            (2, v) => may = v.num() != 0,
+                            (9, Val::Num(n)) => only.push(n),
+                            // A list of small numbers comes as one byte each.
+                            (9, Val::Bytes(b)) => only.extend(b.iter().map(|b| u64::from(*b))),
+                            _ => {}
+                        }
+                    }
+                    p.speak = Some(may && (only.is_empty() || only.contains(&2)));
+                }
                 _ => {}
             }
         }
@@ -175,6 +198,7 @@ pub enum Signal {
         ping_every: u64,
         ping_wait: u64,
         trailer: Vec<u8>,
+        relays: Vec<Relay>,
     },
     Answer(String),
     Offer(String, u64),
@@ -198,18 +222,30 @@ pub fn read(data: &[u8]) -> Option<Signal> {
     Some(match kind {
         1 => {
             let (mut me, mut others) = (Person::default(), vec![]);
-            let (mut ping_every, mut ping_wait, mut trailer) = (0, 0, vec![]);
+            let (mut ping_every, mut ping_wait, mut trailer, mut relays) = (0, 0, vec![], vec![]);
             for (n, v) in m {
                 match n {
                     2 => me = Person::read(v.msg()),
                     3 => others.push(Person::read(v.msg())),
+                    5 => {
+                        let mut r = Relay::default();
+                        for (n, v) in v.msg() {
+                            match n {
+                                1 => r.urls.push(v.str()),
+                                2 => r.user = v.str(),
+                                3 => r.secret = v.str(),
+                                _ => {}
+                            }
+                        }
+                        relays.push(r);
+                    }
                     10 => ping_wait = v.num(),
                     11 => ping_every = v.num(),
                     13 => trailer = v.bytes().to_vec(),
                     _ => {}
                 }
             }
-            Signal::Join { me, others, ping_every, ping_wait, trailer }
+            Signal::Join { me, others, ping_every, ping_wait, trailer, relays }
         }
         2 | 3 => {
             let (mut sdp, mut id) = (String::new(), 0);
@@ -333,6 +369,17 @@ mod tests {
             b[n] ^= 0xff;
             let _ = read(&b);
         }
+    }
+
+    #[test]
+    fn who_may_speak() {
+        let person = |may: Out| Person::read(In(&Out::default().msg(11, may).0)).speak;
+        assert_eq!(person(Out::default().num(1, 1)), Some(false));
+        assert_eq!(person(Out::default().num(2, 1)), Some(true));
+        // Only a camera, then a microphone as well.
+        assert_eq!(person(Out::default().num(2, 1).bytes(9, &[1])), Some(false));
+        assert_eq!(person(Out::default().num(2, 1).bytes(9, &[1, 2])), Some(true));
+        assert_eq!(Person::read(In(&[])).speak, None);
     }
 
     #[test]

@@ -34,7 +34,7 @@ pub const HURRY: u8 = 52;
 pub const PINS: u8 = 51;
 
 /// The permissions a role page lists, by bit.
-pub const PERMS: [(u8, &str); 37] = [
+pub const PERMS: [(u8, &str); 39] = [
     (ADMIN, "Administrator: may do everything"),
     (10, "See channels"),
     (54, "See the member list"),
@@ -57,6 +57,7 @@ pub const PERMS: [(u8, &str); 37] = [
     (20, "Join voice channels"),
     (21, "Speak"),
     (9, "Share video"),
+    (32, "Ask to speak on a stage"),
     (MESSAGES, "Delete messages of others"),
     (PINS, "Pin messages"),
     (THREADS, "Manage threads and posts"),
@@ -66,6 +67,7 @@ pub const PERMS: [(u8, &str); 37] = [
     (BAN, "Ban people"),
     (22, "Mute people in voice"),
     (24, "Move people in voice"),
+    (55, "Run stages"),
     (EXPRESSIONS, "Manage emoji and stickers"),
     (29, "Manage webhooks"),
     (AUDIT, "See the audit log"),
@@ -180,6 +182,10 @@ pub struct Line {
     pub sticker: bool,
     /// Present for a switch.
     pub on: Option<bool>,
+    /// Whose loudness can be set here, see `App::volume`.
+    pub slide: Option<Id>,
+    /// How far a bar is filled, from 0 to 1.
+    pub level: Option<f32>,
     pub main: Option<Act>,
     pub acts: Vec<(&'static str, Act)>,
 }
@@ -682,6 +688,7 @@ impl App {
                 let mut top = vec![
                     ("New channel", ask("New channel".into(), "", "Channel name", "name", make(0))),
                     ("New voice", ask("New voice channel".into(), "", "Channel name", "name", make(2))),
+                    ("New stage", ask("New stage".into(), "", "Channel name", "name", make(13))),
                     ("New category", ask("New category".into(), "", "Category name", "name", make(4))),
                 ];
                 if guild.threads {
@@ -931,6 +938,15 @@ impl App {
                 };
                 self.centre(cv, s, b, Face::Small, col);
                 self.on(b.intersect(&view), act);
+            }
+            let bar = self.px(if view.w > self.px(420.0) { 220.0 } else { 110.0 });
+            if let Some(u) = l.slide {
+                right -= bar;
+                self.slider(cv, Rect::new(right, row.y, bar, rh), &view, u);
+            }
+            if let Some(f) = l.level {
+                right -= bar;
+                self.meter(cv, Rect::new(right, row.y, bar, rh), f);
             }
             let dim = l.on.is_some() && l.main.is_none();
             let col = l.col.unwrap_or(if dim { c.muted } else { c.text });

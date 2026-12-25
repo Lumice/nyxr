@@ -250,6 +250,10 @@ pub enum Act {
     Servers(crate::join::Do),
     Group(crate::group::Do),
     Folders(crate::folders::Do),
+    /// Starts or stops trying the microphone.
+    TryMic,
+    /// The next key becomes the one to hold for talking.
+    TalkKey,
 }
 
 /// What a size setting changes.
@@ -409,6 +413,8 @@ pub struct Data {
     pub here: HashMap<Id, Presence>,
     /// Everyone in voice, by connection.
     pub voices: HashMap<String, VoiceState>,
+    /// The stages where something is going on, by channel.
+    pub stages: HashMap<Id, crate::stage::Stage>,
     pub prefs: Prefs,
     pub prefs_raw: String,
     pub set: Settings,
@@ -582,6 +588,15 @@ pub struct Config {
     pub icons: bool,
     /// Whether things glide instead of jumping.
     pub smooth: bool,
+    /// How loud the own voice is sent, in percent.
+    pub gain: i32,
+    /// Whether a key has to be held to be heard, and which.
+    pub push: bool,
+    pub talk_key: String,
+    /// Sounds about calls and about messages, and how loud both are, in percent.
+    pub call_sounds: bool,
+    pub message_sounds: bool,
+    pub sound_volume: i32,
     /// How loud people are, in percent, where that isn't 100.
     pub volumes: HashMap<Id, i32>,
     /// The kinds of mention the inbox leaves out, as bits.
@@ -614,6 +629,7 @@ impl Config {
             (v.clamp(50, 300) as i32 + 5) / 10 * 10
         };
         let on = |k: &str| t.get(k).and_then(|v| v.as_bool()).unwrap_or(true);
+        let loud = |k: &str| t.get(k).and_then(|v| v.as_integer()).unwrap_or(100).clamp(0, 200) as i32;
         Config {
             sizes: SIZES.map(|s| size(s.1)),
             people: on("people"),
@@ -626,6 +642,12 @@ impl Config {
             echo: on("echo_removal"),
             icons: on("icons"),
             smooth: on("smooth"),
+            gain: loud("microphone_volume"),
+            push: t.get("push_to_talk").and_then(|v| v.as_bool()).unwrap_or(false),
+            talk_key: s("talk_key").unwrap_or_else(|| "ControlRight".into()),
+            call_sounds: on("call_sounds"),
+            message_sounds: on("message_sounds"),
+            sound_volume: loud("sound_volume"),
             volumes: (t.get("volumes").and_then(|v| v.as_table()).into_iter().flatten())
                 .filter_map(|(u, v)| Some((u.parse().ok()?, v.as_integer()?.clamp(0, 200) as i32)))
                 .collect(),
@@ -668,6 +690,12 @@ impl Config {
         t.insert("echo_removal".into(), self.echo.into());
         t.insert("icons".into(), self.icons.into());
         t.insert("smooth".into(), self.smooth.into());
+        t.insert("microphone_volume".into(), i64::from(self.gain).into());
+        t.insert("push_to_talk".into(), self.push.into());
+        t.insert("talk_key".into(), self.talk_key.clone().into());
+        t.insert("call_sounds".into(), self.call_sounds.into());
+        t.insert("message_sounds".into(), self.message_sounds.into());
+        t.insert("sound_volume".into(), i64::from(self.sound_volume).into());
         let on = [("people", self.people), ("animate", self.animate), ("notify", self.notify)];
         t.extend(on.into_iter().chain([("notify_text", self.preview)]).map(|(k, v)| (k.into(), v.into())));
         let _ = std::fs::create_dir_all(crate::config_dir());
@@ -792,6 +820,8 @@ pub struct App {
     pub files: Vec<(String, Vec<u8>)>,
     pub pending: Vec<Pending>,
     pub voice: crate::calls::Voices,
+    pub talk: crate::talk::Talk,
+    pub sounds: crate::sounds::Sounds,
     pub toast: Option<(String, Instant)>,
     pub offline: Option<String>,
     pub typing: Vec<(Id, Id, Instant)>,
@@ -888,6 +918,8 @@ impl App {
             files: Vec::new(),
             pending: Vec::new(),
             voice: Default::default(),
+            talk: Default::default(),
+            sounds: Default::default(),
             toast: None,
             offline: None,
             typing: Vec::new(),
@@ -1080,6 +1112,7 @@ impl App {
             }
             self.want_ack();
         } else {
+            self.let_go();
             // Nothing animates in the background, so its memory can go too.
             self.fonts.trim();
             crate::give_back_memory();
@@ -1814,7 +1847,9 @@ impl App {
             Ev::Way(w) => self.way_came(*w),
             Ev::Call(c, over) => self.call_state(*c, over),
             Ev::Refused(code) => self.refused(&code),
+            Ev::Stage(e) => self.stage_ev(e),
             Ev::Voice(no, n) => self.voice_news(no, n),
+            Ev::Level(l) => self.level(l),
             Ev::Devices(d) => {
                 self.voice.devices = d;
                 self.all();
@@ -2270,6 +2305,8 @@ impl App {
                 self.d.heard_of(v);
             }
         }
+        self.d.stages.retain(|c, _| self.d.channels.get(c).is_some_and(|c| c.guild_id != g.id));
+        self.d.put_stages(g.stage_instances, g.stage_counts);
         let mut channels = g.channels;
         channels.extend(g.threads.into_iter().flatten());
         let new: HashSet<Id> = channels.iter().map(|c| c.id).collect();
@@ -2517,6 +2554,9 @@ impl App {
                 };
         if !mine && !looking && !muted && loud && !blocked && m.flags & (1 << 12) == 0 && self.d.set.status != "dnd" {
             self.notify(&m, &c);
+            if self.cfg.notify && !self.cfg.streamer {
+                self.cue(crate::voice::Cue::Message);
+            }
         }
         let mut back = false;
         if let Some(log) = self.logs.get_mut(&chan).filter(|l| l.loaded || l.loading) {
@@ -2638,6 +2678,8 @@ impl App {
             Act::Servers(d) => self.join_act(d),
             Act::Group(d) => self.group_act(d),
             Act::Folders(d) => self.folder_act(d),
+            Act::TryMic => self.try_mic(),
+            Act::TalkKey => self.choose_key(),
             Act::View(p) => {
                 self.place = p;
                 self.side_scroll = 0.0;
@@ -2739,12 +2781,13 @@ impl App {
                     items.insert(0, ("View profile".into(), Act::FullProfile(u.id)));
                     items.push(("Copy user ID".into(), Act::CopyText(u.id.to_string())));
                 }
-                if self.d.channels.get(&id).is_some_and(|c| c.kind == 2) {
+                if self.d.channels.get(&id).is_some_and(|c| c.is_voice()) {
                     let ours = self.voice.call.as_ref().is_some_and(|c| c.chan == id);
                     let voice = if ours { ("Leave", Act::Leave) } else { ("Join", Act::Join(id)) };
                     items.insert(0, (voice.0.into(), voice.1));
                     items.insert(1, ("Open the chat".into(), Act::Open(id)));
                 }
+                items.extend(self.stage_menu(id));
                 items.extend(self.thread_items(id));
                 items.extend(self.invite_items(id));
                 items.extend(self.quiet_items(id));
@@ -3075,7 +3118,7 @@ impl App {
     pub fn first_channel(&self, g: Id) -> Option<Id> {
         let all = crate::view::guild_rows(&self.d, g, &HashSet::new(), 0);
         let first = |f: fn(&Channel) -> bool| all.iter().copied().find(|c| self.d.channels.get(c).is_some_and(f));
-        first(|c| c.has_text() && c.kind != 2).or_else(|| first(|c| c.is_forum()))
+        first(|c| c.has_text() && !c.is_voice()).or_else(|| first(|c| c.is_forum()))
     }
 
     fn close(&mut self) {
@@ -3354,7 +3397,10 @@ impl App {
     }
 
     pub fn up(&mut self) {
-        if self.slide.take().is_some() {
+        if let Some((u, _)) = self.slide.take() {
+            if u == crate::talk::SOUNDS {
+                self.try_sounds();
+            }
             return self.cfg.save();
         }
         if self.grab(None) {

@@ -2,6 +2,7 @@
 //! takes out the echo and the noise, evens it out and packs it, the other mixes
 //! everyone and plays that.
 
+use super::cues::{Cues, Turn, TAIL};
 use super::lib::{Opus, Pulse};
 use super::line::Line;
 use crate::denoise::{Denoiser, STEP};
@@ -15,6 +16,8 @@ use std::time::{Duration, Instant};
 const TALKING: f32 = 0.0056;
 /// How long someone still counts as talking after the last sound.
 const HOLD: Duration = Duration::from_millis(300);
+/// How long we are still heard after the key is let go, so that no word is cut short.
+const LINGER: Duration = Duration::from_millis(200);
 
 /// What the threads of a call share.
 #[derive(Default)]
@@ -22,6 +25,13 @@ pub struct Shared {
     pub over: AtomicBool,
     pub muted: AtomicBool,
     pub deaf: AtomicBool,
+    /// Whether the server lets us speak. Until then the microphone stays closed.
+    pub speak: AtomicBool,
+    /// Whether a key has to be held to be heard, and whether it is.
+    pub push: AtomicBool,
+    pub held: AtomicBool,
+    /// How loud our own voice is sent, in percent.
+    pub gain: AtomicI32,
     pub clean: AtomicBool,
     pub echo: AtomicBool,
     /// What the speakers got, for the microphone to leave out.
@@ -36,6 +46,7 @@ pub struct Shared {
     pub turn: AtomicU32,
     /// Everyone's sound, by the name of the track.
     pub lines: Mutex<HashMap<String, Voice>>,
+    pub cues: Arc<Cues>,
 }
 
 pub struct Voice {
@@ -107,7 +118,7 @@ impl Even {
 }
 
 /// Bends what is too loud instead of cutting it off.
-fn soft(x: f32) -> f32 {
+pub fn soft(x: f32) -> f32 {
     let a = x.abs();
     if a <= 0.8 {
         x
@@ -120,10 +131,31 @@ fn rms(x: &[f32]) -> f32 {
     (x.iter().map(|s| s * s).sum::<f32>() / x.len().max(1) as f32).sqrt()
 }
 
+/// Takes the noise out, evens the voice out and gives it the loudness that was chosen.
+fn polish(step: &mut [f32; STEP], clean: &mut Option<Denoiser>, even: &mut Even, sh: &Shared) {
+    if sh.clean.load(Relaxed) {
+        clean.get_or_insert_with(Denoiser::new).run(step);
+    } else {
+        *clean = None;
+    }
+    let loud = rms(step);
+    even.run(step, loud);
+    let gain = sh.gain.load(Relaxed) as f32 / 100.0;
+    if gain != 1.0 {
+        step.iter_mut().for_each(|s| *s = soft(*s * gain));
+    }
+}
+
 /// Reads the microphone until the call is over or another is chosen. Returns why it
 /// stopped, if that was a problem.
 pub fn listen(opus: Opus, sh: &Shared, mut send: impl FnMut(Frame)) -> Result<(), String> {
     let turn = sh.turn.load(Relaxed);
+    while !sh.speak.load(Relaxed) {
+        if sh.over.load(Relaxed) {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
     let ports = sh.ports.lock().unwrap().clone();
     let mut mic = if ports.tone.is_none() { Some(Pulse::open(true, &ports.mic)?) } else { None };
     let mut pace = Pace(Instant::now());
@@ -136,7 +168,8 @@ pub fn listen(opus: Opus, sh: &Shared, mut send: impl FnMut(Frame)) -> Result<()
     let mut step = [0.0; STEP];
     let mut frame = Vec::with_capacity(2 * STEP);
     let (mut phase, mut quiet) = (0.0f32, 0);
-    while !sh.over.load(Relaxed) && sh.turn.load(Relaxed) == turn {
+    let mut held: Option<Instant> = None;
+    while !sh.over.load(Relaxed) && sh.turn.load(Relaxed) == turn && sh.speak.load(Relaxed) {
         match &mut mic {
             Some(m) => {
                 if !m.read(&mut step) {
@@ -145,10 +178,7 @@ pub fn listen(opus: Opus, sh: &Shared, mut send: impl FnMut(Frame)) -> Result<()
             }
             None => {
                 pace.step();
-                for s in &mut step {
-                    phase = (phase + ports.tone.unwrap_or(0) as f32 / 48000.0).fract();
-                    *s = (phase * std::f32::consts::TAU).sin() * 0.3;
-                }
+                tone(&mut step, &mut phase, ports.tone);
                 if let Some(air) = &mut *sh.air.lock().unwrap() {
                     step.iter_mut().zip(air.take()).for_each(|(s, e)| *s += e * 0.7);
                 }
@@ -162,19 +192,21 @@ pub fn listen(opus: Opus, sh: &Shared, mut send: impl FnMut(Frame)) -> Result<()
         } else {
             echo = None;
         }
-        if sh.muted.load(Relaxed) {
+        if sh.held.load(Relaxed) {
+            held = Some(Instant::now());
+        }
+        let shut = sh.push.load(Relaxed) && held.is_none_or(|t| t.elapsed() > LINGER);
+        if shut || sh.muted.load(Relaxed) {
+            if clean.is_some() || !frame.is_empty() || quiet == 0 {
+                quiet = 1;
+                send(Frame { time, data: vec![], db: -127, talking: false });
+            }
             // Forget what the network remembers, and its memory with it.
             clean = None;
             frame.clear();
             continue;
         }
-        if sh.clean.load(Relaxed) {
-            clean.get_or_insert_with(Denoiser::new).run(&mut step);
-        } else {
-            clean = None;
-        }
-        let loud = rms(&step);
-        even.run(&mut step, loud);
+        polish(&mut step, &mut clean, &mut even, sh);
         frame.extend(step);
         if frame.len() < 2 * STEP {
             continue;
@@ -214,7 +246,11 @@ pub fn play(sh: &Shared) -> Result<(), String> {
     };
     let mut pace = Pace(Instant::now());
     let mut mix = [0.0; 2 * STEP];
-    while !sh.over.load(Relaxed) && sh.turn.load(Relaxed) == turn {
+    let mut cues: Option<Turn> = None;
+    // Steps since the last sound of our own.
+    let mut quiet = TAIL;
+    loop {
+        let over = sh.over.load(Relaxed);
         mix.fill(0.0);
         let now = Instant::now();
         for v in sh.lines.lock().unwrap().values_mut() {
@@ -223,8 +259,18 @@ pub fn play(sh: &Shared) -> Result<(), String> {
                 v.heard = Some(now);
             }
         }
-        if sh.deaf.load(Relaxed) {
+        if over || sh.deaf.load(Relaxed) {
             mix.fill(0.0);
+        }
+        // After the others, so that we hear them while deafened, and before what
+        // echo removal is told.
+        cues = cues.or_else(|| sh.cues.take());
+        let sounds = cues.as_ref().is_some_and(|c| c.mix(&mut mix));
+        quiet = if sounds { 0 } else { quiet.saturating_add(1) };
+        // What sounds at the end is played out.
+        let done = over || sh.turn.load(Relaxed) != turn;
+        if done && quiet > TAIL && cues.as_mut().is_none_or(Turn::over) {
+            return Ok(());
         }
         for s in &mut mix {
             *s = soft(*s);
@@ -250,7 +296,6 @@ pub fn play(sh: &Shared) -> Result<(), String> {
             }
         }
     }
-    Ok(())
 }
 
 impl Shared {
@@ -263,6 +308,75 @@ impl Shared {
         v.sort_unstable();
         v.dedup();
         v
+    }
+}
+
+/// A look at how loud the microphone is, without sending or playing it.
+pub struct Check(Arc<Shared>);
+
+impl Check {
+    /// Says ten times a second how loud others would hear us, from 0 to 1.
+    pub fn start(ports: Ports, clean: bool, gain: i32, tell: impl Fn(Result<f32, String>) + Send + 'static) -> Check {
+        let sh = Arc::new(Shared::default());
+        sh.clean.store(clean, Relaxed);
+        sh.gain.store(gain, Relaxed);
+        let s = sh.clone();
+        crate::net::spawn("microphone", move || {
+            let mut mic = match ports.tone {
+                Some(_) => None,
+                None => match Pulse::open(true, &ports.mic) {
+                    Ok(m) => Some(m),
+                    Err(e) => return tell(Err(e)),
+                },
+            };
+            let (mut pace, mut phase) = (Pace(Instant::now()), 0.0);
+            let (mut noise, mut even) = (None, Even(1.0));
+            let (mut top, mut n) = (0.0f32, 0);
+            let mut step = [0.0; STEP];
+            while !s.over.load(Relaxed) {
+                match &mut mic {
+                    Some(m) => {
+                        if !m.read(&mut step) {
+                            return tell(Err("the microphone stopped".into()));
+                        }
+                    }
+                    None => {
+                        pace.step();
+                        tone(&mut step, &mut phase, ports.tone);
+                    }
+                }
+                polish(&mut step, &mut noise, &mut even, &s);
+                top = top.max(rms(&step));
+                n += 1;
+                if n == 10 {
+                    tell(Ok(meter(top)));
+                    (top, n) = (0.0, 0);
+                }
+            }
+        });
+        Check(sh)
+    }
+    pub fn gain(&self, percent: i32) {
+        self.0.gain.store(percent, Relaxed);
+    }
+}
+
+impl Drop for Check {
+    fn drop(&mut self) {
+        self.0.over.store(true, Relaxed);
+    }
+}
+
+/// Loudness as the length of a bar: nothing at -60 dB, full at -6.
+fn meter(rms: f32) -> f32 {
+    ((20.0 * rms.max(1e-6).log10() + 60.0) / 54.0).clamp(0.0, 1.0)
+}
+
+/// For tests: the next step of a tone.
+fn tone(step: &mut [f32; STEP], phase: &mut f32, pitch: Option<u32>) {
+    for s in step {
+        *phase = (*phase + pitch.unwrap_or(0) as f32 / 48000.0).fract();
+        *s = (*phase * std::f32::consts::TAU).sin() * 0.3;
     }
 }
 

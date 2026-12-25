@@ -11,7 +11,7 @@ use std::time::Instant;
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHandle};
-use winit::keyboard::{Key, ModifiersState, NamedKey};
+use winit::keyboard::{Key, ModifiersState, NamedKey, PhysicalKey};
 use winit::window::{CursorIcon, Window, WindowId};
 
 type Surface = softbuffer::Surface<OwnedDisplayHandle, Rc<Window>>;
@@ -236,6 +236,9 @@ impl ApplicationHandler<Ev> for Win {
                 }
             }
             WindowEvent::Ime(Ime::Commit(s)) => a.typed(&s),
+            WindowEvent::KeyboardInput { event, is_synthetic: false, .. }
+                if matches!(event.physical_key, PhysicalKey::Code(k)
+                    if !event.repeat && a.hold_key(&format!("{k:?}"), event.state == ElementState::Pressed)) => {}
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } if event.state == ElementState::Pressed => {
                 let (ctrl, shift, alt) = (self.mods.control_key(), self.mods.shift_key(), self.mods.alt_key());
                 let k = match &event.logical_key {

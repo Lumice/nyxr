@@ -8,6 +8,8 @@
 //! paste TEXT, theme-file NAME (what is in it, and which theme is used), theme-write NAME TEXT,
 //! slide ACTION PERCENT (holds a row, drags to that part of its width and stays there until `release`),
 //! motion 1 (things glide, which they don't otherwise), notch N (a wheel that glides),
+//! cues NAME (the sounds that would have been heard since the last time), talk-key NAME 0|1 (a key goes up or down),
+//! voice-settings NAME (as they are saved, and how loud the microphone is that is being tried),
 //! talking ID ID (these people are heard in our call, which works from then on).
 
 use crate::app::{App, Config, KeyIn, K};
@@ -113,6 +115,25 @@ pub fn run(path: &str) {
                 } else {
                     a.pull();
                 }
+            }
+            "cues" => println!("log cues {arg}: {:?}", std::mem::take(&mut a.sounds.made)),
+            "voice-settings" => {
+                let c = Config::load();
+                println!(
+                    "log voice-settings {arg}: gain {} push {} key {} calls {} messages {} volume {} trying {:?}",
+                    c.gain,
+                    c.push,
+                    c.talk_key,
+                    c.call_sounds,
+                    c.message_sounds,
+                    c.sound_volume,
+                    a.trying()
+                );
+            }
+            "talk-key" => {
+                let (key, down) = arg.split_once(' ').expect("talk-key NAME 0|1");
+                a.hold_key(key, down == "1");
+                println!("log talk-key {arg}: held {}", a.holding());
             }
             "talking" => a.pretend(arg.split(' ').filter_map(|s| s.parse().ok()).collect()),
             "hold" => {

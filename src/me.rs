@@ -8,6 +8,7 @@ use crate::canvas::{Canvas, Rect};
 use crate::model::*;
 use crate::net::Ev;
 use crate::notify::Change;
+use crate::talk::SOUNDS;
 use crate::view::Face;
 use cosmic_text::{Action, Attrs, Buffer, Edit, Editor, Family, Metrics, Motion, Shaping, Wrap};
 use serde_json::{json, Value};
@@ -48,6 +49,9 @@ pub enum Flip {
     Icons,
     Smooth,
     Streamer,
+    Push,
+    CallSounds,
+    MessageSounds,
 }
 
 const STATUS: [(&str, &str); 4] =
@@ -351,6 +355,9 @@ impl App {
                 self.cfg.streamer = !self.cfg.streamer;
                 self.lay.clear();
             }
+            Flip::Push => self.set_push(),
+            Flip::CallSounds => self.cfg.call_sounds = !self.cfg.call_sounds,
+            Flip::MessageSounds => self.cfg.message_sounds = !self.cfg.message_sounds,
         }
         self.cfg.save();
     }
@@ -509,6 +516,12 @@ impl App {
                 if s.status == "dnd" {
                     note = "You are set to Do not disturb, so nothing is shown.".into();
                 }
+                v.push(head("Sounds"));
+                v.push(switch("With notifications", self.cfg.message_sounds, Act::Flip(Flip::MessageSounds)));
+                v.push(switch("In calls", self.cfg.call_sounds, Act::Flip(Flip::CallSounds)));
+                if self.cfg.message_sounds || self.cfg.call_sounds {
+                    v.push(Line { text: "How loud".into(), slide: Some(SOUNDS), ..Default::default() });
+                }
                 v.push(head("Servers"));
                 for g in &self.d.guilds {
                     let set = self.d.gset.get(&g.id);
@@ -541,6 +554,7 @@ impl App {
                 v.push(head("Your voice"));
                 v.push(switch("Take the noise out of my microphone", self.cfg.clean, Act::Flip(Flip::Clean)));
                 v.push(switch("Keep the sound of my speakers out of it", self.cfg.echo, Act::Flip(Flip::Echo)));
+                v.extend(self.talk_rows());
                 for (title, mic, now) in [("Microphone", true, &self.cfg.mic), ("Speakers", false, &self.cfg.out)] {
                     v.push(head(title));
                     let device = |id: &str, name: &str| {

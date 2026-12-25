@@ -5,6 +5,7 @@
 use crate::images::{self, Decoded, ImgReq};
 use crate::keep::{Keep, Kept};
 use crate::model::*;
+use crate::stage::StageEv;
 use serde::de::DeserializeOwned;
 use serde_json::{json, value::RawValue, Value};
 use std::io::{Read, Write};
@@ -79,11 +80,14 @@ pub enum Ev {
     Way(Box<crate::calls::Way>),
     /// A call in a direct message, and whether it is over.
     Call(Box<crate::calls::Ringing>, bool),
+    Stage(StageEv),
     /// Fluxer refused something, by its code.
     Refused(String),
     /// From our own call, by its number.
     Voice(u64, crate::voice::News),
     Devices(Vec<crate::calls::Device>),
+    /// How loud the microphone is that is being tried.
+    Level(Result<f32, String>),
     ChannelDel(Id),
     GuildUp(Box<GuildIn>),
     GuildProps {
@@ -284,7 +288,7 @@ impl Http {
         let url = format!("{}/v1{path}", self.api);
         for attempt in 0..3 {
             // Without this, Fluxer says that threads don't exist.
-            let (know, what) = ("X-Fluxer-Features", "channel_threads");
+            let (know, what) = ("X-Fluxer-Features", "channel_threads,stage_channels");
             let mut b = ureq::http::Request::builder().method(method).uri(&url).header(know, what);
             let token = self.token.lock().unwrap().clone();
             if !token.is_empty() {
@@ -711,7 +715,7 @@ fn identify(token: &str) -> Value {
         "token": token,
         "properties": {"os": "Linux", "browser": "nyxr", "device": "desktop", "e2ee_capable": true},
         // Merged reactions, threads, and the Favorites collection.
-        "flags": 1 << 1 | 1 << 2 | 1 << 5,
+        "flags": 1 << 1 | 1 << 2 | 1 << 4 | 1 << 5,
         // Things this client doesn't show, so they never cross the network.
         "ignored_events": [
             "GUILD_AUDIT_LOG_ENTRY_CREATE",
@@ -765,6 +769,8 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
         channels: Value,
         #[serde(deserialize_with = "nul")]
         voice_states: Vec<VoiceState>,
+        #[serde(deserialize_with = "nul")]
+        stage_counts: Vec<crate::stage::Count>,
         reactions: Vec<ReactionEv>,
         properties: Option<GuildProps>,
         name: Option<String>,
@@ -793,6 +799,11 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
         "VOICE_SERVER_UPDATE" => p(d).map(|w| Ev::Way(Box::new(w))),
         "CALL_CREATE" | "CALL_UPDATE" => p(d).map(|c| Ev::Call(Box::new(c), false)),
         "CALL_DELETE" => p(d).map(|c| Ev::Call(Box::new(c), true)),
+        "STAGE_INSTANCE_CREATE" | "STAGE_INSTANCE_UPDATE" => p(d).map(|l| Ev::Stage(StageEv::Live(l, true))),
+        "STAGE_INSTANCE_DELETE" => p(d).map(|l| Ev::Stage(StageEv::Live(l, false))),
+        "STAGE_COUNTS_UPDATE" => p(d).map(|c| Ev::Stage(StageEv::Counts(vec![c]))),
+        "STAGE_VOICE_STATES_SYNC" => p(d).map(|v| Ev::Stage(StageEv::People(v))),
+        "VOICE_JOIN_QUEUED" => p(d).map(|q| Ev::Stage(StageEv::Queued(q))),
         "CHANNEL_CREATE" | "CHANNEL_UPDATE" | "THREAD_CREATE" | "THREAD_UPDATE" => {
             p(d).map(|c| Ev::ChannelUp(Box::new(c)))
         }
@@ -928,6 +939,9 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
                     Some(Ev::Members { guild: x.guild_id, members: x.members, nonce: x.nonce.parse().unwrap_or(0) })
                 }
                 _ => {
+                    if !x.stage_counts.is_empty() {
+                        tx(Ev::Stage(StageEv::Counts(x.stage_counts)));
+                    }
                     for v in x.voice_states {
                         tx(Ev::VoiceState(Box::new(VoiceState { guild_id: x.guild_id, ..v })));
                     }

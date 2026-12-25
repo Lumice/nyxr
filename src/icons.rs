@@ -36,6 +36,10 @@ pub enum Sign {
     Undeafen,
     Muted,
     Deaf,
+    Speak,
+    Decline,
+    RaiseHand,
+    LowerHand,
     Attach,
     Emoji,
     Saved,
@@ -184,6 +188,20 @@ macro_rules! phones {
         ]
     };
 }
+macro_rules! hand {
+    ($($more:expr),*) => {
+        &[
+            Bold((6.6, 7.5), (6.6, 14.0), 2.5),
+            Bold((10.0, 4.8), (10.0, 14.0), 2.5),
+            Bold((13.4, 4.8), (13.4, 14.0), 2.5),
+            Bold((11.0, 15.5), (12.0, 15.5), 9.8),
+            Bold((15.5, 16.0), (19.6, 11.2), 2.7),
+            $($more),*
+        ]
+    };
+}
+const HAND: &[S] = hand!();
+const NO_HAND: &[S] = hand!(Cut(SLASH.0, SLASH.1), Line(&[SLASH.0, SLASH.1]));
 const MIC: &[S] = mic!();
 const NO_MIC: &[S] = mic!(Cut(SLASH.0, SLASH.1), Line(&[SLASH.0, SLASH.1]));
 const PHONES: &[S] = phones!();
@@ -234,6 +252,10 @@ impl Sign {
             Sign::Undeafen => ("undeafen", "Undeafen", Some(Cmd::Deafen), NO_PHONES),
             Sign::Muted => ("muted", "Muted", None, NO_MIC),
             Sign::Deaf => ("deaf", "Deafened", None, NO_PHONES),
+            Sign::Speak => ("speak", "Speak", None, MIC),
+            Sign::Decline => ("decline", "Decline", None, CROSS),
+            Sign::RaiseHand => ("raise hand", "Ask to speak", None, HAND),
+            Sign::LowerHand => ("lower hand", "Lower your hand", None, NO_HAND),
             Sign::Attach => ("+", "Attach a file", None, PLUS),
             Sign::Emoji => (":)", "Emoji", Some(Cmd::Emoji), SMILE),
             Sign::Saved => ("★", "Saved media", Some(Cmd::Saved), STAR),
@@ -404,7 +426,7 @@ impl App {
 mod tests {
     use super::*;
 
-    const ALL: [Sign; 32] = [
+    const ALL: [Sign; 36] = [
         Sign::Favourites,
         Sign::Messages,
         Sign::Add,
@@ -429,6 +451,10 @@ mod tests {
         Sign::Undeafen,
         Sign::Muted,
         Sign::Deaf,
+        Sign::Speak,
+        Sign::Decline,
+        Sign::RaiseHand,
+        Sign::LowerHand,
         Sign::Attach,
         Sign::Emoji,
         Sign::Saved,

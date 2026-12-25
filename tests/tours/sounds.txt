@@ -1,0 +1,105 @@
+size 1000 760
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type off
+key enter
+wait 900
+press Voice(
+wait 900
+press Mute
+wait 100
+press Mute
+wait 100
+cues connecting
+talking 1001
+wait 100
+cues joined
+wait 1600
+type !bustle
+key enter
+wait 900
+cues two came
+wait 1300
+cues two went
+press Mute
+press Mute
+press Deafen
+press Deafen
+press Deafen
+press Mute
+cues buttons
+type !hush
+key enter
+wait 300
+type !unhush
+key enter
+wait 300
+cues moderator
+type !pings
+key enter
+wait 200
+focus 0
+wait 1500
+cues several messages
+focus 1
+wait 2000
+type !pings
+key enter
+wait 1500
+cues while looking
+type !out
+key enter
+wait 400
+cues thrown out
+press Voice(
+wait 900
+talking
+wait 100
+press Leave
+wait 300
+cues there and back
+press Settings(
+wait 200
+press Settings(Alerts
+wait 200
+slide Volume(2 75
+wait 100
+release
+cues sample
+check slider
+shot sounds.png
+press Flip(CallSounds
+wait 100
+theme dusk
+wait 200
+shot sounds-dusk.png
+voice-settings sounds
+key esc
+press Voice(
+wait 900
+talking
+press Mute
+press Leave
+wait 300
+cues switched off
+type !pings
+key enter
+wait 200
+focus 0
+wait 1400
+cues only messages
+focus 1
+press Settings(
+wait 200
+press Settings(Alerts
+press Flip(Notify
+key esc
+wait 2000
+type !pings
+key enter
+wait 200
+focus 0
+wait 1400
+cues without notifications

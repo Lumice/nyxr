@@ -56,6 +56,9 @@ needs the `livekit-server` program and the Python packages `livekit` and `numpy`
 | `src/icons.rs` | Icons and their names |
 | `src/motion.rs` | Scrolling and popups that glide |
 | `src/calls.rs` | Joining, ringing, and who is in which call |
+| `src/stage.rs` | Stage channels |
+| `src/talk.rs` | Push to talk, the own loudness, trying the microphone |
+| `src/sounds.rs` | When the program makes a sound of its own |
 | `src/voice/` | The call itself: connection, encryption, microphone and speakers |
 | `src/denoise.rs` | Noise removal. `tools/voice_model.py` makes its weights |
 | `src/echo.rs` | Takes the speakers out of the microphone |

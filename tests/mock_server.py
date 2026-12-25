@@ -161,13 +161,51 @@ LOUNGE = next(c for c in G0["channels"] if c["name"] == "Lounge")
 LOUNGE.update(bitrate=96000, user_limit=8)
 next(c for c in GUILDS[1]["channels"] if c["name"] == "Lounge")["permission_overwrites"] = [{"id": GUILDS[1]["id"], "type": 0, "allow": "0", "deny": str(1 << 20)}]
 VOICE = {}
+# A stage in the last server, where this account has no say. One person speaks, two listen.
+EVENING = channel(GUILDS[-1]["id"], "Open evening", 13, None, 9)
+EVENING["permission_overwrites"] = [{"id": GUILDS[-1]["id"], "type": 0, "allow": str(1 << 32), "deny": "0"}]
+GUILDS[-1]["channels"].append(EVENING)
+MSGS[EVENING["id"]] = [message(EVENING["id"], USERS[4], t, 600 - i * 60, type=k) for i, (k, t) in enumerate([(27, "Birds of the marsh"), (29, ""), (31, "Birds of the marsh, part 2")])]
+EVENING["last_message_id"] = MSGS[EVENING["id"]][-1]["id"]
+READ[EVENING["id"]] = {"id": EVENING["id"], "last_message_id": EVENING["last_message_id"], "mention_count": 0}
+STAGES = {EVENING["id"]: "Birds of the marsh, part 2"}
+# So many join that the first try has to wait.
+FULL = {EVENING["id"]: 1}
+
+
+def is_stage(chan):
+    return any(c["id"] == chan and c["type"] == 13 for g in GUILDS for c in g["channels"])
+
+
+def live(chan):
+    gid = next(g["id"] for g in GUILDS for c in g["channels"] if c["id"] == chan)
+    return {"id": "77", "guild_id": gid, "channel_id": chan, "topic": STAGES.get(chan, ""), "privacy_level": 2, "discoverable_disabled": True, "guild_scheduled_event_id": None}
+
+
+def counts(chan):
+    v = [v for v in VOICE.values() if v["channel_id"] == chan]
+    return {"guild_id": live(chan)["guild_id"], "channel_id": chan, "speaker_count": sum(not x["suppress"] and not x["request_to_speak_timestamp"] for x in v),
+            "listener_count": sum(x["suppress"] or bool(x["request_to_speak_timestamp"]) for x in v) + 2, "request_count": 0, "video_enabled": True}
+
+
+def part(u, chan, suppress, asked=None):
+    """Someone's part in a stage changes. Becoming a speaker needs a new way in."""
+    old = next(v for v in VOICE.values() if v["user_id"] == u["id"] and v["channel_id"] == chan)
+    spoke = not old["suppress"] and not old["request_to_speak_timestamp"]
+    v = in_voice(u, chan, old["guild_id"], old["connection_id"], suppress=suppress, request_to_speak_timestamp=asked)
+    emit("VOICE_STATE_UPDATE", v)
+    emit("STAGE_COUNTS_UPDATE", counts(chan))
+    if u is ME and spoke != (not suppress and not asked) and not opt.voice:
+        emit("VOICE_SERVER_UPDATE", {"token": f"t{v['version']}", "endpoint": BASE.replace("http", "ws"), "connection_id": v["connection_id"], "channel_id": chan, "guild_id": v["guild_id"]})
 
 
 def in_voice(u, chan, gid=None, conn=None, **kw):
     conn = conn or f"c{u['id']}"
     old = VOICE.get(conn, {"version": 0, "mute": False, "deaf": False, "self_mute": False, "self_deaf": False})
+    away = old.get("channel_id") != chan
+    kw = {"suppress": is_stage(chan) if away else old["suppress"], "request_to_speak_timestamp": None if away else old["request_to_speak_timestamp"], **kw}
     v = {**old, "guild_id": gid, "channel_id": chan, "user_id": u["id"], "connection_id": conn, "session_id": "s", "self_video": False, "self_stream": False,
-         "is_mobile": False, "suppress": False, "request_to_speak_timestamp": None, "viewer_stream_keys": [], "member": None, **kw}
+         "is_mobile": False, "viewer_stream_keys": [], "member": None, **kw}
     v["version"] += 1
     if gid:
         v["member"] = next(({**m} for g in GUILDS if g["id"] == gid for m in g["members"] if m["user"]["id"] == u["id"]), None)
@@ -179,6 +217,7 @@ def in_voice(u, chan, gid=None, conn=None, **kw):
 
 in_voice(USERS[1], LOUNGE["id"], G0["id"], self_mute=True)
 in_voice(USERS[3], LOUNGE["id"], G0["id"], self_stream=True)
+in_voice(USERS[4], EVENING["id"], GUILDS[-1]["id"], suppress=False)
 GEN = next(c for c in G0["channels"] if c["name"] == "general")
 RELAY = next(c for c in G0["channels"] if c["name"] == "relay")
 E = G0["emojis"]
@@ -543,7 +582,7 @@ class H(BaseHTTPRequestHandler):
                 h = max(1, h * int(q["width"]) // w); w = int(q["width"])
             return self.out(picture(path, w, h, q.get("animated") == "true"), kind="image/webp")
         path = path[7:]
-        if self.headers.get("X-Fluxer-Features") != "channel_threads":
+        if self.headers.get("X-Fluxer-Features") != "channel_threads,stage_channels":
             LOG.append("NO THREADS HEADER " + path)
         if method != "GET":
             LOG.append([method, path, b])
@@ -592,6 +631,25 @@ class H(BaseHTTPRequestHandler):
                                            "video": {**pic("film.mp4", 320, 180, kind), "url": f"https://{host}/film.mp4"}}
                 embeds = [site("films.example", "video/mp4"), site("tube.example", "text/html")]
                 threading.Timer(.2, lambda: self.post(message(m[1], USERS[1], "", embeds=embeds))).start()
+            if text == "!invite":
+                part(ME, m[1], False, "2026-01-01T00:00:00Z")
+            if text == "!hands":
+                # Someone in the audience wants to speak, and someone else does already.
+                for u in USERS[2:4]:
+                    emit("VOICE_STATE_UPDATE", in_voice(u, m[1], live(m[1])["guild_id"]))
+                part(USERS[2], m[1], True, "2026-01-01T00:00:00Z")
+                part(USERS[3], m[1], False)
+            if text == "!bustle":
+                # Two people come to the Lounge at once, and leave again.
+                for i, (u, chan) in enumerate([(4, LOUNGE["id"]), (5, LOUNGE["id"]), (4, None), (5, None)]):
+                    threading.Timer([.2, .25, 1.4, 1.45][i], lambda u=u, chan=chan: emit("VOICE_STATE_UPDATE", in_voice(USERS[u], chan, G0["id"], mute=False))).start()
+            if text in ("!hush", "!unhush", "!out"):
+                v = next(v for v in VOICE.values() if v["user_id"] == ME["id"])
+                to = {"!hush": {"mute": True}, "!unhush": {"mute": False}, "!out": {}}[text]
+                emit("VOICE_STATE_UPDATE", in_voice(ME, None if text == "!out" else v["channel_id"], v["guild_id"], v["connection_id"], **to))
+            if text == "!pings":
+                for i in range(3):
+                    threading.Timer(.8 + .1 * i, lambda: self.post(message(m[1], USERS[1], "hey <@1000>", mentions=[ME]))).start()
             if text == "!ping":
                 threading.Timer(.2, lambda: self.post(message(m[1], USERS[1], "hey <@1000>", mentions=[ME]))).start()
             x = message(m[1], ME, text, nonce=b.get("nonce"))
@@ -949,6 +1007,35 @@ class H(BaseHTTPRequestHandler):
                 c["permission_overwrites"].append({"id": m[2], **b})
             emit("CHANNEL_UPDATE", c)
             return b"", 204
+        if m := re.fullmatch(r"/guilds/\d+/voice-states/(@me|\d+)", path):
+            u, chan = ME if m[1] == "@me" else next(u for u in USERS if u["id"] == m[1]), b["channel_id"]
+            now = next(v for v in VOICE.values() if v["user_id"] == u["id"] and v["channel_id"] == chan)
+            invited, runs = not now["suppress"] and now["request_to_speak_timestamp"], live(chan)["guild_id"] == G0["id"]
+            if b.get("suppress") is False and u is not ME:
+                part(u, chan, False, "2026-01-01T00:00:00Z")
+            elif b.get("suppress") is False and not invited and not runs:
+                LOG.append("SPOKE WITHOUT BEING ASKED")
+            elif t := b.get("request_to_speak_timestamp"):
+                if chan not in STAGES:
+                    LOG.append("HAND RAISED BEFORE THE STAGE BEGAN")
+                part(u, chan, True, t)
+            else:
+                part(u, chan, not (b.get("suppress") is False or invited and "suppress" not in b))
+            return b"", 204
+        if m := re.fullmatch(r"/stage-instances(?:/(\d+))?", path):
+            chan = m[1] or b["channel_id"]
+            if method == "DELETE":
+                was = live(chan)
+                STAGES.pop(chan)
+                emit("STAGE_INSTANCE_DELETE", was)
+                for v in [v for v in VOICE.values() if v["channel_id"] == chan]:
+                    part(next(u for u in USERS if u["id"] == v["user_id"]), chan, True)
+                return b"", 204
+            STAGES[chan] = b["topic"]
+            emit("STAGE_INSTANCE_CREATE" if method == "POST" else "STAGE_INSTANCE_UPDATE", live(chan))
+            if method == "POST" and any(v["user_id"] == ME["id"] and v["channel_id"] == chan for v in VOICE.values()):
+                part(ME, chan, False)
+            return (live(chan),)
         if (m := re.fullmatch(r"/guilds/(\d+)/channels", path)) and method == "PATCH":
             self.reorder(next(g for g in GUILDS if g["id"] == m[1])["channels"], b[0])
             emit("CHANNEL_UPDATE_BULK", {"guild_id": m[1], "channels": next(g for g in GUILDS if g["id"] == m[1])["channels"]})
@@ -1110,9 +1197,12 @@ class H(BaseHTTPRequestHandler):
                 if not f["d"].get("flags", 0) & 4:
                     LOG.append("NO THREADS FLAG")
                 self.ignored = f["d"].get("ignored_events", ())
+                if not f["d"].get("flags", 0) & 16:
+                    LOG.append("NO STAGES FLAG")
                 guilds = [{**g, "threads": [seen(t) for t in THREADS if t["guild_id"] == g["id"] and t["id"] in JOINED and not t["thread_metadata"]["archived"]]} if "threads" in g else g for g in GUILDS]
                 # Like Fluxer, only this account's own memberships and the people it knows.
-                guilds = [{**g, "voice_states": [v for v in VOICE.values() if v["guild_id"] == g["id"]]} for g in guilds]
+                guilds = [{**g, "voice_states": [v for v in VOICE.values() if v["guild_id"] == g["id"]],
+                           "stage_instances": [live(c) for c in STAGES if live(c)["guild_id"] == g["id"]], "stage_counts": [counts(c) for c in STAGES if live(c)["guild_id"] == g["id"]]} for g in guilds]
                 guilds = [{**g, "members": [{**m, "user": {"id": ME["id"]}} for m in g["members"] if m["user"] is ME]} for g in guilds]
                 known = {u["id"]: u for u in [ME, *[u for c in DMS for u in c["recipients"]], *[r["user"] for r in BONDS.values()]]}
                 self.event("READY", {"session_id": "s1", "user": ME, "guilds": guilds, "private_channels": DMS, "users": list(known.values()),
@@ -1161,6 +1251,8 @@ class H(BaseHTTPRequestHandler):
         conn = conn or f"x{len(LOG)}"
         if next((c for g in GUILDS for c in g["channels"] if c["id"] == chan and g is GUILDS[2]), None):
             return self.frame({"op": 12, "d": {"code": "VOICE_CHANNEL_FULL", "message": "Voice channel is full"}})
+        if moved and FULL.pop(chan, None):
+            return self.event("VOICE_JOIN_QUEUED", {"guild_id": gid, "channel_id": chan, "retry_after_ms": 700})
         emit("VOICE_STATE_UPDATE", in_voice(ME, chan, gid, conn, self_mute=d["self_mute"], self_deaf=d["self_deaf"]))
         if moved:
             url = opt.voice[0] if opt.voice else BASE.replace("http", "ws")

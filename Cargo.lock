@@ -1559,6 +1559,7 @@ dependencies = [
  "tungstenite",
  "unicode-script",
  "ureq",
+ "webpki-roots 1.0.12",
  "winit",
 ]
 
