@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 - Runs on macOS, on Apple silicon and Intel: an app with its own notifications, file
   dialogs, shortcuts with Command, and calls through CoreAudio. Screens and cameras
@@ -10,7 +10,8 @@
 - Watch up to four cameras at once in calls and voice channels. Click a
   picture for a larger view, or float the grid over the chat.
 - On Linux, choose a camera and send video while sharing a screen. Only
-  your own preview is mirrored.
+  your own preview is mirrored. This has only been tested with generated video, not
+  with a real webcam yet: please open an issue if yours doesn't work.
 - Settings, server settings and moderation windows line up like the rest.
 
 ## 0.3.0
