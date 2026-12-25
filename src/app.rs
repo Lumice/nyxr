@@ -3686,13 +3686,22 @@ impl App {
     }
 
     pub fn key(&mut self, e: KeyIn) {
+        if !self.hot_key(&e) {
+            self.plain_key(e);
+        }
+    }
+
+    /// Takes a key that is a shortcut, or is about to become one.
+    pub fn hot_key(&mut self, e: &KeyIn) -> bool {
+        self.screen == Screen::Main && (self.capture_key(e) || self.shortcut(e))
+    }
+
+    /// A key that is no shortcut.
+    pub fn plain_key(&mut self, e: KeyIn) {
         if self.screen != Screen::Main {
             if e.k == K::Enter && matches!(self.screen, Screen::Login { busy: false, .. }) {
                 self.act(Act::Login);
             }
-            return;
-        }
-        if self.capture_key(&e) || self.shortcut(&e) {
             return;
         }
         let ch = if e.ctrl && e.k == K::Char { e.text.to_lowercase() } else { String::new() };

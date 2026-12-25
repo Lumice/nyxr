@@ -346,21 +346,32 @@ impl ApplicationHandler<Ev> for Win {
                 if k != K::Char || !text.is_empty() && !text.chars().all(char::is_control) {
                     let e = KeyIn { k, text, ctrl, shift, alt };
                     #[cfg(target_os = "macos")]
-                    let e = {
+                    {
                         use cosmic_text::Edit;
                         let cmd = self.mods.super_key();
-                        if cmd && k == K::Char && !shift && e.text == "m" {
+                        if cmd && k == K::Char && !shift && !alt && e.text == "m" {
                             if let Some((w, _)) = &self.win {
                                 w.set_minimized(true);
                             }
                             return;
                         }
+                        // Shortcuts are the keys as pressed, before they are put in the app's words.
+                        if a.hot_key(&e) {
+                            return;
+                        }
                         if cmd && k == K::Back && a.ed.copy_selection().is_none() {
                             // Everything before the cursor in this line.
-                            a.key(KeyIn { k: K::Home, text: String::new(), ctrl: false, shift: true, alt: false });
+                            a.plain_key(KeyIn {
+                                k: K::Home,
+                                text: String::new(),
+                                ctrl: false,
+                                shift: true,
+                                alt: false,
+                            });
                         }
-                        mac_key(e, cmd)
-                    };
+                        a.plain_key(mac_key(e, cmd));
+                    }
+                    #[cfg(not(target_os = "macos"))]
                     a.key(e);
                 }
             }

@@ -95,11 +95,13 @@ impl Combo {
         Combo { ctrl, shift, alt, k, ch: if k == K::Char { ch } else { '\0' } }
     }
 
-    /// What was pressed, if it can be a shortcut: without Ctrl or Alt it is typing.
+    /// What was pressed, if it can be a shortcut: without Ctrl or Alt it is typing,
+    /// and so is a character with only Option on a Mac.
     pub fn of(e: &KeyIn) -> Option<Combo> {
         let ch = e.text.chars().next();
         let ch = if e.k == K::Char { ch? } else { '\0' };
-        (e.ctrl || e.alt).then(|| Combo::new(e.ctrl, e.shift, e.alt, e.k, ch))
+        let alt = e.alt && !(MAC && e.k == K::Char);
+        (e.ctrl || alt).then(|| Combo::new(e.ctrl, e.shift, e.alt, e.k, ch))
     }
 
     /// Reads the form written to config.toml, such as `ctrl+shift+m`.
@@ -160,6 +162,13 @@ impl fmt::Display for Combo {
 
 /// Keys that already work on the text being written.
 fn reserved(c: Combo) -> Option<&'static str> {
+    if MAC && c.ctrl != c.alt {
+        match c.k {
+            K::Left | K::Right => return Some("moving in the text"),
+            K::Back | K::Del => return Some("deleting text"),
+            _ => {}
+        }
+    }
     if !c.ctrl || c.alt {
         return None;
     }
@@ -382,6 +391,19 @@ mod tests {
         assert_eq!(press(K::Char, "k", false, false, false), None);
         let back = if MAC { press(K::Char, "[", true, false, false) } else { press(K::Left, "", false, false, true) };
         assert_eq!(keys.cmd(back.unwrap()), Some(Cmd::Back));
+    }
+
+    #[test]
+    fn option_is_part_of_a_shortcut_but_types_letters_on_a_mac() {
+        let mut keys = Keys::default();
+        let both = press(K::PgUp, "", true, false, true).unwrap();
+        assert_eq!(both.saved(), "ctrl+alt+pageup");
+        keys.set(Cmd::Find, Some(both));
+        assert_eq!(keys.cmd(both), Some(Cmd::Find));
+        assert_eq!(keys.cmd(press(K::PgUp, "", true, false, false).unwrap()), None);
+        assert_eq!(press(K::Char, "@", false, false, true).is_none(), MAC);
+        assert_eq!(reserved(press(K::Left, "", false, false, true).unwrap()).is_some(), MAC);
+        assert!(reserved(press(K::Left, "", true, false, false).unwrap()).is_some());
     }
 
     #[test]

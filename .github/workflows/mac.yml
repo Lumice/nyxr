@@ -70,10 +70,10 @@ jobs:
           sleep 5
           SwitchAudioSource -t input -s "BlackHole 2ch"
           SwitchAudioSource -t output -s "BlackHole 2ch"
-          test=$(cargo test --no-run --locked --message-format=json | "$RUNNER_TEMP/py/bin/python" -c '
+          test=$(cargo test --no-run --locked --bin nyxr --message-format=json | "$RUNNER_TEMP/py/bin/python" -c '
           import json, sys
           all = [json.loads(l) for l in sys.stdin if l[0] == "{"]
-          print(*[x["executable"] for x in all if x.get("executable") and x["target"]["name"] == "nyxr"])')
+          print(*[x["executable"] for x in all if x.get("executable") and x["profile"]["test"]])')
           NYXR_LOOP="BlackHole 2ch" "$test" --ignored --nocapture a_tone_comes_back
           # The tests, as the program of an app.
           ditto unpacked/nyxr.app tests.app
