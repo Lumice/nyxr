@@ -10,9 +10,13 @@ press Voice(
 wait 900
 talking 1003
 press ShareScreen
+shot sound-choice.png
+press StartShare(true
 wait 250
 check sharing
 shot sharing.png
+press StopScreenSound
+check silent
 press Mute
 press StopSharing
 check stopped
@@ -20,6 +24,8 @@ press-right Voice(
 shot menu.png
 press ShareScreen
 theme dusk
+shot sound-dusk.png
+press StartShare(false
 check again
 press Watch(
 wait 200

@@ -296,6 +296,8 @@ pub enum Act {
     Tile(usize),
     PageOfCameras(usize),
     ShareScreen,
+    StartShare(bool, Id, u64),
+    StopScreenSound,
     StopSharing,
     /// Shows the screen that a connection shares.
     Watch(String),
@@ -3009,7 +3011,9 @@ impl App {
             Act::Cameras => self.show_cameras(),
             Act::Tile(i) => self.select_tile(i),
             Act::PageOfCameras(page) => self.camera_page(page),
-            Act::ShareScreen => self.share_screen(),
+            Act::ShareScreen => self.choose_share(),
+            Act::StartShare(sound, chan, no) => self.share_screen(sound, chan, no),
+            Act::StopScreenSound => self.stop_screen_sound(),
             Act::StopSharing => self.stop_sharing(),
             Act::Watch(conn) => self.watch(&conn),
             Act::StopWatching => self.stop_watching(),
@@ -3171,6 +3175,9 @@ impl App {
                 }
                 if let Some(c) = self.voice.call.as_ref().filter(|c| c.chan == id) {
                     items.insert(0, c.share_item());
+                    if c.screen_sound {
+                        items.insert(0, ("Stop sharing sound".into(), Act::StopScreenSound));
+                    }
                     if self.may_share() {
                         items.insert(0, c.camera_item());
                     }

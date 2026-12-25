@@ -43,6 +43,7 @@ pub enum Sign {
     Cameras,
     ShareScreen,
     StopSharing,
+    ScreenSound,
     Mute,
     Unmute,
     Deafen,
@@ -212,6 +213,11 @@ const MONITOR: &[(f32, f32)] = &[(3., 4.), (21., 4.), (21., 17.), (3., 17.), (3.
 const FOOT: &[(f32, f32)] = &[(8., 20.), (16., 20.)];
 const SHARE: &[S] =
     &[Line(MONITOR), Line(FOOT), Line(&[(8., 11.), (12., 7.), (16., 11.)]), Line(&[(12., 7.), (12., 14.)])];
+const SPEAKER: &[S] = &[
+    Line(&[(3., 9.), (7., 9.), (12., 5.), (12., 19.), (7., 15.), (3., 15.), (3., 9.)]),
+    Arc(12., 12., 5., -40., 40.),
+    Arc(12., 12., 9., -40., 40.),
+];
 const END_SHARE: &[S] =
     &[Line(MONITOR), Line(FOOT), Full(&[(9., 7.5), (15., 7.5), (15., 13.5), (9., 13.5), (9., 7.5)])];
 const CROSS: &[S] = &[Line(&[(5.5, 5.5), (18.5, 18.5)]), Line(&[(18.5, 5.5), (5.5, 18.5)])];
@@ -341,6 +347,7 @@ impl Sign {
             Sign::CameraOff => ("off", "Turn off camera", None, OFF),
             Sign::Cameras => ("grid", "Watch cameras", None, GRID),
             Sign::ShareScreen => ("share", "Share screen", None, SHARE),
+            Sign::ScreenSound => ("sound", "Stop sharing sound", None, SPEAKER),
             Sign::StopSharing => ("stop", "Stop sharing", None, END_SHARE),
             Sign::Stop => ("stop", "Stop watching", None, CROSS),
             Sign::Mute => ("mute", "Mute", Some(Cmd::Mute), MIC),
@@ -542,7 +549,7 @@ impl App {
 mod tests {
     use super::*;
 
-    const ALL: [Sign; 51] = [
+    const ALL: [Sign; 52] = [
         Sign::Favourites,
         Sign::Messages,
         Sign::Add,
@@ -574,6 +581,7 @@ mod tests {
         Sign::Cameras,
         Sign::ShareScreen,
         Sign::StopSharing,
+        Sign::ScreenSound,
         Sign::Mute,
         Sign::Unmute,
         Sign::Deafen,

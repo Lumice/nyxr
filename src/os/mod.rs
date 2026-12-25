@@ -81,6 +81,20 @@ pub fn cameras() -> Result<Vec<(String, String)>, String> {
 }
 
 #[cfg(target_os = "linux")]
+mod screen_sound;
+#[cfg(target_os = "linux")]
+pub use screen_sound::screen_sound;
+
+/// Sends 20 ms at a time, 48 kHz interleaved stereo, excluding this process.
+#[cfg(not(target_os = "linux"))]
+pub fn screen_sound(
+    _: &std::sync::atomic::AtomicBool,
+    _: impl FnMut(&[f32; 1920]) -> Result<(), String>,
+) -> Result<(), String> {
+    Err("Sharing sound is only available on Linux.".into())
+}
+
+#[cfg(target_os = "linux")]
 mod capture;
 #[cfg(target_os = "linux")]
 pub use capture::capture;

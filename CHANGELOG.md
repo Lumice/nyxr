@@ -13,6 +13,14 @@
   messages and pickers. Questions start on the safe answer.
 - Clearer words for signing in, for codes that expired or were declined, and for
   empty conversations and searches.
+- On Linux, share the sound of your other apps along with a screen. The call itself
+  is left out, and you can turn the sound off without stopping the picture.
+- Watch screens and cameras on macOS, when they are sent in VP8.
+- Choose whether a reply mentions its author. Shift-click Reply to leave the
+  mention out. People's own wishes about this are followed.
+- Search with `from:@me`, `mentions:@me`, ranges of dates such as
+  `during:2026-12-01..2026-12-24`, kinds of authors and previews, and
+  `sort:relevance`.
 
 ## 0.4.0
 

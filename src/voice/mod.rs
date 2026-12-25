@@ -82,6 +82,7 @@ pub enum News {
     Picture,
     /// A share started sending, or ended (including a cancelled picker).
     Sharing(u64, bool),
+    ScreenSound(u64, bool),
     Camera(u64, bool),
 }
 
@@ -206,14 +207,18 @@ impl Call {
     pub fn watch(&self, s: Vec<(Arc<Screen>, u8)>) {
         self.order(Order::Watch(s));
     }
-    pub fn share(&self, no: Option<u64>) {
+    pub fn share(&self, no: Option<u64>, with_sound: bool) {
         let request = no.map(|no| share::Request {
             camera: None,
+            with_sound,
             no,
             #[cfg(windows)]
             picker: if cfg!(test) { Ok(None) } else { crate::os::Picker::choose().map(Some) },
         });
         self.order(Order::Share(Feed::Screen, request));
+    }
+    pub fn stop_screen_sound(&self) {
+        self.order(Order::Share(Feed::Sound, None));
     }
     pub fn camera(&self, choice: Option<(u64, String, Arc<Screen>)>) {
         self.order(Order::Share(
@@ -221,6 +226,7 @@ impl Call {
             choice.map(|(no, device, pic)| share::Request {
                 no,
                 camera: Some((device, pic)),
+                with_sound: false,
                 #[cfg(windows)]
                 picker: Ok(None),
             }),
@@ -573,8 +579,8 @@ impl Run {
             offers: 0,
             me: String::new(),
             mic: None,
-            allowed: [false; 2],
-            shares: [None, None],
+            allowed: [false; 3],
+            shares: [None, None, None],
             retired: vec![],
             track: String::new(),
             cid: String::new(),
@@ -700,7 +706,7 @@ impl Run {
             if let Err(e) = self.events(&mut s) {
                 return End::Again(e);
             }
-            for feed in [Feed::Screen, Feed::Camera] {
+            for feed in [Feed::Screen, Feed::Camera, Feed::Sound] {
                 if let Err(e) = self.publish(&mut s, feed) {
                     return End::Again(e);
                 }
@@ -823,7 +829,7 @@ impl Run {
         match sig {
             Signal::Join { me, others, trailer, relays, .. } => {
                 s.me = me.sid;
-                s.allowed = [me.share.unwrap_or(false), me.camera.unwrap_or(false)];
+                s.allowed = [me.share.unwrap_or(false), me.camera.unwrap_or(false), me.screen_sound.unwrap_or(false)];
                 s.trailer = trailer;
                 s.relays = relays;
                 self.may(s, me.speak.unwrap_or(true));
@@ -898,6 +904,9 @@ impl Run {
                 }
                 if let Some(may) = p.camera {
                     s.allowed[1] = may;
+                }
+                if let Some(may) = p.screen_sound {
+                    s.allowed[2] = may;
                 }
                 if let Some(speak) = p.speak {
                     self.may(s, speak);
@@ -1048,7 +1057,7 @@ impl Run {
         }
         for v in s.shares.iter_mut().flatten().filter(|v| v.mid.is_none() && !v.sid.is_empty()) {
             v.mid = Some(change.add_media(
-                MediaKind::Video,
+                if v.feed == Feed::Sound { MediaKind::Audio } else { MediaKind::Video },
                 Direction::SendOnly,
                 Some(if v.feed == Feed::Camera { "nyxr" } else { "screen_share" }.into()),
                 Some(v.cid.clone()),
@@ -1184,8 +1193,8 @@ struct Session {
     /// The server's name for us.
     me: String,
     mic: Option<Mid>,
-    allowed: [bool; 2],
-    shares: [Option<share::Share>; 2],
+    allowed: [bool; 3],
+    shares: [Option<share::Share>; 3],
     retired: Vec<Mid>,
     /// Our track, as we call it and as the server does.
     cid: String,
@@ -1353,8 +1362,10 @@ mod tests {
                         println!("sizes {}", serde_json::to_string(&sizes).unwrap());
                     }
                 }
-                "share" => call.share(Some(1)),
-                "stop" => call.share(None),
+                "share" => call.share(Some(1), false),
+                "share sound" => call.share(Some(1), true),
+                "silence" => call.stop_screen_sound(),
+                "stop" => call.share(None, false),
                 "unwatch" => call.watch(vec![]),
                 // What a window would show, and that it does.
                 "look" => {

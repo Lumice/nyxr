@@ -50,20 +50,36 @@ impl Opus {
 
     /// An encoder for one voice.
     pub fn encoder(self, bits: i32) -> Res<Encoder> {
-        const VOIP: c_int = 2048;
+        self.make_encoder(bits, 1)
+    }
+
+    pub fn stereo(self) -> Res<Encoder> {
+        self.make_encoder(128_000, 2)
+    }
+
+    fn make_encoder(self, bits: i32, channels: c_int) -> Res<Encoder> {
+        let voice = channels == 1;
+        let mode = if voice { 2048 } else { 2049 }; // VOIP or AUDIO
         let mut err = 0;
         // SAFETY: plain values and a valid place for the error.
-        let p = unsafe { (self.enc_new)(48000, 1, VOIP, &mut err) };
+        let p = unsafe { (self.enc_new)(48000, channels, mode, &mut err) };
         if p.is_null() || err != 0 {
             return Err(format!("Opus refused to start ({err})"));
         }
-        // Bitrate; sound that helps after a lost packet; the loss to expect; nothing
-        // sent in silence; that this is a voice.
-        for (what, v) in [(4002, bits), (4012, 1), (4014, 10), (4016, 1), (4024, 3001)] {
+        let encoder = Encoder { opus: self, p, channels };
+        // Bitrate, FEC, expected loss, DTX, signal type. Keep both channels even in silence.
+        let settings = if voice {
+            [(4002, bits), (4012, 1), (4014, 10), (4016, 1), (4024, 3001)]
+        } else {
+            [(4002, bits), (4022, 2), (4016, 0), (4024, 3002), (4006, 0)]
+        };
+        for (what, v) in settings {
             // SAFETY: these requests take one int each.
-            unsafe { (self.enc_ctl)(p, what, v as c_int) };
+            if unsafe { (self.enc_ctl)(p, what, v as c_int) } != 0 {
+                return Err("Opus refused the sound settings.".into());
+            }
         }
-        Ok(Encoder { opus: self, p })
+        Ok(encoder)
     }
 
     /// A decoder for one person, in stereo.
@@ -86,6 +102,7 @@ impl Opus {
 }
 
 pub struct Encoder {
+    channels: c_int,
     opus: Opus,
     p: *mut c_void,
 }
@@ -102,7 +119,13 @@ impl Encoder {
         let mut out = vec![0; 1275];
         // SAFETY: both buffers are valid for the lengths given.
         let n = unsafe {
-            (self.opus.enc)(self.p, sound.as_ptr(), sound.len() as c_int, out.as_mut_ptr(), out.len() as i32)
+            (self.opus.enc)(
+                self.p,
+                sound.as_ptr(),
+                sound.len() as c_int / self.channels,
+                out.as_mut_ptr(),
+                out.len() as i32,
+            )
         };
         out.truncate(usize::try_from(n).ok()?);
         Some(out)
@@ -155,6 +178,18 @@ impl Drop for Decoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn screen_sound_keeps_both_channels_even_in_silence() {
+        let Ok(opus) = Opus::load() else { return };
+        let mut enc = opus.stereo().unwrap();
+        for _ in 0..50 {
+            let packet = enc.encode(&[0.; 1920]).unwrap();
+            assert_eq!(opus.length(&packet), Some(960));
+            assert_eq!(packet.len(), 320); // 128 kbps, no DTX
+            assert_ne!(packet[0] & 4, 0); // stereo in the Opus TOC
+        }
+    }
 
     #[test]
     fn a_tone_comes_out_of_opus_again() {

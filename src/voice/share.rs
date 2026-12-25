@@ -1,4 +1,4 @@
-//! Sending a screen or camera. Capture and encoding run together, away from sound.
+//! Sending a screen, its sound or a camera. Each has its own capture and encoder.
 //! The call takes one packed frame at a time. While it has one waiting we
 //! skip new pictures before encoding, so no reference frame goes missing.
 
@@ -18,24 +18,28 @@ const SPOILT: u32 = 60;
 pub(super) enum Feed {
     Screen,
     Camera,
+    Sound,
 }
 impl Feed {
     pub fn name(self) -> &'static str {
         match self {
             Self::Screen => "screen",
             Self::Camera => "camera",
+            Self::Sound => "screen sound",
         }
     }
     pub fn news(self, no: u64, on: bool) -> News {
         match self {
             Self::Screen => News::Sharing(no, on),
             Self::Camera => News::Camera(no, on),
+            Self::Sound => News::ScreenSound(no, on),
         }
     }
 }
 pub(super) struct Request {
     pub camera: Option<(String, Arc<super::Screen>)>,
     pub no: u64,
+    pub with_sound: bool,
     #[cfg(windows)]
     pub picker: Result<Option<crate::os::Picker>, String>,
 }
@@ -63,6 +67,7 @@ pub(super) struct Share {
     pub sid: String,
     asked: Option<Instant>,
     live: bool,
+    with_sound: bool,
     tell: Arc<dyn Fn(News) + Send + Sync>,
 }
 
@@ -74,6 +79,24 @@ impl Drop for Share {
 }
 
 impl Slot {
+    fn sound(&self, wake: &Wake, opus: super::Opus) -> Result<(), String> {
+        let mut encoder = opus.stereo()?;
+        let mut samples = 0;
+        let take = |pcm: &[f32; 1920]| {
+            let time = MediaTime::new(samples, str0m::media::Frequency::FORTY_EIGHT_KHZ);
+            samples += 960;
+            let data = encoder.encode(pcm).ok_or("Could not encode the screen sound.")?;
+            *self.frame.lock().unwrap() = Some(Frame { size: (0, 0), time, data });
+            wake.ring();
+            Ok(())
+        };
+        #[cfg(test)]
+        if cfg!(test) {
+            return tones(&self.stop, take);
+        }
+        crate::os::screen_sound(&self.stop, take)
+    }
+
     #[cfg(any(windows, target_os = "linux"))]
     fn camera(
         &self,
@@ -185,25 +208,47 @@ impl Slot {
     }
 }
 
+impl Session {
+    fn retire(&mut self, feed: Feed) {
+        if let Some(old) = self.shares[feed as usize].take() {
+            if !old.sid.is_empty() {
+                self.out.push(wire::mute(&old.sid, true));
+            }
+            if let Some(mid) = old.mid {
+                self.retired.push(mid);
+                self.greet(Duration::ZERO);
+            }
+        }
+    }
+}
+
 impl Run {
     pub(super) fn share(&self, s: &mut Session, feed: Feed, request: Option<Request>) -> Result<(), String> {
-        if let Some(old) = s.shares[feed as usize].take() {
-            if !old.sid.is_empty() {
-                s.out.push(wire::mute(&old.sid, true));
+        if feed == Feed::Sound {
+            if let Some(screen) = &mut s.shares[Feed::Screen as usize] {
+                screen.with_sound = false;
             }
-            let mid = old.mid;
-            drop(old);
-            if let Some(mid) = mid {
-                s.retired.push(mid);
-                s.greet(Duration::ZERO);
-                self.offer(s)?;
-            }
+        }
+        // Retire both tracks in the same offer, including on picker close or permission loss.
+        if feed == Feed::Screen {
+            s.retire(Feed::Sound);
+        }
+        s.retire(feed);
+        if !s.retired.is_empty() {
+            self.offer(s)?;
         }
         let Some(request) = request else { return Ok(()) };
         let no = request.no;
+        let with_sound = request.with_sound;
+        let opus = self.opus;
         if !s.live || !s.allowed[feed as usize] {
             (self.tell)(feed.news(no, false));
-            (self.tell)(News::Trouble(format!("You can't share a {} in this call.", feed.name())));
+            let why = if feed == Feed::Sound {
+                "You can't share sound in this call.".into()
+            } else {
+                format!("You can't share a {} in this call.", feed.name())
+            };
+            (self.tell)(News::Trouble(why));
             return Ok(());
         }
         let slot = Arc::new(Slot::default());
@@ -212,7 +257,8 @@ impl Run {
         let tell = self.tell.clone();
         let start = wake.and_then(|wake| {
             std::thread::Builder::new().name("sharing".into()).stack_size(crate::os::STACK).spawn(move || {
-                let result = worker.run(&wake, request, &*tell);
+                let result =
+                    if feed == Feed::Sound { worker.sound(&wake, opus) } else { worker.run(&wake, request, &*tell) };
                 *worker.ended.lock().unwrap() = Some(result.err().unwrap_or_default());
                 wake.ring();
                 crate::give_back_memory();
@@ -229,10 +275,11 @@ impl Run {
             no,
             slot,
             tell: self.tell.clone(),
-            cid: format!("{}-{:016x}", feed.name(), fastrand()),
+            cid: format!("{}-{:016x}", if feed == Feed::Sound { "audio" } else { feed.name() }, fastrand()),
             sid: String::new(),
             asked: None,
             live: false,
+            with_sound,
         });
         Ok(())
     }
@@ -243,7 +290,7 @@ impl Run {
         let late = !share.live && share.asked.is_some_and(|t| t.elapsed() > super::PATIENCE);
         if !s.allowed[feed as usize] || late || ended.is_some() || share.slot.stop.load(Relaxed) {
             let why = if !s.allowed[feed as usize] {
-                format!("You can no longer share a {} here.", feed.name())
+                format!("You can no longer share your {} here.", feed.name())
             } else if late {
                 format!("The voice server didn't accept the {}.", feed.name())
             } else {
@@ -256,7 +303,11 @@ impl Run {
         }
         if share.asked.is_none() {
             if let Some(f) = share.slot.frame.lock().unwrap().as_ref() {
-                s.out.push(wire::add_video(feed == Feed::Camera, &share.cid, f.size, s.secret.is_some()));
+                s.out.push(if feed == Feed::Sound {
+                    wire::add_screen_sound(&share.cid, s.secret.is_some())
+                } else {
+                    wire::add_video(feed == Feed::Camera, &share.cid, f.size, s.secret.is_some())
+                });
                 share.asked = Some(Instant::now());
             }
             return Ok(());
@@ -266,12 +317,14 @@ impl Run {
         };
         let Some(frame) = share.slot.frame.lock().unwrap().take() else { return Ok(()) };
         let Some(writer) = s.up.rtc.writer(mid) else { return Ok(()) };
-        let Some(pt) = writer.payload_params().find(|p| p.spec().codec == Codec::Vp8).map(|p| p.pt()) else {
-            (self.tell)(News::Trouble("The voice server doesn't accept VP8.".into()));
+        let codec = if feed == Feed::Sound { Codec::Opus } else { Codec::Vp8 };
+        let Some(pt) = writer.payload_params().find(|p| p.spec().codec == codec).map(|p| p.pt()) else {
+            (self.tell)(News::Trouble(format!("The voice server doesn't accept {codec:?}.")));
             return self.share(s, feed, None);
         };
         let data = match &s.secret {
             None => frame.data,
+            Some(k) if feed == Feed::Sound => k.seal(&frame.data).ok_or("could not encrypt sound")?,
             Some(k) => k.seal_vp8(&frame.data).ok_or("could not encrypt video")?,
         };
         if writer.write(pt, Instant::now(), frame.time, data).is_err() {
@@ -281,8 +334,20 @@ impl Run {
         s.up.pump()?;
         if !share.live {
             share.live = true;
-            (self.tell)(feed.news(share.no, true));
+            let no = share.no;
+            let with_sound = share.with_sound;
+            (self.tell)(feed.news(no, true));
             s.greet(Duration::ZERO);
+            if feed == Feed::Screen && with_sound {
+                let request = Request {
+                    no,
+                    camera: None,
+                    with_sound: false,
+                    #[cfg(windows)]
+                    picker: Ok(None),
+                };
+                self.share(s, Feed::Sound, Some(request))?;
+            }
         }
         Ok(())
     }
@@ -340,6 +405,21 @@ fn generated_camera(
         }
         take(CameraFrame { size: (1280, 720), stride: 2560, pixels: Pixels::Yuyv, data: &data })?;
         std::thread::sleep(Duration::from_secs_f64(1.0 / 30.0).saturating_sub(now.elapsed()));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+fn tones(stop: &AtomicBool, mut take: impl FnMut(&[f32; 1920]) -> Result<(), String>) -> Result<(), String> {
+    let pcm = std::array::from_fn(|i| {
+        let hz = if i % 2 == 0 { 900.0 } else { 1300.0 };
+        0.25 * (std::f32::consts::TAU * hz * (i / 2) as f32 / 48000.0).sin()
+    });
+    let mut due = Instant::now();
+    while !stop.load(Relaxed) {
+        take(&pcm)?;
+        due += Duration::from_millis(20);
+        std::thread::sleep(due.saturating_duration_since(Instant::now()));
     }
     Ok(())
 }

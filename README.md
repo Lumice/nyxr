@@ -60,7 +60,8 @@ Unofficial. Not made or endorsed by Fluxer.
   computer, and a volume for each person. Drag people to another channel
 - Watch cameras in voice channels and direct calls. Send your own on Linux
   and Windows
-- Share one screen or window, up to 1080p and 30 frames a second
+- Share one screen or window, up to 1080p and 30 frames a second. On Linux, the
+  sound of your other apps can go with it
 - Watch the screen that someone shares in a call, in the chat or in the whole
   window, or floating where you like, with zoom and its own volume
 - Push to talk, your own loudness, and a way to try the microphone
@@ -93,7 +94,8 @@ Unofficial. Not made or endorsed by Fluxer.
 - Eight themes, light and dark, your own from three colours, and separate sizes
   for text, emoji and reactions
 
-Not yet: screens or cameras on macOS. Files over 100 MB in the first message of a
+Not yet: sharing a screen or camera on macOS, or watching one in H.264 there. The
+sound of a shared screen on Windows. Files over 100 MB in the first message of a
 forum post. Signing another device out (Fluxer asks for your password, which nyxr
 never does). The key for push to talk works while the nyxr window has focus: niri,
 for one, offers programs no keys beyond that.
@@ -140,8 +142,14 @@ and the same FFmpeg libraries as screen sharing. Video goes out at up to
 
 In a call, choose **Share screen** on the call bar or in its menu. Pick one
 screen or window in the desktop dialog. Use **Stop sharing** to end it.
-The microphone stays separate. Sound from the screen isn't sent. If the call
-reconnects, choose again to resume sharing.
+The microphone stays separate. If the call reconnects, choose again to resume
+sharing.
+
+On Linux, choose **Include sound from other apps** to send that too. It is
+everything your other apps play, not only the window you picked, and never the
+call itself. You can turn it off without stopping the picture. This needs PipeWire
+with WirePlumber, `pw-dump`, `pw-record` and coreutils. If nyxr can't be sure
+that the call stays out of it, it sends no sound.
 
 On Linux, sharing uses the ScreenCast portal (xdg-desktop-portal and a backend for your
 desktop), libsystemd for the session bus and PipeWire for the picture. It needs
@@ -203,7 +211,7 @@ What is different from Linux:
   the first.
 - It needs none of the programs above. Only `mpv` is still used for videos when it
   is installed. Opus is inside the app.
-- Screens and cameras can't be shared or watched yet.
+- You can watch screens and cameras that are sent in VP8, but not share your own yet.
 - nyxr tells you about a new version but doesn't install it: download it and replace
   the app.
 - Use Command instead of Ctrl. Back and forward are Cmd+[ and Cmd+]. Option moves by
@@ -243,7 +251,7 @@ pasting, Up, Shift+Enter and Esc stay as they are.
 | --- | --- |
 | Ctrl+K | Find a channel or person |
 | Ctrl+I | Inbox: mentions and unread channels |
-| Ctrl+F | Search messages. Filters such as `from:` and `has:` are offered as you type |
+| Ctrl+F | Search messages. Filters such as `from:@me`, `has:` and `during:` are offered as you type |
 | Ctrl+U | Show or hide the member list |
 | Ctrl+Shift+M | Mute or unmute yourself in a call |
 | Ctrl+Shift+D | Deafen: hear nobody and be muted |
