@@ -21,38 +21,17 @@ jobs:
           tar czf $d.tar.gz $d
           sha256sum $d.tar.gz > $d.tar.gz.sha256
           mv $d.tar.gz $d.tar.gz.sha256 dist
-      - uses: actions/upload-artifact@v4
-        with: { name: linux, path: dist/ }
+      - uses: actions/upload-artifact@v7
+        with: { name: release-linux, path: dist/ }
   mac:
-    strategy:
-      matrix:
-        include:
-          - { os: macos-26-intel, arch: x86_64 }
-          - { os: macos-26, arch: arm64 }
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v7
-      - run: rustup toolchain install stable --profile minimal && rustup default stable
-      - name: The tag matches Cargo.toml
-        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
-      - run: brew install opus
-      - run: cargo build --release --locked
-      - name: Pack
-        run: |
-          mkdir dist
-          VERSION=${GITHUB_REF_NAME#v} APP_DIR="$PWD/bundle" ./install.sh
-          z=nyxr-$GITHUB_REF_NAME-${{ matrix.arch }}-macos.zip
-          ditto -c -k --sequesterRsrc --keepParent bundle/nyxr.app dist/$z
-          (cd dist && shasum -a 256 $z > $z.sha256)
-      - uses: actions/upload-artifact@v4
-        with: { name: "mac-${{ matrix.arch }}", path: dist/ }
+    uses: ./.github/workflows/mac.yml
   release:
     needs: [linux, mac]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v4
-        with: { path: artifacts, merge-multiple: true }
+      - uses: actions/download-artifact@v8
+        with: { path: artifacts, pattern: release-*, merge-multiple: true }
       - name: Publish
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |

@@ -19,15 +19,19 @@ if [ "$(uname -s)" = Darwin ]; then
     cp "$bin" "$app/Contents/MacOS/nyxr"
     chmod 755 "$app/Contents/MacOS/nyxr"
 
-    # Voice uses the system opus when there is one, but an installed app should not
-    # depend on where Homebrew happened to be.
-    for lib in /opt/homebrew/lib/libopus.0.dylib /usr/local/lib/libopus.0.dylib; do
-        if [ -f "$lib" ]; then
+    # Calls need opus. An installed app should not depend on where Homebrew happened
+    # to be, so it gets a copy. OPUS can name another folder with lib and COPYING.
+    for dir in "${OPUS:-}" /opt/homebrew/opt/opus /usr/local/opt/opus; do
+        lib=$dir/lib/libopus.0.dylib
+        if [ -n "$dir" ] && [ -f "$lib" ]; then
             cp "$lib" "$app/Contents/Frameworks/libopus.0.dylib"
             chmod 755 "$app/Contents/Frameworks/libopus.0.dylib"
+            [ ! -f "$dir/COPYING" ] || cp "$dir/COPYING" "$app/Contents/Resources/opus.LICENSE"
             break
         fi
     done
+    cp LICENSE "$app/Contents/Resources/LICENSE"
+    [ ! -f assets/voice.LICENSE ] || cp assets/voice.LICENSE "$app/Contents/Resources/voice.LICENSE"
 
     if command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
         tmp=$(mktemp -d)
@@ -66,11 +70,12 @@ if [ "$(uname -s)" = Darwin ]; then
 </plist>
 EOF
 
-    # An ad-hoc signature does not replace notarisation, but it makes the bundle
-    # complete and keeps copied libraries accepted on Apple silicon.
-    if command -v codesign >/dev/null 2>&1; then
-        codesign --force --deep --sign - "$app" >/dev/null 2>&1 || true
-    fi
+    # An ad-hoc signature does not replace notarisation, but Apple silicon runs
+    # nothing unsigned, and notifications need the app's name in it.
+    [ ! -f "$app/Contents/Frameworks/libopus.0.dylib" ] ||
+        codesign --force --sign - "$app/Contents/Frameworks/libopus.0.dylib"
+    codesign --force --sign - "$app"
+    codesign --verify --strict "$app"
     echo "Installed to $app"
     exit
 fi

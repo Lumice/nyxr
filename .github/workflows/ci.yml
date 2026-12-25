@@ -38,3 +38,5 @@ jobs:
       - run: cargo test --locked
       - run: cargo build --locked
       - run: .venv/bin/python tests/tour.py
+  mac-app:
+    uses: ./.github/workflows/mac.yml

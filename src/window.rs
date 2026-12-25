@@ -25,6 +25,30 @@ fn primary(mods: ModifiersState) -> bool {
     }
 }
 
+/// What the keys that move through text and pages do on a Mac, as the app knows them.
+#[cfg(any(target_os = "macos", test))]
+fn mac_key(mut e: KeyIn, cmd: bool) -> KeyIn {
+    let page = match e.text.as_str() {
+        "[" if cmd => Some(K::Left),
+        "]" if cmd => Some(K::Right),
+        _ => None,
+    };
+    match e.k {
+        // Cmd+[ and Cmd+] go back and forward.
+        K::Char if page.is_some() => {
+            return KeyIn { k: page.unwrap_or(K::Char), text: String::new(), ctrl: false, shift: false, alt: true }
+        }
+        // Option types letters of its own, such as @ on a German keyboard.
+        K::Char => {}
+        K::Left if cmd => (e.k, e.ctrl) = (K::Home, false),
+        K::Right if cmd => (e.k, e.ctrl) = (K::End, false),
+        K::Left | K::Right | K::Back | K::Del => e.ctrl |= e.alt,
+        _ => {}
+    }
+    e.alt = false;
+    e
+}
+
 struct Win {
     app: App,
     win: Option<(Rc<Window>, Surface)>,
@@ -34,6 +58,8 @@ struct Win {
     title: String,
     cursor: CursorIcon,
     down: bool,
+    /// The left button counts as the right one until it is let go: Ctrl+click on a Mac.
+    other: bool,
     /// Primary-key wheel travel that has not become a zoom step yet.
     turn: f32,
 }
@@ -47,7 +73,7 @@ pub fn run() {
             let msg = format!("Can't reach {}: {e}", cfg.instance);
             eprintln!("nyxr: {msg}");
             #[cfg(target_os = "macos")]
-            crate::mac::notify("nyxr", &msg);
+            crate::mac::notice("nyxr", &msg);
             #[cfg(not(target_os = "macos"))]
             let _ = std::process::Command::new("notify-send").args(["-a", "nyxr", "nyxr", &msg]).status();
             std::process::exit(1);
@@ -57,6 +83,8 @@ pub fn run() {
     let proxy = el.create_proxy();
     let net = Net::start(http, Arc::new(move |e| drop(proxy.send_event(e))));
     crate::net::spawn("prune", crate::images::prune_disk);
+    #[cfg(target_os = "macos")]
+    crate::mac::watch_clicks(net.tx.clone());
     let app = App::new(net, cfg, 1.0);
     let mut w = Win {
         app,
@@ -66,6 +94,7 @@ pub fn run() {
         title: String::new(),
         cursor: CursorIcon::Default,
         down: false,
+        other: false,
         turn: 0.0,
     };
     if let Err(e) = el.run_app(&mut w) {
@@ -155,6 +184,10 @@ impl ApplicationHandler<Ev> for Win {
     fn user_event(&mut self, _: &ActiveEventLoop, e: Ev) {
         if let (Ev::OpenChannel(_), Some((w, _))) = (&e, &self.win) {
             w.focus_window();
+            if self.app.d.channels.is_empty() {
+                // The click started us, and there is nothing to open yet.
+                return;
+            }
         }
         self.app.on_ev(e);
     }
@@ -205,6 +238,10 @@ impl ApplicationHandler<Ev> for Win {
             WindowEvent::CursorLeft { .. } => drop(a.pointer(-1, -1)),
             WindowEvent::MouseInput { state, button, .. } => {
                 let press = state == ElementState::Pressed;
+                if button == MouseButton::Left && press {
+                    self.other = cfg!(target_os = "macos") && self.mods.control_key();
+                }
+                let button = if button == MouseButton::Left && self.other { MouseButton::Right } else { button };
                 if button == MouseButton::Left {
                     self.down = press && a.on_text();
                 }
@@ -264,10 +301,49 @@ impl ApplicationHandler<Ev> for Win {
                     _ => event.text.as_ref().map(|t| t.to_string()).unwrap_or_default(),
                 };
                 if k != K::Char || !text.is_empty() && !text.chars().all(char::is_control) {
-                    a.key(KeyIn { k, text, ctrl, shift, alt });
+                    let e = KeyIn { k, text, ctrl, shift, alt };
+                    #[cfg(target_os = "macos")]
+                    let e = {
+                        use cosmic_text::Edit;
+                        let cmd = self.mods.super_key();
+                        if cmd && k == K::Char && !shift && e.text == "m" {
+                            if let Some((w, _)) = &self.win {
+                                w.set_minimized(true);
+                            }
+                            return;
+                        }
+                        if cmd && k == K::Back && a.ed.copy_selection().is_none() {
+                            // Everything before the cursor in this line.
+                            a.key(KeyIn { k: K::Home, text: String::new(), ctrl: false, shift: true, alt: false });
+                        }
+                        mac_key(e, cmd)
+                    };
+                    a.key(e);
                 }
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mac_keys_do_what_they_do_in_other_mac_programs() {
+        let press = |k, text: &str, cmd: bool, alt: bool| {
+            let e = mac_key(KeyIn { k, text: text.into(), ctrl: cmd, shift: false, alt }, cmd);
+            (e.k, e.text, e.ctrl, e.alt)
+        };
+        let none = String::new;
+        assert!(press(K::Left, "", true, false) == (K::Home, none(), false, false));
+        assert!(press(K::Right, "", true, false) == (K::End, none(), false, false));
+        assert!(press(K::Left, "", false, true) == (K::Left, none(), true, false));
+        assert!(press(K::Back, "", false, true) == (K::Back, none(), true, false));
+        assert!(press(K::Char, "[", true, false) == (K::Left, none(), false, true));
+        assert!(press(K::Char, "@", false, true) == (K::Char, "@".into(), false, false));
+        assert!(press(K::Char, "[", false, true) == (K::Char, "[".into(), false, false));
+        assert!(press(K::Char, "k", true, false) == (K::Char, "k".into(), true, false));
     }
 }

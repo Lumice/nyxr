@@ -7,6 +7,8 @@
 mod crypto;
 mod lib;
 mod line;
+#[cfg(any(target_os = "macos", test))]
+mod rate;
 mod sound;
 mod wire;
 

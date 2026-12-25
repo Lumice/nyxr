@@ -70,9 +70,10 @@ needs `pactl`.
 
 ### macOS
 
-Download the Mac release for your processor, unpack it and move `nyxr.app` to
-Applications. The release is ad-hoc signed rather than notarised, so open it
-with a right-click the first time.
+Download the Mac release for your processor (`arm64` for Apple silicon, `x86_64`
+for Intel), unpack it and move `nyxr.app` to Applications. It needs macOS 11 or
+newer. Apple has not checked the app, so the first start is refused: allow it in
+System Settings, Privacy & Security, with "Open Anyway".
 
 Or build and install it with Rust:
 
@@ -80,9 +81,10 @@ Or build and install it with Rust:
     cargo build --release
     ./install.sh
 
-This makes `~/Applications/nyxr.app`; set `APP_DIR` for another place. The
-installer puts Homebrew's opus library in the app when it finds one. Videos
-open in `mpv` when it is installed.
+This makes `~/Applications/nyxr.app`; set `APP_DIR` for another place. The app
+gets its own copy of opus. macOS asks once about notifications and, in your first
+call, about the microphone. After an update it may ask again. Videos open in `mpv`
+when it is installed.
 
 Sign in with the button and approve the code in your browser. The session is
 stored in `~/.config/nyxr/session` on Linux and
@@ -90,7 +92,8 @@ stored in `~/.config/nyxr/session` on Linux and
 
 ## Keys
 
-Use Command instead of Ctrl on a Mac.
+Use Command instead of Ctrl on a Mac. There, Cmd+[ and Cmd+] go back and forward,
+Option moves by words, and Cmd+Left and Cmd+Right go to the ends of the line.
 
 | Key | Action |
 | --- | --- |

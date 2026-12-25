@@ -169,9 +169,12 @@ pub fn play(u: &str) {
     if !web(u) {
         return;
     }
-    let mpv = std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join("mpv").is_file()));
-    if mpv {
-        let mut c = Command::new("mpv");
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    // An app started from the Dock doesn't get Homebrew's folders.
+    let brew = if cfg!(target_os = "macos") { &["/opt/homebrew/bin", "/usr/local/bin"][..] } else { &[] };
+    let mut dirs = std::env::split_paths(&path).chain(brew.iter().map(PathBuf::from));
+    if let Some(mpv) = dirs.find_map(|d| Some(d.join("mpv")).filter(|p| p.is_file())) {
+        let mut c = Command::new(mpv);
         c.args(["--force-window=immediate", "--", u]);
         detach(c);
     } else {
@@ -197,8 +200,14 @@ pub fn copy(s: &str) {
 pub fn paste(tx: Tx) {
     net::spawn("paste", move || {
         #[cfg(target_os = "macos")]
-        if let Some(clip) = mac::clipboard() {
-            tx(Ev::Clipboard(clip));
+        {
+            let files = mac::copied_files();
+            if files.is_empty() {
+                mac::clipboard().into_iter().for_each(|clip| tx(Ev::Clipboard(clip)));
+            }
+            for f in files {
+                read_file(&tx, f, |name, data| Ev::Clipboard(net::Clip::File { name, data }));
+            }
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -232,40 +241,46 @@ pub fn paste(tx: Tx) {
     });
 }
 
-/// Uses whichever desktop file dialog the system has.
+fn read_file(tx: &Tx, path: PathBuf, to: fn(String, Vec<u8>) -> Ev) {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    match std::fs::metadata(&path) {
+        Ok(m) if m.len() > 100 << 20 => tx(Ev::Failed(format!("{name} is over 100 MB"))),
+        _ => match std::fs::read(&path) {
+            Ok(data) => tx(to(name, data)),
+            Err(e) => tx(Ev::Failed(format!("{name}: {e}"))),
+        },
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn pick_files(tx: Tx, many: bool, to: fn(String, Vec<u8>) -> Ev) {
+    let failed = tx.clone();
+    let read = move |paths: Vec<PathBuf>| {
+        let tx = tx.clone();
+        net::spawn("files", move || paths.into_iter().for_each(|p| read_file(&tx, p, to)));
+    };
+    if !mac::choose_files(many, read) {
+        failed(Ev::Failed("Could not open the file dialog.".into()));
+    }
+}
+
+/// Uses whichever desktop file dialog is installed.
+#[cfg(not(target_os = "macos"))]
 pub fn pick_files(tx: Tx, many: bool, to: fn(String, Vec<u8>) -> Ev) {
     net::spawn("files", move || {
-        let read = |path: PathBuf| {
-            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            match std::fs::metadata(&path) {
-                Ok(m) if m.len() > 100 << 20 => tx(Ev::Failed(format!("{name} is over 100 MB"))),
-                _ => match std::fs::read(&path) {
-                    Ok(data) => tx(to(name, data)),
-                    Err(e) => tx(Ev::Failed(format!("{name}: {e}"))),
-                },
+        let tries: [(&str, &[&str]); 2] = [
+            ("kdialog", &["--getopenfilename", ".", "--multiple", "--separate-output"]),
+            ("zenity", &["--file-selection", "--multiple", "--separator=\n"]),
+        ];
+        for (prog, args) in tries {
+            let args = args.iter().filter(|a| many || **a != "--multiple");
+            let Ok(o) = Command::new(prog).args(args).stderr(Stdio::null()).output() else { continue };
+            for p in String::from_utf8_lossy(&o.stdout).lines().filter(|l| !l.is_empty()) {
+                read_file(&tx, p.into(), to);
             }
-        };
-        #[cfg(target_os = "macos")]
-        {
-            match mac::choose_files(many) {
-                Ok(paths) => paths.into_iter().for_each(read),
-                Err(e) => tx(Ev::Failed(format!("Could not attach files: {e}"))),
-            }
+            return;
         }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let tries: [(&str, &[&str]); 2] = [
-                ("kdialog", &["--getopenfilename", ".", "--multiple", "--separate-output"]),
-                ("zenity", &["--file-selection", "--multiple", "--separator=\n"]),
-            ];
-            for (prog, args) in tries {
-                let args = args.iter().filter(|a| many || **a != "--multiple");
-                let Ok(o) = Command::new(prog).args(args).stderr(Stdio::null()).output() else { continue };
-                String::from_utf8_lossy(&o.stdout).lines().filter(|l| !l.is_empty()).map(PathBuf::from).for_each(read);
-                return;
-            }
-            tx(Ev::Failed("Attaching files needs kdialog or zenity installed.".into()));
-        }
+        tx(Ev::Failed("Attaching files needs kdialog or zenity installed.".into()));
     });
 }
 

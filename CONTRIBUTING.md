@@ -27,6 +27,10 @@ Changed something in `src/voice/`? `tests/voice.py LIVEKIT_SERVER` holds real
 calls against LiveKit on your computer, without your microphone or speakers. It
 needs the `livekit-server` program and the Python packages `livekit` and `numpy`.
 
+On a Mac, `tests/mac_app.sh nyxr.app DIR` opens an installed app against the fake
+server and puts pictures of it in `DIR`. It types into the window, so leave the
+keyboard alone.
+
 ## Where things are
 
 | File | Does |
@@ -49,4 +53,5 @@ needs the `livekit-server` program and the Python packages `livekit` and `numpy`
 | `src/images.rs` | Picture cache and animation |
 | `src/model.rs` | What Fluxer sends |
 | `src/theme.rs`, `src/prefs.rs` | Themes, synced favourites |
+| `src/mac.rs` | Clipboard, notifications, file dialog and microphone access on a Mac |
 | `src/window.rs`, `src/script.rs` | The real window, and the one for tests |
