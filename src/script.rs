@@ -95,6 +95,10 @@ pub fn run(path: &str) {
                 a.pointer(r.x + r.w * part / 100, r.y + r.h / 2);
                 a.pull();
             }
+            "target" => {
+                let target = a.keyboard_hit().map(|h| (&h.act, &h.alt));
+                println!("log target {arg}: {target:?}");
+            }
             "sign-in" => {
                 if let Screen::Login { error: Some(message), .. } = &a.screen {
                     println!("log sign-in: {message}");
@@ -204,6 +208,9 @@ pub fn run(path: &str) {
                     "tab" => K::Tab,
                     "home" => K::Home,
                     "left" => K::Left,
+                    "right" => K::Right,
+                    "pgup" => K::PgUp,
+                    "pgdn" => K::PgDn,
                     _ => K::Char,
                 };
                 a.key(KeyIn {

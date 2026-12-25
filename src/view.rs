@@ -477,6 +477,7 @@ impl App {
         self.steer_view(cv);
         self.let_go_of_large();
         self.toast_view(cv);
+        self.keyboard_view(cv);
         for (k, r) in anims {
             // Animations outside the repainted part are still running.
             if !whole && r.intersect(&cv.clip) != r {

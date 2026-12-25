@@ -12,6 +12,13 @@ import argparse, concurrent.futures, json, os, pathlib, re, socket, subprocess, 
 HERE = pathlib.Path(__file__).resolve().parent
 # Requests each tour has to make: a pattern for "METHOD path body".
 EXPECT = {
+    "keyboard": [r'log target login: Some\(\(Login', r'log target code: Some\(\(CopyText', r'copied "WXYZ-1234"',
+                 r'log target start: Some\(\(View\(Favs', r'log target direct: Some\(\(View\(Dms', r'log where direct: .+',
+                 r'log target older: .*MsgMenu', r'log target menu: Some\(\(Reply', r'log target forward: Some\(\(Forward',
+                 r'log target back: .*MsgMenu', r'log composer reply: "a reply" reply true',
+                 r'log target emoji: Some\(\(Emoji', r'log target filtered: .*nod', r'log composer picked: "a reply:nod: "',
+                 r'log target status: Some\(\(Settings\(Status', r'log target typing: None', r'log composer typing: .*draft"',
+                 r'log target mouse: None'],
     "first": [r'log sign-in: Sign-in declined.*new code', r'log sign-in: Code expired.*new code',
               r'log where empty: Mira', r'POST /search/messages .*"content": "absent"'],
     "handy": [r'log over lower: the second of two', r'log over upper half: the second of two', r'log over left it: (?!the second)', r'DELETE /channels/\d+/messages/\d+ ',
@@ -19,7 +26,7 @@ EXPECT = {
               r'log faces as before: .*"custom:\d+:\d+"\] ', r'log faces sticker: .*stickers \[\d+\]', r'log faces round: 50 ', r'log faces square: 0 '],
     "direct": [r'log playing still: 0', r'log playing one of them: 1', r'log playing left alone: 0', r'log where opened: Juniper',
                r'log where server: (?!Juniper)', r'log where direct: Juniper', r'log playing profile: [1-9]'],
-    "reporting": [r'GET /reports/flows/message .*"surface": "in_app".*"locale": "en-US"',
+    "reporting": [r'log target cancel: Some\(\(Close', r'GET /reports/flows/message .*"surface": "in_app".*"locale": "en-US"',
                   r'POST /reports/flows/message/submissions \{"channel_id": "\d+", "locale": "en-US", "message_id": "\d+", "revision_hash": "version7", "steps": \[\{"option_id": "private", "screen_id": "why"\}, \{"screen_id": "info"\}, \{"item_ids": \["address"\], "screen_id": "details"\}\]\}',
                   r'POST /reports/flows/user/submissions .*"guild_id": "\d+".*"option_id": "spam".*"user_id": "1003"',
                   r'POST /reports/flows/guild/submissions .*"guild_id": "\d+".*"option_id": "spam"',

@@ -378,6 +378,9 @@ impl ApplicationHandler<Ev> for Win {
                     },
                     _ => K::Char,
                 };
+                if event.repeat && matches!(k, K::Enter | K::Esc) {
+                    return;
+                }
                 let text = match (&event.logical_key, ctrl) {
                     (Key::Character(c), true) => c.to_string(),
                     _ => event.text.as_ref().map(|t| t.to_string()).unwrap_or_default(),

@@ -689,3 +689,76 @@ fn a_role_of_mine_calls_me() {
     m.mention_roles = vec![8, 7];
     assert!(d.a.d.calls_me(&m));
 }
+
+impl Desk {
+    fn press_key(&mut self, k: K, shift: bool) {
+        self.a.key(KeyIn { k, shift, ctrl: false, alt: false, text: String::new() });
+        self.paint();
+    }
+}
+
+#[test]
+fn keyboard_follows_a_message_and_returns_from_its_menu() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.paint();
+    d.press_key(K::Tab, true);
+    d.press_key(K::Up, false);
+    let at = |d: &Desk| {
+        d.a.keyboard_hit().and_then(|h| match h.alt {
+            Some(Act::MsgMenu(id)) => Some(id),
+            _ => None,
+        })
+    };
+    assert_eq!(at(&d), Some(999));
+    d.said(1001, GENERAL, MIRA);
+    d.paint();
+    assert_eq!(at(&d), Some(999));
+    d.press_key(K::Enter, false);
+    assert!(matches!(d.a.keyboard_hit().map(|h| &h.act), Some(Act::Reply(999))));
+    d.press_key(K::Esc, false);
+    assert_eq!(at(&d), Some(999));
+    d.a.typed("still writing");
+    d.paint();
+    assert_eq!(d.a.ed_string(), "still writing");
+    assert!(d.a.keyboard_hit().is_none());
+    d.press_key(K::Tab, false);
+    d.a.pointer(12, 12);
+    assert!(d.a.keyboard.is_none());
+}
+
+#[test]
+fn enter_defaults_to_staying_and_escape_closes_one_layer() {
+    let mut d = desk();
+    d.a.act(Act::Settings(me::Page::Account));
+    d.a.keyboard_start();
+    d.paint();
+    d.a.act(Act::AskLogout);
+    d.paint();
+    assert!(matches!(d.a.keyboard_hit().map(|h| &h.act), Some(Act::Close)));
+    d.press_key(K::Enter, false);
+    assert!(matches!(d.a.keyboard_hit().map(|h| &h.act), Some(Act::Settings(me::Page::Account))));
+    d.a.act(Act::AskLogout);
+    d.paint();
+    d.press_key(K::Up, false);
+    assert!(matches!(d.a.keyboard_hit().map(|h| &h.act), Some(Act::Logout)));
+    d.press_key(K::Esc, false);
+    assert!(matches!(d.a.popup, Some(Popup::Settings { .. })));
+    d.press_key(K::Esc, false);
+    assert!(d.a.popup.is_none());
+}
+
+#[test]
+fn escape_leaves_the_search_field_after_its_suggestions() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.act(Act::Reply(997));
+    d.a.act(Act::Search);
+    d.paint();
+    assert!(!d.a.search.as_ref().unwrap().offers.is_empty());
+    d.press_key(K::Esc, false);
+    assert!(d.a.search.as_ref().unwrap().offers.is_empty());
+    d.press_key(K::Esc, false);
+    assert!(d.a.search.is_none());
+    assert!(d.a.reply.is_some());
+}

@@ -29,6 +29,7 @@ mod join;
 mod judge;
 mod jump;
 mod keep;
+mod keyboard;
 mod keys;
 mod links;
 mod log;
