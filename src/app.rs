@@ -268,6 +268,7 @@ pub enum Act {
     Silence(Id, Id),
     /// Which messages of a channel or category notify.
     Levels(Id),
+    BadgeMenu(Id, Id),
     ServerAlerts(Id),
     /// The threads of a channel, or tags.
     Threads(Id, threads::Tab),
@@ -602,7 +603,7 @@ impl Data {
 
     /// Whether the name of a channel lights up in the sidebar.
     pub fn lit(&self, id: Id) -> bool {
-        self.unread(id) && !self.hushed(id)
+        self.unread(id) && !self.hushed(id) && self.badge_allows(id, self.mentions(id))
     }
 
     pub fn unread(&self, id: Id) -> bool {
@@ -3443,6 +3444,7 @@ impl App {
                         items.push((format!("Notify for {name}"), a));
                     }
                 }
+                items.push(("Unread badges".into(), Act::BadgeMenu(g, 0)));
                 items.push(("Mentions and mobile alerts".into(), Act::ServerAlerts(g)));
                 items.push(crate::admin::gap());
                 items.extend(self.move_items(crate::folders::What::Server(g)));
@@ -3460,6 +3462,7 @@ impl App {
                 self.notify_change(g, c, change);
             }
             Act::Silence(g, c) => self.silence_menu(g, c),
+            Act::BadgeMenu(g, c) => self.badge_menu(g, c),
             Act::Levels(c) => self.level_menu(c),
             Act::ServerAlerts(g) => self.server_alerts(g),
             Act::MarkGuild(g) => {

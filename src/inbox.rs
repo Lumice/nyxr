@@ -58,13 +58,22 @@ impl Data {
         v.into_iter().map(|c| c.1).collect()
     }
 
-    /// Mentions always belong there; other news only where the channel would
-    /// light up and isn't muted.
+    /// Mentions pass through a mute, but never through a disabled badge.
     fn in_inbox(&self, c: &Channel) -> bool {
         let n = self.mentions(c.id);
         if n == 0 && !self.unread(c.id) {
             return false;
         }
+        self.badge_allows(c.id, n) && (n > 0 || !self.muted(c.id))
+    }
+
+    pub fn badge_mentions(&self, id: Id) -> u32 {
+        let n = self.mentions(id);
+        if n > 0 && self.badge_allows(id, n) { n } else { 0 }
+    }
+
+    pub fn badge_allows(&self, id: Id, mentions: u32) -> bool {
+        let Some(c) = self.channels.get(&id) else { return false };
         let set = |v: Option<i32>| v.filter(|l| (0..=2).contains(l));
         let guild = self.gset.get(&c.guild_id);
         let over = |id: Id| guild?.channel_overrides.get(&id.to_string())?.unread_badges;
@@ -72,7 +81,7 @@ impl Data {
             .or_else(|| set(over(c.parent_id)))
             .or_else(|| set(guild.and_then(|g| g.unread_badges)))
             .unwrap_or(0);
-        level != 2 && (n > 0 || level == 0 && !self.muted(c.id))
+        level != 2 && (mentions > 0 || level == 0)
     }
 }
 
@@ -468,10 +477,18 @@ mod tests {
         s.channel_overrides.insert("4".into(), over(false, Some(2)));
         d.gset.insert(9, s);
         assert_eq!(d.inbox_unread(), [1]);
+        assert!(d.lit(1) && !d.lit(3) && !d.lit(4));
         // A mention gets through a mute and "only mentions", not through "nothing".
         for id in 2..=4 {
             d.reads.insert(id, (50, 1));
         }
         assert_eq!(d.inbox_unread(), [3, 2, 1]);
+        assert!(d.lit(3) && !d.lit(4));
+        assert_eq!((d.badge_mentions(3), d.badge_mentions(4)), (1, 0));
+        d.gset.get_mut(&9).unwrap().unread_badges = Some(2);
+        assert_eq!(d.inbox_unread(), [3]);
+        assert!(!d.lit(1) && d.lit(3));
+        d.channels.get_mut(&1).unwrap().parent_id = 3;
+        assert!(d.lit(1) && d.inbox_unread().contains(&1));
     }
 }

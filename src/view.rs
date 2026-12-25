@@ -173,7 +173,7 @@ pub fn guild_rows(d: &Data, g: Id, collapsed: &HashSet<Id>, open: Id) -> Vec<Id>
         // What is new stays in sight when the rest is folded away.
         let quiet = d.hushed(cat.id);
         let kept =
-            |c: &Channel| !collapsed.contains(&cat.id) || c.id == open || d.mentions(c.id) > 0 || !quiet && d.lit(c.id);
+            |c: &Channel| !collapsed.contains(&cat.id) || c.id == open || d.badge_mentions(c.id) > 0 || !quiet && d.lit(c.id);
         out.extend(all.iter().filter(|c| c.kind != 4 && c.parent_id == cat.id && kept(c)).map(|c| c.id));
     }
     let threads = d.followed(g, open);
@@ -681,7 +681,7 @@ impl App {
         let shown = !area.intersect(&old).empty();
         for ch in self.d.channels.values().filter(|_| shown) {
             let (n, new) = (self.d.mentions(ch.id), self.d.unread(ch.id));
-            if (n > 0 || new) && !self.d.muted(ch.id) && !waiting.contains(&ch.id) {
+            if (n > 0 || new) && self.d.badge_allows(ch.id, n) && !self.d.muted(ch.id) && !waiting.contains(&ch.id) {
                 let e = pings.entry(ch.guild_id).or_default();
                 e.0 += n;
                 e.1 |= new;
@@ -961,7 +961,7 @@ impl App {
                 let b = self.px(14.0);
                 cv.fill(Rect::new(area.x, cy - b / 2, self.px(3.0), b), c.bright);
             }
-            let n = self.d.mentions(id);
+            let n = self.d.badge_mentions(id);
             let mut x = r.x + inset;
             let mut right = r.right() - inset;
             if n > 0 && !on {
