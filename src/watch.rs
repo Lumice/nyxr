@@ -512,7 +512,15 @@ impl App {
             }
         }
         if state != State::Playing {
+            #[cfg(windows)]
+            let problem = w.screen.problem.lock().unwrap();
             let s = match state {
+                #[cfg(windows)]
+                State::Broken if !problem.is_empty() => problem.as_str(),
+                #[cfg(windows)]
+                State::Foreign if voice::formats().len() == 1 => {
+                    "For H.264 on Windows N, install the Media Feature Pack."
+                }
                 State::Foreign => "Asking for a format that nyxr can show",
                 State::Broken => "This screen can't be shown.",
                 _ => "Waiting for the picture",

@@ -10,9 +10,15 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
+pub(super) struct Request {
+    pub no: u64,
+    #[cfg(windows)]
+    pub picker: Result<Option<crate::os::Picker>, String>,
+}
+
 #[derive(Default)]
 struct Slot {
-    stop: AtomicBool,
+    stop: Arc<AtomicBool>,
     whole: AtomicBool,
     frame: Mutex<Option<Frame>>,
     ended: Mutex<Option<String>>,
@@ -42,7 +48,7 @@ impl Drop for Share {
 }
 
 impl Slot {
-    fn run(&self, wake: &Wake) -> Result<(), String> {
+    fn run(&self, wake: &Wake, _request: Request) -> Result<(), String> {
         let began = Instant::now();
         let mut encoder: Option<Encoder> = None;
         let mut last: Option<Instant> = None;
@@ -72,6 +78,9 @@ impl Slot {
                 refresh = now + Duration::from_secs(2);
             }
             let data = e.pack(whole)?;
+            if self.stop.load(Relaxed) || data.is_empty() {
+                return Ok(());
+            }
             let time = MediaTime::from_90khz((now.duration_since(began).as_micros() * 9 / 100) as u64);
             *self.frame.lock().unwrap() = Some(Frame { size: e.size, time, data });
             last = Some(now);
@@ -82,12 +91,15 @@ impl Slot {
         if cfg!(test) {
             return generated(&self.stop, take);
         }
+        #[cfg(windows)]
+        return capture(_request.picker?.ok_or("Choose a screen first.")?, &self.stop, take);
+        #[cfg(not(windows))]
         capture(&self.stop, take)
     }
 }
 
 impl Run {
-    pub(super) fn share(&self, s: &mut Session, no: Option<u64>) -> Result<(), String> {
+    pub(super) fn share(&self, s: &mut Session, request: Option<Request>) -> Result<(), String> {
         if let Some(old) = s.share.take() {
             if !old.sid.is_empty() {
                 s.out.push(wire::mute(&old.sid, true));
@@ -99,7 +111,8 @@ impl Run {
                 self.offer(s)?;
             }
         }
-        let Some(no) = no else { return Ok(()) };
+        let Some(request) = request else { return Ok(()) };
+        let no = request.no;
         if !s.live || !s.can_share {
             (self.tell)(News::Sharing(no, false));
             (self.tell)(News::Trouble("You can't share a screen in this call.".into()));
@@ -110,7 +123,7 @@ impl Run {
         let wake = self.nudge.again();
         let start = wake.and_then(|wake| {
             std::thread::Builder::new().name("sharing".into()).stack_size(crate::os::STACK).spawn(move || {
-                let result = worker.run(&wake);
+                let result = worker.run(&wake, request);
                 *worker.ended.lock().unwrap() = Some(result.err().unwrap_or_default());
                 wake.ring();
                 crate::give_back_memory();
@@ -137,7 +150,7 @@ impl Run {
         let Some(share) = &mut s.share else { return Ok(()) };
         let ended = share.slot.ended.lock().unwrap().take();
         let late = !share.live && share.asked.is_some_and(|t| t.elapsed() > super::PATIENCE);
-        if !s.can_share || late || ended.is_some() {
+        if !s.can_share || late || ended.is_some() || share.slot.stop.load(Relaxed) {
             let why = if !s.can_share {
                 "You can no longer share a screen here.".into()
             } else if late {
