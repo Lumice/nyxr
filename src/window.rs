@@ -245,6 +245,7 @@ impl ApplicationHandler<Ev> for Win {
                 }
                 a.pull();
                 let icon = match (a.over_text(), hand) {
+                    _ if a.motion.steer.is_some() => CursorIcon::AllScroll,
                     (true, _) => CursorIcon::Text,
                     (_, true) => CursorIcon::Pointer,
                     _ => CursorIcon::Default,
@@ -259,6 +260,13 @@ impl ApplicationHandler<Ev> for Win {
             WindowEvent::CursorLeft { .. } => drop(a.pointer(-1, -1)),
             WindowEvent::MouseInput { state, button, .. } => {
                 let press = state == ElementState::Pressed;
+                match button {
+                    MouseButton::Middle if press => return a.steer(),
+                    MouseButton::Middle => return a.unsteer(),
+                    // The click that ends it does nothing else.
+                    _ if press && a.steer_end() => return,
+                    _ => {}
+                }
                 if button == MouseButton::Left {
                     self.down = press && a.on_text();
                 }
@@ -275,6 +283,7 @@ impl ApplicationHandler<Ev> for Win {
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
+                a.steer_end();
                 let notches = matches!(delta, MouseScrollDelta::LineDelta(..));
                 let dy = match delta {
                     MouseScrollDelta::LineDelta(_, y) => y * 60.0 * a.scale,

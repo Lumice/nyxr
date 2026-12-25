@@ -81,6 +81,7 @@ Unofficial. Not made or endorsed by Fluxer.
   announced and the server's own invite link. You only see what your roles allow
 - Icons with their name and key when you rest on them, or words if you like
   those better
+- Scrolling with the middle mouse button
 - Short, cheap movements when you scroll or open something. They can be turned off
 - Eight themes, light and dark, your own from three colours, and separate sizes
   for text, emoji and reactions

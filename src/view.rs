@@ -383,6 +383,7 @@ impl App {
         }
         self.carry_view(cv);
         self.popup_gone(cv);
+        self.steer_view(cv);
         self.let_go_of_large();
         self.toast_view(cv);
         for (k, r) in anims {

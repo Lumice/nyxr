@@ -1221,6 +1221,7 @@ impl App {
 
     pub fn focus(&mut self, on: bool) {
         self.focused = on;
+        self.steer_end();
         if on {
             if !self.trying && theme_mtime(&self.cfg.theme) != self.theme_time {
                 let n = self.cfg.theme.clone();
@@ -3518,6 +3519,7 @@ impl App {
         }
         self.tip_follow();
         self.hint_follow();
+        self.steer_on();
         click
     }
 
@@ -3758,6 +3760,9 @@ impl App {
     }
 
     pub fn key(&mut self, e: KeyIn) {
+        if self.steer_end() && e.k == K::Esc {
+            return;
+        }
         if self.screen != Screen::Main {
             if e.k == K::Enter && matches!(self.screen, Screen::Login { busy: false, .. }) {
                 self.act(Act::Login);
