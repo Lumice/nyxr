@@ -6,7 +6,7 @@ key ctrl+k
 type gen
 key enter
 wait 1200
-right 30 124
+right 30 182
 wait 100
 press Admin(*Overview)
 wait 800

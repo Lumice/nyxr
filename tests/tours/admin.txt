@@ -29,7 +29,7 @@ wait 200
 shot role.png
 press Do(*mentionable
 wait 400
-press Ask(*Colour
+press Ask(*Colour of
 key ctrl+back
 type #ff8800
 shot ask.png
@@ -38,12 +38,18 @@ wait 500
 check role
 press Admin(*Channels
 wait 200
-press Ask(*title: "New channel"
+press Order(New(
+wait 100
+shot newchannel.png
+press Ask(*title: "New text channel"
 type field-notes
 key enter
 wait 500
 shot channels.png
-press Sure("Delete welcome
+press Order(Channel(
+wait 100
+shot chanmenu.png
+press Sure("Delete 
 wait 200
 shot sure.png
 press Do(

@@ -56,6 +56,8 @@ licence texts for a release, and says if one is missing.
 | `src/join.rs` | Invites, new servers and the public list |
 | `src/group.rs` | Group direct messages |
 | `src/folders.rs` | Server folders and the order of servers |
+| `src/haul.rs` | Dragging servers, channels, roles and the edges of lists |
+| `src/judge.rs` | The window to time out, kick or ban someone |
 | `src/me.rs` | Your own settings and profile |
 | `src/here.rs` | Your profile in one server |
 | `src/keys.rs` | Keyboard shortcuts |

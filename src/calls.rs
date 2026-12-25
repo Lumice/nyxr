@@ -855,7 +855,7 @@ impl App {
             let ring = av.inset(-self.px(2.0));
             cv.rrect(ring, (ring.w * t.shape.avatar_radius / 100).max(self.px(2.0)), c.accent);
         }
-        self.avatar(cv, av, &user, v.guild_id);
+        self.avatar_in(cv, &r, av, &user, v.guild_id);
         let mut right = r.right() - self.px(6.0);
         let stage = self.d.channels.get(&v.channel_id).is_some_and(|c| c.kind == 13);
         let part = crate::stage::word(v.part());

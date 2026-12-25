@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Walks the real client through a fake Fluxer without opening a window.
 
-Usage: tour.py [--bin target/debug/nyxr] [--only NAME] [--out DIR] [--jobs N]
+Usage: tour.py [--bin target/debug/nyxr] [--only NAME] [--out DIR] [--jobs N] [--shard K/N] [--list]
 Every file in tests/tours runs at the same time, each with its own server and
 settings. A tour fails if the client crashes, a partial repaint differs from a
 full one, a request is wrong or missing, or the session reaches the media host.
@@ -12,6 +12,8 @@ import argparse, concurrent.futures, json, os, pathlib, re, socket, subprocess, 
 HERE = pathlib.Path(__file__).resolve().parent
 # Requests each tour has to make: a pattern for "METHOD path body".
 EXPECT = {
+    "direct": [r'log playing still: 0', r'log playing one of them: 1', r'log playing left alone: 0', r'log where opened: Juniper',
+               r'log where server: (?!Juniper)', r'log where direct: Juniper', r'log playing profile: [1-9]'],
     "reporting": [r'GET /reports/flows/message .*"surface": "in_app".*"locale": "en-US"',
                   r'POST /reports/flows/message/submissions \{"channel_id": "\d+", "locale": "en-US", "message_id": "\d+", "revision_hash": "version7", "steps": \[\{"option_id": "private", "screen_id": "why"\}, \{"screen_id": "info"\}, \{"item_ids": \["address"\], "screen_id": "details"\}\]\}',
                   r'POST /reports/flows/user/submissions .*"guild_id": "\d+".*"option_id": "spam".*"user_id": "1003"',
@@ -24,11 +26,14 @@ EXPECT = {
               r'PATCH /guilds/\d+/roles/80\d+ .*"color": 16746496', r'POST /guilds/\d+/channels .*"field-notes", "type": 0', r'DELETE /channels/\d+ ',
               r'copied "https://fluxer\.example/relay0"', r'DELETE /invites/relay0', r'PATCH /guilds/\d+/members/1003 .*"communication_disabled_until": "20',
               r'PUT /guilds/\d+/bans/1004', r'DELETE /guilds/\d+/bans/1004', r'PUT /channels/\d+/pins/\d+'],
+    "dragging": [r'PATCH /guilds/\d+/channels .*"preceding_sibling_id": null', r'PATCH /guilds/\d+/channels .*"parent_id": "\d+"', r'PATCH /guilds/\d+/roles ', r'PATCH /users/@me/settings .*"guild_folders": .*"id": 1,',
+                 r'PATCH /users/@me/settings .*"name": "Night"', r'log lists wide: \[300, 180\]', r'log lists again: \[232, 180\]'],
+    "marking": [r'log marked word: Some\("quick"\)', r'log marked line: Some\("the quick brown fox"\)', r'log marked reach: Some\("the q', r'log marked pulled: Some\("the quick brown fox"\)', r'log marked typed over: None'],
     "judging": [r'PATCH /guilds/\d+/members/1003 .*"communication_disabled_until": "20[^"]*", "!why": "Spam, again"', r'PATCH /guilds/\d+/members/1003 .*"communication_disabled_until": null',
                 r'PUT /guilds/\d+/bans/1003 .*"ban_duration_seconds": 604800, "delete_message_seconds": 86400, "reason": "Spam, again", "!why": "Spam, again"', r'DELETE /guilds/\d+/bans/1003 ',
                 r'POST /channels/\d+/messages/bulk-delete .*"message_ids": \["\d+", "\d+"', r'POST /guilds/\d+/members-search .*"query": "sash"', r'POST /guilds/\d+/members-search .*"user_created_at_gte": \d+',
                 r'PUT /guilds/\d+/bans/\d{15,} .*"reason": "Spam"', r'PUT /guilds/\d+/bans/123456789012345678 ', r'PATCH /channels/\d+ .*"rate_limit_per_user": 30',
-                r'PUT /channels/\d+/permissions/\d+ .*"deny": "274877909', r'PUT /channels/\d+/permissions/\d+ .*"deny": "0"'],
+                r'PUT /channels/\d+/permissions/\d+ .*"deny": "274877908992', r'PUT /channels/\d+/permissions/\d+ .*"deny": "0"'],
     "me": [r'copied "1003"', r'PATCH /users/@me .*"accent_color": 16746496, "bio": "First line\\nand \*a second\* one with <:nod:5004>", "global_name": "Nyx", "pronouns": "they/them"',
            r'PATCH /users/@me .*"avatar": "data:image/png', r'PATCH /users/@me .*"banner": null', r'PATCH /users/@me/settings .*"status": "dnd"', r'WS 3 .*"status": "dnd"',
            r'PATCH /users/@me/settings .*"text": "on the roof"', r'PATCH /users/@me/settings .*"expires_at": "20', r'WS 3 .*"on the roof"',
@@ -162,7 +167,51 @@ def free_port():
         return s.getsockname()[1]
 
 
-def run(tour, binary, out):
+def tour_weight(tour):
+    """Estimated wall time in ms, from the script's waits plus server start."""
+    ms = 200
+    for line in tour.read_text(encoding="utf-8").splitlines():
+        cmd, _, arg = line.partition(" ")
+        if cmd in ("", "#"):
+            continue
+        if cmd == "wait":
+            parts = arg.split()
+            ms += int(parts[0]) if parts and parts[0].isdigit() else 60
+        elif cmd == "until-playing":
+            ms += 1000
+        else:
+            ms += 60
+    return ms
+
+
+def parse_shard(spec):
+    m = re.fullmatch(r"([1-9]\d*)/([1-9]\d*)", spec)
+    if not m:
+        raise ValueError("expected K/N with 1 <= K <= N")
+    index, total = int(m.group(1)), int(m.group(2))
+    if index > total:
+        raise ValueError("shard index exceeds total")
+    return index, total
+
+
+def select_shard(tours, index, total):
+    """Partitions tours across `total` balanced shards (1-based `index`).
+
+    Deterministic longest-processing-time-first bin packing guarantees every
+    tour runs in exactly one shard, including tours added later.
+    """
+    ordered = sorted(tours, key=lambda t: (-tour_weight(t), t.stem))
+    buckets = [[] for _ in range(total)]
+    loads = [0] * total
+    for t in ordered:
+        i = min(range(total), key=lambda k: (loads[k], k))
+        buckets[i].append(t)
+        loads[i] += tour_weight(t)
+    return buckets[index - 1]
+
+
+def run(tour, binary, out, verbose=False):
+    t0 = time.monotonic()
     port, bad = free_port(), []
     base = f"http://127.0.0.1:{port}"
     with tempfile.TemporaryDirectory() as d:
@@ -180,9 +229,12 @@ def run(tour, binary, out):
             p = subprocess.run([binary, "--script", tour], env=env, cwd=out or d, capture_output=True, text=True, timeout=90)
             log = json.load(urllib.request.urlopen(base + "/log"))
         except subprocess.TimeoutExpired:
-            return tour.stem, ["took longer than 90 seconds"]
+            return tour.stem, ["took longer than 90 seconds"], time.monotonic() - t0
         finally:
             server.kill()
+            server.wait()
+            if server.stdout:
+                server.stdout.close()
         if tour.stem == "updates":
             if "auto_update = false" not in (conf / "config.toml").read_text():
                 bad.append("automatic updates were not turned off")
@@ -197,7 +249,7 @@ def run(tour, binary, out):
     if "s3cr3t" in p.stdout + p.stderr:
         bad.append("a webhook token was printed")
     checks = re.findall(r"check (.*): (\d+) stale pixels", p.stdout)
-    if len(checks) != len(re.findall("^check ", tour.read_text(), re.M)):
+    if len(checks) != len(re.findall("^check ", tour.read_text(encoding="utf-8"), re.M)):
         bad.append(f"only {len(checks)} checks ran")
     bad += [f"{name}: {n} stale pixels" for name, n in checks if n != "0"]
     bad += [x for x in log if isinstance(x, str)]
@@ -209,25 +261,52 @@ def run(tour, binary, out):
         for target in ("message", "user", "guild"):
             if sum(s.startswith(f"POST /reports/flows/{target}/submissions ") for s in sent) != 1:
                 bad.append(f"expected exactly one {target} report")
-    if opt.verbose:
+    if verbose:
         print(p.stdout, p.stderr, *sent, sep='\n')
-    return tour.stem, bad
+    return tour.stem, bad, time.monotonic() - t0
 
 
-ap = argparse.ArgumentParser()
-ap.add_argument("--bin", default=HERE.parent / "target/debug/nyxr")
-ap.add_argument("--only")
-ap.add_argument("--verbose", action="store_true", help="show what the client said and asked for")
-ap.add_argument("--out", type=pathlib.Path)
-ap.add_argument("--jobs", type=int, default=12, help="how many tours run at the same time")
-opt = ap.parse_args()
-tours = [t for t in sorted((HERE / "tours").glob("*.txt")) if opt.only in (None, t.stem)]
-if not tours:
-    sys.exit("no such tour")
-with concurrent.futures.ThreadPoolExecutor(opt.jobs) as pool:
-    results = list(pool.map(lambda t: run(t, pathlib.Path(opt.bin).resolve(), opt.out and opt.out.resolve()), tours))
-for name, bad in results:
-    print(f"{'FAIL' if bad else 'ok  '} {name}")
-    for b in bad:
-        print("     " + b)
-sys.exit(any(bad for _, bad in results))
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--bin", default=HERE.parent / "target/debug/nyxr")
+    ap.add_argument("--only")
+    ap.add_argument("--verbose", action="store_true", help="show what the client said and asked for")
+    ap.add_argument("--out", type=pathlib.Path)
+    ap.add_argument("--jobs", type=int, default=12, help="how many tours run at the same time")
+    ap.add_argument("--shard", help="run one balanced shard of the tours, e.g. 1/3")
+    ap.add_argument("--list", action="store_true", help="print the selected tours without running them")
+    opt = ap.parse_args(argv)
+    if opt.jobs < 1:
+        ap.error("--jobs must be at least 1")
+    if opt.only and opt.shard:
+        ap.error("--only and --shard cannot be used together")
+    all_tours = sorted((HERE / "tours").glob("*.txt"))
+    if opt.only is not None:
+        tours = [t for t in all_tours if t.stem == opt.only]
+        if not tours:
+            sys.exit("no such tour")
+    elif opt.shard:
+        try:
+            index, total = parse_shard(opt.shard)
+        except ValueError as e:
+            ap.error(f"--shard: {e}")
+        tours = select_shard(all_tours, index, total)
+    else:
+        tours = sorted(all_tours, key=lambda t: (-tour_weight(t), t.stem))
+    if opt.list:
+        for t in tours:
+            print(t.stem)
+        return 0
+    binary = pathlib.Path(opt.bin).resolve()
+    out = opt.out and opt.out.resolve()
+    with concurrent.futures.ThreadPoolExecutor(opt.jobs) as pool:
+        results = list(pool.map(lambda t: run(t, binary, out, opt.verbose), tours))
+    for name, bad, elapsed in sorted(results):
+        print(f"{'FAIL' if bad else 'ok  '} {name} ({elapsed:.1f}s)")
+        for b in bad:
+            print("     " + b)
+    return 1 if any(bad for _, bad, _ in results) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

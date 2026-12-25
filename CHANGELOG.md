@@ -1,5 +1,35 @@
 # Changelog
 
+## Unreleased
+
+**Moderation and servers**
+
+- Time out, kick or ban from one window, with a reason, a length and what else is
+  known about the person. A timeout or ban can be undone right away.
+- Server settings are sorted into groups. Roles, permissions and channels take
+  fewer clicks.
+- Report a message, person or server to Fluxer.
+
+**Drag things around**
+
+- Channels, categories and roles, if your roles allow it.
+- Servers, to put them in order. Drop one on another to make a folder.
+- The edges of the channel list and the list of people. A double click sets the
+  width back.
+- A screen you watch: float it, move and resize it, zoom with the wheel.
+
+**Chat**
+
+- Whoever writes to you directly shows up below the messages button until you
+  have read it. That button now opens your last conversation.
+- Animated profile pictures move while you point at the person, and on profiles.
+- Replies show more clearly who and what they answer.
+- A double click in a text field takes the word, a third the line, and shift
+  extends the selection.
+- Muted channels are dimmer.
+- `:heart:` and other emoji names from messages turn into emoji.
+- Messages fade in the same way when you go back to a server.
+
 ## 0.2.0
 
 - Watch the screen that someone shares in a call: press "live" next to their name.

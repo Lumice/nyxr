@@ -43,6 +43,8 @@ pub struct Motion {
     seen: (Id, Id, i32),
     /// When the open channel or popup appeared.
     chan: Option<Instant>,
+    /// How much of it is hidden at first, up to 255.
+    veil: f32,
     popup: Option<Instant>,
     /// The popup of the last picture and the one below it.
     kinds: [Option<Discriminant<Popup>>; 2],
@@ -73,6 +75,7 @@ impl Default for Motion {
             steer: None,
             seen: (0, 0, 0),
             chan: None,
+            veil: 0.0,
             popup: None,
             kinds: [None; 2],
             covered: None,
@@ -343,16 +346,19 @@ impl App {
             self.motion.rise = 0.0;
             return;
         }
-        if was.0 != chan {
+        // Messages that had to be fetched first come out of an empty page.
+        let came = was.0 == chan && was.1 == 0 && was.2 == 0 && newest != 0;
+        if was.0 != chan || came {
             self.motion.rise = 0.0;
             if was.0 != 0 {
                 self.motion.chan = Some(Instant::now());
+                self.motion.veil = if came || newest == 0 { 255.0 } else { 170.0 };
                 self.move_on();
             }
             return;
         }
         // Someone who reads further up must not be moved, and a whole page isn't one message.
-        if !still || was.1 == 0 {
+        if !still || newest == 0 {
             return;
         }
         let Some(more) = newer(self, was.1).map(|h| h + foot - was.2) else { return };
@@ -365,7 +371,7 @@ impl App {
     /// Another channel comes out of the background.
     pub fn chat_fade(&mut self, cv: &mut Canvas, area: Rect) {
         if let Some(t) = self.motion.chan {
-            let a = (1.0 - along(t, APPEAR)) * 170.0;
+            let a = (1.0 - along(t, APPEAR)) * self.motion.veil;
             cv.fill(area, with_alpha(self.theme.colors.bg, a as u8));
         }
     }

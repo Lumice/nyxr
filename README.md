@@ -42,6 +42,7 @@ Unofficial. Not made or endorsed by Fluxer.
 - Polls: vote, change or remove your vote, see who voted where Fluxer shows it,
   write your own and end it early
 - Friends, friend requests and blocking, and who is online, away or busy
+- Unread direct messages stand above your servers, with the person's picture
 - Report a message, person or server to Fluxer. Check the answers before sending
   and block the person afterwards if you want to
 - An inbox: recent mentions, which you can filter, mark read or remove, and
@@ -51,13 +52,14 @@ Unofficial. Not made or endorsed by Fluxer.
 - Create a server, leave one, or find a public one
 - Group chats: start one, add people, remove them from your own, rename it,
   change its picture, leave
-- Server folders and the order of your servers, as your account has them. Move a
-  server or folder up and down from its right-click menu
+- Server folders and the order of your servers, as your account has them. Drag a
+  server to move it, or onto another to make a folder
+- Drag channels, categories and roles into order, and the lists to another width
 - Favourite channels and saved media, in sync with your account
 - Voice channels and calls, with noise and echo removal that run on your
   computer, and a volume for each person. Drag people to another channel
 - Watch the screen that someone shares in a call, in the chat or in the whole
-  window, with its sound at a volume of its own (Linux only)
+  window, or floating where you like, with zoom and its own volume (Linux only)
 - Push to talk, your own loudness, and a way to try the microphone
 - Calls also work where a network blocks UDP, over TCP or through a relay with TLS,
   if the voice server offers that

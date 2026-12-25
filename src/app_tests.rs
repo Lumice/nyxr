@@ -617,3 +617,42 @@ fn posts_that_failed_to_load_are_asked_for_again() {
     d.on(Ev::Resumed);
     assert_eq!(asks(&mut d), 1);
 }
+
+/// Leaving a server forgets its messages, so on the way back they are fetched.
+#[test]
+fn fetched_messages_fade_in_like_kept_ones() {
+    let mut d = desk();
+    (d.a.motion.test, d.a.focused, d.a.cfg.smooth) = (true, true, true);
+    d.open(GENERAL, 990..1001);
+    d.open(QUARTZ, 990..1001);
+    d.a.open(GENERAL);
+    d.a.all();
+    d.paint();
+    // The fade of the empty page is long over when they come.
+    std::thread::sleep(Duration::from_millis(250));
+    d.a.motion_step(Instant::now());
+    d.a.motion_step(Instant::now());
+    assert!(d.a.motion.at.is_none());
+    d.page(At::Newest, 990..1001);
+    d.a.all();
+    d.paint();
+    assert!(d.a.motion.at.is_some());
+}
+
+#[test]
+fn direct_messages_open_the_last_one() {
+    let mut d = desk();
+    for (id, last) in [("300", "5"), ("301", "9")] {
+        let c: Channel = from(json!({"id": id, "type": 1, "last_message_id": last, "recipient_ids": ["2"]}));
+        d.a.d.channels.insert(c.id, c);
+    }
+    d.a.cfg.been.clear();
+    d.a.open(GENERAL);
+    d.a.act(Act::View(Place::Dms));
+    assert_eq!(d.a.chan, 301);
+    d.a.open(300);
+    d.a.act(Act::View(Place::Guild(TEA)));
+    assert_eq!(d.a.chan, GENERAL);
+    d.a.act(Act::View(Place::Dms));
+    assert_eq!((d.a.chan, d.a.place), (300, Place::Dms));
+}

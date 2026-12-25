@@ -35,7 +35,7 @@ press FullProfile(1001
 wait 700
 shot streamer-profile.png
 key esc
-right 30 124
+right 30 182
 wait 100
 press Admin(
 wait 200

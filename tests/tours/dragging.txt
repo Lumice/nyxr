@@ -1,0 +1,127 @@
+size 1180 820
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 1000
+# A channel to the end of its category, and into another one.
+hold 150 151
+pull 150 160
+pull 150 188
+shot drag-channel.png
+check dragging
+release
+wait 400
+shot dragged-channel.png
+check dragged
+hold 150 151
+pull 150 325
+pull 150 328
+shot drag-into.png
+release
+wait 400
+shot dragged-into.png
+# Dropped outside, or let go with a key, it stays.
+hold 150 67
+pull 500 300
+shot drag-out.png
+release
+hold 150 67
+pull 150 190
+key esc
+release
+wait 200
+# A category with all that is in it.
+hold 150 95
+pull 150 420
+pull 150 480
+shot drag-category.png
+release
+wait 500
+shot dragged-category.png
+check category
+# A click still opens.
+hold 150 67
+release
+wait 300
+shot drag-click.png
+# Servers: another order, then a folder, then out of it.
+hold 30 326
+pull 30 258
+pull 30 168
+shot drag-server.png
+release
+wait 500
+shot dragged-server.png
+hold 30 326
+pull 30 288
+pull 30 278
+shot drag-folder.png
+check on another
+release
+wait 500
+shot folder.png
+press-right Folders(Toggle(
+wait 100
+shot folder-menu.png
+press Ask(*folder
+type Night
+key enter
+wait 500
+press Folders(Toggle(
+wait 100
+shot folder-open.png
+check folder
+hold 30 326
+pull 30 338
+pull 30 388
+shot drag-apart.png
+release
+wait 500
+shot apart.png
+# The lists get wider and narrower; twice sets them back.
+hold 291 400
+pull 300 400
+pull 360 400
+shot wide.png
+release
+hold 956 400
+pull 960 400
+pull 1000 400
+release
+lists wide
+shot widths.png
+check widths
+hold 359 400
+release
+hold 359 400
+release
+lists again
+# Roles in the settings.
+right 30 230
+wait 100
+press Admin(
+wait 200
+press Admin(*Roles
+wait 200
+shot drag-roles.png
+hold 420 228
+pull 420 220
+pull 420 186
+shot drag-role.png
+release
+wait 500
+shot dragged-role.png
+check role
+press Admin(*Channels
+wait 200
+hold 450 330
+pull 450 340
+pull 450 400
+shot drag-page.png
+release
+wait 500
+shot dragged-page.png
+check page

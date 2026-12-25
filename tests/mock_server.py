@@ -49,6 +49,8 @@ def user(i, name, avatar=True):
 NAMES = ["You", "Mira", "Theo", "Juniper", "Okonkwo", "Sasha", "Beatriz", "Kaito"]
 USERS = [user(i, n, i % 3 != 2) for i, n in enumerate(NAMES)]
 USERS[4]["bot"] = True
+# A picture that moves.
+USERS[3]["avatar"] = "a_3"
 ME = USERS[0]
 MINE = {"bio": "Night shift at the relay.", "pronouns": None, "accent_color": 0x9cbfae, "banner": None, "traits": ["premium"]}
 # The own profile in single servers.
@@ -448,7 +450,7 @@ def search_members(g, b):
         u = x["user"]
         new = u in RAID
         return {"id": f"{g['id']}:{u['id']}", "user_id": u["id"], "username": u["username"], "discriminator": "0001", "global_name": u.get("global_name"), "nickname": x["nick"],
-                "role_ids": x["roles"], "joined_at": int(time.time() - (600 + 30 * i if new else 86400 * (3 + i))), "is_bot": bool(u.get("bot"))}
+                "role_ids": x["roles"], "joined_at": int(time.time() - (600 + 30 * i if new else 86400 * (3 + i) + 3600)), "is_bot": bool(u.get("bot"))}
     young = b.get("user_created_at_gte")
     v = [x for x in g["members"] if (b.get("query") or "").lower() in (x["user"]["username"] + (x["nick"] or "")).lower() and (not young or x["user"] in RAID)]
     v = sorted((one(i, x) for i, x in enumerate(v)), key=lambda m: -m["joined_at"])
@@ -566,7 +568,7 @@ def crest(r, w, h):
 def picture(name, w, h, anim):
     def frame(t):
         r = random.Random(name)
-        if "/emojis/" in name or "/stickers/" in name:
+        if "/emojis/" in name or "/stickers/" in name or "/a_" in name:
             return blob(r, w, h, t)
         if "avatars" in name or "/icons/" in name or name == "/files/owner":
             return crest(r, w, h)
@@ -782,6 +784,11 @@ class H(BaseHTTPRequestHandler):
             if text == "!pings":
                 for i in range(3):
                     threading.Timer(.8 + .1 * i, lambda: self.post(message(m[1], USERS[1], "hey <@1000>", mentions=[ME]))).start()
+            # Two people write directly, one of them twice.
+            if text == "!dms":
+                for i, (d, s) in enumerate([(1, "are you there?"), (2, "the cable is in"), (2, "come and look")]):
+                    x = message(DMS[d]["id"], DMS[d]["recipients"][0], s, 0)
+                    threading.Timer(.2 + .1 * i, lambda x=x: self.post(x)).start()
             if text == "!links":
                 threading.Timer(.2, lambda: self.post(message(m[1], USERS[1], links(), 0))).start()
             if text == "!ping":

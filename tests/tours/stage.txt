@@ -61,6 +61,8 @@ press Admin(*Person
 wait 200
 press Admin(*Channels
 wait 200
+press Order(New(
+wait 100
 press Ask(*title: "New stage"
 type Night talk
 key enter

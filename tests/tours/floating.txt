@@ -1,0 +1,53 @@
+size 1180 820
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 1200
+# Out of its place, larger, enlarged, and back.
+press Voice(
+wait 900
+talking 1003
+press Watch(
+shot float-before.png
+screen 1920 1080
+wait 100
+hold 500 63
+pull 520 80
+pull 700 300
+shot float.png
+check float
+release
+shot floating.png
+hold 700 400
+pull 710 410
+pull 1172 520
+release
+shot float-corner.png
+move 900 600
+wheel 240
+shot float-zoom.png
+check zoomed
+hold 900 600
+pull 860 580
+release
+shot float-pan.png
+press WatchFit
+press-right WatchFull(
+wait 100
+shot float-menu.png
+key esc
+click 150 151
+wait 500
+shot float-elsewhere.png
+check elsewhere
+press WatchFloat(false
+shot docked.png
+check docked
+hold 600 400
+release
+hold 600 400
+release
+shot twice.png

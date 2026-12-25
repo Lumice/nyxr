@@ -93,6 +93,8 @@ press Admin(*Person
 wait 200
 press Admin(*Channels
 wait 200
+press Order(New(
+wait 100
 press Ask(*New forum
 type trades
 key enter

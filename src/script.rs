@@ -12,7 +12,7 @@
 //! motion 1 (things glide, which they don't otherwise), notch N (a wheel that glides), middle 1|0 (the middle button), shift 1|0,
 //! cues NAME (the sounds that would have been heard since the last time), talk-key NAME 0|1 (a key goes up or down),
 //! voice-settings NAME (as they are saved, and how loud the microphone is that is being tried),
-//! screen W H (a picture of the screen being watched), screen waiting|foreign|broken (none), watching NAME (what is on show),
+//! screen W H (a picture of the screen being watched), screen waiting|foreign|broken (none), watching NAME (what is on show), lists NAME (how wide the lists are),
 //! talking ID ID (these people are heard in our call, which works from then on), tally (the open channel's polls).
 
 use crate::app::{App, Config, KeyIn, K};
@@ -38,6 +38,7 @@ pub fn run(path: &str) {
     let (mut a, mut rx) = start();
     let mut buf: Vec<u32> = Vec::new();
     let mut cpu = 0.0;
+    let mut writing = false;
     for line in std::fs::read_to_string(path).expect("script").lines() {
         let mut it = line.splitn(2, ' ');
         let (cmd, arg) = (it.next().unwrap_or(""), it.next().unwrap_or(""));
@@ -160,13 +161,21 @@ pub fn run(path: &str) {
             "talking" => a.pretend(arg.split(' ').filter_map(|s| s.parse().ok()).collect()),
             "hold" => {
                 a.pointer(n[0], n[1]);
+                writing = a.on_text();
                 a.down();
             }
             "pull" => {
                 a.pointer(n[0], n[1]);
+                if writing {
+                    a.drag(n[0], n[1]);
+                }
                 a.pull();
             }
-            "release" => a.up(),
+            "release" => {
+                writing = false;
+                a.up();
+            }
+            "marked" => println!("log marked {arg}: {:?}", cosmic_text::Edit::copy_selection(&a.ed)),
             "shift" => a.shift = arg == "1",
             "middle" if arg == "1" => a.steer(),
             "middle" => a.unsteer(),
@@ -215,6 +224,14 @@ pub fn run(path: &str) {
                 paint(&mut a, &mut buf);
                 let bad = part.iter().zip(&buf).filter(|(a, b)| a != b).count();
                 println!("check {arg}: {bad} stale pixels");
+                if bad > 0 {
+                    let w = a.size.0 as usize;
+                    let at =
+                        part.iter().zip(&buf).enumerate().filter(|(_, (a, b))| a != b).map(|(i, _)| (i % w, i / w));
+                    let (x, y): (Vec<_>, Vec<_>) = at.unzip();
+                    let ends = |v: &[usize]| (v.iter().min().copied(), v.iter().max().copied());
+                    println!("log stale at x {:?}, y {:?}", ends(&x), ends(&y));
+                }
             }
             "paste" => {
                 // `\\n` stands for a new line, and @NAME for the text that copying this theme gives.
@@ -299,6 +316,7 @@ pub fn run(path: &str) {
                 }
                 a.watch_news();
             }
+            "lists" => println!("log lists {arg}: {:?}", Config::load().lists),
             "watching" => {
                 let what = a.watch.as_ref().map(|w| {
                     let p = w.screen.pic.lock().unwrap();

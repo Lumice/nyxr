@@ -66,7 +66,7 @@ press Judge(Erase
 wait 600
 toast
 check erased
-press-right View(Guild(
+right 30 182
 wait 100
 press Admin(
 wait 200
@@ -117,7 +117,7 @@ wait 500
 shot judge-log.png
 check log
 key esc
-press-right Open(
+right 150 151
 wait 100
 shot judge-channel.png
 press Judge(Slow(
@@ -125,13 +125,13 @@ wait 100
 shot judge-slow.png
 press Do(*rate_limit_per_user": Number(30
 wait 400
-press-right Open(
+right 150 151
 wait 100
 press Sure("Close
 wait 100
 press Do(*PUT
 wait 500
-press-right Open(
+right 150 151
 wait 100
 press Do(*PUT
 wait 500

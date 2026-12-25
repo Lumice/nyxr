@@ -34,6 +34,9 @@ struct Tile {
 /// One square of the server list: where it goes, its name, picture and ID.
 type Entry = (Place, String, Option<String>, Id, Option<Tile>);
 
+/// How many conversations stand among the servers at most.
+const WAITING: usize = 6;
+
 const HEAD: u8 = 1;
 const DAY: u8 = 2;
 const NEW: u8 = 4;
@@ -173,6 +176,11 @@ pub fn sized(url: &str, w: u32, anim: bool) -> String {
     format!("{url}{sep}format=webp&width={}{}", w.max(1), if anim { "&animated=true" } else { "" })
 }
 
+/// Whether a picture of someone, or a banner, is an animation.
+fn moving(url: &str) -> bool {
+    url.contains("/a_")
+}
+
 fn is_anim(m: &Media) -> bool {
     m.flags & 32 != 0 || m.content_type == "image/gif"
 }
@@ -296,8 +304,29 @@ impl App {
     pub fn avatar(&mut self, cv: &mut Canvas, r: Rect, u: &User, guild: Id) {
         let url = self.avatar_url(u, guild, if r.w > 128 { 300 } else { 128 });
         let rad = r.w * self.theme.shape.avatar_radius / 100;
+        if let Some(url) = url.as_ref().filter(|u| self.lively && self.cfg.animate && moving(u) && cv.visible(&r)) {
+            let url = url.replace("animated=false", "animated=true");
+            let req = ImgReq { url, w: r.w as u32, h: r.h as u32, animate: true };
+            let (_, pic, fetch) = self.imgs.get(&req);
+            let ready = matches!(pic, Pic::Still(_) | Pic::Anim(_));
+            if fetch {
+                self.net.image(req.clone());
+            }
+            // The still one stands in for it until then.
+            if ready {
+                self.pic(cv, r, &req, rad);
+                return;
+            }
+        }
         let name = u.display().to_string();
         self.icon(cv, r, url, &name, u.id, rad);
+    }
+
+    /// The picture of someone in a row, which moves while the pointer is on the row.
+    pub fn avatar_in(&mut self, cv: &mut Canvas, row: &Rect, r: Rect, u: &User, guild: Id) {
+        self.lively = self.hot(row);
+        self.avatar(cv, r, u, guild);
+        self.lively = false;
     }
 
     fn avatar_url(&self, u: &User, guild: Id, size: u32) -> Option<String> {
@@ -562,6 +591,10 @@ impl App {
         let list = Rect::new(area.x, 0, area.w, area.h - foot);
         let mut entries: Vec<Entry> =
             vec![(Place::Favs, "★".into(), None, 0, None), (Place::Dms, "@".into(), None, 0, None)];
+        // Whoever wrote stands below the direct messages until that is read.
+        let waits = |id: &Id| (self.d.unread(*id) || self.d.mentions(*id) > 0) && !self.d.muted(*id);
+        let waiting: Vec<Id> = self.d.dms().into_iter().filter(waits).take(WAITING).collect();
+        entries.extend(waiting.iter().map(|id| (Place::Dms, self.d.chan_name(*id), None, *id, None)));
         for item in self.arranged() {
             let (servers, tile) = match item {
                 Item::Server(g) => (vec![g], None),
@@ -578,7 +611,9 @@ impl App {
                 entries.push((Place::Guild(g.id), g.name.clone(), self.guild_picture(g), g.id, inside));
             }
         }
-        let total = entries.len() as i32 * (s + gap) + gap;
+        // A line divides them from the servers.
+        let own = 2 + waiting.len();
+        let total = entries.len() as i32 * (s + gap) + 2 * gap + self.px(2.0);
         self.rail_scroll = self.rail_scroll.min((total - list.h).max(0) as f32);
         self.haul.rail = list;
         let old = cv.push_clip(list);
@@ -588,13 +623,18 @@ impl App {
         let shown = !area.intersect(&old).empty();
         for ch in self.d.channels.values().filter(|_| shown) {
             let (n, new) = (self.d.mentions(ch.id), self.d.unread(ch.id));
-            if (n > 0 || new) && !self.d.muted(ch.id) {
+            if (n > 0 || new) && !self.d.muted(ch.id) && !waiting.contains(&ch.id) {
                 let e = pings.entry(ch.guild_id).or_default();
                 e.0 += n;
                 e.1 |= new;
             }
         }
-        for (p, name, url, id, tile) in entries {
+        for (i, (p, name, url, id, tile)) in entries.into_iter().enumerate() {
+            if i == own {
+                let w = s / 2 + self.px(4.0);
+                cv.fill(Rect::new(area.x + (area.w - w) / 2, y, w, self.px(2.0)), c.border);
+                y += gap + self.px(2.0);
+            }
             let r = Rect::new(area.x + (area.w - s) / 2, y, s, s);
             y += s + gap;
             if r.intersect(&list).empty() {
@@ -634,6 +674,10 @@ impl App {
                     self.hits.push(hit);
                     continue;
                 }
+            }
+            if let (Place::Dms, 1..) = (p, id) {
+                self.waiting_view(cv, r, list, id, &name);
+                continue;
             }
             let on = self.place == p;
             let rad = self.px((t.shape.radius * 3 / 2) as f32);
@@ -693,6 +737,22 @@ impl App {
         self.sign_button(cv, r, Sign::Look, Act::Settings(crate::me::Page::Look));
     }
 
+    /// A conversation with something new, among the servers.
+    fn waiting_view(&mut self, cv: &mut Canvas, r: Rect, list: Rect, id: Id, name: &str) {
+        let Some(ch) = self.d.channels.get(&id).cloned() else { return };
+        match ch.recipients.first() {
+            Some(u) if ch.kind == 1 => self.avatar_in(cv, &r, r, u, 0),
+            _ => {
+                let rad = r.w * self.theme.shape.avatar_radius / 100;
+                self.icon(cv, r, self.group_picture(&ch), name, id, rad);
+            }
+        }
+        let bh = if self.hot(&r) { r.h / 2 } else { r.h / 3 };
+        cv.fill(Rect::new(list.x, r.y + (r.h - bh) / 2, self.px(3.0), bh), self.theme.colors.text);
+        self.badge(cv, r.right() + self.px(5.0), r.bottom() - self.px(5.0), self.d.mentions(id).max(1));
+        self.hits.push(Hit { r: r.intersect(&list), act: Act::Open(id), alt: Some(Act::ChanMenu(id)) });
+    }
+
     fn side_view(&mut self, cv: &mut Canvas, area: Rect) {
         let t = self.theme.clone();
         let c = &t.colors;
@@ -735,11 +795,7 @@ impl App {
                 let ch = &self.d.channels;
                 self.d.prefs.channels.iter().map(|f| f.channel).filter(|c| ch.contains_key(c)).collect()
             }
-            Place::Dms => {
-                let mut v: Vec<&Channel> = self.d.channels.values().filter(|c| c.is_dm()).collect();
-                v.sort_by_key(|c| std::cmp::Reverse((c.last_message_id.max(1), c.id)));
-                v.iter().map(|c| c.id).collect()
-            }
+            Place::Dms => self.d.dms(),
             Place::Guild(g) => guild_rows(&self.d, g, &self.cfg.collapsed, self.chan),
         };
         // People are listed below the voice channel they are in.
@@ -813,6 +869,7 @@ impl App {
             }
             let on = id == self.chan;
             let muted = self.d.muted(id);
+            let dim = crate::tint::mix(c.faint, c.sidebar, 0.45);
             let unread = self.d.lit(id) && !on;
             let rad = self.px(t.shape.radius as f32);
             if on {
@@ -824,8 +881,8 @@ impl App {
                 c.selected_text
             } else if unread {
                 c.bright
-            } else if muted {
-                c.faint
+            } else if muted && !self.hot(&r) {
+                dim
             } else {
                 c.muted
             };
@@ -869,7 +926,7 @@ impl App {
                 match ch.recipients.first() {
                     Some(u) if ch.kind == 1 => {
                         let (m, under) = (self.mark_of(u.id), if on { c.selected } else { c.sidebar });
-                        self.avatar(cv, av, &u.clone(), 0);
+                        self.avatar_in(cv, &r, av, &u.clone(), 0);
                         self.mark_view(cv, av, m, under);
                     }
                     _ => {
@@ -883,7 +940,8 @@ impl App {
                 if ch.is_thread() && place != Place::Favs {
                     x += self.px(14.0);
                 }
-                x += self.txt(cv, ch.mark(), x, cy, r.w, Face::Name, if on { col } else { c.faint }) + self.px(5.0);
+                x += self.txt(cv, ch.mark(), x, cy, r.w, Face::Name, if on || muted { col } else { c.faint })
+                    + self.px(5.0);
             }
             if place == Place::Favs {
                 if let Some(f) = self.d.prefs.channels.iter().find(|f| f.channel == id && !f.nickname.is_empty()) {
@@ -922,7 +980,7 @@ impl App {
         let s = self.px(28.0);
         let cy = y + foot / 2;
         let av = Rect::new(area.x + self.px(12.0), cy - s / 2, s, s);
-        self.avatar(cv, av, &me, 0);
+        self.avatar_in(cv, &av, av, &me, 0);
         self.mark_view(cv, av, self.mark_of(me.id), c.sidebar);
         let r = Rect::new(area.x, y, area.w - line, foot);
         self.hits.push(Hit { r, act: Act::FullProfile(me.id), alt: Some(Act::MeMenu) });
@@ -1147,7 +1205,8 @@ impl App {
         self.draw_editor(cv, &ed, (ex, vis.y - off), caret);
         self.ed = ed;
         cv.clip = old;
-        self.on(vis, Act::Editor(0, 0));
+        // All of the box takes a click, not only the lines in it.
+        self.on(Rect::new(ex - inner / 2, y, ew + inner / 2, box_h), Act::Editor(0, 0));
 
         let guild = self.guild_of(self.chan);
         let who = self.typing.iter().filter(|t| t.0 == self.chan && self.d.users.contains_key(&t.1));
@@ -1494,7 +1553,9 @@ impl App {
         let Some((f, lay, used)) = self.lay.lays.remove(&m.id) else { return false };
         let guild = self.guild_of(m.channel_id);
         let area = self.area_msgs;
+        self.lively = hot;
         self.parts_view(cv, &lay.parts, (r.x, r.y), area, m.id, guild);
+        self.lively = false;
         self.lay.lays.insert(m.id, (f, lay, used));
         if self.picking() {
             self.pick_view(cv, m.id, r);
@@ -2540,7 +2601,7 @@ impl App {
                     let u = self.d.users.get(&id).cloned().unwrap_or_default();
                     let s = self.px(28.0);
                     let ar = Rect::new(x, r.y + (rh - s) / 2, s, s);
-                    self.avatar(cv, ar, &u, guild);
+                    self.avatar_in(cv, &r, ar, &u, guild);
                     if !here {
                         cv.fill(ar, with_alpha(c.sidebar, 150));
                     }
@@ -2807,7 +2868,9 @@ impl App {
         // On the card, the picture leads to the page; there, it opens large.
         let open = |url: String, w, h| {
             let big = url.replace("size=600", "size=2048").replace("size=128", "size=1024");
-            let z = Zoom { proxy: big.clone(), open: big, w, h, anim: false, ..Default::default() };
+            let anim = moving(&big);
+            let big = if anim { big.replace("animated=false", "animated=true") } else { big };
+            let z = Zoom { proxy: big.clone(), open: big, w, h, anim, ..Default::default() };
             if s.full {
                 Act::Zoom(Box::new(z))
             } else {
@@ -2823,7 +2886,9 @@ impl App {
                 .then(|| format!("{host}/banners/{user}/{}.webp?size=600&animated=false", base.banner))
         };
         if let Some(url) = banner {
-            let req = ImgReq { url: url.clone(), w: strip.w as u32, h: strip.h as u32, animate: false };
+            let animate = moving(&url);
+            let shown = if animate { url.replace("animated=false", "animated=true") } else { url.clone() };
+            let req = ImgReq { url: shown, w: strip.w as u32, h: strip.h as u32, animate };
             let act = name.is_none().then(|| open(url, 1500, 600));
             out.push(Part { r: strip, k: Pk::Pic(req, rad), act });
         }
@@ -3090,6 +3155,7 @@ impl App {
         let scroll = s.scroll.min((y - (r.h - foot)).max(0) as f32);
         let guild = self.guild_of(self.chan);
         let old = cv.push_clip(body);
+        self.lively = true;
         let from = before.map(|(was, _, part)| {
             let n = self.hits.len();
             self.parts_view(cv, &was, (r.x, r.y - scroll as i32), body, 0, guild);
@@ -3103,6 +3169,7 @@ impl App {
             (was, part)
         });
         self.parts_view(cv, &out, (r.x, r.y - scroll as i32), body, 0, guild);
+        self.lively = false;
         if let Some((was, part)) = from {
             cv.blend_from(cv.clip, &was, part);
         }
@@ -3157,7 +3224,9 @@ impl App {
         self.panel(cv, r);
         let old = cv.push_clip(r.inset(self.px(3.0)));
         let n = self.hits.len();
+        self.lively = true;
         self.parts_view(cv, &out, (r.x, r.y), r, 0, guild);
+        self.lively = false;
         self.hits.truncate(n);
         cv.clip = old;
     }

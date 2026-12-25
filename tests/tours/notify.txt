@@ -30,13 +30,13 @@ press Silence(
 wait 100
 press Notify(*Mute(None))
 wait 500
-right 30 124
+right 30 182
 wait 100
 press Silence(
 wait 100
 press Notify(*Mute(Some(900)))
 wait 500
-right 30 124
+right 30 182
 wait 100
 shot notify-server.png
 press Notify(*Unmute)

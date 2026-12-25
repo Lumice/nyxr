@@ -1023,7 +1023,8 @@ impl App {
                 self.txt(cv, &l.text, row.x + pad / 2, mid + self.px(4.0), row.w - pad, Face::Small, c.muted);
                 continue;
             }
-            let mut x = row.x + pad / 2;
+            // Rows that can be dragged leave room for the dots.
+            let mut x = row.x + pad / 2 + if load.is_some() { self.px(6.0) } else { 0 };
             if let Some(e) = &l.emoji {
                 let s = self.px(24.0);
                 let q = if l.sticker { self.sticker_req(e, s) } else { self.emoji_req(e, s) };
@@ -1067,11 +1068,15 @@ impl App {
                 let still = l.chosen.is_some() && matches!(act, Act::Block);
                 let over = self.hot(&b.intersect(&view)) && !still;
                 if on || over {
-                    cv.rrect(b, rad, if on { c.selected } else { c.hover });
+                    cv.rrect(b, rad, c.hover);
                 }
                 let danger = matches!(act, Act::Sure(..) | Act::Make(crate::maker::Do::Delete(..)));
                 let col = if on {
-                    c.selected_text
+                    match s {
+                        "Deny" => c.danger,
+                        "Allow" => c.accent,
+                        _ => c.text,
+                    }
                 } else if danger {
                     c.danger
                 } else if over {

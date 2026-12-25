@@ -385,10 +385,11 @@ impl App {
 
     pub fn press_field(&mut self, i: usize) {
         let (x, y) = self.mouse;
+        let Some(r) = self.edits.as_ref().map(|f| f.at[i]) else { return };
+        let n = self.presses();
         if let Some(f) = self.edits.as_mut() {
             f.on = i;
-            let r = f.at[i];
-            f.eds[i].action(&mut self.fonts.fs, Action::Click { x: x - r.x, y: y - r.y });
+            press_text(&mut f.eds[i], &mut self.fonts.fs, (x - r.x, y - r.y), n);
         }
     }
 

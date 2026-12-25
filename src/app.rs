@@ -18,7 +18,9 @@ use crate::system;
 use crate::text::{self, Fonts, Span};
 use crate::theme::{self, Theme};
 use crate::threads::{self, Forum, Threads};
-use cosmic_text::{Action, Attrs, Buffer, Edit, Editor, Family, Metrics, Motion, Selection, Shaping, Wrap};
+use cosmic_text::{
+    Action, Attrs, Buffer, Cursor, Edit, Editor, Family, FontSystem, Metrics, Motion, Selection, Shaping, Wrap,
+};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -487,6 +489,12 @@ pub struct Data {
 }
 
 impl Data {
+    /// Direct messages, the latest first.
+    pub fn dms(&self) -> Vec<Id> {
+        let mut v: Vec<&Channel> = self.channels.values().filter(|c| c.is_dm()).collect();
+        v.sort_by_key(|c| std::cmp::Reverse((c.last_message_id.max(1), c.id)));
+        v.iter().map(|c| c.id).collect()
+    }
     pub fn guild(&self, id: Id) -> Option<&Guild> {
         self.guilds.iter().find(|g| g.id == id)
     }
@@ -968,6 +976,8 @@ pub struct App {
     pub drawn: HashMap<(crate::icons::Sign, i32), Vec<u8>>,
     pub hint: Option<crate::icons::Hint>,
     pub motion: crate::motion::Motion,
+    /// Pictures of people drawn now may move: they are pointed at, or on their profile.
+    pub lively: bool,
     /// A channel marked unread by hand, which stays so until it is opened again.
     kept: Id,
     /// When a timeout here ends and writing is possible again.
@@ -1093,6 +1103,7 @@ impl App {
             drawn: HashMap::new(),
             hint: None,
             motion: Default::default(),
+            lively: false,
             kept: 0,
             gifs: Vec::new(),
             favs: Vec::new(),
@@ -1570,11 +1581,9 @@ impl App {
         self.chan = id;
         (self.sel, self.picks) = (None, None);
         self.cfg.last = id;
-        if guild != 0 {
-            // A thread nobody follows is forgotten on the way out.
-            let c = self.d.channels.get(&id).filter(|c| c.is_thread() && c.member.is_none());
-            self.cfg.been.insert(guild, c.map_or(id, |c| c.parent_id));
-        }
+        // A thread nobody follows is forgotten on the way out.
+        let c = self.d.channels.get(&id).filter(|c| c.is_thread() && c.member.is_none());
+        self.cfg.been.insert(guild, c.map_or(id, |c| c.parent_id));
         self.cfg.save();
         self.unstash(id);
         self.save_drafts();
@@ -2943,14 +2952,20 @@ impl App {
             Act::View(p) => {
                 self.place = p;
                 self.side_scroll = 0.0;
-                if let Place::Guild(g) = p {
-                    if self.guild_of(self.chan) != g {
-                        let been = self.cfg.been.get(&g).copied();
-                        let been = been.filter(|c| self.d.channels.get(c).is_some_and(|c| c.guild_id == g));
-                        if let Some(c) = been.or_else(|| self.first_channel(g)) {
-                            self.open(c);
-                            self.place = p;
-                        }
+                // Direct messages count as server 0.
+                let to = match p {
+                    Place::Guild(g) => Some(g),
+                    Place::Dms => Some(0),
+                    Place::Favs => None,
+                };
+                let there = |c: &Channel, g: Id| c.guild_id == g && (g != 0 || c.is_dm());
+                if let Some(g) = to.filter(|g| !self.d.channels.get(&self.chan).is_some_and(|c| there(c, *g))) {
+                    let been = self.cfg.been.get(&g).copied();
+                    let been = been.filter(|c| self.d.channels.get(c).is_some_and(|c| there(c, g)));
+                    let first = || if g == 0 { self.d.dms().first().copied() } else { self.first_channel(g) };
+                    if let Some(c) = been.or_else(first) {
+                        self.open(c);
+                        self.place = p;
                     }
                 }
             }
@@ -3069,7 +3084,7 @@ impl App {
                 items.extend(self.hook_items(id));
                 items.extend(self.channel_items(id));
                 items.push(crate::admin::gap());
-                if self.d.channels.get(&id).is_some_and(|c| c.has_text() || c.is_forum()) {
+                if self.d.channels.get(&id).is_some_and(|c| (c.has_text() || c.is_forum()) && !c.is_thread()) {
                     items.push(("Copy link".into(), Act::CopyText(self.channel_link(id))));
                 }
                 items.push(("Copy channel ID".into(), Act::CopyText(id.to_string())));
@@ -3410,7 +3425,8 @@ impl App {
                 if let Some(f) = &mut self.forum {
                     f.in_title = false;
                 }
-                self.ed.action(&mut self.fonts.fs, Action::Click { x, y });
+                let n = self.presses();
+                press_text(&mut self.ed, &mut self.fonts.fs, (x, y), n);
                 self.comp = None;
             }
         }
@@ -3599,7 +3615,7 @@ impl App {
     pub fn on_text(&self) -> bool {
         let (x, y) = self.mouse;
         match (&self.popup, &self.edits) {
-            (None, _) => self.area_ed.contains(x, y),
+            (None, _) => matches!(self.hit(x, y), Some(Hit { act: Act::Editor(..), .. })),
             (Some(Popup::Polls(_)), _) => {
                 matches!(self.hit(x, y), Some(Hit { act: Act::Poll(crate::polls::PollAct::Field(_)), .. }))
             }
@@ -3768,17 +3784,31 @@ impl App {
             return;
         }
         let plain = self.hit(at.0, at.1).is_none_or(|h| matches!(h.act, Act::Row));
+        let n = self.clicks(at);
+        if plain && n > 1 {
+            self.sel = if n == 2 { self.word(at.0, at.1) } else { self.passage(at.0, at.1) };
+            self.dirty = self.dirty.union(&self.area_msgs);
+        } else {
+            self.click(false);
+        }
+    }
+
+    /// How many clicks this is in a row at one place, up to three.
+    fn clicks(&mut self, at: (i32, i32)) -> u8 {
         // Hands shake a little between clicks.
         let slack = self.px(4.0);
         let near = |p: (i32, i32)| (p.0 - at.0).abs().max((p.1 - at.1).abs()) <= slack;
         let last = self.clicked.filter(|(t, p, _)| t.elapsed() < Duration::from_millis(400) && near(*p));
         let n = last.map_or(1, |l| l.2 % 3 + 1);
         self.clicked = Some((Instant::now(), at, n));
-        if plain && n > 1 {
-            self.sel = if n == 2 { self.word(at.0, at.1) } else { self.passage(at.0, at.1) };
-            self.dirty = self.dirty.union(&self.area_msgs);
-        } else {
-            self.click(false);
+        n
+    }
+
+    /// How a press in a text field counts: how many in a row, or 0 with shift.
+    pub fn presses(&mut self) -> u8 {
+        match self.clicks(self.mouse) {
+            1 if self.shift => 0,
+            n => n,
         }
     }
 
@@ -4439,6 +4469,47 @@ pub fn edit_line(q: &mut String, e: &KeyIn) -> bool {
 
 pub fn emoji_token(e: &Emoji) -> String {
     format!("<{}:{}:{}>", if e.animated { "a" } else { "" }, e.name, e.id)
+}
+
+/// A press in a text field: one places the cursor, two in a row take the word,
+/// three the line, and with shift (0) the selection reaches to there.
+pub fn press_text(ed: &mut Editor<'static>, fs: &mut FontSystem, (x, y): (i32, i32), n: u8) {
+    match n {
+        0 => return ed.action(fs, Action::Drag { x, y }),
+        3 => return ed.action(fs, Action::TripleClick { x, y }),
+        _ => ed.action(fs, Action::Click { x, y }),
+    }
+    if n != 2 {
+        return;
+    }
+    let at = ed.cursor();
+    let (a, b) = ed.with_buffer(|b| b.lines.get(at.line).map_or((0, 0), |l| word_at(l.text(), at.index)));
+    if a < b {
+        ed.set_selection(Selection::Normal(Cursor::new(at.line, a)));
+        ed.set_cursor(Cursor::new(at.line, b));
+    }
+}
+
+/// The word around a place in a line, or the run of other signs there.
+fn word_at(s: &str, at: usize) -> (usize, usize) {
+    let kind = |c: char| if c.is_alphanumeric() || c == '_' || c == '\'' { 0 } else { 1 + u8::from(c.is_whitespace()) };
+    let (left, right) = s.split_at(at.min(s.len()));
+    // Between two kinds the word counts, on whichever side it is.
+    let near = [right.chars().next(), left.chars().next_back()];
+    let Some(k) = near.into_iter().flatten().map(kind).min() else { return (at, at) };
+    let a = left.trim_end_matches(|c| kind(c) == k).len();
+    let b = s.len() - right.trim_start_matches(|c| kind(c) == k).len();
+    (a, b)
+}
+
+#[test]
+fn words_around_a_place() {
+    let s = "the quick-brown fox  é";
+    for (at, word) in [(0, "the"), (3, "the"), (4, "quick"), (9, "quick"), (10, "brown"), (20, "  "), (23, "é")] {
+        let (a, b) = word_at(s, at);
+        assert_eq!(&s[a..b], word, "at {at}");
+    }
+    assert_eq!(word_at("", 0), (0, 0));
 }
 
 /// Adds or removes one person's reaction. Repeats of our own are ignored,

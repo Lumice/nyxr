@@ -1,7 +1,7 @@
 //! Polls: what a poll message holds, how its votes are counted and drawn, who
 //! voted, and the form that makes one.
 
-use crate::app::{edit_key, edit_line, Act, App, Edited, KeyIn, Popup, Sz, K};
+use crate::app::{edit_key, edit_line, press_text, Act, App, Edited, KeyIn, Popup, Sz, K};
 use crate::canvas::{with_alpha, Canvas, Rect};
 use crate::model::*;
 use crate::net::{enc, Ev};
@@ -1397,11 +1397,12 @@ impl App {
             PollAct::Field(i) => {
                 let (x, y) = self.mouse;
                 let Some(Popup::Polls(Panel::Form(c))) = self.popup else { return };
-                let Some(d) = self.polls.drafts.get_mut(&c) else { return };
-                if i < d.fields.len() {
+                let at = self.polls.drafts.get(&c).filter(|d| i < d.fields.len()).map(|d| d.at[i]);
+                let Some(r) = at else { return };
+                let n = self.presses();
+                if let Some(d) = self.polls.drafts.get_mut(&c) {
                     d.on = i;
-                    let r = d.at[i];
-                    d.fields[i].action(&mut self.fonts.fs, Action::Click { x: x - r.x, y: y - r.y });
+                    press_text(&mut d.fields[i], &mut self.fonts.fs, (x - r.x, y - r.y), n);
                 }
             }
             PollAct::Add => {
