@@ -18,6 +18,7 @@ import mock_places
 ap = argparse.ArgumentParser()
 ap.add_argument("--port", type=int, default=8471)
 ap.add_argument("--guilds", type=int, default=4)
+ap.add_argument("--speed", action="store_true", help="large server for tests/speed.py")
 ap.add_argument("--lose", action="store_true", help="drop the first question about members, as Fluxer does under load")
 ap.add_argument("--voice", metavar="URL KEY SECRET", nargs=3, help="a real LiveKit server for calls")
 opt = ap.parse_args()
@@ -575,7 +576,9 @@ def picture(name, w, h, anim):
         return landscape(r, w, h, t)
     frames = [frame(f / 16) for f in range(16 if anim else 1)]
     b = io.BytesIO()
-    if anim:
+    if opt.speed and name.startswith("/files/speed-"):
+        frames[0].save(b, "GIF", save_all=True, append_images=frames[1:], duration=60, loop=0)
+    elif anim:
         frames[0].save(b, "WEBP", save_all=True, append_images=frames[1:], duration=60, loop=0, quality=60)
     else:
         frames[0].save(b, "WEBP", quality=88)
@@ -784,6 +787,9 @@ class H(BaseHTTPRequestHandler):
                 v = next(v for v in VOICE.values() if v["user_id"] == ME["id"])
                 to = {"!hush": {"mute": True}, "!unhush": {"mute": False}, "!out": {}}[text]
                 emit("VOICE_STATE_UPDATE", in_voice(ME, None if text == "!out" else v["channel_id"], v["guild_id"], v["connection_id"], **to))
+            if opt.speed and text == "!burst":
+                for i in range(500):
+                    self.post(message(m[1], USERS[1 + i % 7], f"Relay update number {i + 1}"))
             if text == "!pings":
                 for i in range(3):
                     threading.Timer(.8 + .1 * i, lambda: self.post(message(m[1], USERS[1], "hey <@1000>", mentions=[ME]))).start()
@@ -1491,6 +1497,10 @@ class S(socketserver.ThreadingTCPServer):
         if not isinstance(sys.exc_info()[1], OSError):
             super().handle_error(request, client_address)
 
+
+if opt.speed:
+    import speed
+    speed.setup(sys.modules[__name__])
 
 AUDIT = audit()
 print("ready", flush=True)
