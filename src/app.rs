@@ -313,6 +313,7 @@ pub enum Act {
     /// How loud someone is, as a row to drag in.
     Volume(Id),
     Device(Box<crate::calls::Device>),
+    Bookmark(crate::bookmarks::Action),
     Inbox(crate::inbox::Do),
     CheckUpdates,
     News(bool),
@@ -1767,7 +1768,7 @@ impl App {
         log.loading = true;
         log.want = Some(at);
         log.error = None;
-        let mut path = format!("/channels/{channel}/messages?limit={PAGE}");
+        let mut path = format!("/channels/{channel}/messages?limit={PAGE}&with_saved=true");
         match at {
             At::Newest => {}
             At::Before(id) => path += &format!("&before={id}"),
@@ -2084,6 +2085,7 @@ impl App {
             Ev::Checked(r) => self.checked(r),
             Ev::Ready(r) => self.ready(*r),
             Ev::Resumed => {
+                self.refresh_bookmarks();
                 self.ask.cut(Instant::now());
                 self.offline = None;
                 self.listen_again();
@@ -2173,10 +2175,12 @@ impl App {
             }
             Ev::Places(r) => self.join_reply(r),
             Ev::Groups(r) => self.group_reply(r),
+            Ev::Bookmarks(n) => self.bookmark_news(n),
             Ev::Mentions { path, res } => self.mentions_came(path, res),
             Ev::MentionGone(id) => self.unmention(id),
             Ev::Delete { channel, ids } => {
                 ids.iter().for_each(|id| self.unmention(*id));
+                self.bookmark_deleted(&ids);
                 self.unpick(&ids);
                 if let Some(c) = self.d.channels.get_mut(&channel).filter(|c| c.is_thread()) {
                     c.message_count = c.message_count.saturating_sub(ids.len() as u32);
@@ -2709,6 +2713,7 @@ impl App {
         self.screen = Screen::Main;
         // Messages may have been missed, so history is fetched again.
         self.logs.clear();
+        self.refresh_bookmarks();
         self.people = None;
         self.forum_anew();
         self.asked.clear();
@@ -2839,6 +2844,7 @@ impl App {
             self.pending.retain(|p| p.nonce != n);
         }
         if mine && matches!(m.kind, 0 | 19) {
+            m.saved.get_or_insert(false);
             self.cool_from(chan, 0);
         }
         let blocked = self.d.blocked(m.author.id);
@@ -3025,6 +3031,7 @@ impl App {
                 self.popup = Some(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
             }
             Act::Device(d) => self.set_device(*d),
+            Act::Bookmark(a) => self.bookmark_act(a),
             Act::Inbox(d) => self.inbox_act(d),
             Act::CheckUpdates => self.check_updates(true),
             Act::News(all) => {
@@ -3634,6 +3641,7 @@ impl App {
             items.insert(0, ("Copy selection".into(), Act::CopyText(self.selected())));
         }
         items.push(crate::admin::gap());
+        items.push(self.bookmark_entry(&m));
         self.kept_ask();
         let known = |s: &&Emoji| self.d.guilds.iter().any(|g| g.stickers.iter().any(|o| o.id == s.id));
         for s in m.stickers.iter().filter(known) {

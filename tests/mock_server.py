@@ -701,6 +701,9 @@ class H(BaseHTTPRequestHandler):
             import mock_uploads
             if a := mock_uploads.rest(path, b):
                 return self.out(*a)
+        import mock_bookmarks
+        if a := mock_bookmarks.rest(method, path, q, b):
+            return self.out(*a)
         if a := mock_places.rest(method, path, q, b):
             return self.out(*a)
         if path == "/auth/handoff/initiate":
@@ -851,6 +854,8 @@ class H(BaseHTTPRequestHandler):
             x = next((x for x in msgs if x["id"] == m[2]), None)
             if not x:
                 return self.out({"message": "Unknown message"}, 404)
+            if method == "GET" and q.get("with_saved") == "true":
+                return self.out({"saved": False, **x})
             if method == "DELETE":
                 msgs.remove(x)
                 emit("MESSAGE_DELETE", {"channel_id": m[1], "id": m[2]})

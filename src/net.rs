@@ -126,6 +126,7 @@ pub enum Ev {
     Passive {
         channels: Vec<(Id, Id)>,
     },
+    Bookmarks(crate::bookmarks::News),
     FavChanged,
     FavNew(Box<Favorite>),
     FavGone(Vec<Id>),
@@ -899,6 +900,12 @@ pub fn skipped(name: &str, e: &serde_json::Error) -> String {
 }
 
 fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
+    if matches!(name, "FAVORITE_ITEM_CREATE" | "FAVORITE_ITEM_UPDATE" | "FAVORITE_ITEM_DELETE") {
+        if let Some(ev) = crate::bookmarks::event(name, d) {
+            tx(ev);
+            return;
+        }
+    }
     let d = (name, d);
     fn p<T: DeserializeOwned>((name, d): (&str, &str)) -> Option<T> {
         match serde_json::from_str(d) {

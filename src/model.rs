@@ -455,6 +455,7 @@ pub struct Message {
     pub content: String,
     pub edited_timestamp: Option<String>,
     pub pinned: bool,
+    pub saved: Option<bool>,
     #[serde(deserialize_with = "oid")]
     pub webhook_id: Id,
     pub mention_everyone: bool,

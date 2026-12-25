@@ -36,6 +36,7 @@ pub enum Do {
 #[derive(Default)]
 pub struct Inbox {
     pub mentions: bool,
+    pub bookmarks: Option<Box<crate::bookmarks::Bookmarks>>,
     pub scroll: f32,
     hits: Vec<Message>,
     /// The question whose answer is awaited.
@@ -78,7 +79,7 @@ impl Data {
 
 impl App {
     /// The open inbox, also while a menu lies over it.
-    fn inbox(&mut self) -> Option<&mut Inbox> {
+    pub fn inbox(&mut self) -> Option<&mut Inbox> {
         match (&mut self.popup, &mut self.under) {
             (Some(Popup::Inbox(i)), _) => Some(i),
             (_, Some(u)) => match &mut **u {
@@ -102,7 +103,7 @@ impl App {
             }
             Do::Tab(mentions) => {
                 let Some(i) = self.inbox() else { return };
-                if i.mentions != mentions {
+                if i.bookmarks.take().is_some() || i.mentions != mentions {
                     (i.mentions, i.scroll) = (mentions, 0.0);
                     if mentions {
                         self.fetch_mentions(false);
@@ -307,12 +308,16 @@ impl App {
     }
 
     pub fn inbox_view(&mut self, cv: &mut Canvas, i: &mut Inbox) {
+        let saved = i.bookmarks.is_some();
         let tabs = vec![
-            ("Mentions", Act::Inbox(Do::Tab(true)), i.mentions),
-            ("Unread", Act::Inbox(Do::Tab(false)), !i.mentions),
+            ("Mentions", Act::Inbox(Do::Tab(true)), !saved && i.mentions),
+            ("Unread", Act::Inbox(Do::Tab(false)), !saved && !i.mentions),
+            ("Bookmarks", Act::Bookmark(crate::bookmarks::Action::Open), saved),
         ];
         let area = self.shell(cv, "Inbox", tabs);
-        if i.mentions {
+        if let Some(b) = &mut i.bookmarks {
+            self.bookmark_view(cv, area, b, &mut i.scroll);
+        } else if i.mentions {
             self.mentions_view(cv, area, i);
         } else {
             let list = self.unread_lines();
