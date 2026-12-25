@@ -1371,6 +1371,7 @@ impl App {
         let Some(comp) = &self.comp else { return };
         let items: Vec<_> = comp.items.iter().map(|i| (i.0.clone(), i.2.clone())).collect();
         let sel = comp.sel;
+        let stickers = comp.stickers;
         let t = self.theme.clone();
         let c = &t.colors;
         let rh = self.px(28.0);
@@ -1388,7 +1389,7 @@ impl App {
             let mut x = row.x + self.px(8.0);
             if let Some(e) = e.filter(|e| !e.name.is_empty()) {
                 let s = self.px(20.0);
-                let req = self.emoji_req(&e, s);
+                let req = if stickers { self.sticker_req(&e, s) } else { self.emoji_req(&e, s) };
                 self.pic(cv, Rect::new(x, row.y + (rh - s) / 2, s, s), &req, 0);
                 x += s + self.px(8.0);
             }
@@ -3809,7 +3810,7 @@ impl App {
         let fav = &self.d.prefs.stickers;
         let mut v: Vec<(bool, bool, Emoji)> = Vec::new();
         for g in &self.d.guilds {
-            let hit = g.stickers.iter().filter(|s| s.name.to_lowercase().contains(&q));
+            let hit = g.stickers.iter().filter(|s| s.matches(&q)).map(|s| &s.image);
             v.extend(hit.map(|s| (!fav.contains(&s.id), g.id != here, s.clone())));
         }
         v.sort_by_key(|s| (s.0, s.1));

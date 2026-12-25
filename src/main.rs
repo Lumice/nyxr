@@ -57,6 +57,7 @@ mod server;
 mod shorthand;
 mod sounds;
 mod stage;
+mod stickers;
 mod streamer;
 mod syntax;
 mod system;

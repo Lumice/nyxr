@@ -923,3 +923,28 @@ fn reaction_shorthand_adds_once_and_prefers_a_reply() {
     a.log().msgs.clear();
     assert!(!a.shorthand("+:wave:"));
 }
+
+#[test]
+fn sticker_suggestions_only_send_the_chosen_sticker() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let a = &mut d.a;
+    a.d.global_emoji = false;
+    for g in &mut a.d.guilds {
+        g.stickers = from(json!([{"id": g.id, "name": "Dancer", "tags": ["Wave"], "description": null}]));
+    }
+    a.typed("/sticker wa");
+    let list = a.comp.as_ref().unwrap();
+    assert!(list.stickers);
+    assert_eq!(list.items.len(), 1);
+    a.accept(0);
+    assert_eq!(a.pending[0].body["sticker_ids"], json!([TEA.to_string()]));
+    assert!(a.pending[0].body.get("content").is_none());
+    assert!(a.ed_text.is_empty());
+    a.typed("text /sticker");
+    assert!(a.comp.is_none());
+    a.editing = Some(990);
+    a.set_editor("");
+    a.typed("/sticker");
+    assert!(a.comp.is_none());
+}

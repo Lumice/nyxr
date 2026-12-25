@@ -892,6 +892,7 @@ pub struct Complete {
     /// Byte offset of the trigger character in the cursor's line.
     pub start: usize,
     pub items: Vec<(String, String, Option<Emoji>)>,
+    pub stickers: bool,
     pub sel: usize,
 }
 
@@ -1404,6 +1405,12 @@ impl App {
         let c = self.ed.cursor();
         let line = self.ed.with_buffer(|b| b.lines.get(c.line).map(|l| l.text().to_string()).unwrap_or_default());
         let Some(before) = line.get(..c.index) else { return };
+        if c.line == 0 && before.len() == self.ed_text.len() {
+            if let Some(q) = before.trim_start().strip_prefix("/sticker") {
+                self.comp = self.suggest_stickers(q);
+                return;
+            }
+        }
         let Some(start) = before.rfind([':', '@', '#']) else { return };
         let word = before[start + 1..].to_lowercase();
         let glued = before[..start].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == ':');
@@ -1464,7 +1471,7 @@ impl App {
         }
         items.truncate(8);
         if !items.is_empty() {
-            self.comp = Some(Complete { start, items, sel: 0 });
+            self.comp = Some(Complete { start, items, sel: 0, stickers: false });
         }
     }
 
@@ -1480,6 +1487,12 @@ impl App {
     fn accept(&mut self, i: usize) {
         let Some(c) = self.comp.take() else { return };
         let Some((label, ins, e)) = c.items.into_iter().nth(i) else { return };
+        if c.stickers {
+            if let Some(sticker) = e {
+                self.pick_suggestion(sticker.id);
+            }
+            return;
+        }
         if self.complete_reaction(&ins, e.as_ref()) {
             return;
         }
@@ -3613,7 +3626,7 @@ impl App {
     }
 
     fn fav_sticker(&mut self, id: Id) {
-        let Some(g) = self.d.guilds.iter().find(|g| g.stickers.iter().any(|s| s.id == id)) else { return };
+        let Some(g) = self.d.guilds.iter().find(|g| g.stickers.iter().any(|s| s.image.id == id)) else { return };
         let key = format!("{}:{id}", g.id);
         self.change_prefs(move |p| {
             prefs::toggle_pick(p, prefs::STICKER_PICKER, &key, |k| prefs::last_id(k) == Some(id))
@@ -3648,7 +3661,7 @@ impl App {
         }
         items.push(crate::admin::gap());
         self.kept_ask();
-        let known = |s: &&Emoji| self.d.guilds.iter().any(|g| g.stickers.iter().any(|o| o.id == s.id));
+        let known = |s: &&Emoji| self.d.guilds.iter().any(|g| g.stickers.iter().any(|o| o.image.id == s.id));
         for s in m.stickers.iter().filter(known) {
             let on = self.d.prefs.stickers.contains(&s.id);
             let what = if on { "Remove this sticker from favourites" } else { "Favourite this sticker" };
