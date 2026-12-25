@@ -1099,8 +1099,13 @@ mod tests {
 mod font_tests {
     use super::*;
 
+    /// The files that are open. One can hold many fonts.
     fn opened(f: &Fonts) -> usize {
-        f.fs.db().faces().filter(|x| matches!(x.source, fontdb::Source::SharedFile(..))).count()
+        let files = f.fs.db().faces().filter_map(|x| match &x.source {
+            fontdb::Source::SharedFile(path, _) => Some(path),
+            _ => None,
+        });
+        files.collect::<HashSet<_>>().len()
     }
 
     #[test]

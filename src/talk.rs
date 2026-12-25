@@ -247,7 +247,7 @@ mod tests {
         }
         assert_eq!(
             ["ControlRight", "AltLeft", "F9", "ContextMenu"].map(key_name),
-            ["Right Ctrl", "Left Alt", "F9", "Menu"]
+            ["Right Ctrl", if cfg!(target_os = "macos") { "Left Option" } else { "Left Alt" }, "F9", "Menu"]
         );
     }
 }

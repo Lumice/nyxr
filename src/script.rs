@@ -15,7 +15,7 @@
 //! screen W H (a picture of the screen being watched), screen waiting|foreign|broken (none), watching NAME (what is on show),
 //! talking ID ID (these people are heard in our call, which works from then on), tally (the open channel's polls).
 
-use crate::app::{App, Config, KeyIn, K};
+use crate::app::{App, Config, KeyIn, Screen, K};
 use crate::attach::Drag;
 use crate::canvas::{Canvas, Rect};
 use crate::net::{Ev, Http, Net};
@@ -71,6 +71,11 @@ pub fn run(path: &str) {
                 if cmd != "hover" {
                     a.click(cmd == "press-right");
                 }
+                // The client asks every three seconds whether the code was approved.
+                let end = Instant::now() + Duration::from_secs(20);
+                while arg == "Login" && a.screen != Screen::Main && Instant::now() < end {
+                    step(&mut a, &rx, &mut buf, end);
+                }
             }
             "slide" => {
                 let (what, part) = arg.rsplit_once(' ').expect("slide ACTION PERCENT");
@@ -99,8 +104,7 @@ pub fn run(path: &str) {
             }
             "drag-text" => {
                 // Selects one whole piece of text the way a hand would.
-                paint(&mut a, &mut buf);
-                let Some(r) = a.find_text(arg) else {
+                let Some(r) = appear(&mut a, &rx, &mut buf, |a| a.find_text(arg)) else {
                     eprintln!("no text on screen like {arg}");
                     std::process::exit(1);
                 };
@@ -114,8 +118,7 @@ pub fn run(path: &str) {
                 a.up();
             }
             "hold" | "pull" if n.len() != 2 => {
-                paint(&mut a, &mut buf);
-                let Some(r) = a.find_phrase(arg) else {
+                let Some(r) = appear(&mut a, &rx, &mut buf, |a| a.find_phrase(arg)) else {
                     eprintln!("no text on screen like {arg}");
                     std::process::exit(1);
                 };
