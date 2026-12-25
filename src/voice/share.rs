@@ -11,7 +11,7 @@ use std::sync::{
 use std::time::{Duration, Instant};
 
 /// So many spoilt pictures in a row, about two seconds, and the camera is of no use.
-#[cfg(target_os = "linux")]
+#[cfg(any(windows, target_os = "linux"))]
 const SPOILT: u32 = 60;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -74,7 +74,7 @@ impl Drop for Share {
 }
 
 impl Slot {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(windows, target_os = "linux"))]
     fn camera(
         &self,
         wake: &Wake,
@@ -128,9 +128,9 @@ impl Slot {
 
     fn run(&self, wake: &Wake, request: Request, tell: &dyn Fn(News)) -> Result<(), String> {
         if let Some((device, preview)) = request.camera {
-            #[cfg(target_os = "linux")]
+            #[cfg(any(windows, target_os = "linux"))]
             return self.camera(wake, &device, preview, tell);
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(not(any(windows, target_os = "linux")))]
             {
                 let _ = (device, preview, tell);
                 return Err(crate::os::NO_CAMERA.into());
@@ -315,7 +315,7 @@ fn generated(stop: &AtomicBool, mut take: impl FnMut(Option<Desktop>) -> Result<
     Ok(())
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, any(windows, target_os = "linux")))]
 fn generated_camera(
     stop: &AtomicBool,
     mut take: impl FnMut(crate::os::CameraFrame) -> Result<(), String>,

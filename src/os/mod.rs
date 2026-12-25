@@ -64,17 +64,14 @@ fn replace(db: &mut cosmic_text::fontdb::Database, list: &[(&str, &[&str])]) {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(windows, target_os = "linux"))]
+#[cfg_attr(windows, path = "win_camera.rs")]
 mod camera;
-#[cfg(target_os = "linux")]
+#[cfg(any(windows, target_os = "linux"))]
 pub use camera::{camera, cameras, CameraFrame, Pixels};
-#[cfg(not(target_os = "linux"))]
-pub const NO_CAMERA: &str = if cfg!(windows) {
-    "You can watch cameras here. Sending a camera is only available on Linux."
-} else {
-    "nyxr can't use a camera on this system yet."
-};
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(windows, target_os = "linux")))]
+pub const NO_CAMERA: &str = "nyxr can't use a camera on this system yet.";
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn cameras() -> Result<Vec<(String, String)>, String> {
     Err(NO_CAMERA.into())
 }
