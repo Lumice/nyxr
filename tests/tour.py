@@ -239,7 +239,7 @@ def select_shard(tours, index, total):
     return buckets[index - 1]
 
 
-def run(tour, binary, out, verbose=False):
+def run(tour, binary, out, verbose=False, server_args=()):
     t0 = time.monotonic()
     port, bad = free_port(), []
     base = f"http://127.0.0.1:{port}"
@@ -261,7 +261,7 @@ def run(tour, binary, out, verbose=False):
                 for i in range(11):
                     file.seek(i * (10 << 20))
                     file.write(bytes([i + 1]))
-        server = subprocess.Popen([sys.executable, HERE / "mock_server.py", "--port", str(port), *args], stdout=subprocess.PIPE, text=True)
+        server = subprocess.Popen([sys.executable, HERE / "mock_server.py", "--port", str(port), *server_args, *args], stdout=subprocess.PIPE, text=True)
         try:
             server.stdout.readline()
             time.sleep(.2)

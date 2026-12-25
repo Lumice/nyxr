@@ -6,6 +6,8 @@
 //! drag-text TEXT (selects the message text containing it), wheel N, travel -1|1, type TEXT, key NAME, theme NAME, focus 0|1, attach TEXT,
 //! drag 0|1 (files held over the window), drop PATH|PATH (letting go of them), restart,
 //! check NAME (partial repaints match a full one), shot FILE, text, log, lit, typing, where, toast, strangers, session, speed, mem, cpu,
+//! first W H (time to first paint), speed scroll|hover|type (time per input and paint),
+//! playback MS (how many animation deadlines advanced),
 //! until-playing N (waits for that many moving pictures), playing NAME (says how many there are),
 //! paste TEXT, theme-file NAME (what is in it, and which theme is used), theme-write NAME TEXT,
 //! slide ACTION PERCENT (holds a row, drags to that part of its width and stays there until `release`),
@@ -36,6 +38,7 @@ fn start() -> (App, mpsc::Receiver<Ev>) {
 }
 
 pub fn run(path: &str) {
+    let started = Instant::now();
     let (mut a, mut rx) = start();
     let mut buf: Vec<u32> = Vec::new();
     let mut cpu = 0.0;
@@ -54,6 +57,11 @@ pub fn run(path: &str) {
             "updates" => {
                 let port = a.cfg.instance.strip_prefix("http://127.0.0.1:").unwrap().parse().unwrap();
                 a.updates.pretend(port, a.cfg.auto_update);
+            }
+            "first" => {
+                a.resize(n[0], n[1], 1.0);
+                paint(&mut a, &mut buf);
+                println!("first paint: {:.2} ms", started.elapsed().as_secs_f64() * 1000.0);
             }
             "size" => a.resize(n[0], n[1], n.get(2).map_or(1.0, |s| *s as f32 / 100.0)),
             "wait" => wait = n[0] as u64,
@@ -114,6 +122,21 @@ pub fn run(path: &str) {
             "moving" => {
                 let l = a.log().scroll;
                 println!("log moving {arg}: {}, scroll {l}, rise {}", a.motion.at.is_some(), a.motion.rise);
+            }
+            "playback" => {
+                let end = began + Duration::from_millis(n[0] as u64);
+                let mut frames = 0;
+                let start_cpu = crate::os::cpu();
+                while Instant::now() < end {
+                    let before: Vec<_> = a.anims.iter().filter_map(|&(k, _)| Some((k, a.imgs.anim(k)?.next))).collect();
+                    step(&mut a, &rx, &mut buf, end);
+                    for (k, next) in before {
+                        if a.imgs.anim(k).is_some_and(|p| p.next != next) {
+                            frames += 1;
+                        }
+                    }
+                }
+                println!("playback: {frames} advances ({:.1} ms CPU)", crate::os::cpu() - start_cpu);
             }
             "playing" => println!("log playing {arg}: {}", a.anims.len()),
             // Loading takes as long as the machine is busy.
@@ -383,11 +406,20 @@ pub fn run(path: &str) {
             }
             "speed" => {
                 let t = Instant::now();
-                for _ in 0..50 {
-                    a.all();
+                let start_cpu = crate::os::cpu();
+                for i in 0..100 {
+                    match arg.as_str() {
+                        "" => a.all(),
+                        "scroll" => a.wheel(if i < 50 { 48.0 } else { -48.0 }),
+                        "hover" => drop(a.pointer(600, 150 + i * 71 % 700)),
+                        "type" => a.typed("x"),
+                        _ => panic!("unknown speed test"),
+                    }
                     paint(&mut a, &mut buf);
                 }
-                println!("full repaint: {:.2} ms", t.elapsed().as_secs_f64() * 20.0);
+                let name = if arg.is_empty() { "full repaint" } else { arg };
+                let cpu = (crate::os::cpu() - start_cpu) / 100.0;
+                println!("{name}: {:.3} ms ({cpu:.3} ms CPU)", t.elapsed().as_secs_f64() * 10.0);
             }
             "cpu" => {
                 // Since the last time this was asked.
@@ -399,7 +431,10 @@ pub fn run(path: &str) {
             "mem" => {
                 crate::give_back_memory();
                 let s = std::fs::read_to_string("/proc/self/smaps_rollup").unwrap_or_default();
-                for l in s.lines().filter(|l| ["Rss:", "Pss:", "Private_Dirty:"].iter().any(|k| l.starts_with(k))) {
+                for l in s
+                    .lines()
+                    .filter(|l| ["Rss:", "Pss:", "Private_Clean:", "Private_Dirty:"].iter().any(|k| l.starts_with(k)))
+                {
                     println!("mem {arg}: {l}");
                 }
             }
