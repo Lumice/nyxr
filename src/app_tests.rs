@@ -407,6 +407,36 @@ fn returning_to_cached_messages_keeps_the_same_line_in_place() {
 }
 
 #[test]
+fn tab_close_marks_match_and_the_row_ends_without_a_rule() {
+    use crate::tabs::Action;
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.act(Act::Tab(Action::Add(RANDOM)));
+    let colors = &mut std::rc::Rc::make_mut(&mut d.a.theme).colors;
+    colors.selected = colors.raised;
+    colors.selected_text = colors.muted;
+    for icons in [true, false] {
+        d.a.cfg.icons = icons;
+        d.a.all();
+        d.paint();
+        let buttons: Vec<_> = d.a.hits.iter().filter(|h| matches!(h.act, Act::Tab(Action::Close(_)))).collect();
+        assert_eq!(buttons.len(), 2);
+        let row = |x: i32, y: i32, w: i32| {
+            let at = (y * d.a.size.0 + x) as usize;
+            &d.px[at..at + w as usize]
+        };
+        let (a, b) = (buttons[0].r, buttons[1].r);
+        for y in a.y..a.bottom() {
+            assert_eq!(row(a.x, y, a.w), row(b.x, y, b.w));
+        }
+        let r = d.a.area_msgs;
+        for y in r.y - 2..=r.y {
+            assert!(row(a.x, y, a.w).iter().all(|p| p & 0xffffff == d.a.theme.colors.bg & 0xffffff));
+        }
+    }
+}
+
+#[test]
 fn tabs_open_by_modifier_and_use_one_navigation_history() {
     use crate::tabs::Action;
     let mut d = desk();

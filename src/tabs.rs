@@ -290,7 +290,7 @@ impl App {
                     if self.hot(&button) {
                         self.glow(cv, button, rad, fg);
                     }
-                    self.centre(cv, "×", button, Face::Ui, fg);
+                    self.cross_mark(cv, button, fg);
                     self.on(button, close);
                 } else {
                     self.cross(cv, button, close);
