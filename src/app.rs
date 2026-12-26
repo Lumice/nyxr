@@ -1746,7 +1746,7 @@ impl App {
         let old = self.chan;
         self.stash(old);
         self.typed_at = None;
-        self.stop_audio();
+        self.leave_media();
         self.chan = id;
         if self.search.as_ref().is_some_and(|s| s.focus) {
             self.offer();
@@ -4406,7 +4406,10 @@ impl App {
             match (e.k, e.text.as_str()) {
                 (K::Left, _) => return self.control_film(Control::By(-5000)),
                 (K::Right, _) => return self.control_film(Control::By(5000)),
-                (K::Char, " ") => return self.control_film(Control::Toggle),
+                (K::Char, " " | "k" | "K") => return self.control_film(Control::Toggle),
+                (K::Char, "m" | "M") => return self.control_film(Control::Mute),
+                (K::Char, "f" | "F") => return self.control_film(Control::Large),
+                (K::Home, _) => return self.control_film(Control::By(-86_400_000)),
                 _ => {}
             }
         }

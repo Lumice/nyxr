@@ -14,6 +14,8 @@ use std::sync::{Arc, Condvar, Mutex};
 pub enum Control {
     Toggle,
     Large,
+    Float,
+    Stop,
     By(i64),
     Mute,
     Seek(Rect),
@@ -50,6 +52,8 @@ struct Shared {
 pub struct Film {
     url: String,
     original: String,
+    channel: crate::model::Id,
+    floating: bool,
     shared: Arc<Shared>,
     pub area: Rect,
     pub drag: Option<Control>,
@@ -179,7 +183,12 @@ fn run(mut movie: Movie, ports: Ports, shared: &Shared, tx: &Tx) -> Result<(), (
 
 impl App {
     pub fn start_film(&mut self, url: String, original: String) {
-        if let Some(p) = self.film.as_ref().filter(|p| p.url == url) {
+        if let Some(p) = self.film.as_mut().filter(|p| p.url == url) {
+            if p.floating {
+                p.floating = false;
+                p.channel = self.chan;
+                return self.all();
+            }
             let mut s = p.shared.state.lock().unwrap();
             s.paused = !s.paused;
             p.shared.wake.notify_one();
@@ -196,6 +205,8 @@ impl App {
         let (http, tx) = (self.net.http.clone(), self.net.tx.clone());
         self.film = Some(Box::new(Film {
             drag: None,
+            floating: false,
+            channel: self.chan,
             url: url.clone(),
             original,
             shared: shared.clone(),
@@ -228,6 +239,15 @@ impl App {
         }
     }
 
+    pub fn leave_media(&mut self) {
+        if self.film.as_ref().is_some_and(|p| p.floating) {
+            self.player = None;
+            self.recorder = None;
+        } else {
+            self.stop_audio();
+        }
+    }
+
     pub fn film_seen(&mut self) {
         if let Some(p) = &self.film {
             if p.area.empty() {
@@ -237,6 +257,22 @@ impl App {
     }
 
     pub fn control_film(&mut self, control: Control) {
+        if matches!(control, Control::Stop) {
+            self.film = None;
+            if matches!(self.popup, Some(Popup::Movie)) {
+                self.act(Act::Close);
+            }
+            return self.all();
+        }
+        if matches!(control, Control::Float) {
+            if let Some(p) = &mut self.film {
+                p.floating = !p.floating;
+            }
+            if matches!(self.popup, Some(Popup::Movie)) {
+                self.act(Act::Close);
+            }
+            return self.all();
+        }
         if matches!(control, Control::Large) {
             if matches!(self.popup, Some(Popup::Movie)) {
                 return self.act(Act::Close);
@@ -249,7 +285,7 @@ impl App {
         let x = self.mouse.0;
         let fraction = |r: Rect, total: i64| i64::from((x - r.x).clamp(0, r.w)) * total / i64::from(r.w.max(1));
         match control {
-            Control::Large => return,
+            Control::Large | Control::Float | Control::Stop => return,
             Control::By(delta) => {
                 let ms = s.seek.unwrap_or(s.ms);
                 s.jump(ms + delta);
@@ -283,6 +319,32 @@ impl App {
         self.dirty = self.dirty.union(&p.area);
     }
 
+    /// The floating player uses the same decoder, frame and clock as the inline one.
+    pub fn movie_over(&mut self, cv: &mut Canvas) {
+        let Some(p) = self.film.as_ref().filter(|p| p.floating) else { return };
+        if !self.d.sees(p.channel) {
+            return self.control_film(Control::Stop);
+        }
+        if matches!(self.popup, Some(Popup::Movie)) {
+            return;
+        }
+        let (w, h) = self.size;
+        let pad = self.px(12.);
+        let width = self.px(336.).min(w - 2 * pad).min(h * 8 / 9).max(1);
+        let height = width * 9 / 16;
+        let mut r = Rect::new(w - width - pad, (h - height - self.px(96.)).max(pad), width, height);
+        if !r.intersect(&self.cover).empty() {
+            r.x = pad;
+        }
+        cv.fill(r.inset(-self.px(1.)), self.theme.colors.border);
+        self.on(r, Act::Block);
+        self.film_view(cv, r, r, None, None);
+        let side = self.px(28.);
+        let stop = Rect::new(r.right() - side, r.y, side, side);
+        cv.fill(stop, self.theme.colors.bg);
+        self.cross(cv, stop, Act::Movie(Control::Stop));
+    }
+
     pub fn movie_large(&mut self, cv: &mut Canvas) {
         if self.film.is_none() {
             return;
@@ -298,12 +360,23 @@ impl App {
 
     pub fn film_view(&mut self, cv: &mut Canvas, r: Rect, area: Rect, url: Option<&str>, alt: Option<Act>) -> bool {
         let Some(p) = self.film.as_mut().filter(|p| url.is_none_or(|u| p.url == u)) else { return false };
+        let large = matches!(self.popup, Some(Popup::Movie));
+        if url.is_some() && (p.floating || large) {
+            return false;
+        }
+        let can_float = !p.floating || p.channel == self.chan;
+        let floating = p.floating;
         let visible = r.intersect(&area);
         p.area = p.area.union(&visible);
         let mut s = p.shared.state.lock().unwrap();
         s.fresh = false;
         if s.picture.w == 0 {
-            return false;
+            drop(s);
+            let c = self.theme.colors.clone();
+            cv.fill(r, c.raised);
+            self.centre(cv, "Loading video", r, Face::Small, c.muted);
+            self.hits.push(Hit { r: visible, act: Act::Movie(Control::Stop), alt });
+            return true;
         }
         let ratio = s.aspect.clamp(0.01, 100.);
         let w = r.w.min((r.h as f32 * ratio).round() as i32).max(1);
@@ -329,9 +402,20 @@ impl App {
         cv.fill(panel, with_alpha(c.bg, 235));
         let button = |x| Rect::new(x, bottom, side, side);
         let play = button(r.x);
+        let expand = if large { Sign::Smaller } else { Sign::Larger };
         let large = button(r.right() - side);
-        let mute = button(large.x - side);
-        let expand = if url.is_none() { Sign::Smaller } else { Sign::Larger };
+        let mut last = large.x;
+        if can_float && r.w >= self.px(172.) {
+            let b = button(last - side);
+            let sign = if floating { Sign::Dock } else { Sign::Float };
+            if self.hot(&b) {
+                cv.rrect(b, self.px(5.), c.hover);
+            }
+            self.sign(cv, sign, b, Face::Small, c.bright);
+            self.hits.push(hit(b, Control::Float));
+            last = b.x;
+        }
+        let mute = button(last - side);
         for (b, sign, act) in [
             (large, expand, Control::Large),
             (play, if paused { Sign::PlayAudio } else { Sign::Pause }, Control::Toggle),
@@ -359,7 +443,7 @@ impl App {
         let time = |v: i64| format!("{}:{:02}", v / 60000, v / 1000 % 60);
         let mut stamp = format!("{} / {}", time(ms), time(len));
         let mut end = mute.x;
-        if r.w > self.px(238.) {
+        if r.w > self.px(270.) {
             let width = self.px(68.).min(r.w / 5);
             let v = Rect::new(end - width - pad, bottom, width, side);
             track(cv, v, volume as i64, 100);

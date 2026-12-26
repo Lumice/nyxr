@@ -478,6 +478,7 @@ impl App {
             }
             Screen::Main => {
                 self.main_view(cv);
+                self.movie_over(cv);
                 self.watch_over(cv);
             }
         }
