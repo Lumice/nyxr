@@ -689,8 +689,19 @@ class H(BaseHTTPRequestHandler):
                 return self.out(data, kind="application/octet-stream")
             if path == "/files/test.mp4" and "format" not in q:
                 from pathlib import Path
-                LOG.append(["GET", path, {}])
-                return self.out(Path(__file__).with_name("film.mp4").read_bytes(), kind="video/mp4")
+                data = Path(__file__).with_name("film.mp4").read_bytes()
+                request = self.headers.get("Range", "")
+                LOG.append(["GET", path, {"range": request}])
+                if not request:
+                    return self.out(data, kind="video/mp4")
+                lo, hi = map(int, request.removeprefix("bytes=").split("-"))
+                hi = min(hi, len(data) - 1, lo + 16383)
+                self.send_response(206)
+                self.send_header("Content-Type", "video/mp4")
+                self.send_header("Content-Range", f"bytes {lo}-{hi}/{len(data)}")
+                self.send_header("Content-Length", str(hi + 1 - lo))
+                self.end_headers()
+                return self.wfile.write(data[lo:hi + 1])
             if path == "/files/voice-message.ogg":
                 import mock_audio
                 LOG.append(["GET", path, {}])

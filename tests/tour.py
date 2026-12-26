@@ -25,7 +25,7 @@ EXPECT = {
                r'PATCH /users/@me/settings .*"custom_status": null', r'PATCH /users/@me/settings .*"status": "idle", "status_resets_at": null, "status_resets_to": null'],
     "recording": [r'log audio preview: [01] / [1-9]', r'log audio discarded: idle', r'GET /files/voice-message.ogg',
                   r'log audio own: [01] / [1-9]', r'log audio finished: idle'],
-    "movie": [r"GET /files/test.mp4"],
+    "movie": [r"GET /files/test.mp4 .*bytes=0-", r"GET /files/test.mp4 .*bytes=16384-"],
     "audio": [r'GET /files/voice.wav', r'GET /files/test.wav', r'log audio halfway: [345] / 6',
               r'log audio switched: [01] / 6', r'log audio gone: idle', r'opened .*/files/other.flac'],
     "keyboard": [r'log target login: Some\(\(Login', r'log target code: Some\(\(CopyText', r'copied "WXYZ-1234"',

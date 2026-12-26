@@ -5,6 +5,13 @@ use crate::canvas::with_alpha;
 use crate::icons::Sign;
 use crate::view::Face;
 
+use crate::canvas::{Canvas, Rect};
+use crate::net::{spawn, Ev, Tx};
+use crate::os::{Movie, Sample};
+use crate::voice::{Picture, Ports, Speakers};
+use std::collections::VecDeque;
+use std::sync::{Arc, Condvar, Mutex};
+
 #[derive(Clone, Copy, Debug)]
 pub enum Control {
     Toggle,
@@ -19,59 +26,8 @@ impl State {
         self.seek = Some(ms.clamp(0, (self.duration - 80).max(0)));
     }
 }
-use crate::canvas::{Canvas, Rect};
-use crate::net::{spawn, Ev, Http, Tx};
-use crate::os::{Movie, Sample};
-use crate::voice::{Picture, Ports, Speakers};
-use std::collections::VecDeque;
-use std::sync::{Arc, Condvar, Mutex};
-
-pub struct Source {
-    bytes: Vec<u8>,
-    pos: usize,
-}
-impl Source {
-    fn fetch(http: &Http, url: &str) -> Result<Self, ()> {
-        let bytes = http.media_bytes(url).map_err(|_| ())?;
-        Ok(Self { bytes, pos: 0 })
-    }
-    #[cfg(test)]
-    pub fn test(bytes: &[u8]) -> Self {
-        Self { bytes: bytes.to_vec(), pos: 0 }
-    }
-    pub fn exact(&mut self, mut b: &mut [u8]) -> Result<(), ()> {
-        while !b.is_empty() {
-            let n = self.read(b)?;
-            if n == 0 {
-                return Err(());
-            }
-            b = &mut b[n..];
-        }
-        Ok(())
-    }
-    pub fn read(&mut self, b: &mut [u8]) -> Result<usize, ()> {
-        let n = b.len().min(self.bytes.len() - self.pos);
-        b[..n].copy_from_slice(&self.bytes[self.pos..][..n]);
-        self.pos += n;
-        Ok(n)
-    }
-    pub fn seek(&mut self, n: i64, how: i32) -> Result<i64, ()> {
-        let len = self.bytes.len() as i64;
-        let base = match how {
-            0 => 0,
-            1 => self.pos as i64,
-            2 => len,
-            65536 => return Ok(len),
-            _ => return Err(()),
-        };
-        let pos = base.checked_add(n).ok_or(())?;
-        if !(0..=len).contains(&pos) {
-            return Err(());
-        }
-        self.pos = pos as usize;
-        Ok(pos)
-    }
-}
+mod source;
+pub use source::Source;
 
 #[derive(Default)]
 struct State {
@@ -235,8 +191,9 @@ impl App {
             area: Rect::default(),
         }));
         spawn("film", move || {
-            let result =
-                Source::fetch(&http, &url).and_then(Movie::open).and_then(|movie| run(movie, ports, &shared, &tx));
+            let result = Source::fetch(http, url, shared.clone())
+                .and_then(Movie::open)
+                .and_then(|movie| run(movie, ports, &shared, &tx));
             shared.state.lock().unwrap().done = Some(result.is_ok());
             tx(Ev::Film);
             crate::give_back_memory();
