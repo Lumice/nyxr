@@ -287,13 +287,16 @@ impl Decoder {
             if !matches!(f.format, 0 | 12) || w == 0 || h == 0 || w * h > MOST {
                 return Err(format!("pictures of kind {} can't be shown", f.format));
             }
+            // The window keeps the previous picture until a whole new one is ready.
+            for (i, width) in [w, w.div_ceil(2), w.div_ceil(2)].into_iter().enumerate() {
+                if f.data[i].is_null() || (f.line[i].unsigned_abs() as usize) < width {
+                    return Err("a broken picture".into());
+                }
+            }
             (p.w, p.h, p.full) = (w, h, f.format == 12);
             for (i, to) in p.planes.iter_mut().enumerate() {
                 let (w, h) = if i == 0 { (w, h) } else { (w.div_ceil(2), h.div_ceil(2)) };
                 let line = f.line[i] as isize;
-                if f.data[i].is_null() || line.unsigned_abs() < w {
-                    return Err("a broken picture".into());
-                }
                 to.clear();
                 to.reserve_exact(w * h);
                 for y in 0..h as isize {
@@ -792,6 +795,21 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_bad_colour_plane_leaves_the_previous_picture_intact() {
+        let Some(av) = av() else { return };
+        let Ok(mut d) = Decoder::new(av, Codec::Vp8) else { return };
+        let f = frames().into_iter().find(|f| f.0 == Codec::Vp8).unwrap().2;
+        assert!(d.decode(&f).unwrap());
+        let mut p = Picture::sample(67, 51);
+        let before = p.planes.clone();
+        // SAFETY: this test owns the decoded frame. Only shorten the last stride.
+        unsafe { (*d.frame).line[2] = 1 };
+        assert!(d.give(&mut p).is_err());
+        assert_eq!((p.w, p.h), (67, 51));
+        assert!(p.planes == before);
     }
 
     #[test]
