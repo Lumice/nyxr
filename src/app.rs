@@ -255,6 +255,11 @@ pub enum Act {
     /// Asks before doing it, saying what it is.
     Sure(String, Box<Req>),
     RevokeApp(Id, bool),
+    GuildDms {
+        guild: Id,
+        bots: bool,
+        allow: bool,
+    },
     Ask(Box<Ask>),
     Answer,
     EditNote(Id),
@@ -2497,6 +2502,7 @@ impl App {
             Ev::GuildProps { id, props } => {
                 let large = props.large();
                 if let Some(g) = self.d.guilds.iter_mut().find(|g| g.id == id) {
+                    g.member_dms_disabled = props.member_dms_disabled().unwrap_or(g.member_dms_disabled);
                     (g.name, g.icon) = (props.name, props.icon);
                     if props.owner_id != 0 {
                         g.owner = props.owner_id;
@@ -2833,6 +2839,7 @@ impl App {
             id: g.id,
             owner: g.properties.owner_id,
             nsfw: g.properties.nsfw.unwrap_or_default(),
+            member_dms_disabled: g.properties.member_dms_disabled().unwrap_or_default(),
             name: g.properties.name,
             icon: g.properties.icon,
             roles: g.roles.into_iter().map(|r| (r.id, r)).collect(),
@@ -3582,6 +3589,7 @@ impl App {
             Act::Switcher => self.popup = Some(Popup::Switcher { q: String::new(), sel: 0 }),
             Act::Close => self.close(),
             Act::Do(r) => self.request(*r),
+            Act::GuildDms { guild, bots, allow } => self.guild_dms(guild, bots, allow),
             Act::RevokeApp(id, confirmed) => self.revoke_app(id, confirmed),
             Act::Sure(what, r) => {
                 let (x, y) = self.mouse;

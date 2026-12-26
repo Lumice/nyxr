@@ -14,6 +14,7 @@ use cosmic_text::{Action, Attrs, Buffer, Edit, Editor, Family, Metrics, Motion, 
 use serde_json::{json, Value};
 
 pub mod apps;
+mod privacy;
 mod status;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -594,16 +595,7 @@ impl App {
                     }
                     v.push(l);
                 }
-                v.push(head("Who can message you first, besides friends"));
-                for g in &self.d.guilds {
-                    let on = !s.restricted_guilds.contains(&g.id);
-                    let mut ids: Vec<Id> = s.restricted_guilds.iter().copied().filter(|x| *x != g.id).collect();
-                    if on {
-                        ids.push(g.id);
-                    }
-                    let ids: Vec<String> = ids.iter().map(Id::to_string).collect();
-                    v.push(switch(&format!("Members of {}", g.name), on, self.set(json!({"restricted_guilds": ids}))));
-                }
+                self.message_lines(&mut v);
                 for (name, key, off) in [
                     ("Members of servers you join later", "default_guilds_restricted", s.default_guilds_restricted),
                     (
@@ -612,10 +604,10 @@ impl App {
                         s.bot_default_guilds_restricted,
                     ),
                 ] {
-                    v.push(switch(name, off, self.set(json!({key: !off}))));
-                    let l = v.last_mut().unwrap();
-                    l.on = Some(!off);
+                    v.push(switch(name, !off, self.set(json!({key: !off}))));
                 }
+                let blocked = Act::Friends(crate::friends::Circle::Blocked);
+                return (note, vec![("Blocked people", blocked)], v);
             }
             Page::About => {
                 v.push(Line {

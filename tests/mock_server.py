@@ -150,7 +150,8 @@ for g in range(opt.guilds):
     roles = [{"id": str(8000 + g * 10), "name": "Operators", "color": 0x9cbfae, "position": 2, "permissions": "268435462", "hoist": True},
              {"id": str(8001 + g * 10), "name": "Listeners", "color": 0xe0907c, "position": 1, "permissions": "0"},
              {"id": gid, "name": "@everyone", "color": 0, "position": 0, "permissions": "70368745245760"}]
-    GUILDS.append({"id": gid, "properties": {"name": ["Night Relay", "Tiny Museum", "Kernel Garden", "Rain Club"][g % 4] + (f" {g}" if g > 3 else ""),
+    GUILDS.append({"id": gid, "properties": {"features": ["MEMBER_DMS_DISABLED"] if g == 1 else [],
+                   "name": ["Night Relay", "Tiny Museum", "Kernel Garden", "Rain Club"][g % 4] + (f" {g}" if g > 3 else ""),
                    "icon": f"g{g}" if g % 2 == 0 else None, "owner_id": "1000" if g == 0 else "1002"}, "roles": roles, "channels": chans, "joined_at": "2025-03-04T10:00:00Z", "emojis": emo, "stickers": stk,
                    "members": [{"user": u, "nick": None, "avatar": "own" if i == 6 else None, "joined_at": "2025-03-04T10:00:00Z", "roles": [roles[i % 2]["id"]]} for i, u in enumerate(USERS)]})
 for i in (1, 2, 3):
@@ -416,7 +417,7 @@ prefs = pb(20, b"".join(pb(2, s) for s in ["unicode:thumbsup", "unicode:heart", 
 GRANTS = [{"application": {"id": "42", "name": "Orbit"}, "scopes": ["identify", "guilds", "email"], "authorized_at": "2026-03-19T13:00:00Z"},
           {"application": {"id": 43, "name": "Night watch"}, "scopes": ["connections", "bot"], "authorized_at": None}]
 SETTINGS = {"status": "online", "custom_status": None, "profile_privacy": 0, "friend_source_flags": 4, "default_guilds_restricted": False,
-            "bot_default_guilds_restricted": False, "restricted_guilds": [], "guild_folders": [], "synced_preferences": base64.b64encode(prefs).decode()}
+            "bot_restricted_guilds": [], "group_dm_add_permission_flags": 8, "bot_default_guilds_restricted": False, "restricted_guilds": [], "guild_folders": [], "synced_preferences": base64.b64encode(prefs).decode()}
 
 
 def gif(i):

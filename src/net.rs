@@ -1162,8 +1162,7 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
         icon: Option<String>,
         default_message_notifications: Option<i32>,
         nsfw: Option<bool>,
-        #[serde(deserialize_with = "nul")]
-        features: Vec<String>,
+        features: Option<Vec<String>>,
     }
     let ev = match name {
         "READY" => p::<Ready>(d).filter(|r| r.user.id != 0 && !r.session_id.is_empty()).map(|mut r| {
