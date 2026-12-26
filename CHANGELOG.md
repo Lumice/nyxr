@@ -45,7 +45,9 @@
 - Everyone in a call has a tile, with or without a camera.
 - The call bar shows how long the call has lasted and its delay.
 - Ring somebody again who didn't answer.
-- Push to talk no longer repeats the end of what you said.
+- Push to talk no longer repeats the end of what you said, and lets go when you pick
+  another key while you hold the old one.
+- An incoming call rings as loud as you set your sounds.
 
 **Servers**
 
