@@ -757,8 +757,7 @@ impl Fonts {
             }
         }
         drew.retain(|d| !self.sought.contains(d));
-        // Fewer than this are open because of the text itself.
-        let searched = (missing || !drew.is_empty()) && self.opened() > 16;
+        let searched = (missing || !drew.is_empty()) && self.opened() > self.few();
         if searched {
             drew.into_iter().for_each(|(id, weight)| self.meet(id, weight));
         }
@@ -771,18 +770,20 @@ impl Fonts {
 
     /// Has a font tried before all others are searched, also for text of this weight.
     fn meet(&mut self, id: fontdb::ID, weight: Weight) {
-        self.sought.insert((id, weight));
         let Some(face) = self.pristine.face(id).cloned() else { return };
-        let Some((name, _)) = face.families.first() else { return };
-        let family = |f: &fontdb::FaceInfo| f.families.iter().any(|(n, _)| n == name);
-        // Only fonts of the same weight are tried. Many with symbols come in one.
-        if !self.pristine.faces().any(|f| f.weight == weight && family(f)) {
-            self.pristine.push_face_info(fontdb::FaceInfo { weight, ..face.clone() });
-        }
-        if !self.met.iter().any(|n| n == name) {
-            // There are only as many as fonts, so leaking the names is fine.
-            self.met.push(name.clone().leak());
-        }
+        // Of a family only the first font with the weight is tried, which may be another
+        // one than this, or none. So it is listed again, in a family of its own.
+        let name = format!("{} {id}", face.post_script_name);
+        let families = face.families.iter().take(1).map(|f| (name.clone(), f.1)).collect();
+        let own = self.pristine.push_face_info(fontdb::FaceInfo { families, weight, ..face });
+        self.sought.extend([(id, weight), (own, weight)]);
+        // There are only as many as fonts, so leaking the names is fine.
+        self.met.push(name.leak());
+    }
+
+    /// More open files than this are from a search, not because of the text itself.
+    fn few(&self) -> usize {
+        16 + self.met.len()
     }
 
     /// Forgets shaped labels, rasterised glyphs and opened fonts. They come
@@ -1323,14 +1324,15 @@ mod font_tests {
                     (name, g.glyph_id, g.w)
                 };
                 let first = draw(&mut f);
-                assert!(f.opened() <= 16, "{s} {bold} left {} open", f.opened());
+                assert!(f.opened() <= f.few(), "{s} {bold} left {} open", f.opened());
                 f.trim();
                 let again = draw(&mut f);
-                assert!(f.opened() <= 16, "{s} {bold} opened {}", f.opened());
+                assert!(f.opened() <= f.few(), "{s} {bold} opened {}", f.opened());
                 // What no font has is a box from then on.
                 assert!(first == again || first.1 == 0, "{s} {bold}: {first:?} {again:?}");
             }
         }
+        assert!(f.met.len() <= 20, "each is remembered once: {:?}", f.met);
     }
 
     #[test]

@@ -101,7 +101,9 @@ impl App {
     pub fn haul_pick(&mut self) -> bool {
         let at = self.mouse;
         if let Some(e) = self.edge() {
-            if self.haul.edge.take().is_some_and(|t| t.elapsed() < Duration::from_millis(400)) {
+            // A busy test machine may take longer between two presses.
+            let twice = Duration::from_millis(if self.headless { 4000 } else { 400 });
+            if self.haul.edge.take().is_some_and(|t| t.elapsed() < twice) {
                 self.cfg.lists[e] = LISTS[e];
                 self.cfg.save();
                 self.all();

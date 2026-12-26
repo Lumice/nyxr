@@ -256,9 +256,16 @@ pub fn run(path: &str) {
             "check" => {
                 // Partial repaints must leave exactly what a full one draws.
                 paint(&mut a, &mut buf);
-                let part = buf.clone();
+                let mut part = buf.clone();
+                let clock = a.slow_shown.clone();
                 a.all();
                 paint(&mut a, &mut buf);
+                if a.slow_shown != clock {
+                    // A second passed in between. That isn't stale, so compare again.
+                    part = buf.clone();
+                    a.all();
+                    paint(&mut a, &mut buf);
+                }
                 let bad = part.iter().zip(&buf).filter(|(a, b)| a != b).count();
                 println!("check {arg}: {bad} stale pixels");
                 if bad > 0 {
