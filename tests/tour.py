@@ -84,6 +84,8 @@ EXPECT = {
     "selecting": [r'copied "Okonkwo: .*You: some code', r'copied "code"', r'copied "some code and plain words"', r'log scrolled: \d+ messages, scroll [1-9]\d\d'],
     "leaving": [r'POST /auth/logout ', r'log session before: there, pictures there, goes on', r'log session unheard: gone, pictures gone, goes on',
                 r'log session after: gone, pictures gone, ends'],
+    "search-tools": [r'POST /search/messages .*"sort_by": "timestamp".*"sort_order": "asc"', r'POST /search/messages .*"sort_by": "timestamp".*"sort_order": "desc"',
+                     r'POST /search/messages .*"sort_by": "relevance".*"sort_order": "desc"', r'POST /search/messages .*"author_id": \["1000"\].*"channel_ids": \["\d+"\]', r'log where opened: general'],
     "edges": [r'log where still: welcome', r'log where rail: welcome'],
     "shortcuts": [r'log composer closed: "back in chat"'],
     "travel": [r'log restored: \d+ messages, scroll [1-9]\d+', r'log where forwarded: off-topic', r'GET /channels/\d+/messages .*"around"'],

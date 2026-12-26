@@ -256,6 +256,7 @@ pub enum Act {
     People,
     Search,
     SearchField,
+    SearchTool(crate::find::Tool),
     /// Takes a line of the list under the search field.
     Offer(usize),
     CloseSearch,
@@ -496,6 +497,7 @@ pub struct People {
 
 #[derive(Default)]
 pub struct Search {
+    pub order: crate::find::Sort,
     pub q: String,
     /// Whether typing goes here instead of to the composer.
     pub focus: bool,
@@ -2132,12 +2134,14 @@ impl App {
             s.total = 0;
         }
         s.done = Some(q.clone());
+        s.busy = false;
         s.offers.clear();
         s.error = None;
         self.lay.forget_found();
         match body {
             Ok(mut b) => {
                 s.busy = true;
+                s.order = crate::find::Sort::from_body(&b);
                 s.page = page;
                 b["page"] = json!(page);
                 self.net.side(move |h| {
@@ -3804,6 +3808,7 @@ impl App {
                 self.cfg.people = !self.cfg.people;
                 self.cfg.save();
             }
+            Act::SearchTool(tool) => self.search_tool(tool),
             Act::Search | Act::SearchField => {
                 self.popup = None;
                 self.search.get_or_insert_with(Search::default).focus = true;

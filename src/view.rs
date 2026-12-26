@@ -604,7 +604,8 @@ impl App {
         };
         if left - right < self.px(340.0) {
             // Too narrow for both: results cover the chat, the member list waits.
-            right = if self.search.is_some() { left } else { 0 };
+            // After a jump, show the conversation. Search brings the list back in place.
+            right = if self.search.as_ref().is_some_and(|s| s.focus) { left } else { 0 };
         }
         if right < left {
             let chat = Rect::new(x, 0, left - right, h);
@@ -3030,7 +3031,9 @@ impl App {
         self.on(f, Act::SearchField);
         let cross = Rect::new(f.right() + self.px(8.0), f.y + (fh - close) / 2, close, close);
         self.cross(cv, cross, Act::CloseSearch);
-        let top = self.px(48.0);
+        let tools = Rect::new(f.x, f.bottom() + self.px(3.0), area.w - 2 * pad, self.px(28.0));
+        self.search_tools_view(cv, &s, tools);
+        let top = tools.bottom() + self.px(3.0);
         self.rule(cv, area.x, top, area.w);
         let view = Rect::new(area.x, top + self.px(3.0), area.w, area.h - top - self.px(3.0));
         let note = match (&s.error, &s.done) {
@@ -3047,7 +3050,7 @@ impl App {
             self.hits_view(cv, &mut s, view, &hs);
         }
         self.search = Some(s);
-        f
+        Rect { h: top - f.y, ..f }
     }
 
     /// The pinned messages, below their button.

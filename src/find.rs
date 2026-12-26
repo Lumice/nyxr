@@ -7,6 +7,9 @@ use crate::model::{first_id, iso, iso_secs, Channel, Id, User};
 use crate::view::Face;
 use serde_json::{json, Value};
 
+mod tools;
+pub use tools::{Sort, Tool};
+
 /// Each filter, what it is about, and the field it fills. One with a second field
 /// can also leave out, with "-" before it.
 type Filter = (&'static str, &'static str, &'static str, &'static str);

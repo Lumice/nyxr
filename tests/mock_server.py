@@ -1047,7 +1047,7 @@ class H(BaseHTTPRequestHandler):
             ids = b.get("channel_ids") or [c["id"] for c in chans]
             v = [x for c in ids for x in MSGS.get(c, []) if b.get("content", "").lower() in x["content"].lower()
                  and ("author_id" not in b or x["author"]["id"] in b["author_id"]) and ("image" not in b.get("has", []) or x["attachments"])]
-            v.sort(key=lambda x: -int(x["id"]))
+            v.sort(key=lambda x: int(x["id"]), reverse=b.get("sort_order") != "asc")
             if opt.first:
                 LOG.append(["RESULT", path, len(v)])
             n = b["page"] * 25
