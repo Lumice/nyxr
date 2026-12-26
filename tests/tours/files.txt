@@ -53,6 +53,29 @@ press Spoiler(
 wait 1500
 check revealed
 shot revealed.png
+press Zoom(*tall.png
+wait 500
+shot description.png
+key left
+hover CopyText(*holiday
+check previous
+press ZoomBy(1)
+key right
+hover CopyText(*holiday
+key 0
+key right
+hover CopyText(*tall.png
+theme page
+wait 400
+check next
+shot description-page.png
+press StepPicture(-1)
+key left
+hover CopyText(*sunrise
+check earlier message
+key esc
+theme wired
+wait 300
 savedir saved
 right 565 520
 wait 200

@@ -46,6 +46,7 @@ pub enum Tab {
 /// A picture opened large.
 #[derive(Clone, Debug, Default)]
 pub struct Zoom {
+    pub attachment: Id,
     pub proxy: String,
     pub open: String,
     pub w: u32,
@@ -171,6 +172,7 @@ pub enum Act {
     ToNew(Id),
     /// Zooms the open picture by this many steps. 0 fits it to the window.
     ZoomBy(i32),
+    StepPicture(i32),
     /// The open picture itself, which can be dragged.
     Grab,
     Picker(Tab, Option<Id>),
@@ -3652,6 +3654,7 @@ impl App {
                 self.all();
             }
             Act::Jump(id) => self.jump(id),
+            Act::StepPicture(n) => self.step_picture(n),
             Act::ZoomBy(n) => {
                 let mid = (self.size.0 / 2, self.size.1 / 2);
                 self.zoom_by(if n == 0 { 0.0 } else { 1.5f32.powi(n) }, mid);
@@ -3948,6 +3951,11 @@ impl App {
         }
         let forwarded = m.message_snapshots.iter().flat_map(|s| &s.attachments);
         for a in m.attachments.iter().chain(forwarded).filter(|a| !a.media.url.is_empty()) {
+            if self.hide_downloads(chan)
+                && (a.media.content_type.starts_with("image/") || a.media.content_type.starts_with("video/"))
+            {
+                continue;
+            }
             let mut short: String = a.filename.chars().take(28).collect();
             if short.len() < a.filename.len() {
                 short.push_str("...");
@@ -4651,11 +4659,14 @@ impl App {
         }
         let mut search = false;
         if self.zooming() {
+            let fitted = matches!(&self.popup, Some(Popup::Zoom(z)) if z.k <= 1.0);
             let step = self.px(80.0) as f32;
             let (dx, dy) = match (e.k, e.text.as_str()) {
                 (_, "+" | "=") => return self.act(Act::ZoomBy(1)),
                 (_, "-" | "_") => return self.act(Act::ZoomBy(-1)),
                 (_, "0") => return self.act(Act::ZoomBy(0)),
+                (K::Left, _) if fitted => return self.step_picture(-1),
+                (K::Right, _) if fitted => return self.step_picture(1),
                 (K::Left, _) => (step, 0.0),
                 (K::Right, _) => (-step, 0.0),
                 (K::Up, _) => (0.0, step),
