@@ -375,6 +375,7 @@ pub enum Pic {
 struct Entry {
     pic: Pic,
     used: u64,
+    area: Rect,
     size: (u32, u32),
 }
 
@@ -396,28 +397,54 @@ const LATE: Duration = Duration::from_millis(30);
 const RUNNING: usize = BUDGET - STEP;
 
 impl Store {
-    pub fn insert(&mut self, key: u64, d: Option<Decoded>) {
-        let Some(e) = self.map.get_mut(&key) else { return };
+    /// A scroll repaints the conversation, leaving pictures beside it in use.
+    pub fn begin(&mut self, clip: Rect, whole: bool) {
+        self.frame += 1;
+        if !whole {
+            for e in self.map.values_mut().filter(|e| e.used + 1 == self.frame) {
+                if e.area.intersect(&clip) != e.area {
+                    e.used = self.frame;
+                }
+            }
+        }
+    }
+
+    /// Returns where the picture was waiting, if still in view.
+    pub fn insert(&mut self, key: u64, d: Option<Decoded>) -> Rect {
+        let Some(e) = self.map.get_mut(&key) else { return Rect::default() };
         e.pic = match d {
             Some(Decoded::Still(i)) => Pic::Still(i),
             Some(Decoded::Anim(m)) => Pic::Anim(Box::new(Anim::new(m, e.size.0, e.size.1))),
             None => Pic::Failed(Instant::now()),
         };
+        if e.used == self.frame {
+            e.area
+        } else {
+            // No paint will follow to enforce the budget.
+            self.evict();
+            Rect::default()
+        }
+    }
+
+    #[cfg(test)]
+    fn get(&mut self, r: &ImgReq) -> (u64, &Pic, bool) {
+        self.at(r, Rect::default())
     }
 
     /// The picture for a request, plus whether it still has to be fetched.
-    pub fn get(&mut self, r: &ImgReq) -> (u64, &Pic, bool) {
+    pub fn at(&mut self, r: &ImgReq, area: Rect) -> (u64, &Pic, bool) {
         let key = r.key();
         let frame = self.frame;
         let mut fresh = false;
         let e = self.map.entry(key).or_insert_with(|| {
             fresh = true;
-            Entry { pic: Pic::Loading, used: 0, size: (r.w, r.h) }
+            Entry { pic: Pic::Loading, used: 0, area: Rect::default(), size: (r.w, r.h) }
         });
         if matches!(e.pic, Pic::Failed(t) if t.elapsed() > Duration::from_secs(60)) {
             e.pic = Pic::Loading;
             fresh = true;
         }
+        e.area = if e.used == frame { e.area.union(&area) } else { area };
         e.used = frame;
         (key, &e.pic, fresh)
     }
@@ -715,6 +742,22 @@ mod tests {
         let r = |q: &str| ImgReq { url: format!("https://m/a.png?{q}width=5"), w: 5, h: 5, animate: false }.key();
         assert_eq!(r("ex=1&hm=2&"), r("ex=9&hm=8&"));
         assert_ne!(r("x=1&"), r(""));
+    }
+
+    #[test]
+    fn pictures_arriving_after_a_scroll_only_repaint_where_needed() {
+        let mut s = Store::default();
+        let sidebar = Rect::new(0, 0, 30, 30);
+        let chat = Rect::new(30, 0, 640, 480);
+        let (one, two) = (req(30, 30, false), req(40, 40, false));
+        s.begin(sidebar.union(&chat), true);
+        let a = s.at(&one, sidebar).0;
+        let b = s.at(&two, chat).0;
+        s.begin(chat, false);
+        assert!(s.insert(b, None).empty());
+        let again = Rect::new(60, 120, 30, 30);
+        assert!(!s.at(&one, again).2);
+        assert_eq!(s.insert(a, None), sidebar.union(&again));
     }
 
     #[test]

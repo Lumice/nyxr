@@ -311,7 +311,7 @@ impl App {
             ..req.clone()
         });
         let req = still.as_ref().unwrap_or(req);
-        let (key, pic, fetch) = self.imgs.get(req);
+        let (key, pic, fetch) = self.imgs.at(req, r.intersect(&cv.clip));
         let ok = match pic {
             Pic::Still(i) => {
                 cv.image(r, i, rad);
@@ -362,7 +362,7 @@ impl App {
         if let Some(url) = url.as_ref().filter(|u| self.lively && self.cfg.animate && moving(u) && cv.visible(&r)) {
             let url = url.replace("animated=false", "animated=true");
             let req = ImgReq { url, w: r.w as u32, h: r.h as u32, animate: true };
-            let (_, pic, fetch) = self.imgs.get(&req);
+            let (_, pic, fetch) = self.imgs.at(&req, r.intersect(&cv.clip));
             let ready = matches!(pic, Pic::Still(_) | Pic::Anim(_));
             if fetch {
                 self.net.image(req.clone());
@@ -453,8 +453,9 @@ impl App {
         let left = 86400 - 3600 * hour - 60 * min;
         self.midnight.get_or_insert_with(|| Instant::now() + Duration::from_secs(left.max(60) as u64));
         let anims = std::mem::take(&mut self.anims);
-        // Partial repaints skip most pictures, which are still in use.
-        self.imgs.frame += u64::from(whole);
+        if whole || !self.area_msgs.empty() && self.area_msgs.intersect(&cv.clip) == self.area_msgs {
+            self.imgs.begin(cv.clip, whole);
+        }
         let t = self.theme.clone();
         let (w, h) = self.size;
         self.popup_goes(cv);
@@ -785,7 +786,8 @@ impl App {
                 false if unread || self.hot(&r) => s / 3,
                 false => 0,
             };
-            let bh = self.rail_bar(p, want);
+            // Partial repaints outside the rail did not count unread messages.
+            let bh = if shown { self.rail_bar(p, want) } else { 0 };
             if bh > 0 {
                 cv.fill(Rect::new(area.x, r.y + (s - bh) / 2, bar, bh), if on { c.accent } else { c.text });
             }
@@ -3730,7 +3732,7 @@ impl App {
         if k > 1.0 {
             let (sw, sh) = ((iw as f32 * k) as u32, (ih as f32 * k) as u32);
             let req = ImgReq { url: sized(&z.proxy, sw, false), w: sw, h: sh, animate: false };
-            let (_, pic, fetch) = self.imgs.get(&req);
+            let (_, pic, fetch) = self.imgs.at(&req, r.intersect(&cv.clip));
             if let Pic::Still(i) = pic {
                 cv.image(r, i, 0);
             }

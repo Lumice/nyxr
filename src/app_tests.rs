@@ -215,6 +215,37 @@ fn hover_leaves_nothing_behind() {
 }
 
 #[test]
+fn repainting_chat_does_not_restart_the_unread_markers() {
+    let mut d = desk();
+    d.open(GENERAL, 951..1001);
+    d.a.motion.test = true;
+    d.a.d.reads.insert(QUARTZ, (990, 1));
+    d.paint();
+    assert!(d.a.motion.at.is_none());
+    d.a.dirty = d.a.area_msgs;
+    d.paint();
+    assert!(d.a.motion.at.is_none());
+}
+
+#[test]
+fn scrolling_repaints_only_the_conversation() {
+    let mut d = desk();
+    d.open(GENERAL, 901..1001);
+    d.paint();
+    d.a.pointer(500, 300);
+    d.paint();
+    for dy in [65.0, 450.0, -180.0, -900.0] {
+        d.a.wheel(dy);
+        assert_eq!(d.a.dirty, d.a.area_msgs);
+        d.paint();
+        let scrolled = d.px.clone();
+        d.a.all();
+        d.paint();
+        assert!(d.px == scrolled, "after scrolling by {dy}");
+    }
+}
+
+#[test]
 fn returning_to_cached_messages_keeps_the_same_line_in_place() {
     let mut d = desk();
     d.open(GENERAL, 901..1001);

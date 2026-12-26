@@ -2758,8 +2758,8 @@ impl App {
                 self.open(id);
             }
             Ev::Image(key, img) => {
-                self.imgs.insert(key, img);
-                self.all();
+                let area = self.imgs.insert(key, img);
+                self.dirty = self.dirty.union(&area);
             }
             Ev::Clipboard(Clip::Text(t)) => self.pasted(&t),
             Ev::Clipboard(Clip::File { name, data }) => {
@@ -4345,7 +4345,8 @@ impl App {
             if l.loaded {
                 l.error = None;
             }
-            self.all();
+            self.dirty = self.dirty.union(&self.area_msgs);
+            self.hint_drop();
         } else if let Some(f) = self.forum.as_mut().filter(|f| f.id == self.chan && f.area.contains(x, y)) {
             f.scroll = (f.scroll - dy).max(0.0);
             self.all();
