@@ -63,7 +63,7 @@ mod wasapi;
 mod windows;
 #[cfg(windows)]
 pub use {
-    clip::{copy, copy_picture, paste},
+    clip::{copy, copy_picture, paste, private_text},
     com::{pick, save_as},
     h264::{has_h264, H264},
     screencast::{capture, Picker},

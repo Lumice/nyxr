@@ -1632,6 +1632,32 @@ fn a_password_never_shows_while_it_is_composed() {
 }
 
 #[test]
+fn password_paste_belongs_only_to_the_requesting_field() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.typed("keep this");
+    let ctrl = |a: &mut App, text: &str| {
+        a.key(KeyIn { k: K::Char, text: text.into(), ctrl: true, shift: false, alt: false });
+    };
+    let paste = |at| Ev::VerifyPaste(at, Some(zeroize::Zeroizing::new(" test-é ".into())));
+    d.a.ask_password();
+    ctrl(&mut d.a, "v");
+    d.on(paste(d.a.pending_paste().unwrap()));
+    for key in ["a", "c", "x", "z"] {
+        ctrl(&mut d.a, key);
+    }
+    assert!(d.a.typed_secret() == " test-é ");
+    ctrl(&mut d.a, "v");
+    let late = d.a.pending_paste().unwrap();
+    d.press_key(K::Esc, false);
+    d.on(paste(late));
+    assert_eq!(d.a.ed_text, "keep this");
+    d.a.ask_password();
+    d.on(paste(late));
+    assert!(d.a.typed_secret().is_empty());
+}
+
+#[test]
 fn notice_opens_the_exact_message_for_its_account() {
     let mut d = desk();
     d.open(GENERAL, 990..1001);

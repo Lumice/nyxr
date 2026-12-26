@@ -3066,6 +3066,10 @@ impl App {
                 let area = self.imgs.insert(key, img);
                 self.dirty = self.dirty.union(&area);
             }
+            Ev::VerifyPaste(at, text) => self.verify_paste(at, text),
+            Ev::Clipboard(Clip::Text(t)) if matches!(self.popup, Some(Popup::Verify(_))) => {
+                drop(zeroize::Zeroizing::new(t));
+            }
             Ev::Clipboard(_) if matches!(self.popup, Some(Popup::Verify(_))) => {}
             Ev::Clipboard(Clip::Text(t)) => self.pasted(&t),
             Ev::Clipboard(Clip::File { name, data }) => {

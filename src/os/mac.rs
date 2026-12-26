@@ -79,6 +79,12 @@ pub fn copy_picture(png: Vec<u8>) -> Result<(), &'static str> {
         .ok_or("Couldn't copy the picture. Try again.")
 }
 
+pub fn private_text() -> Option<zeroize::Zeroizing<String>> {
+    let board = NSPasteboard::generalPasteboard();
+    let text = unsafe { board.stringForType(NSPasteboardTypeString)? };
+    Some(zeroize::Zeroizing::new(text.to_string()))
+}
+
 pub fn paste(tx: &Tx) {
     // Files copied in Finder come before their names as text.
     let files = copied_files();

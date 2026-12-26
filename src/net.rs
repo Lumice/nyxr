@@ -39,6 +39,7 @@ pub enum Ev {
     Offline(Option<String>),
     LoggedOut,
     Verified(Instant, verify::Reply),
+    VerifyPaste(Instant, Option<zeroize::Zeroizing<String>>),
     Zone(crate::me::zone::Saved),
     Incompatible,
     /// Whether signing out reached Fluxer, or why not.

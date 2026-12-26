@@ -90,6 +90,11 @@ pub fn held() -> Option<Held> {
     })
 }
 
+pub fn text_pipe(types: &[String]) -> Option<std::io::PipeReader> {
+    let mime = TEXTS.iter().find(|t| types.iter().any(|s| s == **t))?;
+    board(|b| ask(&b.conn, b.offer.as_ref()?, mime))?
+}
+
 /// Reads what another program has copied.
 pub fn read(mime: &str) -> Option<Vec<u8>> {
     // Only asks while the clipboard is locked, and waits for the answer after that.
