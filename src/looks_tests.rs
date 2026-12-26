@@ -340,3 +340,18 @@ fn picture_shape_is_one_choice_like_the_other_appearance_choices() {
     assert_eq!(shapes.len(), 3);
     assert!(shapes.iter().all(|h| h.r.y == shapes[0].r.y && h.r.h == d.a.px(30.0)));
 }
+
+#[test]
+fn a_long_confirmation_leaves_its_date_visible_above_cancel() {
+    let mut d = desk();
+    d.a.resize(800, 600, 1.5);
+    let question = "Let members without history permission read messages after 25 December 2026, 00:00?";
+    let items = vec![(question.into(), Act::Delete(1)), ("Cancel".into(), Act::Close)];
+    d.a.popup = Some(Popup::Menu { x: 700, y: 450, items });
+    d.paint();
+    let yes = d.a.hits.iter().find(|h| matches!(h.act, Act::Delete(1))).unwrap();
+    let cancel = d.a.hits.iter().rev().find(|h| matches!(h.act, Act::Close)).unwrap();
+    assert_eq!(yes.r.h, 2 * cancel.r.h);
+    assert_eq!(yes.r.bottom(), cancel.r.y);
+    on_screen(&d);
+}

@@ -3915,11 +3915,6 @@ impl App {
         for (s, _) in &items {
             w = w.max(self.tw(s, Face::Ui) + self.px(34.0));
         }
-        let tall = |a: &Act| match a {
-            Act::Volume(_) => volume,
-            Act::Block => rh / 3,
-            _ => rh,
-        };
         if sliders > 0 {
             w = w.max(self.px(220.0));
         }
@@ -3929,6 +3924,20 @@ impl App {
             w = w.min(self.px(360.0));
         }
         let w = w.min(self.size.0 - 2 * p);
+        let room = w - 2 * p - self.px(16.0);
+        let split = if asks && self.size.1 >= 3 * rh + 4 * p && self.tw(&items[0].0, Face::Ui) > room {
+            let question = &items[0].0;
+            question.match_indices(' ').min_by_key(|(i, _)| i.abs_diff(question.len() / 2)).map(|(i, _)| i)
+        } else {
+            None
+        };
+        let tall = |a: &Act| match a {
+            Act::Volume(_) => volume,
+            Act::Block => rh / 3,
+            Act::Close => rh,
+            _ if split.is_some() => 2 * rh,
+            _ => rh,
+        };
         let total = items.iter().map(|(_, a)| tall(a)).sum::<i32>();
         let h = (total + 2 * p).min(self.size.1 - 2 * p);
         let r = Rect::new(x.min(self.size.0 - w - p).max(0), y.min(self.size.1 - h - p).max(0), w, h);
@@ -3973,7 +3982,14 @@ impl App {
             };
             let s = if let Act::LocalMute(u) = a { self.local_label(*u) } else { s };
             let face = if matches!(a, Act::Device(_)) { Face::Device } else { Face::Ui };
-            self.txt(cv, s, row.x + self.px(10.0), row.y + rh / 2, row.w - self.px(16.0), face, col);
+            let x = row.x + self.px(10.0);
+            let cy = row.y + rh / 2;
+            if let Some(at) = split.filter(|_| i == 0) {
+                self.txt(cv, &s[..at], x, cy, room, face, col);
+                self.txt(cv, &s[at + 1..], x, cy + rh, room, face, col);
+            } else {
+                self.txt(cv, s, x, cy, room, face, col);
+            }
             self.on(seen, a.clone());
         }
         cv.clip = old;
