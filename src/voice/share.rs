@@ -48,6 +48,9 @@ pub(super) struct Request {
 
 #[derive(Default)]
 struct Slot {
+    // Both outputs belong to the same picker selection. Never reuse it across calls.
+    #[cfg(target_os = "macos")]
+    audio: Option<Arc<crate::os::ScreenAudio>>,
     stop: Arc<AtomicBool>,
     whole: AtomicBool,
     quality: Arc<Mutex<super::Quality>>,
@@ -97,6 +100,9 @@ impl Slot {
         if cfg!(test) {
             return tones(&self.stop, take);
         }
+        #[cfg(target_os = "macos")]
+        return self.audio.as_ref().ok_or("Share a screen first.")?.run(&self.stop, take);
+        #[cfg(not(target_os = "macos"))]
         crate::os::screen_sound(&self.stop, take)
     }
 
@@ -218,7 +224,9 @@ impl Slot {
         }
         #[cfg(windows)]
         return capture(request.picker?.ok_or("Choose a screen first.")?, &self.stop, &self.quality, take);
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
+        return capture(&self.stop, &self.quality, self.audio.clone(), take);
+        #[cfg(not(any(windows, target_os = "macos")))]
         capture(&self.stop, &self.quality, take)
     }
 }
@@ -266,7 +274,16 @@ impl Run {
             (self.tell)(News::Trouble(why));
             return Ok(());
         }
-        let slot = Arc::new(Slot { quality: self.shared.quality.clone(), ..Slot::default() });
+        let slot = Arc::new(Slot {
+            #[cfg(target_os = "macos")]
+            audio: match feed {
+                Feed::Screen if with_sound => Some(Arc::default()),
+                Feed::Sound => s.shares[Feed::Screen as usize].as_ref().and_then(|v| v.slot.audio.clone()),
+                _ => None,
+            },
+            quality: self.shared.quality.clone(),
+            ..Slot::default()
+        });
         let worker = slot.clone();
         let wake = self.nudge.again();
         let tell = self.tell.clone();

@@ -5,7 +5,7 @@ use crate::app::App;
 use crate::net::{spawn, Ev, Http};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(windows, target_os = "macos")))]
 use std::process::{Command, Stdio};
 
 /// The file name at the end of an address.
@@ -43,7 +43,7 @@ fn free_path(dir: &Path, name: &str) -> PathBuf {
     std::iter::once(dir.join(name)).chain(numbered).find(|p| !p.exists()).unwrap_or_default()
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn downloads() -> PathBuf {
     let asked = Command::new("xdg-user-dir").arg("DOWNLOAD").stderr(Stdio::null()).output().ok();
     let asked = asked.map(|o| PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()));
@@ -56,7 +56,7 @@ fn downloads() -> PathBuf {
 fn ask(name: &str) -> Option<PathBuf> {
     crate::os::save_as(name)
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn ask(name: &str) -> Option<PathBuf> {
     let dir = downloads();
     let suggested = free_path(&dir, name).to_string_lossy().into_owned();
@@ -100,7 +100,18 @@ impl App {
         let fixed = self.save_to.clone();
         spawn("save", move || {
             let name = safe_name(&name);
-            let Some(to) = fixed.map(|d| free_path(&d, &name)).or_else(|| ask(&name)) else { return };
+            let to = if let Some(dir) = fixed {
+                Some(free_path(&dir, &name))
+            } else {
+                #[cfg(windows)]
+                match crate::os::save_as(&name) {
+                    Ok(path) => path,
+                    Err(e) => return tx(Ev::Failed(e)),
+                }
+                #[cfg(not(windows))]
+                ask(&name)
+            };
+            let Some(to) = to else { return };
             tx(Ev::Failed(match fetch(&http, &url, &to) {
                 Ok(()) => format!("Saved to {}", to.display()),
                 Err(e) => format!("Couldn't save {name}: {e}"),

@@ -16,6 +16,7 @@ on:
       - src/keys.rs
       - src/os/**
       - src/voice/**
+      - src/updates.rs
       - src/window.rs
       - tests/mac_app.sh
       - tests/tour.py
@@ -90,6 +91,7 @@ jobs:
         run: |
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
+          NYXR_MAC_ZIP="$(echo dist/*.zip)" cargo test --locked -- --ignored replace_a_packed_mac_app
           cargo build --locked
           # Calls need the opus inside the app.
           ditto unpacked/nyxr.app debug.app

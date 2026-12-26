@@ -445,6 +445,10 @@ impl App {
     }
 
     pub fn paint(&mut self, cv: &mut Canvas) {
+        #[cfg(any(windows, target_os = "macos", test))]
+        {
+            self.ime.caret = None;
+        }
         self.stop_trying();
         self.hits.clear();
         self.signs.clear();
@@ -528,6 +532,8 @@ impl App {
         self.let_go_of_large();
         self.toast_view(cv);
         self.keyboard_view(cv);
+        #[cfg(any(windows, target_os = "macos", test))]
+        self.draw_composition(cv);
         for (k, r) in anims {
             // Animations outside the repainted part are still running.
             if !whole && r.intersect(&cv.clip) != r {
@@ -1464,7 +1470,12 @@ impl App {
         ed.with_buffer(|b| fonts.draw(cv, b, at.0, at.1, c.bright, &|_| true));
         if caret {
             let (cx, cy) = ed.cursor_position().unwrap_or((0, 0));
-            cv.fill(Rect::new(at.0 + cx, at.1 + cy, self.px(2.0), lh), c.accent);
+            let cursor = Rect::new(at.0 + cx, at.1 + cy, self.px(2.0), lh);
+            #[cfg(any(windows, target_os = "macos", test))]
+            {
+                self.ime.caret = Some(cursor);
+            }
+            cv.fill(cursor, c.accent);
         }
     }
 
@@ -3832,7 +3843,12 @@ impl App {
             if q.is_empty() { c.faint } else { c.bright },
         );
         let cx = if q.is_empty() { x } else { x + w + 1 };
-        cv.fill(Rect::new(cx, r.y + r.h / 4, self.px(2.0), r.h / 2), c.accent);
+        let cursor = Rect::new(cx, r.y + r.h / 4, self.px(2.0), r.h / 2);
+        #[cfg(any(windows, target_os = "macos", test))]
+        if self.popup.is_some() || self.ime.caret.is_none() {
+            self.ime.caret = Some(cursor);
+        }
+        cv.fill(cursor, c.accent);
     }
 
     /// Keep the selection and any buttons below the results in the window.

@@ -1386,3 +1386,30 @@ fn deleting_the_open_channel_closes_its_topic_and_pins() {
     assert_eq!(d.a.chan, 0);
     assert!(d.a.popup.is_none());
 }
+
+#[test]
+fn composing_at_the_cursor_keeps_unfinished_text_out_of_drafts() {
+    use winit::event::Ime;
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.focus(true);
+    d.a.typed("tea ");
+    for theme in ["wired", "dusk", "page"] {
+        d.a.set_theme(theme);
+        d.a.all();
+        d.paint();
+        let cursor = d.a.ime.caret.unwrap();
+        let before = d.px.clone();
+        d.a.compose_input(Ime::Preedit("café".into(), Some((3, 5))));
+        d.paint();
+        assert_eq!(d.a.ed_text, "tea ");
+        assert_eq!(d.a.ime.caret, Some(cursor));
+        assert!(d.px != before);
+        d.a.compose_input(Ime::Disabled);
+        d.paint();
+        assert_eq!(d.a.ed_text, "tea ");
+    }
+    d.a.compose_input(Ime::Preedit("´".into(), None));
+    d.a.compose_input(Ime::Commit("é".into()));
+    assert_eq!(d.a.ed_text, "tea é");
+}

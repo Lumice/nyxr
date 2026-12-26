@@ -47,6 +47,8 @@ fn mac_key(mut e: KeyIn, cmd: bool) -> KeyIn {
 struct Win {
     app: App,
     win: Option<(Rc<Window>, Surface)>,
+    #[cfg(target_os = "macos")]
+    menu: Option<crate::os::mac_menu::Menu>,
     mods: ModifiersState,
     /// Damage of the previous frame, for buffers that are two frames old.
     last: Rect,
@@ -81,6 +83,8 @@ pub fn run() {
     let mut w = Win {
         app,
         win: None,
+        #[cfg(target_os = "macos")]
+        menu: None,
         mods: ModifiersState::empty(),
         last: Rect::default(),
         title: String::new(),
@@ -129,6 +133,8 @@ impl Win {
             return;
         }
         self.app.paint(&mut Canvas { buf: &mut buf, w, clip });
+        #[cfg(any(windows, target_os = "macos"))]
+        self.app.ime.position(win);
         self.last = dirty.union(&if buf.age() == 0 { full } else { Rect::default() });
         win.pre_present_notify();
         let r = softbuffer::Rect {
@@ -177,8 +183,16 @@ impl ApplicationHandler<Ev> for Win {
             .with_title("nyxr")
             .with_inner_size(winit::dpi::LogicalSize::new(1100.0, 740.0))
             .with_min_inner_size(winit::dpi::LogicalSize::new(380.0, 300.0));
-        let win = Rc::new(el.create_window(crate::os::dress(attrs)).expect("could not open a window"));
+        #[cfg(windows)]
+        let attrs = crate::os::dress(attrs, self.app.theme.dark());
+        #[cfg(not(windows))]
+        let attrs = crate::os::dress(attrs);
+        let win = Rc::new(el.create_window(attrs).expect("could not open a window"));
         win.set_ime_allowed(true);
+        #[cfg(target_os = "macos")]
+        {
+            self.menu = crate::os::mac_menu::install(self.app.net.tx.clone());
+        }
         let ctx = softbuffer::Context::new(el.owned_display_handle()).expect("display");
         let surf = Surface::new(&ctx, win.clone()).expect("window surface");
         let s = win.inner_size();
@@ -276,7 +290,13 @@ impl ApplicationHandler<Ev> for Win {
             WindowEvent::HoveredFile(_) => a.file_drag(Drag::Over),
             WindowEvent::HoveredFileCancelled => a.file_drag(Drag::Left),
             WindowEvent::DroppedFile(path) => self.dropped.push(path),
-            WindowEvent::Focused(on) => a.focus(on),
+            WindowEvent::Focused(on) => {
+                #[cfg(any(windows, target_os = "macos"))]
+                if !on {
+                    a.compose_input(Ime::Disabled);
+                }
+                a.focus(on);
+            }
             WindowEvent::ModifiersChanged(m) => {
                 self.mods = m.state();
                 a.shift_to(self.mods.shift_key());
@@ -352,6 +372,9 @@ impl ApplicationHandler<Ev> for Win {
                     a.wheel(dy);
                 }
             }
+            #[cfg(any(windows, target_os = "macos"))]
+            WindowEvent::Ime(event) => a.compose_input(event),
+            #[cfg(not(any(windows, target_os = "macos")))]
             WindowEvent::Ime(Ime::Commit(s)) => a.typed(&s),
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. }
                 if matches!(event.physical_key, PhysicalKey::Code(k)

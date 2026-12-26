@@ -387,9 +387,9 @@ impl App {
         };
         let mut items = Vec::from(Self::quality_rows(c.no, q));
         if c.share.is_none() {
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             let sound = self.headless || crate::os::can_share_sound();
-            #[cfg(not(windows))]
+            #[cfg(not(any(windows, target_os = "macos")))]
             let sound = self.headless || cfg!(target_os = "linux");
             items.push(crate::admin::gap());
             items.push(("Screen only".into(), Act::StartShare(false, c.chan, c.no)));
