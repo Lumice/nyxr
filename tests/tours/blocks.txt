@@ -12,11 +12,14 @@ type -# Last updated on Friday
 key shift+enter
 type 3. Follow the orange markers past the bridge.
 key shift+enter
+key shift+enter
 type   - After the turn, look for a small stone hut with a red roof behind the trees on the right.
+key shift+enter
 key shift+enter
 type > [!WARNING] High water
 key shift+enter
-type > Use the **upper** crossing.
+type Use the **upper** crossing.
+key shift+enter
 key shift+enter
 type | Stop | Shelter | Distance |
 key shift+enter

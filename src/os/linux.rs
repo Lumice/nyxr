@@ -2,8 +2,8 @@
 
 use super::unix::{detach, dlopen, mpv_from, xdg};
 use crate::calls::Device;
-use crate::model::Id;
 use crate::net::{Clip, Ev, Tx};
+use crate::notify::Notice;
 use std::ffi::c_void;
 use std::io::Write;
 use std::path::PathBuf;
@@ -125,17 +125,34 @@ pub fn pick(many: bool) -> Result<Vec<PathBuf>, String> {
     Err("Attaching files needs kdialog or zenity installed.".into())
 }
 
-/// Shows a notification until it is gone. True if it was clicked, which only counts
-/// with `click`.
-pub fn notify(title: &str, body: &str, _: Id, click: bool) -> bool {
-    // Notification bodies may be read as markup.
+/// Let desktops that support stacking replace messages from the same chat.
+fn banner(title: &str, body: &str, n: Notice, click: bool) -> Command {
     let body = body.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
-    let out = Command::new("notify-send")
-        .args(["-a", "nyxr", "-t", "8000"])
-        .args(if click { &["-A", "default=Open"][..] } else { &[] })
-        .args(["--", title, &body])
-        .output();
-    out.is_ok_and(|o| o.stdout.starts_with(b"default"))
+    let mut cmd = Command::new("notify-send");
+    cmd.args(["-a", "nyxr", "-t", "8000", "-h", "string:desktop-entry:nyxr", "-h", "boolean:suppress-sound:true"]);
+    if n.message != 0 {
+        let group = format!("nyxr-{}-{}", n.account, n.chan);
+        for hint in ["x-dunst-stack-tag", "x-canonical-private-synchronous"] {
+            cmd.args(["-h", &format!("string:{hint}:{group}")]);
+        }
+    }
+    if click && n.chan != 0 {
+        cmd.args(["-A", "default=Open"]);
+        if n.message != 0 {
+            cmd.args(["-A", "read=Mark as read"]);
+        }
+    }
+    cmd.args(["--", title, &body]);
+    cmd
+}
+
+pub fn notify(title: &str, body: &str, n: Notice, click: bool) -> Option<Notice> {
+    let out = banner(title, body, n, click).output().ok()?;
+    match std::str::from_utf8(&out.stdout).ok()?.trim() {
+        "default" => Some(n),
+        "read" => Some(Notice { read: true, ..n }),
+        _ => None,
+    }
 }
 
 /// Where late clicks go. Here `notify` waits for them.
@@ -154,7 +171,13 @@ pub fn dress(a: winit::window::WindowAttributes) -> winit::window::WindowAttribu
 }
 /// Brings the window to the front.
 pub fn raise(w: &winit::window::Window) {
-    w.focus_window();
+    if w.is_minimized().is_none() {
+        // Wayland lets the compositor decide whether to switch focus.
+        w.request_user_attention(Some(winit::window::UserAttentionType::Informational));
+    } else {
+        w.set_minimized(false);
+        w.focus_window();
+    }
 }
 
 // ---- fonts ----
@@ -203,6 +226,22 @@ pub fn devices() -> Vec<Device> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notice_actions_and_groups_are_for_messages_only() {
+        let n = Notice { account: 1, chan: 2, message: 3, read: false };
+        let args = |n, click| {
+            banner("-title", "<text>", n, click).get_args().map(|s| s.to_str().unwrap().to_string()).collect::<Vec<_>>()
+        };
+        let shown = args(n, true);
+        assert!(shown.iter().any(|a| a == "read=Mark as read"));
+        assert!(shown.iter().any(|a| a == "string:x-dunst-stack-tag:nyxr-1-2"));
+        assert!(shown.ends_with(&["--".into(), "-title".into(), "&lt;text&gt;".into()]));
+        assert!(!args(n, false).iter().any(|a| a == "-A"));
+        let call = args(Notice { message: 0, ..n }, true);
+        assert!(call.iter().any(|a| a == "default=Open"));
+        assert!(!call.iter().any(|a| a.starts_with("read=") || a.contains("stack-tag")));
+    }
 
     #[test]
     fn text_is_pasted_before_pictures() {

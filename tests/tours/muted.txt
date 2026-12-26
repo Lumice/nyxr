@@ -8,3 +8,16 @@ theme dusk
 shot muted-dusk.png
 theme page
 shot muted-page.png
+right 30 230
+press Do(*hide_muted_channels*true
+wait 500
+shot muted-hidden.png
+right 110 96
+press MarkCategory(
+wait 400
+theme wired
+shot muted-read.png
+right 30 230
+press Do(*hide_muted_channels*false
+wait 500
+shot muted-restored.png

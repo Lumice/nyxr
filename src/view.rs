@@ -26,6 +26,7 @@ mod blocks;
 pub mod display;
 mod embeds;
 mod long;
+mod sidebar;
 mod topic;
 
 /// A folder's square in the server list, or the mark beside a server in an
@@ -447,6 +448,10 @@ impl App {
     }
 
     pub fn paint(&mut self, cv: &mut Canvas) {
+        #[cfg(any(windows, target_os = "macos", test))]
+        {
+            self.ime.caret = None;
+        }
         self.stop_trying();
         self.hits.clear();
         self.signs.clear();
@@ -530,6 +535,8 @@ impl App {
         self.let_go_of_large();
         self.toast_view(cv);
         self.keyboard_view(cv);
+        #[cfg(any(windows, target_os = "macos", test))]
+        self.draw_composition(cv);
         for (k, r) in anims {
             // Animations outside the repainted part are still running.
             if !whole && r.intersect(&cv.clip) != r {
@@ -1414,6 +1421,8 @@ impl App {
             })
             .collect();
         let slow = self.d.channels.get(&self.chan).map_or(0, |c| c.rate_limit_per_user);
+        let footer = Rect::new(outer.x + small, area.bottom() - foot, outer.w - 2 * small, foot);
+        let mut end = self.count_view(cv, footer);
         self.slow_at = Rect::default();
         self.slow_shown = crate::compose::wait_text(self.slow_left(self.chan));
         if slow > 0 && !self.d.can_in(self.chan, crate::admin::HURRY) {
@@ -1421,9 +1430,9 @@ impl App {
                 "" => (format!("slow mode, one message every {}", span(slow)), c.faint),
                 left => (format!("slow mode, wait {left}"), c.accent),
             };
-            let w = self.tw(&s, Face::Small);
-            let x = outer.right() - w - self.px(4.0);
-            self.txt(cv, &s, x, area.bottom() - foot / 2, w + 1, Face::Small, col);
+            let w = self.tw(&s, Face::Small).min((end - footer.x).max(0));
+            self.txt(cv, &s, end - w, area.bottom() - foot / 2, w, Face::Small, col);
+            end -= w + inner;
             self.slow_at = Rect::new(outer.x, area.bottom() - foot, outer.w, foot);
         }
         // Everyone in the colour of their role.
@@ -1443,7 +1452,7 @@ impl App {
         }
         let mut x = outer.x + self.px(4.0);
         for (s, col) in line {
-            x += self.txt(cv, &s, x, area.bottom() - foot / 2, (outer.right() - x).max(0), Face::Small, col);
+            x += self.txt(cv, &s, x, area.bottom() - foot / 2, (end - x).max(0), Face::Small, col);
         }
         outer.y - self.px(8.0)
     }
@@ -1466,7 +1475,12 @@ impl App {
         ed.with_buffer(|b| fonts.draw(cv, b, at.0, at.1, c.bright, &|_| true));
         if caret {
             let (cx, cy) = ed.cursor_position().unwrap_or((0, 0));
-            cv.fill(Rect::new(at.0 + cx, at.1 + cy, self.px(2.0), lh), c.accent);
+            let cursor = Rect::new(at.0 + cx, at.1 + cy, self.px(2.0), lh);
+            #[cfg(any(windows, target_os = "macos", test))]
+            {
+                self.ime.caret = Some(cursor);
+            }
+            cv.fill(cursor, c.accent);
         }
     }
 
@@ -3313,6 +3327,8 @@ impl App {
             Popup::Zoom(z) => self.zoom_view(cv, z),
             Popup::Movie => self.movie_large(cv),
             Popup::Ask(a) => self.ask_view(cv, a),
+            Popup::Verify(f) => self.verify_view(cv, f),
+            Popup::Zone(p) => self.zone_view(cv, p),
             Popup::Note(f) => self.note_view(cv, f),
             Popup::Way(w) => self.way_view(cv, w),
             Popup::Picker { tab, q, react, scroll } => *scroll = self.picker_view(cv, *tab, q, *react, *scroll),
@@ -3774,13 +3790,16 @@ impl App {
         if items.iter().any(|(_, a)| matches!(a, Act::Volume(_))) {
             w = w.max(self.px(220.0));
         }
-        let w = w.min(self.px(360.0)).min(self.size.0 - 2 * p);
+        // Confirmations often name both a source and a destination.
+        let asks = items.len() == 2 && matches!(items[1].1, Act::Close);
+        if !asks {
+            w = w.min(self.px(360.0));
+        }
+        let w = w.min(self.size.0 - 2 * p);
         let total = items.iter().map(|(_, a)| tall(a)).sum::<i32>();
         let h = (total + 2 * p).min(self.size.1 - 2 * p);
         let r = Rect::new(x.min(self.size.0 - w - p).max(0), y.min(self.size.1 - h - p).max(0), w, h);
         self.panel(cv, r);
-        // A question: the thing to confirm, then the way out.
-        let asks = items.len() == 2 && matches!(items[1].1, Act::Close);
         let view = r.inset(p);
         self.menu_scroll = self.menu_scroll.min((total - view.h).max(0) as f32);
         let mut y = view.y - self.menu_scroll as i32;
@@ -3846,7 +3865,12 @@ impl App {
             if q.is_empty() { c.faint } else { c.bright },
         );
         let cx = if q.is_empty() { x } else { x + w + 1 };
-        cv.fill(Rect::new(cx, r.y + r.h / 4, self.px(2.0), r.h / 2), c.accent);
+        let cursor = Rect::new(cx, r.y + r.h / 4, self.px(2.0), r.h / 2);
+        #[cfg(any(windows, target_os = "macos", test))]
+        if self.popup.is_some() || self.ime.caret.is_none() {
+            self.ime.caret = Some(cursor);
+        }
+        cv.fill(cursor, c.accent);
     }
 
     /// Keep the selection and any buttons below the results in the window.
@@ -3876,7 +3900,15 @@ impl App {
         let (r, rows) = self.result_panel(items.len(), sel, fh + 3 * p, rh);
         let w = r.w;
         self.panel(cv, r);
-        self.field(cv, Rect::new(r.x + p, r.y + p, w - 2 * p, fh), q, "Channels, people, settings or >commands");
+        let mut field = Rect::new(r.x + p, r.y + p, w - 2 * p, fh);
+        let drafts = q.trim_start().starts_with("draft:");
+        if drafts || self.has_draft(self.chan) || !self.drafts.is_empty() {
+            let bw = self.tw("Drafts", Face::Ui) + 2 * p;
+            let button = Rect::new(field.right() - bw, field.y, bw, fh);
+            self.button(cv, button, "Drafts", if drafts { Act::Switcher } else { Act::Drafts }, drafts);
+            field.w -= bw + p;
+        }
+        self.field(cv, field, q, "Channels, people, settings or >commands");
         let mut y = r.y + 2 * p + fh;
         if items.is_empty() {
             self.txt(cv, "No matches. Try a shorter name.", r.x + 2 * p, y + rh / 2, w, Face::Ui, c.muted);
@@ -4009,7 +4041,7 @@ impl App {
         let grid = Rect::new(r.x + p, y, w - 2 * p, r.bottom() - y - foot - self.px(4.0));
         let old = cv.push_clip(grid);
         let first = self.hits.len();
-        let (total, note) = match tab {
+        let (total, mut note) = match tab {
             Tab::Favs | Tab::Gifs => self.media_grid(cv, grid, tab, scroll),
             Tab::Emoji => self.emoji_grid(cv, grid, q, scroll),
             Tab::Stickers => self.sticker_grid(cv, grid, q, scroll),
@@ -4019,6 +4051,10 @@ impl App {
             h.r = h.r.intersect(&grid);
         }
         let mut room = grid.w;
+        if tab == Tab::Emoji {
+            let strip = Rect::new(grid.x, r.bottom() - foot - self.px(3.0), grid.w, foot);
+            room = self.tones(cv, strip, &mut note);
+        }
         if matches!(tab, Tab::Favs | Tab::Gifs) {
             // The same switch as in the settings, so it counts everywhere.
             let s = if self.cfg.animate { "Autoplay on" } else { "Autoplay off" };
@@ -4146,20 +4182,30 @@ impl App {
         let may = |g: Id| if self.choosing_status() { self.d.global_emoji } else { self.d.may_use_emoji(chan, g) };
         let mut sections: Vec<(String, Vec<Emoji>)> = Vec::new();
         let uni = |e: &'static emojis::Emoji| Emoji { id: 0, name: e.as_str().into(), animated: false };
-        let fav: Vec<Emoji> = self
-            .d
-            .prefs
-            .emoji
-            .iter()
-            .filter_map(|k| {
-                if let Some(n) = k.strip_prefix("unicode:") {
-                    return text::emoji_named(n).and_then(emojis::get).or_else(|| emojis::get(n)).map(uni);
+        let resolve = |k: &String| {
+            if let Some(n) = k.strip_prefix("unicode:") {
+                return emojis::get(n)
+                    .or_else(|| emojis::get_by_shortcode(n))
+                    .or_else(|| text::emoji_named(n).and_then(emojis::get))
+                    .map(uni);
+            }
+            let id = crate::prefs::last_id(k)?;
+            self.d.guilds.iter().filter(|g| may(g.id)).flat_map(|g| &g.emojis).find(|e| e.id == id).cloned()
+        };
+        let fav: Vec<_> = self.d.prefs.emoji.iter().filter_map(resolve).collect();
+        let mut used = Vec::new();
+        if q.is_empty() {
+            for e in self.d.recent_emoji.iter().chain(&self.d.prefs.often_written).filter_map(resolve) {
+                if !fav.contains(&e) && !used.contains(&e) {
+                    used.push(e);
+                    if used.len() == cols as usize * 2 {
+                        break;
+                    }
                 }
-                let id: Id = k.rsplit(':').next()?.parse().ok()?;
-                self.d.guilds.iter().filter(|g| may(g.id)).flat_map(|g| &g.emojis).find(|e| e.id == id).cloned()
-            })
-            .collect();
+            }
+        }
         sections.push(("Favourites".into(), fav));
+        sections.push(("Recently and often used".into(), used));
         let mut gs: Vec<&Guild> = self.d.guilds.iter().filter(|g| !g.emojis.is_empty() && may(g.id)).collect();
         gs.sort_by_key(|g| g.id != here);
         sections.extend(gs.iter().map(|g| (g.name.clone(), g.emojis.clone())));
@@ -4195,13 +4241,15 @@ impl App {
                     let on = self.d.prefs.emoji.iter().any(|k| e.is_key(k));
                     note = format!("{}  {}", crate::tips::called(&e), if on { UNFAV } else { FAV });
                 }
+                let mut picked = e.clone();
                 if e.id != 0 {
                     let req = self.emoji_req(&e, self.px(30.0));
                     self.pic(cv, r.inset(self.px(6.0)), &req, 0);
                 } else {
-                    self.centre(cv, &e.name, r, Face::Emoji, c.text);
+                    picked.name = self.d.prefs.toned(&e.name).into();
+                    self.centre(cv, &picked.name, r, Face::Emoji, c.text);
                 }
-                self.hits.push(Hit { r, act: Act::Emoji(e.clone()), alt: Some(Act::FavEmoji(e)) });
+                self.hits.push(Hit { r, act: Act::Emoji(picked), alt: Some(Act::FavEmoji(e)) });
             }
             y += rows * cell;
         }

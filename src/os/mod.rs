@@ -1,6 +1,10 @@
 //! Everything that depends on the system. Each one offers the same names, so the
 //! rest of nyxr doesn't ask where it runs.
 
+mod badge;
+pub mod instance;
+pub use badge::Badge;
+
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
@@ -20,6 +24,8 @@ mod mac;
 #[cfg(target_os = "macos")]
 mod mac_h264;
 #[cfg(target_os = "macos")]
+pub mod mac_menu;
+#[cfg(target_os = "macos")]
 pub use mac_h264::H264;
 #[cfg(any(target_os = "macos", test))]
 mod rate;
@@ -28,6 +34,9 @@ pub use {
     coreaudio::{devices, Sound},
     mac::*,
 };
+
+#[cfg(any(windows, target_os = "macos", test))]
+pub mod ime;
 
 #[cfg(windows)]
 mod clip;
@@ -44,7 +53,7 @@ mod windows;
 #[cfg(windows)]
 pub use {
     clip::{copy, paste},
-    com::pick,
+    com::{pick, save_as},
     h264::{has_h264, H264},
     screencast::{capture, Picker},
     wasapi::{can_share_sound, devices, screen_sound, Sound},
@@ -86,15 +95,19 @@ pub fn cameras() -> Result<Vec<(String, String)>, String> {
     Err(NO_CAMERA.into())
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 mod loopback;
+#[cfg(target_os = "macos")]
+mod mac_sound;
+#[cfg(target_os = "macos")]
+pub use mac_sound::{can_share_sound, ScreenAudio};
 #[cfg(target_os = "linux")]
 mod screen_sound;
 #[cfg(target_os = "linux")]
 pub use screen_sound::screen_sound;
 
 /// Sends 20 ms at a time, 48 kHz interleaved stereo, excluding this process.
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn screen_sound(
     _: &std::sync::atomic::AtomicBool,
     _: impl FnMut(&[f32; 1920]) -> Result<(), String>,

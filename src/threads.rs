@@ -783,6 +783,9 @@ impl App {
     pub fn submit_post(&mut self) {
         let text = self.ed_string();
         let content = self.encode(&text);
+        if self.too_long(&content) {
+            return;
+        }
         let need = self.d.channels.get(&self.chan).is_some_and(|c| c.flags & NEEDS_TAG != 0);
         if let Some(why) = self.d.silenced(self.chan) {
             return self.say(why);

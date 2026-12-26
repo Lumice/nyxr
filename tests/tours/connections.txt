@@ -1,0 +1,37 @@
+size 1160 810
+wait 300
+press Login
+wait 1100
+key ctrl+,
+press Settings(Account)
+press Settings(Connections)
+hover LinkAccount(Who(0))
+shot connections-wired.png
+press LinkAccount(Who(0))
+shot connections-choices.png
+press LinkAccount(Set(0, 0))
+wait 600
+theme dusk
+wait 150
+shot connections-hidden.png
+press LinkAccount(Who(0))
+press LinkAccount(Set(0, 6))
+wait 600
+press LinkAccount(Remove(1, false))
+shot connections-confirm.png
+key esc
+press LinkAccount(Remove(1, false))
+press LinkAccount(Remove(1, true))
+wait 600
+theme page
+wait 200
+check removed
+shot connections-page.png
+press Url(
+press Settings(Privacy)
+press Flip(Streamer)
+press Settings(Account)
+press Settings(Connections)
+wait 250
+check private
+shot connections-streamer.png

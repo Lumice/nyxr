@@ -14,6 +14,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "macos")]
+#[path = "os/mac_update.rs"]
+mod mac_update;
+
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const RELEASE: bool = option_env!("NYXR_RELEASE").is_some();
 const INTERVAL: Duration = Duration::from_secs(12 * 3600);
@@ -211,6 +215,19 @@ fn check(source: Source) -> ResultOf<Option<News>> {
             .replace("\r\n", "\n"),
         installed: None,
     };
+    #[cfg(target_os = "macos")]
+    if let Some(path) = &target {
+        let url = mac_update::url(&downloads, v);
+        let installed = mac_update::install(path, v, |out| {
+            let sum = get(&format!("{url}.sha256"))?.body_mut().with_config().limit(256).read_to_string()?;
+            let mut response = get(&url)?;
+            mac_update::download(response.body_mut().as_reader(), out, &sum)
+        })?;
+        if installed {
+            news.installed = Some(path.clone());
+        }
+        return Ok(Some(news));
+    }
     let os = std::env::consts::OS;
     let url = format!("{downloads}/v{v}/nyxr-v{v}-x86_64-{os}.bin.gz");
     let download = |out: &mut dyn Write| -> ResultOf<()> {
@@ -219,10 +236,6 @@ fn check(source: Source) -> ResultOf<Option<News>> {
         unpack(response.body_mut().as_reader(), out, &sum, DOWNLOAD, PROGRAM)?;
         Ok(())
     };
-    if cfg!(target_os = "macos") && target.is_some() {
-        // The program is one part of a signed app, which would no longer match it.
-        return Ok(Some(news));
-    }
     if let Some(path) = target {
         if install(&path, v, download)? {
             news.installed = Some(path);
@@ -253,8 +266,12 @@ fn unpack(input: impl Read, out: &mut dyn Write, sum: &str, packed: u64, limit: 
     if len == 0 || len > limit || reader.read(&mut [0])? != 0 || stream.0.limit() == 0 {
         return Err("wrong size".into());
     }
+    checksum(stream.1, sum)
+}
+
+fn checksum(hash: Context, sum: &str) -> ResultOf<()> {
     let mut hex = String::with_capacity(64);
-    for b in stream.1.finish().as_ref() {
+    for b in hash.finish().as_ref() {
         use std::fmt::Write;
         write!(hex, "{b:02x}")?;
     }

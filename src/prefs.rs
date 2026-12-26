@@ -18,12 +18,16 @@ pub struct Prefs {
     pub agreed: Vec<crate::age::Gate>,
     pub channels: Vec<FavChannel>,
     pub emoji: Vec<String>,
+    pub tone: usize,
     pub frequent: Vec<String>,
+    pub often_written: Vec<String>,
     pub stickers: Vec<Id>,
 }
 
 pub const EMOJI_PICKER: u64 = 20;
 pub const STICKER_PICKER: u64 = 21;
+const EMOJI: u64 = 23;
+pub const TONES: [&str; 6] = ["", "\u{1f3fb}", "\u{1f3fc}", "\u{1f3fd}", "\u{1f3fe}", "\u{1f3ff}"];
 const FAVORITES: u64 = 40;
 const AGREEMENTS: u64 = 62;
 
@@ -92,8 +96,7 @@ fn put_bytes(out: &mut Vec<u8>, no: u64, data: &[u8]) {
 
 /// Fluxer keeps separate use counts for reactions. Older accounts may have
 /// only the general emoji counts. Break ties with the date of the last use.
-fn frequent(picker: &[FieldRef<'_>]) -> Vec<String> {
-    let source = if picker.iter().any(|f| f.no == 4) { 4 } else { 1 };
+fn frequent(picker: &[FieldRef<'_>], source: u64) -> Vec<String> {
     let mut ranked: Vec<_> = picker
         .iter()
         .filter(|f| f.no == source)
@@ -115,10 +118,17 @@ impl Prefs {
         let mut p = Prefs::default();
         for f in fields(&bytes)? {
             match f.no {
+                EMOJI => {
+                    for tone in fields(f.data)?.iter().filter(|f| f.no == 1) {
+                        p.tone = TONES.iter().position(|t| t.as_bytes() == tone.data).unwrap_or(0);
+                    }
+                }
                 EMOJI_PICKER => {
                     let picker = fields(f.data)?;
                     p.emoji.extend(picker.iter().filter(|f| f.no == 2).map(|f| text(f.data)));
-                    p.frequent = frequent(&picker);
+                    p.often_written = frequent(&picker, 1);
+                    p.frequent =
+                        if picker.iter().any(|f| f.no == 4) { frequent(&picker, 4) } else { p.often_written.clone() };
                 }
                 STICKER_PICKER => p
                     .stickers
@@ -157,6 +167,24 @@ impl Prefs {
         p.channels.sort_by_key(|c| c.position);
         Some(p)
     }
+}
+
+/// Replace only the skin tone, retaining unknown preferences inside EmojiState.
+pub fn set_tone(b64: &str, index: usize) -> Option<String> {
+    let bytes = unbase64(b64)?;
+    let (mut out, mut state) = (Vec::new(), Vec::new());
+    for field in fields(&bytes)? {
+        if field.no == EMOJI {
+            for f in fields(field.data)?.iter().filter(|f| f.no != 1) {
+                state.extend_from_slice(f.raw);
+            }
+        } else {
+            out.extend_from_slice(field.raw);
+        }
+    }
+    put_bytes(&mut state, 1, TONES.get(index)?.as_bytes());
+    put_bytes(&mut out, EMOJI, &state);
+    Some(base64(&out))
 }
 
 /// Add one scope without dropping another client's choices or unknown fields.
@@ -370,7 +398,27 @@ mod tests {
         }
         let mut bytes = Vec::new();
         put_bytes(&mut bytes, EMOJI_PICKER, &picker);
-        assert_eq!(Prefs::parse(&base64(&bytes)).unwrap().frequent, ["tada", "heart"]);
+        let p = Prefs::parse(&base64(&bytes)).unwrap();
+        assert_eq!(p.frequent, ["tada", "heart"]);
+        assert_eq!(p.often_written, ["wave"]);
+    }
+
+    #[test]
+    fn writing_skin_tone_round_trips_without_changing_other_preferences() {
+        let mut bytes = sample();
+        let mut future = Vec::new();
+        put_bytes(&mut future, 9, b"keep");
+        put_bytes(&mut bytes, EMOJI, &future);
+        let b = set_tone(&base64(&bytes), 3).unwrap();
+        let p = Prefs::parse(&b).unwrap();
+        let wave = emojis::get_by_shortcode("wave").unwrap();
+        assert_eq!(p.toned(wave.as_str()), wave.with_skin_tone(emojis::SkinTone::Medium).unwrap().as_str());
+        assert_eq!(p.toned("plain"), "plain");
+        let reset = set_tone(&b, 0).unwrap();
+        assert_eq!(Prefs::parse(&reset).unwrap().tone, 0);
+        let saved = unbase64(&reset).unwrap();
+        assert!(saved.starts_with(&sample()));
+        assert!(saved.windows(future.len()).any(|w| w == future));
     }
 
     #[test]

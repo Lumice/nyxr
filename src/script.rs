@@ -7,7 +7,7 @@
 //! drag 0|1 (files held over the window), drop PATH|PATH (letting go of them), restart,
 //! check NAME (partial repaints match a full one), shot FILE, text, log, lit, typing, where, toast, strangers, session, speed, mem, cpu,
 //! first W H (time to first paint), speed scroll|hover|type (time per input and paint),
-//! playback MS (how many animation deadlines advanced),
+//! playback MS (animation advances, CPU time and longest time handling an event),
 //! until-playing N (waits for that many moving pictures), playing NAME (says how many there are),
 //! paste TEXT, theme-file NAME (what is in it, and which theme is used), theme-write NAME TEXT,
 //! slide ACTION PERCENT (holds a row, drags to that part of its width and stays there until `release`),
@@ -61,7 +61,8 @@ pub fn run(path: &str) {
             "first" => {
                 a.resize(n[0], n[1], 1.0);
                 paint(&mut a, &mut buf);
-                println!("first paint: {:.2} ms", started.elapsed().as_secs_f64() * 1000.0);
+                let cpu = crate::os::cpu();
+                println!("first paint: {:.2} ms ({cpu:.3} ms CPU)", started.elapsed().as_secs_f64() * 1000.0);
             }
             "size" => a.resize(n[0], n[1], n.get(2).map_or(1.0, |s| *s as f32 / 100.0)),
             "wait" => wait = n[0] as u64,
@@ -126,10 +127,11 @@ pub fn run(path: &str) {
             "playback" => {
                 let end = began + Duration::from_millis(n[0] as u64);
                 let mut frames = 0;
+                let mut longest = Duration::ZERO;
                 let start_cpu = crate::os::cpu();
                 while Instant::now() < end {
                     let before: Vec<_> = a.anims.iter().filter_map(|&(k, _)| Some((k, a.imgs.anim(k)?.next))).collect();
-                    step(&mut a, &rx, &mut buf, end);
+                    longest = longest.max(step(&mut a, &rx, &mut buf, end));
                     for (k, next) in before {
                         if a.imgs.anim(k).is_some_and(|p| p.next != next) {
                             frames += 1;
@@ -137,6 +139,7 @@ pub fn run(path: &str) {
                     }
                 }
                 println!("playback: {frames} advances ({:.1} ms CPU)", crate::os::cpu() - start_cpu);
+                println!("longest event and paint: {:.3} ms", longest.as_secs_f64() * 1000.0);
             }
             "audio" => println!("log audio {arg}: {}", a.audio_status()),
             "playing" => println!("log playing {arg}: {}", a.anims.len()),
@@ -473,13 +476,16 @@ fn fill(a: &App, arg: &str) -> String {
 }
 
 /// Takes the next event, or lets the time pass until `end` at most.
-fn step(a: &mut App, rx: &mpsc::Receiver<Ev>, buf: &mut Vec<u32>, end: Instant) {
+fn step(a: &mut App, rx: &mpsc::Receiver<Ev>, buf: &mut Vec<u32>, end: Instant) -> Duration {
     let next = a.next_wake().map_or(end, |w| w.min(end));
-    if let Ok(e) = rx.recv_timeout(next.saturating_duration_since(Instant::now())) {
+    let event = rx.recv_timeout(next.saturating_duration_since(Instant::now()));
+    let start = Instant::now();
+    if let Ok(e) = event {
         a.on_ev(e);
     }
     a.tick();
     paint(a, buf);
+    start.elapsed()
 }
 
 /// Looks for something on the screen. On a busy machine it can take a while to get there.

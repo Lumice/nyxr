@@ -7,13 +7,13 @@ type gen
 key enter
 wait 900
 press-right Profile(1004
-wait 100
+wait 400
 press Admin(*Person
-wait 200
+wait 400
 press Admin(*Roles
-wait 200
+wait 400
 press-right Order(Role(*8001
-wait 100
+wait 400
 shot rolemenu.png
 press Order(RoleStep(
 wait 400
@@ -45,9 +45,22 @@ shot denied.png
 press Do(*"allow": String("2048")
 wait 400
 check allowed
+theme page
+shot role-access.png
+press Sure("Reset
+key esc
+press Sure("Reset
 press Do(*DELETE
 wait 400
 check reset
+press Admin(*Roles)
+press Admin(*Role(8000
+press Admin(*AsRole(8000
+wait 200
+shot as-role-page.png
+theme dusk
+shot as-role-dusk.png
+theme wired
 press Admin(*Log
 wait 500
 shot log.png
@@ -59,3 +72,21 @@ wait 500
 wheel -9000
 shot oldlog.png
 check older
+key esc
+right 110 124
+press Admin(*Access(
+press Admin(*Access(*, 8000))
+press Do(*"deny": String("2048")
+wait 500
+key esc
+right 110 151
+press Admin(*Access(
+press Admin(*Access(*, 8000))
+press Admin(*CopyAccess(
+shot copy-from.png
+press Sure("Replace Operators
+shot copy-check.png
+press Do(*Permissions copied.
+wait 600
+hover Sure("Reset Operators
+shot copied-role.png

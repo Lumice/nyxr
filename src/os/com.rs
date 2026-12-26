@@ -3,7 +3,7 @@
 //! found by its place in that table. The places are fixed for all time and written
 //! down in the headers named next to them.
 
-use super::windows::text;
+use super::windows::{text, wide};
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::ptr::null_mut;
@@ -115,6 +115,60 @@ type Get<T> = unsafe extern "system" fn(*mut c_void, *mut T) -> HRESULT;
 type Set<T> = unsafe extern "system" fn(*mut c_void, T) -> HRESULT;
 type With<A, T> = unsafe extern "system" fn(*mut c_void, A, *mut T) -> HRESULT;
 
+const CANCELLED: HRESULT = 0x8007_04c7_u32 as HRESULT;
+
+fn file_path(item: &Obj) -> Res<PathBuf> {
+    const SIGDN_FILESYSPATH: i32 = 0x8005_8000_u32 as i32;
+    let mut s = null_mut();
+    // SAFETY: IShellItem::GetDisplayName returns a string to free.
+    unsafe {
+        ok(item.at::<With<i32, *mut u16>>(5)(item.ptr(), SIGDN_FILESYSPATH, &mut s))?;
+        Ok(PathBuf::from(taken(s)))
+    }
+}
+
+// FOS_OVERWRITEPROMPT, FOS_NOCHANGEDIR, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST.
+const SAVE: u32 = 0x2 | 0x8 | 0x40 | 0x800;
+
+fn save_dialog(name: &str) -> Res<Obj> {
+    const DIALOG: GUID = GUID::from_u128(0xc0b4e2f3_ba21_4773_8dba_335ec946eb8b);
+    const I_SAVE: GUID = GUID::from_u128(0x84bccd23_5fde_4cdb_aea4_af64b83d78ab);
+    let d = Obj::make(&DIALOG, &I_SAVE)?;
+    // SAFETY: IFileDialog::GetOptions, SetOptions and SetFileName in shobjidl_core.h.
+    unsafe {
+        let mut now = 0;
+        ok(d.at::<Get<u32>>(10)(d.ptr(), &mut now))?;
+        ok(d.at::<Set<u32>>(9)(d.ptr(), now | SAVE))?;
+        ok(d.at::<Set<*const u16>>(15)(d.ptr(), wide(name).as_ptr()))?;
+    }
+    Ok(d)
+}
+
+pub fn save_as(name: &str) -> Result<Option<PathBuf>, String> {
+    let _com = Com::start();
+    // SAFETY: IFileDialog::Show and GetResult. The dialog owns no result on Cancel.
+    let choose = || unsafe {
+        let d = save_dialog(name)?;
+        match d.at::<Set<*mut c_void>>(3)(d.ptr(), owner()) {
+            CANCELLED => return Ok(None),
+            r => ok(r)?,
+        }
+        let item = Obj::got(|p| d.at::<Get<*mut c_void>>(20)(d.ptr(), p))?;
+        file_path(&item).map(Some)
+    };
+    choose().map_err(|e| format!("Windows couldn't choose where to save the file ({e:#x})."))
+}
+
+#[test]
+fn save_dialog_asks_before_replacing_a_file() {
+    let _com = Com::start();
+    let d = save_dialog("Summer in Pärnu.png").unwrap();
+    let mut options = 0;
+    // SAFETY: GetOptions only. No window is shown.
+    unsafe { ok(d.at::<Get<u32>>(10)(d.ptr(), &mut options)).unwrap() };
+    assert_eq!(options & SAVE, SAVE);
+}
+
 /// Asks for files. None picked is not a mistake.
 pub fn pick(many: bool) -> Result<Vec<PathBuf>, String> {
     let _com = Com::start();
@@ -127,9 +181,6 @@ fn choose(many: bool) -> Res<Vec<PathBuf>> {
     // FOS_NOCHANGEDIR, FOS_FORCEFILESYSTEM, FOS_FILEMUSTEXIST, FOS_ALLOWMULTISELECT
     const HOW: u32 = 0x8 | 0x40 | 0x1000;
     const MANY: u32 = 0x200;
-    /// ERROR_CANCELLED as COM says it.
-    const CANCELLED: HRESULT = 0x8007_04c7_u32 as HRESULT;
-    const SIGDN_FILESYSPATH: i32 = 0x8005_8000_u32 as i32;
     // SAFETY: IFileOpenDialog, IShellItemArray and IShellItem in shobjidl_core.h.
     unsafe {
         let d = Obj::make(&DIALOG, &I_OPEN)?;
@@ -146,9 +197,8 @@ fn choose(many: bool) -> Res<Vec<PathBuf>> {
         let mut out = vec![];
         for i in 0..n {
             let item = Obj::got(|p| list.at::<With<u32, *mut c_void>>(8)(list.ptr(), i, p))?;
-            let mut s: *mut u16 = null_mut();
-            if item.at::<With<i32, *mut u16>>(5)(item.ptr(), SIGDN_FILESYSPATH, &mut s) >= 0 {
-                out.push(PathBuf::from(taken(s)));
+            if let Ok(path) = file_path(&item) {
+                out.push(path);
             }
         }
         Ok(out)

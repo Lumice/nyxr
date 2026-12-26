@@ -2,6 +2,14 @@
 //! files, also over a restart (Fluxer keeps the text so). A message that did not
 //! go out stays under the others until it is sent again or removed.
 
+mod emoji;
+mod history;
+mod length;
+mod lines;
+mod silent;
+pub use history::History;
+pub use silent::{silent_content, SUPPRESS_NOTIFICATIONS};
+
 use crate::app::{Act, App};
 use crate::attach::Waiting;
 use crate::canvas::{Canvas, Rect};
@@ -129,6 +137,15 @@ fn receipt(data: Vec<u8>) -> Result<Box<Message>, String> {
 }
 
 impl App {
+    /// The open channel keeps its draft in the editor, all others in the map.
+    pub(crate) fn has_draft(&self, id: Id) -> bool {
+        if id == self.chan {
+            !self.ed_text.trim().is_empty() || self.reply.is_some() || self.editing.is_some() || !self.files.is_empty()
+        } else {
+            self.drafts.get(&id).is_some_and(|d| !d.is_empty())
+        }
+    }
+
     /// Puts what the composer holds away under `chan` and empties it.
     pub fn stash(&mut self, chan: Id) {
         let d = Draft {
@@ -154,8 +171,8 @@ impl App {
     /// so that a sent message can't come back.
     pub fn unstash(&mut self, chan: Id) {
         let d = self.drafts.remove(&chan).unwrap_or_default();
-        self.set_editor(&d.text);
         (self.picked, self.reply, self.editing) = (d.picked, d.reply, d.editing);
+        self.set_editor(&d.text);
         (self.files, self.aside) = (d.files, d.aside);
     }
 
@@ -175,8 +192,8 @@ impl App {
             return;
         }
         let a = self.aside.take().unwrap_or_default();
-        self.set_editor(&a.text);
         (self.picked, self.reply) = (a.picked, a.reply);
+        self.set_editor(&a.text);
     }
 
     /// Reads the drafts of an earlier run, once, and only this account's.
@@ -417,8 +434,8 @@ impl App {
             (_, true) => p.text,
             _ => format!("{}\n{now}", p.text),
         };
-        self.set_editor(&text);
         self.picked.extend(p.picked);
+        self.set_editor(&text);
         self.reply = p.reply.or(self.reply);
         let after = std::mem::take(&mut self.files);
         for (name, data) in Arc::unwrap_or_clone(p.files) {

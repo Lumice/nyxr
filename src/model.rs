@@ -134,6 +134,8 @@ pub struct Channel {
     #[serde(deserialize_with = "nul")]
     pub topic: String,
     pub nsfw_override: Option<bool>,
+    #[serde(deserialize_with = "oid")]
+    pub content_warning_level: u64,
     #[serde(deserialize_with = "nul")]
     pub icon: String,
     pub position: i32,
@@ -304,6 +306,8 @@ impl PartialEq for Emoji {
 #[derive(Deserialize, Clone, Default)]
 #[serde(default)]
 pub struct GuildProps {
+    #[serde(deserialize_with = "oid")]
+    pub content_warning_level: u64,
     pub nsfw: Option<bool>,
     #[serde(deserialize_with = "nul")]
     pub name: String,
@@ -312,6 +316,7 @@ pub struct GuildProps {
     #[serde(deserialize_with = "oid")]
     pub owner_id: Id,
     /// 0 for all messages, 1 for only mentions.
+    #[serde(deserialize_with = "crate::notify::level")]
     pub default_message_notifications: Option<i32>,
     pub features: Option<Vec<String>>,
 }
@@ -659,11 +664,11 @@ pub struct Settings {
 pub struct Override {
     pub muted: bool,
     /// Which messages light it up: 0 all, 1 mentions, 2 none, 3 inherit.
-    #[serde(deserialize_with = "nul")]
+    #[serde(deserialize_with = "crate::notify::level")]
     pub unread_badges: Option<i32>,
     #[serde(deserialize_with = "nul")]
     pub mute_config: Muting,
-    #[serde(deserialize_with = "nul")]
+    #[serde(deserialize_with = "crate::notify::level")]
     pub message_notifications: Option<i32>,
     /// What else Fluxer keeps here, to be sent back as it is.
     #[serde(flatten)]
@@ -677,7 +682,7 @@ pub struct Muting {
     #[serde(deserialize_with = "nul")]
     pub end_time: String,
     /// The length that was chosen, in milliseconds.
-    #[serde(deserialize_with = "nul")]
+    #[serde(deserialize_with = "crate::notify::duration")]
     pub selected_time_window: i64,
 }
 impl Muting {
@@ -692,6 +697,7 @@ impl Muting {
 pub struct GuildSettings {
     #[serde(deserialize_with = "oid")]
     pub guild_id: Id,
+    #[serde(default = "crate::notify::inherit", deserialize_with = "crate::notify::guild_level")]
     pub message_notifications: i32,
     pub muted: bool,
     #[serde(deserialize_with = "nul")]
@@ -700,6 +706,8 @@ pub struct GuildSettings {
     pub suppress_roles: bool,
     pub mobile_push: Option<bool>,
     #[serde(deserialize_with = "nul")]
+    pub hide_muted_channels: bool,
+    #[serde(deserialize_with = "crate::notify::level")]
     pub unread_badges: Option<i32>,
     #[serde(deserialize_with = "nul")]
     pub channel_overrides: HashMap<String, Override>,
@@ -996,6 +1004,12 @@ impl CustomStatus {
 #[serde(default)]
 pub struct Account {
     #[serde(flatten)]
+    pub zone: crate::me::zone::Zone,
+    #[serde(deserialize_with = "nul")]
+    pub account_limited: bool,
+    #[serde(deserialize_with = "nul")]
+    pub account_tier: String,
+    #[serde(flatten)]
     pub user: User,
     #[serde(flatten)]
     pub profile: ProfileData,
@@ -1131,6 +1145,8 @@ pub struct ThreadPerson {
 pub struct Guild {
     pub member_dms_disabled: bool,
     pub features: Vec<String>,
+    pub warning: u64,
+    pub announcements_off: bool,
     pub nsfw: bool,
     pub id: Id,
     pub owner: Id,

@@ -14,8 +14,11 @@ use cosmic_text::{Action, Attrs, Buffer, Edit, Editor, Family, Metrics, Motion, 
 use serde_json::{json, Value};
 
 pub mod apps;
+pub mod badges;
+pub mod connections;
 mod privacy;
 mod status;
+pub mod zone;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Page {
@@ -29,6 +32,8 @@ pub enum Page {
     Privacy,
     Account,
     Apps,
+    ProfileBadges,
+    Connections,
     About,
     /// The own profile in one server.
     Here(Id),
@@ -53,6 +58,7 @@ pub enum Flip {
     Chat(crate::view::display::Change),
     Animate,
     Notify,
+    AppBadge,
     Preview,
     Clean,
     Echo,
@@ -245,6 +251,14 @@ impl App {
         if page == Page::Voice {
             self.find_devices();
         }
+        self.profile_badges = None;
+        if page == Page::ProfileBadges {
+            self.profile_badges(None);
+        }
+        self.connections = None;
+        if page == Page::Connections && !self.cfg.streamer && self.d.me.claimed != Some(false) {
+            self.fetch_connections();
+        }
         self.grants = None;
         if page == Page::Apps && !self.cfg.streamer {
             self.fetch_apps();
@@ -373,6 +387,7 @@ impl App {
             }
             Flip::AutoUpdate => self.toggle_updates(),
             Flip::Notify => self.cfg.notify = !self.cfg.notify,
+            Flip::AppBadge => self.cfg.app_badge = !self.cfg.app_badge,
             Flip::Preview => self.cfg.preview = !self.cfg.preview,
             Flip::Clean => self.set_clean(),
             Flip::Echo => self.set_echo(),
@@ -530,6 +545,7 @@ impl App {
                 v.push(head("On this computer"));
                 v.push(switch("Show notifications", self.cfg.notify, Act::Flip(Flip::Notify)));
                 v.push(switch("Show what the message says", self.cfg.preview, Act::Flip(Flip::Preview)));
+                v.push(switch("Show unread count on the app icon", self.cfg.app_badge, Act::Flip(Flip::AppBadge)));
                 if s.status == "dnd" {
                     note = "You are set to Do not disturb, so nothing is shown.".into();
                 }
@@ -653,6 +669,8 @@ impl App {
                 }
             }
             Page::Apps => return self.apps_listing(),
+            Page::ProfileBadges => return self.badge_listing(),
+            Page::Connections => return self.connections_listing(),
             Page::Account => {
                 let id = self.d.me.id.to_string();
                 let web = self.net.http.web.clone();
@@ -679,6 +697,13 @@ impl App {
                     acts: vec![("Manage", Act::Settings(Page::Apps))],
                     ..Default::default()
                 });
+                if self.d.me.claimed != Some(false) {
+                    v.push(Line {
+                        text: "Linked accounts".into(),
+                        acts: vec![("Manage", Act::Settings(Page::Connections))],
+                        ..Default::default()
+                    });
+                }
                 v.push(Line {
                     text: "This device".into(),
                     acts: vec![("Sign out", Act::AskLogout)],
@@ -694,7 +719,9 @@ impl App {
 
     pub fn settings_view(&mut self, cv: &mut Canvas, page: Page, scroll: f32, q: &str) -> f32 {
         let on = |p| {
-            p == page || p == Page::Profile && matches!(page, Page::Here(_)) || p == Page::Account && page == Page::Apps
+            p == page
+                || p == Page::Profile && matches!(page, Page::Here(_) | Page::ProfileBadges)
+                || p == Page::Account && matches!(page, Page::Apps | Page::Connections)
         };
         let tabs = PAGES.iter().map(|&(s, p)| (s, Act::Settings(p), on(p))).collect();
         let mut area = self.shell(cv, "Settings", tabs);
@@ -734,7 +761,8 @@ impl App {
         let (gap, label, inner) = (self.px(10.0), self.px(20.0), self.px(8.0));
         let bio_h = 6 * lh + 2 * inner;
         let one = lh + 2 * inner;
-        let pics = (1 + i32::from(f.banner)) * self.px(34.0) + gap;
+        let local = f.guild == 0 && !self.cfg.streamer && f.was.may_customize(self);
+        let pics = (1 + i32::from(f.banner) + i32::from(local)) * self.px(34.0) + gap;
         let title = if f.guild == 0 { 0 } else { self.px(58.0) };
         let fields = (0..4).filter(|i| f.may[*i]).map(|i| label + gap + if i == BIO { bio_h } else { one });
         let total = title + pics + fields.sum::<i32>();
@@ -768,6 +796,13 @@ impl App {
                 let act = Act::NoPicture(which, false);
                 self.button_in(cv, view, Rect::new(b.right(), y, rw, h), "Remove", act);
             }
+            y += self.px(34.0);
+        }
+        if local {
+            let b = Rect::new(view.x, y, self.px(140.0), self.px(30.0));
+            self.button_in(cv, view, b, "Local time", Act::Zone(zone::Action::Open));
+            let b = Rect::new(b.right(), y, self.px(100.0), b.h);
+            self.button_in(cv, view, b, "Badges", Act::Settings(Page::ProfileBadges));
             y += self.px(34.0);
         }
         y += gap;

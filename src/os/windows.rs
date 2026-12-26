@@ -1,6 +1,6 @@
 //! Windows 10 and 11, straight on the system's own functions.
 
-use crate::model::Id;
+use crate::notify::Notice;
 use std::ffi::{c_void, OsStr};
 use std::os::windows::{ffi::OsStrExt, io::AsRawSocket, process::CommandExt};
 use std::path::{Path, PathBuf};
@@ -352,10 +352,10 @@ unsafe extern "system" fn hear(w: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
     DefWindowProcW(w, m, wp, lp)
 }
 
-/// Shows a notification until it is gone. True if it was clicked. Windows only shows
+/// Shows a notification until it is gone. Windows only shows
 /// them for programs with an icon next to the clock, so there is one meanwhile.
-pub fn notify(title: &str, body: &str, _: Id, _click: bool) -> bool {
-    let Some(win) = Hidden::new() else { return false };
+pub fn notify(title: &str, body: &str, notice: Notice, _click: bool) -> Option<Notice> {
+    let win = Hidden::new()?;
     // SAFETY: plain data, a window of this thread, and a message loop for it.
     unsafe {
         SetWindowLongPtrW(win.0, GWLP_WNDPROC, hear as *const () as isize);
@@ -365,14 +365,14 @@ pub fn notify(title: &str, body: &str, _: Id, _click: bool) -> bool {
         n.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE | NIF_INFO;
         n.uCallbackMessage = TOLD;
         n.hIcon = LoadIconW(GetModuleHandleW(null()), ICON as _);
-        n.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON | NIIF_RESPECT_QUIET_TIME;
+        n.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON | NIIF_RESPECT_QUIET_TIME | NIIF_NOSOUND;
         n.hBalloonIcon = n.hIcon;
         fill(&mut n.szTip, "nyxr");
         fill(&mut n.szInfoTitle, title);
         // Without a text there would be no notification at all.
         fill(&mut n.szInfo, if body.is_empty() { " " } else { body });
         if Shell_NotifyIconW(NIM_ADD, &n) == 0 {
-            return false;
+            return None;
         }
         let until = Instant::now() + Duration::from_secs(30);
         while GetWindowLongPtrW(win.0, GWLP_USERDATA) == 0 {
@@ -386,7 +386,7 @@ pub fn notify(title: &str, body: &str, _: Id, _click: bool) -> bool {
             }
         }
         Shell_NotifyIconW(NIM_DELETE, &n);
-        GetWindowLongPtrW(win.0, GWLP_USERDATA) == 1
+        (GetWindowLongPtrW(win.0, GWLP_USERDATA) == 1).then_some(notice)
     }
 }
 
@@ -404,11 +404,13 @@ pub fn complain(msg: &str) {
 const ICON: u16 = 1;
 
 /// What only this system knows about a window.
-pub fn dress(a: winit::window::WindowAttributes) -> winit::window::WindowAttributes {
+pub fn dress(a: winit::window::WindowAttributes, dark: bool) -> winit::window::WindowAttributes {
     use winit::platform::windows::{IconExtWindows, WindowAttributesExtWindows};
     let icon = |size: u32| winit::window::Icon::from_resource(ICON, Some((size, size).into())).ok();
-    // It takes no files that are dropped on it, so it shouldn't look as if it did.
-    a.with_window_icon(icon(32)).with_taskbar_icon(icon(256)).with_drag_and_drop(false)
+    // An explicit choice at creation keeps WM_SETTINGCHANGE from replacing
+    // the app's title bar theme with the system preference.
+    let theme = if dark { winit::window::Theme::Dark } else { winit::window::Theme::Light };
+    a.with_theme(Some(theme)).with_window_icon(icon(32)).with_taskbar_icon(icon(256)).with_drag_and_drop(true)
 }
 /// Brings the window to the front, also when it is put away.
 pub fn raise(w: &winit::window::Window) {
@@ -495,4 +497,15 @@ pub fn readers(path: &Path) -> Vec<String> {
     let who = rules.split(')').filter_map(|r| r.rsplit_once(';')).map(|r| r.1.to_string());
     // Windows itself can read everything, and Wine always says so.
     who.filter(|w| w != "SY").collect()
+}
+
+#[test]
+fn the_window_accepts_files_from_explorer() {
+    // winit keeps the platform options private. Inspect them without creating a window.
+    use winit::window::{Theme, Window};
+    for (dark, theme) in [(true, Theme::Dark), (false, Theme::Light)] {
+        let attrs = dress(Window::default_attributes(), dark);
+        assert!(format!("{attrs:?}").contains("drag_and_drop: true"));
+        assert_eq!(attrs.preferred_theme, Some(theme));
+    }
 }

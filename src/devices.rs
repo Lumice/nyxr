@@ -7,9 +7,14 @@ use crate::model::*;
 use crate::net::Ev;
 use serde::Deserialize;
 
+mod confirm;
+pub use confirm::{Action, Confirm};
+
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct Device {
+    #[serde(deserialize_with = "nul")]
+    id_hash: String,
     #[serde(deserialize_with = "nul")]
     client_info: Info,
     #[serde(deserialize_with = "nul")]
@@ -17,7 +22,7 @@ pub struct Device {
     #[serde(deserialize_with = "nul")]
     approx_last_used_at: String,
     #[serde(deserialize_with = "nul")]
-    current: bool,
+    current: Option<bool>,
 }
 
 #[derive(Deserialize, Default)]
@@ -71,12 +76,38 @@ impl Device {
             v.push(self.masked_ip.clone());
         }
         match iso_secs(&self.approx_last_used_at) {
-            _ if self.current => v.push("this device".into()),
+            _ if self.current == Some(true) => v.push("this device".into()),
             Some(t) => v.push(format!("last used around {}", crate::full_time(t))),
             None => {}
         }
         v.retain(|s| !s.is_empty());
         v.join(", ")
+    }
+}
+
+// Require one positively identified current session. A missing current flag
+// or a duplicate hash must never turn this device into a target.
+fn current_hash(list: &[Device]) -> Option<&str> {
+    let mut current = list.iter().filter(|d| d.current == Some(true));
+    let here = &current.next()?.id_hash;
+    (!here.is_empty() && current.next().is_none()).then_some(here)
+}
+
+fn other(d: &Device, here: &str) -> bool {
+    d.current == Some(false) && !d.id_hash.is_empty() && d.id_hash != here
+}
+
+fn targets(list: &[Device], action: Action) -> Option<Vec<String>> {
+    let here = current_hash(list)?;
+    match action {
+        Action::One(i) => {
+            let d = list.get(i)?;
+            other(d, here).then(|| vec![d.id_hash.clone()])
+        }
+        Action::Others if (2..=101).contains(&list.len()) => {
+            list.iter().filter(|d| d.current != Some(true)).map(|d| other(d, here).then(|| d.id_hash.clone())).collect()
+        }
+        _ => None,
     }
 }
 
@@ -97,14 +128,30 @@ impl App {
                 v.push(row);
             }
             Some(Ok(list)) => {
-                let mut list: Vec<&Device> = list.iter().collect();
-                list.sort_by_key(|d| (!d.current, std::cmp::Reverse(iso_secs(&d.approx_last_used_at))));
-                let private = self.cfg.streamer;
-                v.extend(list.iter().map(|d| Line { text: d.name(), sub: d.about(private), ..Default::default() }));
+                let mut sorted: Vec<_> = list.iter().enumerate().collect();
+                sorted.sort_by_key(|(_, d)| {
+                    (d.current != Some(true), std::cmp::Reverse(iso_secs(&d.approx_last_used_at)))
+                });
+                let here = current_hash(list);
+                let mut others = 0;
+                for (i, d) in sorted {
+                    let mut row = Line { text: d.name(), sub: d.about(self.cfg.streamer), ..Default::default() };
+                    if here.is_some_and(|id| other(d, id)) {
+                        others += 1;
+                        row.acts.push(("Sign out", Act::EndDevice(Action::One(i))));
+                    }
+                    v.push(row);
+                }
                 let mut row = if list.is_empty() {
                     note("No devices listed.")
-                } else if list.iter().any(|d| !d.current) {
-                    let mut row = note("Sign out other devices in Fluxer's security settings.");
+                } else if others == list.len() - 1 && (1..=100).contains(&others) {
+                    let mut row = note(&format!("Signed in on {} devices", list.len()));
+                    if others > 1 {
+                        row.acts.push(("Sign out all others", Act::EndDevice(Action::Others)));
+                    }
+                    row
+                } else if list.iter().any(|d| d.current != Some(true)) {
+                    let mut row = note("Manage other devices in Fluxer's security settings.");
                     row.acts.push(("Open Fluxer", Act::Url(self.net.http.web.clone())));
                     row
                 } else {
@@ -121,6 +168,29 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_known_other_devices_can_be_signed_out() {
+        let device = |hash: &str, current| Device { id_hash: hash.into(), current, ..Default::default() };
+        let mut list = vec![device("others", Some(false)), device("here", Some(true))];
+        assert_eq!(targets(&list, Action::Others).unwrap(), ["others"]);
+        assert!(targets(&list, Action::One(1)).is_none());
+        assert!(targets(&list, Action::One(2)).is_none());
+        for d in [device("here", Some(false)), device("", Some(false)), device("other", None), device("b", Some(true))]
+        {
+            list[0] = d;
+            assert!(targets(&list, Action::One(0)).is_none());
+            assert!(targets(&list, Action::Others).is_none());
+        }
+        list.clear();
+        list.push(device("some", Some(false)));
+        assert!(targets(&list, Action::One(0)).is_none());
+        list.push(device("here", Some(true)));
+        list.extend((1..=100).map(|id| device(&id.to_string(), Some(false))));
+        assert!(targets(&list, Action::Others).is_none());
+        list.pop();
+        assert_eq!(targets(&list, Action::Others).unwrap().len(), 100);
+    }
 
     #[test]
     fn similar_devices_can_be_told_apart_without_showing_places_while_streaming() {

@@ -265,12 +265,49 @@ impl App {
         let f = &self.files[i];
         let spoiler = if f.spoiler { "Not a spoiler" } else { "Mark as spoiler" };
         let about = if f.about.is_empty() { "Add a description" } else { "Edit the description" };
-        let items = vec![
+        let mut items = vec![
             (spoiler.into(), Act::FileSpoiler(id)),
             (about.into(), Act::FileAbout(id)),
-            ("Remove".into(), Act::Unattach(i)),
+            ("Rename".into(), Act::FileRename(id)),
         ];
+        if i > 0 {
+            items.push(("Move earlier".into(), Act::FileMove(id, -1)));
+        }
+        if i + 1 < self.files.len() {
+            items.push(("Move later".into(), Act::FileMove(id, 1)));
+        }
+        items.push(("Remove".into(), Act::Unattach(i)));
         self.over(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
+    }
+
+    pub fn file_move(&mut self, id: u64, by: isize) {
+        let Some(i) = self.files.iter().position(|f| f.id == id) else { return };
+        if let Some(j) = i.checked_add_signed(by).filter(|&j| j < self.files.len()) {
+            self.files.swap(i, j);
+        }
+    }
+
+    pub fn file_rename(&mut self, id: u64) {
+        let Some(f) = self.files.iter().find(|f| f.id == id) else { return };
+        let request = crate::admin::req("", id.to_string(), Value::Null, "");
+        self.act(crate::admin::ask("Rename attachment".into(), &f.name, "File name", "filename", request));
+    }
+
+    pub fn rename_file(&mut self, id: u64, name: String) {
+        if name.trim_matches(['.', ' ']).is_empty()
+            || name.contains(['/', '\\', '"', '<', '>', ':', '|', '?', '*'])
+            || name.contains(char::is_control)
+        {
+            return self.say("Use a file name without a path or special characters.");
+        }
+        if name.encode_utf16().count() > 255 {
+            return self.say("Use a file name of up to 255 characters.");
+        }
+        if let Some(f) = self.files.iter_mut().find(|f| f.id == id) {
+            f.name = name;
+        }
+        self.popup = None;
+        self.all();
     }
 
     pub fn file_spoiler(&mut self, id: u64) {

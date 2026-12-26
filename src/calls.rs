@@ -387,9 +387,9 @@ impl App {
         };
         let mut items = Vec::from(Self::quality_rows(c.no, q));
         if c.share.is_none() {
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             let sound = self.headless || crate::os::can_share_sound();
-            #[cfg(not(windows))]
+            #[cfg(not(any(windows, target_os = "macos")))]
             let sound = self.headless || cfg!(target_os = "linux");
             items.push(crate::admin::gap());
             items.push(("Screen only".into(), Act::StartShare(false, c.chan, c.no)));
@@ -1733,7 +1733,7 @@ mod tests {
         let r = Rect::new(0, 0, 232, 28);
         let mut buf = vec![0; 232 * 28];
         a.voice_row(&mut Canvas { buf: &mut buf, w: 232, clip: r }, r, r, "peer");
-        assert!(a.signs.iter().any(|(_, s)| *s == Sign::VideoOn));
+        assert!(a.signs.iter().any(|(_, s)| *s == crate::icons::Caption::Icon(Sign::VideoOn)));
         assert!(a.hits.iter().any(|h| matches!(&h.act, Act::Watch(c) if c == "peer")));
         assert!(a.watch.is_none() && a.voice.call.is_none() && sent.try_recv().is_err());
     }

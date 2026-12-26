@@ -3,7 +3,104 @@
 use crate::app::*;
 use crate::model::*;
 use crate::net::Ev;
+use serde::{Deserialize, Deserializer};
 use serde_json::{json, Map, Value};
+
+/// Some gateways send settings as decimal strings.
+fn number<'de, D: Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error> {
+    let v = Value::deserialize(d)?;
+    Ok(v.as_i64().or_else(|| v.as_str()?.parse().ok()))
+}
+
+pub fn level<'de, D: Deserializer<'de>>(d: D) -> Result<Option<i32>, D::Error> {
+    Ok(number(d)?.filter(|n| (0..=3).contains(n)).map(|n| n as i32))
+}
+
+pub fn inherit() -> i32 {
+    3
+}
+
+pub fn guild_level<'de, D: Deserializer<'de>>(d: D) -> Result<i32, D::Error> {
+    Ok(level(d)?.unwrap_or_else(inherit))
+}
+
+pub fn duration<'de, D: Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
+    Ok(number(d)?.unwrap_or_default())
+}
+
+/// Keep spoilers out of previews, including names of hidden files.
+pub fn preview(d: &Data, m: &Message, show: bool) -> String {
+    if !show {
+        return "Sent a message".into();
+    }
+    let plain = |s: &str| crate::text::plain(s, &|span| d.mention(span, m.guild_id).0);
+    if let Some(poll) = crate::polls::brief(m) {
+        return plain(&poll);
+    }
+    if crate::system::is(m.kind) {
+        return crate::system::line(m, d, m.guild_id).into_iter().map(|r| r.text).collect();
+    }
+    let content = |text: &str, stickers: &[Emoji], files: &[Attachment], embeds: &[Embed]| {
+        let body = plain(text);
+        if !body.is_empty() {
+            return Some(body);
+        }
+        if !stickers.is_empty() {
+            let names: Vec<_> = stickers.iter().map(|s| s.name.trim()).filter(|s| !s.is_empty()).collect();
+            return Some(if names.is_empty() {
+                "Sent a sticker".into()
+            } else {
+                format!("Sticker: {}", names.join(", "))
+            });
+        }
+        if let Some(file) = files.first() {
+            if u64::from(file.media.flags) & crate::attach::SPOILER != 0 || file.filename.starts_with("SPOILER_") {
+                return Some("Sent an attachment".into());
+            }
+            return Some(format!("Attachment: {}", file.filename));
+        }
+        let embed = embeds.first()?;
+        let parts = [embed.title.trim(), embed.description.trim()];
+        let body = parts.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(": ");
+        (!body.is_empty()).then(|| plain(&body))
+    };
+    if let Some(body) = content(m.displayed(), &m.stickers, &m.attachments, &m.embeds) {
+        return body;
+    }
+    if let Some(s) = m.message_snapshots.first() {
+        return content(&s.content, &s.stickers, &s.attachments, &s.embeds)
+            .unwrap_or_else(|| "Forwarded a message".into());
+    }
+    "Sent a message".into()
+}
+
+/// A desktop click can arrive after signing out or even after a restart.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Notice {
+    pub account: Id,
+    pub chan: Id,
+    /// Zero for a call.
+    pub message: Id,
+    pub read: bool,
+}
+
+impl App {
+    pub fn clicked_notice(&mut self, n: Notice) {
+        if self.screen != Screen::Main || n.account != self.d.me.id || !self.d.sees(n.chan) {
+            return;
+        }
+        if n.read {
+            // An older notification must not clear newer messages.
+            if self.d.channels[&n.chan].last_message_id == n.message && self.d.read_to(n.chan) < n.message {
+                self.ack(n.chan);
+            }
+        } else if n.message == 0 {
+            self.open(n.chan);
+        } else {
+            self.act(Act::Goto(n.chan, n.message));
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Change {
@@ -203,6 +300,7 @@ impl App {
             let inside = self.d.channels.get(&chan).is_some_and(|c| c.parent_id != 0);
             (current, if inside { "Same as the category" } else { "Same as the server" })
         };
+        let now = now.filter(|n| (0..=2).contains(n));
         let mut items = Vec::new();
         for (n, name) in [(None, label)].into_iter().chain(LEVELS.map(|(i, s)| (Some(i), s))) {
             let text = if now == n { format!("{name} (current)") } else { name.into() };
@@ -223,11 +321,18 @@ impl App {
         let guild = c.guild_id;
         let now = self.d.gset.get(&guild).and_then(|s| s.channel_overrides.get(&chan.to_string()));
         let now = now.and_then(|o| o.message_notifications).filter(|n| (0..=2).contains(n)).unwrap_or(3);
-        let inside = self.d.channels.get(&c.parent_id).map_or("server", |_| "category");
-        let mut items: Vec<(String, Act)> =
-            LEVELS.iter().map(|&(n, s)| (s.to_string(), Act::Notify(guild, chan, Change::Level(n)))).collect();
-        items.push((format!("Same as the {inside}"), Act::Notify(guild, chan, Change::Level(3))));
-        items.retain(|i| !matches!(i.1, Act::Notify(_, _, Change::Level(n)) if n == now));
+        let parent = self.d.channels.get(&c.parent_id);
+        let inside = if parent.is_some() { "Category" } else { "Server" };
+        let level = parent.map_or_else(|| self.d.server_level(guild), |p| self.d.level(p));
+        let same = format!("{inside} · {}", LEVELS[level as usize].1);
+        let items = LEVELS
+            .into_iter()
+            .chain([(3, same.as_str())])
+            .map(|(n, name)| {
+                let text = if now == n { format!("{name} (current)") } else { name.into() };
+                (text, Act::Notify(guild, chan, Change::Level(n)))
+            })
+            .collect();
         self.over(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
     }
 }
@@ -235,6 +340,41 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notice_previews_respect_spoilers_and_the_preview_switch() {
+        let d = Data::default();
+        let mut m = Message::default();
+        m.attachments.push(Attachment { filename: "trail.jpg".into(), ..Default::default() });
+        assert_eq!(preview(&d, &m, true), "Attachment: trail.jpg");
+        assert_eq!(preview(&d, &m, false), "Sent a message");
+        m.attachments[0].media.flags = crate::attach::SPOILER as u32;
+        assert_eq!(preview(&d, &m, true), "Sent an attachment");
+        m.attachments.clear();
+        m.message_snapshots.push(Snapshot { content: "Tea ||secret||".into(), ..Default::default() });
+        let body = preview(&d, &m, true);
+        assert!(body.starts_with("Tea") && !body.contains("secret"));
+        m.embeds.push(Embed { title: "Meet".into(), description: "At noon".into(), ..Default::default() });
+        assert_eq!(preview(&d, &m, true), "Meet: At noon");
+        m.stickers.push(Emoji { name: "Wave".into(), ..Default::default() });
+        assert_eq!(preview(&d, &m, true), "Sticker: Wave");
+    }
+
+    #[test]
+    fn settings_can_be_null_or_written_as_text() {
+        let mut set: GuildSettings = serde_json::from_value(json!({
+            "guild_id": "9", "message_notifications": null, "unread_badges": "2",
+            "channel_overrides": {"5": {"message_notifications": "1", "muted": true,
+                "mute_config": {"end_time":"2199-01-01T00:00:00Z", "selected_time_window":"900000"}}}
+        }))
+        .unwrap();
+        assert_eq!(set.message_notifications, 3);
+        assert_eq!(set.unread_badges, Some(2));
+        let b = apply(&mut set, 6, Change::Level(0));
+        assert_eq!(b["channel_overrides"]["5"]["message_notifications"], 1);
+        assert_eq!(b["channel_overrides"]["5"]["mute_config"]["selected_time_window"], 900000);
+        assert_eq!(apply(&mut set, 0, Change::Level(3)), json!({"message_notifications":3}));
+    }
 
     #[test]
     fn inherited_levels_follow_the_server() {
