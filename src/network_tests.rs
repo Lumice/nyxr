@@ -163,3 +163,15 @@ fn a_new_session_replaces_voice_states_and_members() {
     assert!(d.a.d.voices.is_empty());
     assert_eq!(d.a.d.user_name(MIRA, TEA), "new");
 }
+
+#[test]
+fn signing_in_again_leaves_nothing_waiting_for_the_old_session() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.post(json!({"content":"mine"}), vec![], "mine".into());
+    d.a.grid_busy = true;
+    d.on(Ev::LoggedOut);
+    d.on(Ev::Ready(Box::new(from(ready()))));
+    assert_eq!(d.a.pending.len(), 1);
+    assert!(d.a.pending[0].error.is_some() && !d.a.grid_busy);
+}

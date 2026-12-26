@@ -535,6 +535,13 @@ pub struct Polls {
     drafts: HashMap<Id, Draft>,
 }
 
+impl Polls {
+    /// See `App::give_up`.
+    pub fn give_up(&mut self) {
+        self.drafts.values_mut().for_each(|d| d.sending = false);
+    }
+}
+
 /// The popup: who voted, or the form for a channel.
 pub enum Panel {
     Voters(Voters),

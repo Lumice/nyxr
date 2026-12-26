@@ -879,7 +879,14 @@ fn gateway(url: String, token: String, rx: mpsc::Receiver<Value>, wake: Wake, tx
             }
         }
         ses.lost.get_or_insert_with(SystemTime::now);
-        poll(&mut [wake.watch()], Duration::from_secs(delay));
+        // Something to send rings as well, and isn't a reason to try sooner.
+        let until = Instant::now() + Duration::from_secs(delay);
+        while Instant::now() < until {
+            poll(&mut [wake.watch()], until.saturating_duration_since(Instant::now()));
+            if wake.drain() {
+                return;
+            }
+        }
         delay = (delay * 2).min(60);
     }
 }

@@ -5,6 +5,11 @@
 - How many people are online and offline is shown under a server's name
 - One rare symbol, in the name of a channel for example, no longer keeps hundreds of font files in memory
 - A shorter README. The manual is now in `docs`
+- Signing in to another account starts clean: nothing from the last one stays open, and nothing it asked for is sent or shown
+- Editing a message that someone deletes brings back what you were writing before
+- Deleting the open channel closes its topic and pins
+- Stickers and emoji that you can't use in a channel are no longer offered there
+- Ctrl+Shift+E takes the marks off a selected block of code instead of adding more
 
 ## 0.5.0
 

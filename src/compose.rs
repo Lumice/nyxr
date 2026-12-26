@@ -324,6 +324,21 @@ impl App {
         }
     }
 
+    /// The session ended, and no answer to what it asked arrives any more.
+    pub fn give_up(&mut self) {
+        for p in self.pending.iter_mut().filter(|p| p.error.is_none()) {
+            if let Some(c) = &p.cancel {
+                c.stop();
+            }
+            p.error = Some("The session ended. Check the chat before retrying.".into());
+        }
+        self.grid_busy = false;
+        if let Some(s) = &mut self.search {
+            s.busy = false;
+        }
+        self.polls.give_up();
+    }
+
     pub fn sent(&mut self, nonce: &str, res: Result<Box<Message>, String>) {
         let Some(i) = self.pending.iter().position(|p| p.nonce == nonce) else { return };
         let p = &self.pending[i];

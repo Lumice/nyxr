@@ -2226,6 +2226,7 @@ impl App {
                 self.status_at = None;
                 self.recorder = None;
                 (self.popup, self.under) = (None, None);
+                self.give_up();
                 self.leave();
                 self.stop_audio();
                 self.stop_camera();
