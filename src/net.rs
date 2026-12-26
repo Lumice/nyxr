@@ -119,6 +119,7 @@ pub enum Ev {
         props: GuildProps,
     },
     GuildDel(Id),
+    MemberLeft(Id, Id),
     RoleUp {
         guild: Id,
         role: Role,
@@ -1128,7 +1129,7 @@ fn identify(token: &str) -> Value {
             "GUILD_AUDIT_LOG_ENTRY_CREATE",
             "FAVORITE_MEME_CREATE", "FAVORITE_MEME_UPDATE", "FAVORITE_MEME_DELETE", "INVITE_CREATE", "INVITE_DELETE",
             "WEBHOOKS_UPDATE", "CHANNEL_PINS_UPDATE", "SESSIONS_REPLACE", "GUILD_MEMBER_ADD",
-            "GUILD_MEMBER_REMOVE", "GUILD_BAN_ADD", "GUILD_BAN_REMOVE",
+            "GUILD_BAN_ADD", "GUILD_BAN_REMOVE",
         ],
     }})
 }
@@ -1282,6 +1283,21 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
                 item_ids: Vec<Id>,
             }
             p::<Gone>(d).map(|g| Ev::FavGone(g.item_ids))
+        }
+        "GUILD_MEMBER_REMOVE" => {
+            #[derive(serde::Deserialize)]
+            struct Left {
+                #[serde(deserialize_with = "id")]
+                guild_id: Id,
+                user: User,
+            }
+            p::<Left>(d).map(|x| {
+                if x.user.id == ses.me {
+                    Ev::GuildDel(x.guild_id)
+                } else {
+                    Ev::MemberLeft(x.guild_id, x.user.id)
+                }
+            })
         }
         "GUILD_MEMBER_UPDATE" => {
             // Its roles are IDs, unlike the ones `Mix` expects.
@@ -1442,6 +1458,19 @@ mod tests {
             let _ = ws.read();
         });
         assert_eq!(dial(&url).unwrap().read().unwrap().len(), 17 << 20);
+    }
+
+    #[test]
+    fn member_removals_distinguish_our_own_departure() {
+        let (send, events) = mpsc::channel();
+        let tx: Tx = Arc::new(move |e| send.send(e).unwrap());
+        let mut session = Session { me: 1, ..Default::default() };
+        for user in [2, 1] {
+            let payload = json!({"guild_id":"10","user":{"id":user.to_string()}});
+            dispatch("GUILD_MEMBER_REMOVE", &payload.to_string(), &tx, &mut session);
+        }
+        assert!(matches!(events.try_recv(), Ok(Ev::MemberLeft(10, 2))));
+        assert!(matches!(events.try_recv(), Ok(Ev::GuildDel(10))));
     }
 
     /// What is ignored never comes, so nothing may wait for it.

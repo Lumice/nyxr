@@ -96,3 +96,17 @@ fn losing_manage_roles_disables_the_open_page_and_an_unfinished_drag() {
     d.a.move_role(TEA, 40, 0);
     assert_eq!(d.a.d.guild(TEA).unwrap().roles[&40].position, 40);
 }
+
+#[test]
+fn a_departing_member_cannot_be_edited_from_a_pending_role_dialog() {
+    let mut d = desk();
+    let g = d.a.d.guilds.iter_mut().find(|g| g.id == TEA).unwrap();
+    g.owner = ME;
+    g.members.insert(MIRA, Mem::default());
+    d.a.admin(TEA, Page::Person(MIRA));
+    d.a.over(Popup::Menu { x: 0, y: 0, items: vec![] });
+    d.on(Ev::MemberLeft(TEA, MIRA));
+    assert!(!d.a.d.guild(TEA).unwrap().members.contains_key(&MIRA));
+    assert!(matches!(d.a.popup, Some(Popup::Admin(Admin { page: Page::Roles, .. }))));
+    assert!(d.a.under.is_none());
+}

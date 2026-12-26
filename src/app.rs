@@ -2775,6 +2775,7 @@ impl App {
                 self.check_entry();
                 self.all();
             }
+            Ev::MemberLeft(guild, user) => self.member_left(guild, user),
             Ev::GuildDel(id) => {
                 self.d.guilds.retain(|g| g.id != id);
                 self.d.channels.retain(|_, c| c.guild_id != id);

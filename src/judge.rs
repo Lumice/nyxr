@@ -870,6 +870,32 @@ impl App {
         });
     }
 
+    pub(crate) fn member_left(&mut self, guild: Id, user: Id) {
+        let Some(g) = self.d.guilds.iter_mut().find(|g| g.id == guild) else { return };
+        let known = g.members.remove(&user).is_some();
+        let case = matches!(&self.popup, Some(Popup::Case(c)) if c.guild == guild && c.who.contains(&user));
+        if case {
+            self.popup = self.under.take().map(|p| *p);
+            self.say("A selected member left. Check the selection.");
+        }
+        let page = self.popup.as_mut().filter(|p| p.stays()).or(self.under.as_deref_mut());
+        if let Some(Popup::Admin(a)) = page.filter(|p| matches!(p, Popup::Admin(a) if a.guild == guild)) {
+            a.marked.retain(|id| *id != user);
+            if a.page == Page::Person(user) {
+                self.admin(guild, Page::Roles);
+            } else if let Some(Ok(Rows::People(p))) = &mut a.rows {
+                let old = p.list.len();
+                p.list.retain(|m| m.user_id != user);
+                p.total = p.total.saturating_sub(old - p.list.len());
+            }
+            self.all();
+        }
+        if known {
+            self.lay.clear();
+            self.all();
+        }
+    }
+
     pub fn members_came(&mut self, guild: Id, have: usize, rows: Result<Rows, String>) {
         let top = self.popup.as_mut().filter(|p| p.stays());
         let Some(Popup::Admin(a)) = top.or(self.under.as_deref_mut()) else { return };
