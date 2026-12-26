@@ -91,6 +91,10 @@ pub struct InCall {
     share_seen: bool,
     /// Since when we have been told that we are in it.
     pub greeted: Option<Instant>,
+    /// First connection in this channel, including time spent reconnecting.
+    since: Option<Instant>,
+    minutes: u64,
+    ping: Option<u64>,
     /// When to stop waiting for Fluxer's answer.
     pub until: Option<Instant>,
     /// When to ask again to be let into a full stage.
@@ -106,8 +110,21 @@ impl InCall {
         self.stop_share();
         (self.chan, self.no, self.live, self.broken) = (chan, no, false, false);
         self.greeted = None;
+        (self.since, self.minutes, self.ping) = (None, 0, None);
         self.queued = None;
         self.until = Some(Instant::now() + ANSWER);
+    }
+
+    fn connection(&self) -> String {
+        let age = match self.minutes {
+            0 => "<1 min".into(),
+            m @ 1..60 => format!("{m} min"),
+            m => format!("{}h {:02}m", m / 60, m % 60),
+        };
+        match self.ping {
+            None => age,
+            Some(ms) => format!("{age} · {ms} ms"),
+        }
     }
 
     fn stop_share(&mut self) {
@@ -467,6 +484,9 @@ impl App {
                     camera_seen: false,
                     share_seen: false,
                     greeted: None,
+                    since: None,
+                    minutes: 0,
+                    ping: None,
                     until,
                     queued: None,
                 });
@@ -605,12 +625,26 @@ impl App {
                 (c.live, c.broken) = (true, false);
                 let moved = std::mem::take(&mut c.moved);
                 if c.greeted.is_none() {
-                    c.greeted = Some(Instant::now());
+                    let now = Instant::now();
+                    c.greeted = Some(now);
+                    c.since.get_or_insert(now);
                     self.cue(Cue::Join);
                 }
                 if moved {
                     self.tell_voice();
                 }
+            }
+            News::Latency(ping) => {
+                let Some(since) = c.since.filter(|_| c.live) else { return };
+                let minutes = since.elapsed().as_secs() / 60;
+                let ms = ping.map(|d| d.as_millis() as u64);
+                if (minutes, ms) != (c.minutes, c.ping) {
+                    (c.minutes, c.ping) = (minutes, ms);
+                    if !self.voice.hidden {
+                        self.dirty = self.dirty.union(&self.area_side);
+                    }
+                }
+                return;
             }
             News::Camera(id, on) => {
                 if c.camera != Some(id) {
@@ -649,6 +683,7 @@ impl App {
                 c.stop_camera();
                 c.stop_share();
                 (c.live, c.broken) = (false, true);
+                c.ping = None;
                 let had = c.greeted.take().is_some();
                 self.voice.talking.clear();
                 if had {
@@ -1254,7 +1289,14 @@ impl App {
             (true, _) if c.sending => "sharing".into(),
             (true, _) if c.share.is_some() => "choosing".into(),
             (true, _) if part.is_some() => word.into(),
-            (true, _) => self.hold_hint(id),
+            (true, _) => {
+                let hint = self.hold_hint(id);
+                if hint.is_empty() {
+                    c.connection()
+                } else {
+                    hint
+                }
+            }
             (_, true) => "reconnecting".into(),
             _ if queued => "waiting in line".into(),
             _ => "connecting".into(),
@@ -1490,6 +1532,23 @@ mod tests {
         a.local_mute(stream);
         assert_eq!(a.volume(stream), 100);
         assert!(sent.try_recv().is_err());
+    }
+
+    #[test]
+    fn elapsed_time_survives_reconnecting_but_latency_does_not() {
+        let (mut a, _) = sharing();
+        let c = a.voice.call.as_mut().unwrap();
+        let no = c.no;
+        assert_eq!(c.connection(), "<1 min");
+        c.since = Some(Instant::now() - Duration::from_secs(65 * 60));
+        a.voice_news(no, News::Latency(Some(Duration::from_millis(32))));
+        assert_eq!(a.voice.call.as_ref().unwrap().connection(), "1h 05m · 32 ms");
+        a.voice_news(no, News::Again);
+        a.voice_news(no, News::Live);
+        assert_eq!(a.voice.call.as_ref().unwrap().connection(), "1h 05m");
+        a.join(2);
+        let c = a.voice.call.as_ref().unwrap();
+        assert!(c.since.is_none() && c.minutes == 0 && c.ping.is_none());
     }
 
     #[test]

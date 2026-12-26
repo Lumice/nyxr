@@ -74,6 +74,8 @@ pub struct Choice {
 pub enum News {
     /// Sound goes both ways.
     Live,
+    /// Round trip on the receiving media connection, when measured.
+    Latency(Option<Duration>),
     /// The connection broke and is being made again.
     Again,
     /// It is over, and why.
@@ -323,6 +325,8 @@ impl Leg {
             .enable_h264(can(video::Codec::H264))
             // A whole picture can take a few hundred packets.
             .set_reordering_size_video(500)
+            // Read the existing ICE keepalive measurements, also for listeners.
+            .set_stats_interval((side == Side::Down).then_some(Duration::from_secs(10)))
             // Better a short hole than everything after it late.
             .set_reordering_size_audio(4)
             .set_reordering_timeout_audio(Some(Duration::from_millis(40)))
@@ -1079,6 +1083,10 @@ impl Run {
             for e in std::mem::take(&mut leg.events) {
                 match e {
                     Event::Connected => leg.up = true,
+                    Event::PeerStats(stats) if s.live && leg.side == Side::Down => {
+                        let ping = stats.selected_candidate_pair.and_then(|p| p.current_round_trip_time);
+                        (self.tell)(News::Latency(ping.or(stats.rtt)));
+                    }
                     Event::KeyframeRequest(k) if leg.side == Side::Up => {
                         if let Some(v) = s.shares.iter().flatten().find(|v| v.mid == Some(k.mid)) {
                             v.whole();
