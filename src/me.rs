@@ -47,6 +47,7 @@ const PAGES: [(&str, Page); 9] = [
 pub enum Flip {
     Animate,
     Notify,
+    AppBadge,
     Preview,
     Clean,
     Echo,
@@ -357,6 +358,7 @@ impl App {
             }
             Flip::AutoUpdate => self.toggle_updates(),
             Flip::Notify => self.cfg.notify = !self.cfg.notify,
+            Flip::AppBadge => self.cfg.app_badge = !self.cfg.app_badge,
             Flip::Preview => self.cfg.preview = !self.cfg.preview,
             Flip::Clean => self.set_clean(),
             Flip::Echo => self.set_echo(),
@@ -509,6 +511,7 @@ impl App {
                 v.push(head("On this computer"));
                 v.push(switch("Show notifications", self.cfg.notify, Act::Flip(Flip::Notify)));
                 v.push(switch("Show what the message says", self.cfg.preview, Act::Flip(Flip::Preview)));
+                v.push(switch("Show unread count on the app icon", self.cfg.app_badge, Act::Flip(Flip::AppBadge)));
                 if s.status == "dnd" {
                     note = "You are set to Do not disturb, so nothing is shown.".into();
                 }

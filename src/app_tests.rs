@@ -462,11 +462,17 @@ fn the_title_counts_what_can_be_seen() {
     };
     d.on(me(1001, GENERAL));
     d.on(me(1001, QUARTZ));
-    assert!(d.a.title().starts_with("(2) "));
+    assert_eq!(d.a.title(), ("(2) nyxr".into(), 2));
+    d.a.flip(crate::me::Flip::AppBadge);
+    assert_eq!(d.a.title(), ("(2) nyxr".into(), 0));
+    d.a.flip(crate::me::Flip::AppBadge);
     d.on(Ev::GuildSettings(Box::new(from(json!({"guild_id": "20", "muted": true})))));
-    assert!(d.a.title().starts_with("(1) "));
+    assert_eq!(d.a.title(), ("(1) nyxr".into(), 1));
+    d.a.cfg.streamer = true;
+    assert_eq!(d.a.title(), ("nyxr".into(), 0));
+    d.a.cfg.streamer = false;
     d.on(Ev::ChannelDel(GENERAL));
-    assert_eq!(d.a.title(), "nyxr");
+    assert_eq!(d.a.title(), ("nyxr".into(), 0));
 }
 
 #[test]

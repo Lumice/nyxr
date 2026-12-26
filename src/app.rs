@@ -714,6 +714,7 @@ pub struct Config {
     pub animate: bool,
     pub auto_update: bool,
     pub notify: bool,
+    pub app_badge: bool,
     /// Whether notifications show the message itself.
     pub preview: bool,
     /// The microphone and speakers for calls. Empty for the system's own choice.
@@ -782,6 +783,7 @@ impl Config {
             animate: on("animate"),
             auto_update: on("auto_update"),
             notify: on("notify"),
+            app_badge: on("app_badge"),
             preview: on("notify_text"),
             mic: s("microphone").unwrap_or_default(),
             out: s("speakers").unwrap_or_default(),
@@ -852,6 +854,7 @@ impl Config {
         t.insert("noise_removal".into(), self.clean.into());
         t.insert("noise_strength".into(), i64::from(self.strength).into());
         t.insert("streamer".into(), self.streamer.into());
+        t.insert("app_badge".into(), self.app_badge.into());
         t.insert("echo_removal".into(), self.echo.into());
         t.insert("icons".into(), self.icons.into());
         t.insert("quick_reactions".into(), self.quick_reactions.into());
@@ -4882,15 +4885,19 @@ impl App {
         }
     }
 
-    pub fn title(&self) -> String {
+    /// The window title and the matching count on the app icon.
+    pub fn title(&self) -> (String, u32) {
+        if self.cfg.streamer || self.screen != Screen::Main {
+            return ("nyxr".into(), 0);
+        }
         let d = &self.d;
         let pings = d.reads.iter().filter(|(c, r)| r.1 > 0 && d.badge_allows(**c, r.1) && !d.muted(**c));
-        let n: u32 = pings.map(|(_, r)| r.1).sum();
+        let n = pings.fold(0u32, |sum, (_, r)| sum.saturating_add(r.1));
         let base = if self.chan == 0 { "nyxr".into() } else { format!("{} - nyxr", self.d.chan_name(self.chan)) };
         if n > 0 {
-            format!("({n}) {base}")
+            (format!("({n}) {base}"), if self.cfg.app_badge { n } else { 0 })
         } else {
-            base
+            (base, 0)
         }
     }
 }

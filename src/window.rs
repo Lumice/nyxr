@@ -55,6 +55,7 @@ struct Win {
     /// Damage of the previous frame, for buffers that are two frames old.
     last: Rect,
     title: String,
+    badge: crate::os::Badge,
     /// Whether the frame of the window was asked to be dark.
     dark: Option<bool>,
     cursor: CursorIcon,
@@ -90,6 +91,7 @@ pub fn run() {
         mods: ModifiersState::empty(),
         last: Rect::default(),
         title: String::new(),
+        badge: crate::os::Badge::default(),
         dark: None,
         cursor: CursorIcon::Default,
         down: false,
@@ -163,7 +165,8 @@ impl Win {
                 win.set_theme(Some(if dark { winit::window::Theme::Dark } else { winit::window::Theme::Light }));
                 self.dark = Some(dark);
             }
-            let t = self.app.title();
+            let (t, count) = self.app.title();
+            self.badge.update(win, count, &self.app.theme.colors);
             if t != self.title {
                 win.set_title(&t);
                 self.title = t;
