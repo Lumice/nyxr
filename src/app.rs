@@ -3099,6 +3099,9 @@ impl App {
     }
 
     fn accept_file(&mut self, name: String, data: crate::upload::Source) {
+        if matches!(self.popup, Some(Popup::Profile(_))) {
+            return self.say("Open the direct chat to attach files.");
+        }
         match self.no_files() {
             Some(why) => self.say(why),
             None => self.add_file(name, data),

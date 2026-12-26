@@ -104,6 +104,22 @@ impl Desk {
 }
 
 #[test]
+fn pasting_an_attachment_in_a_profile_never_adds_it_to_the_channel() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.typed("channel draft");
+    d.a.act(Act::Profile(MIRA));
+    d.paint();
+    d.a.pasted("private note");
+    d.on(crate::attach::attached("private.png".into(), vec![1]));
+    d.a.act(Act::Close);
+    assert!(d.a.files.is_empty());
+    assert_eq!(d.a.ed_text, "channel draft");
+    d.a.undo_text(false);
+    assert!(d.a.ed_text.is_empty());
+}
+
+#[test]
 fn show_more_anchors_the_first_line_and_lasts_for_this_visit() {
     for code in [false, true] {
         let mut d = desk();
