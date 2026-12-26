@@ -624,7 +624,9 @@ impl App {
                 c.stop_camera();
                 c.stop_share();
                 (c.live, c.broken) = (false, true);
-                if c.greeted.take().is_some() {
+                let had = c.greeted.take().is_some();
+                self.voice.talking.clear();
+                if had {
                     self.cue(Cue::Lost);
                 }
                 self.check_watch();
@@ -1409,6 +1411,16 @@ mod tests {
         a.act(Act::ChanMenu(2));
         let Some(crate::app::Popup::Menu { items, .. }) = &a.popup else { panic!("no stage menu") };
         assert!(!items.iter().any(|(_, act)| matches!(act, Act::ShareScreen)), "stage listener menu offered share");
+    }
+
+    #[test]
+    fn reconnecting_clears_talking_indicators() {
+        let (mut a, _) = sharing();
+        let no = a.voice.call.as_ref().unwrap().no;
+        a.voice_news(no, News::Talking(vec![99], true));
+        assert_eq!(a.voice.talking, [99, a.d.me.id]);
+        a.voice_news(no, News::Again);
+        assert!(a.voice.talking.is_empty());
     }
 
     #[test]
