@@ -62,7 +62,7 @@ impl App {
             let end = s.status_resets_at.as_deref().and_then(iso_secs).filter(|_| on);
             let mut line = Line { text: name.into(), on: Some(on), main: Some(self.appear(id)), ..Default::default() };
             if let Some(t) = end {
-                line.sub = format!("Until {}", crate::full_time(t));
+                line.sub = format!("Until {}", self.cfg.display.full_time(t));
             }
             if id != "online" {
                 line.acts.push(("Set duration", Act::StatusTime(Some(id))));
@@ -85,7 +85,7 @@ impl App {
             let end = doing.expires_at.as_deref().and_then(iso_secs);
             v.push(Line {
                 text: "Clears".into(),
-                sub: end.map_or("never".into(), crate::full_time),
+                sub: end.map_or_else(|| "never".into(), |t| self.cfg.display.full_time(t)),
                 acts: vec![("Set duration", Act::StatusTime(None))],
                 ..Default::default()
             });

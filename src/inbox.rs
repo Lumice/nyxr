@@ -422,7 +422,7 @@ impl App {
                 continue;
             }
             let guild = m.guild_id;
-            let mut body = text::plain(&self.veil(m.displayed()), &|s| self.d.mention(s, guild).0);
+            let mut body = text::plain(&self.cfg.display, &self.veil(m.displayed()), &|s| self.d.mention(s, guild).0);
             if body.is_empty() {
                 body = m.attachments.first().map_or("Preview".into(), |a| a.filename.clone());
             }
@@ -470,7 +470,7 @@ impl App {
             let k = self.px(24.0);
             let cross = Rect::new(r.right() - k - gap / 2, r.y + gap / 2, k, k);
             let px = x + nw + gap;
-            let note = format!("{place}  {}", crate::when(unix_secs(m.id)));
+            let note = format!("{place}  {}", self.cfg.display.when(unix_secs(m.id)));
             self.txt(cv, &note, px, cy, (cross.x - px - gap).max(0), Face::Small, c.muted);
             let body = Rect::new(r.x + pad, r.y + head + gap, w - 2 * pad, h - head - 2 * gap);
             let inner = cv.push_clip(body);

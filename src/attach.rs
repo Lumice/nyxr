@@ -23,6 +23,41 @@ const LARGE: u64 = 4 << 20;
 /// The flag of an attachment that stays covered until it is clicked.
 pub const SPOILER: u64 = 8;
 
+/// Where a paste, drop or file dialog started. Reading it can take a while.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Target {
+    account: u64,
+    channel: u64,
+    edit: Option<u64>,
+    popup: Option<std::mem::Discriminant<Popup>>,
+    profile: Option<u64>,
+    search: bool,
+    forum: Option<(bool, bool)>,
+}
+
+impl App {
+    pub(crate) fn input_target(&self) -> Target {
+        Target {
+            account: self.d.me.id,
+            channel: self.chan,
+            edit: self.editing,
+            popup: self.popup.as_ref().map(std::mem::discriminant),
+            profile: match &self.popup {
+                Some(Popup::Profile(s)) => Some(s.user),
+                _ => None,
+            },
+            search: self.search.as_ref().is_some_and(|s| s.focus),
+            forum: self.forum.as_ref().map(|f| (f.writing, f.in_title)),
+        }
+    }
+
+    pub(crate) fn input_tx(&self) -> Tx {
+        let target = self.input_target();
+        let tx = self.net.tx.clone();
+        Arc::new(move |ev| tx(Ev::Input(target, Box::new(ev))))
+    }
+}
+
 pub struct Waiting {
     pub id: u64,
     pub name: String,
@@ -359,7 +394,7 @@ impl App {
             Drag::Elsewhere => self.say("Only files and pictures from this computer can be dropped here."),
             Drag::Data { name, data } => self.on_ev(attached(name, data)),
             Drag::Files(paths) => {
-                let tx = self.net.tx.clone();
+                let tx = self.input_tx();
                 crate::net::spawn("files", move || read_files(&paths, &tx, attached));
             }
         }
@@ -372,7 +407,7 @@ impl App {
             Some("Open a conversation first to attach files.".into())
         } else if self.forum.as_ref().is_some_and(|f| f.id == self.chan && !f.writing) {
             Some("Start a post first, then add files to it.".into())
-        } else if let Some(why) = self.d.silenced(self.chan) {
+        } else if let Some(why) = self.why_silenced(self.chan) {
             Some(why)
         } else if !self.d.can_attach(self.chan) {
             Some("You can't attach files in this channel.".into())

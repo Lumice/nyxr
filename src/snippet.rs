@@ -160,8 +160,7 @@ impl App {
     pub fn expand_text(&mut self, msg: Id, id: Id) {
         if let Some(State::Ready(p)) = self.file_text.0.get_mut(&(msg, id)) {
             p.expanded = !p.expanded;
-            self.lay.forget(msg);
-            self.all();
+            self.resize_message(msg);
         }
     }
 

@@ -220,8 +220,9 @@ impl App {
                 };
                 let body = msg
                     .map(|x| {
-                        crate::polls::brief(x)
-                            .unwrap_or_else(|| text::plain(&self.veil(&x.content), &|s| self.d.mention(s, guild).0))
+                        crate::polls::brief(x).unwrap_or_else(|| {
+                            text::plain(&self.cfg.display, &self.veil(&x.content), &|s| self.d.mention(s, guild).0)
+                        })
                     })
                     .unwrap_or_default();
                 let mut sample: String = body.chars().take(180).collect();

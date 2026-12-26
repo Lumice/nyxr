@@ -320,7 +320,7 @@ impl App {
                     None => "No saved copy".into(),
                     Some(m) if self.d.blocked(m.author.id) => "Blocked message".into(),
                     Some(m) if !m.content.is_empty() => {
-                        text::plain(&self.veil(&m.content), &|s| self.d.mention(s, guild).0)
+                        text::plain(&self.cfg.display, &self.veil(&m.content), &|s| self.d.mention(s, guild).0)
                     }
                     Some(m) => m
                         .poll_question
@@ -382,7 +382,7 @@ impl App {
             } else {
                 self.d.chan_name(chan)
             };
-            let note = format!("{place}  {}", crate::when(unix_secs(msg)));
+            let note = format!("{place}  {}", self.cfg.display.when(unix_secs(msg)));
             let button = Rect::new(r.right() - pad - self.px(72.0), cy - head / 2, self.px(72.0), head);
             self.txt(cv, &note, x + nw + gap, cy, (button.x - x - nw - gap).max(0), Face::Small, c.muted);
             self.button(cv, button, "Remove", Act::Bookmark(Action::Remove(item.id)), false);

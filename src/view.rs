@@ -63,6 +63,8 @@ const NEW: u8 = 4;
 
 pub(crate) enum Pk {
     Text(TextBlock, Color),
+    /// A table cell, and whether another cell precedes it in this row.
+    Cell(TextBlock, Color, bool),
     /// Text that is part of a control and can't be selected.
     Mark(TextBlock, Color),
     /// Border colour, fill, corner radius.
@@ -1210,7 +1212,7 @@ impl App {
         // Icons have room around them. What shows of the last one ends at the edge.
         let end = area.right() - self.px(if self.cfg.icons { 9.0 } else { 8.0 });
         let about = self.d.stages.get(&ch.id).and_then(|s| s.topic.as_ref()).unwrap_or(&ch.topic);
-        let topic = text::plain(&self.veil(about), &|s| self.d.mention(s, ch.guild_id).0);
+        let topic = text::plain(&self.cfg.display, &self.veil(about), &|s| self.d.mention(s, ch.guild_id).0);
         let mut right = end;
         let mut tools = vec![(Sign::Search, Act::Search, self.search.is_some())];
         if self.can_follow(&ch) {
@@ -1315,7 +1317,7 @@ impl App {
         let pad = self.px(EDGE);
         let foot = self.px(24.0);
         let btn = self.px(36.0);
-        if let Some(why) = self.d.silenced(self.chan) {
+        if let Some(why) = self.why_silenced(self.chan) {
             let left = self.d.quiet_until(self.chan) - crate::now();
             self.hush = (left > 0).then(|| Instant::now() + Duration::from_secs(left as u64 + 1));
             let r = Rect::new(area.x + pad, area.bottom() - foot - btn, area.w - 2 * pad, btn);
@@ -1642,7 +1644,7 @@ impl App {
         }
         let l = self.lay_message(m, f, width);
         let times = l.parts.iter().filter_map(|p| match &p.k {
-            Pk::Text(b, _) => Some(&b.spans),
+            Pk::Text(b, _) | Pk::Cell(b, ..) => Some(&b.spans),
             _ => None,
         });
         if let Some(next) = times
@@ -1830,8 +1832,7 @@ impl App {
         // Only a full history knows the number and where it starts.
         let (s, to) = if whole {
             let t = unix_secs(first.id);
-            let today = crate::local(t).0 == crate::local(crate::now()).0;
-            let when = if today { self.cfg.display.clock(t) } else { crate::day_name(t) };
+            let when = self.cfg.display.when(t);
             (format!("{over}{n} new {what} since {when}"), first.id)
         } else {
             (format!("More than {n} new {what}"), log.mark)
@@ -2035,7 +2036,7 @@ impl App {
                 Pk::Audio(clip) => self.audio_view(cv, pr, area, clip, msg),
                 Pk::Invite(code) => self.invite_card(cv, pr, code, area),
                 Pk::Gift(code) => self.gift_card(cv, pr, code, area),
-                Pk::Text(b, col) => {
+                Pk::Text(b, col) | Pk::Cell(b, col, _) => {
                     let mut sel = Vec::new();
                     if msg != 0 {
                         self.texts.push((pr, msg, n));
@@ -2212,7 +2213,7 @@ impl App {
         let start = y;
         let t = self.theme.clone();
         let c = &t.colors;
-        let mut blocks = text::parse(&self.veil(src));
+        let mut blocks = text::parse_with(&self.cfg.display, &self.veil(src));
         let big = tail.is_none() && text::only_emoji(&blocks);
         if let Some(run) = tail {
             match blocks.last_mut() {
@@ -2222,7 +2223,12 @@ impl App {
         }
         let gap = self.px(4.0);
         let line = self.px(t.fonts.size * self.cfg.size(Sz::Text) * 1.45).max(1);
+        let mut bordered = false;
         for b in &blocks {
+            if bordered && matches!(b.kind, Kind::Quote | Kind::Alert(_) | Kind::Table(true)) {
+                y += gap;
+            }
+            bordered = matches!(b.kind, Kind::Quote | Kind::Alert(_) | Kind::Table(_));
             let room = long::LINES - (y - start) / line;
             if fold && room <= 0 {
                 return self.more_button(out, id, x, y, w);
@@ -2640,8 +2646,8 @@ impl App {
             let col = self.d.guild(guild).and_then(|g| g.color_of(r.author.id));
             (self.d.user_name(r.author.id, guild), col)
         };
-        let said =
-            crate::polls::brief(r).unwrap_or_else(|| text::plain(r.displayed(), &|s| self.d.mention(s, guild).0));
+        let said = crate::polls::brief(r)
+            .unwrap_or_else(|| text::plain(&self.cfg.display, r.displayed(), &|s| self.d.mention(s, guild).0));
         let mut s: String = self.veil(&said).split_whitespace().collect::<Vec<_>>().join(" ");
         if s.is_empty() {
             let kinds = r.attachments.iter().map(|a| a.media.content_type.split('/').next().unwrap_or(""));
@@ -2975,7 +2981,7 @@ impl App {
 
     fn text_part(&self, msg: Id, part: usize) -> Option<&TextBlock> {
         match &self.lay.lays.get(&msg)?.1.parts.get(part)?.k {
-            Pk::Text(b, _) => Some(b),
+            Pk::Text(b, _) | Pk::Cell(b, ..) => Some(b),
             _ => None,
         }
     }
@@ -2998,7 +3004,10 @@ impl App {
 
     /// Where a piece of message text is on screen, for scripts.
     pub fn find_text(&self, s: &str) -> Option<Rect> {
-        let has = |m, p| self.text_part(m, p).is_some_and(|b| text::slice(b, Cursor::new(0, 0), end_of(b)).contains(s));
+        let has = |m, p| {
+            self.text_part(m, p)
+                .is_some_and(|b| text::slice(b, Cursor::new(0, 0), end_of(b), self.revealed.contains(&m)).contains(s))
+        };
         let seen = |r: &Rect| r.y >= self.area_msgs.y && r.bottom() <= self.area_msgs.bottom();
         self.texts.iter().find(|(r, m, p)| seen(r) && has(*m, *p)).map(|t| t.0)
     }
@@ -3087,14 +3096,22 @@ impl App {
         for (i, m) in log.msgs.iter().enumerate().filter(|(_, m)| (lo..=hi).contains(&m.id)) {
             self.layout(&log, i, width);
             let Some(l) = self.lay.lays.get(&m.id) else { continue };
-            let mut text: Vec<String> = Vec::new();
+            let mut text = String::new();
+            let mut first = true;
             for (n, p) in l.1.parts.iter().enumerate() {
-                let Pk::Text(b, _) = &p.k else { continue };
+                let (b, sep) = match &p.k {
+                    Pk::Cell(b, _, true) => (b, '\t'),
+                    Pk::Text(b, _) | Pk::Cell(b, _, false) => (b, '\n'),
+                    _ => continue,
+                };
                 if let Some((from, to)) = self.selected_in(b, m.id, n) {
-                    text.push(text::slice(b, from, to));
+                    if !first {
+                        text.push(sep);
+                    }
+                    text.push_str(&text::slice(b, from, to, self.revealed.contains(&m.id)));
+                    first = false;
                 }
             }
-            let text = text.join("\n");
             if text.is_empty() {
                 continue;
             }
@@ -3325,8 +3342,8 @@ impl App {
         }
         let size = t.fonts.size * self.scale * self.cfg.size(Sz::Text);
         for m in &s.hits[self.lay.found.0.len().min(s.hits.len())..] {
-            let said =
-                crate::polls::brief(m).unwrap_or_else(|| text::plain(m.displayed(), &|s| self.d.mention(s, guild).0));
+            let said = crate::polls::brief(m)
+                .unwrap_or_else(|| text::plain(&self.cfg.display, m.displayed(), &|s| self.d.mention(s, guild).0));
             let mut body = self.veil(&said).into_owned();
             if body.trim().is_empty() {
                 body = match (m.attachments.first(), m.embeds.first()) {
@@ -3390,7 +3407,7 @@ impl App {
                 self.d.guild(guild).and_then(|g| g.color_of(m.author.id)).map(|r| t.readable(r)).unwrap_or(c.bright);
             let name = if m.webhook_id == 0 { self.d.user_name(m.author.id, guild) } else { m.author.display().into() };
             let nw = self.txt(cv, &name, r.x + pad, cy, w / 2, Face::Name, col);
-            let when = crate::when(unix_secs(m.id));
+            let when = self.cfg.display.when(unix_secs(m.id));
             let place = if guild == 0 { when } else { format!("#{}  {when}", self.d.chan_name(m.channel_id)) };
             let px = r.x + pad + nw + gap;
             self.txt(cv, &place, px, cy, r.right() - px - gap, Face::Small, c.muted);
@@ -3671,10 +3688,11 @@ impl App {
             head(&mut out, &mut y, "They only show the rest of their profile to people they know.");
         }
         if let Some(o) = pr.timezone_offset {
-            let there = crate::utc_clock(crate::now() + o as i64 * 60);
+            let there = self.cfg.display.utc_clock(crate::now() + o as i64 * 60);
             head(&mut out, &mut y, &format!("Local time {there}"));
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-            let left = 60_000 - now.as_millis() as u64 % 60_000;
+            let interval = if self.cfg.display.seconds { 1_000 } else { 60_000 };
+            let left = interval - now.as_millis() as u64 % interval;
             let wake = Instant::now() + Duration::from_millis(left);
             self.minute = Some(self.minute.map_or(wake, |t| t.min(wake)));
         }

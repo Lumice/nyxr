@@ -1019,8 +1019,11 @@ impl App {
         let pickable = open && !quiet && !bars;
         let voters = bars && self.sees_voters(p, m.channel_id, now);
 
-        let runs: Vec<Run> =
-            text::parse(&p.question).into_iter().flat_map(|b| b.runs).map(|r| Run { st: r.st | BOLD, ..r }).collect();
+        let runs: Vec<Run> = text::parse_with(&self.cfg.display, &p.question)
+            .into_iter()
+            .flat_map(|b| b.runs)
+            .map(|r| Run { st: r.st | BOLD, ..r })
+            .collect();
         let q = self.rich(&runs, t.fonts.size, c.bright, inner, guild, false);
         let h = q.h;
         out.push(Part { r: Rect::new(ix, y, inner, h), k: Pk::Text(q, c.bright), act: None });
@@ -1074,7 +1077,8 @@ impl App {
                 tx += es + self.px(6.0);
             }
             let room = (ix + inner - tx - pct_w - n_w - self.px(8.0)).max(self.px(40.0));
-            let runs: Vec<Run> = text::parse(&a.text).into_iter().flat_map(|b| b.runs).collect();
+            let runs: Vec<Run> =
+                text::parse_with(&self.cfg.display, &a.text).into_iter().flat_map(|b| b.runs).collect();
             let col = if won { c.bright } else { c.text };
             let label = self.rich(&runs, t.fonts.size, col, room, guild, false);
             let h = (label.h + self.px(14.0)).max(self.px(34.0 * k));

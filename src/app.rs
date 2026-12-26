@@ -1899,7 +1899,7 @@ impl App {
             }
             return;
         }
-        if let Some(why) = self.d.silenced(self.chan) {
+        if let Some(why) = self.why_silenced(self.chan) {
             return self.say(why);
         }
         let wait = self.slow_left(self.chan);
@@ -3092,6 +3092,13 @@ impl App {
             Ev::Clipboard(Clip::Text(t)) if matches!(self.popup, Some(Popup::Verify(_))) => {
                 drop(zeroize::Zeroizing::new(t));
             }
+            Ev::Input(target, ev) => {
+                if self.input_target() == target {
+                    self.on_ev(*ev);
+                } else if self.screen == Screen::Main {
+                    self.say("The destination changed. Paste or attach again.");
+                }
+            }
             Ev::Clipboard(_) if matches!(self.popup, Some(Popup::Verify(_))) => {}
             Ev::Clipboard(Clip::Text(t)) => self.pasted(&t),
             Ev::Clipboard(Clip::File { name, data }) => {
@@ -3137,6 +3144,9 @@ impl App {
     }
 
     fn accept_file(&mut self, name: String, data: crate::upload::Source) {
+        if matches!(self.popup, Some(Popup::Profile(_))) {
+            return self.say("Open the direct chat to attach files.");
+        }
         match self.no_files() {
             Some(why) => self.say(why),
             None => self.add_file(name, data),
@@ -3612,7 +3622,7 @@ impl App {
             None if c.kind == 3 => format!("{who} in {}", self.d.chan_name(c.id)),
             None => who,
         };
-        let body = crate::notify::preview(&self.d, m, self.cfg.preview);
+        let body = crate::notify::preview(&self.d, m, self.cfg.preview, &self.cfg.display);
         let sound = self.cfg.message_sounds
             && self.cfg.sound_volume > 0
             && (!crate::os::SYSTEM_SOUND || self.sounds.due(crate::voice::Cue::Message, Instant::now()));
@@ -4099,7 +4109,7 @@ impl App {
             Act::HookCopy(id) => self.hook_copy(id),
             Act::HookPicture(id, choose) => self.hook_picture(id, choose),
             Act::Attach if self.headless => self.pick(true, crate::attach::attached),
-            Act::Attach => crate::pick_files(self.net.tx.clone(), true, None),
+            Act::Attach => crate::pick_files(self.input_tx(), true, None),
             Act::ShowFile(id) => self.show_waiting(id),
             Act::Save(url, name) => self.save_file(url, name),
             Act::FileMenu(id) => self.file_menu(id),
@@ -4506,8 +4516,9 @@ impl App {
             let text = crate::system::line(&m, &self.d, guild).into_iter().map(|r| r.text).collect();
             items.push(("Copy text".into(), Act::CopyText(text)));
         } else if !source.is_empty() {
-            let text =
-                text::readable(&self.veil(&source), self.revealed.contains(&id), &|s| self.d.mention(s, guild).0);
+            let text = text::readable(&self.cfg.display, &self.veil(&source), self.revealed.contains(&id), &|s| {
+                self.d.mention(s, guild).0
+            });
             let different = text != source;
             items.push(("Copy text".into(), Act::CopyText(text)));
             if different {
@@ -5128,7 +5139,7 @@ impl App {
 
     pub fn paste(&self) {
         if !self.headless {
-            crate::paste(self.net.tx.clone());
+            crate::paste(self.input_tx());
         }
     }
 

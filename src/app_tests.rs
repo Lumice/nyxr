@@ -104,6 +104,139 @@ impl Desk {
 }
 
 #[test]
+fn pasting_an_attachment_in_a_profile_never_adds_it_to_the_channel() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.typed("channel draft");
+    d.a.act(Act::Profile(MIRA));
+    d.paint();
+    d.a.pasted("private note");
+    d.on(crate::attach::attached("private.png".into(), vec![1]));
+    d.a.act(Act::Close);
+    assert!(d.a.files.is_empty());
+    assert_eq!(d.a.ed_text, "channel draft");
+    d.a.undo_text(false);
+    assert!(d.a.ed_text.is_empty());
+}
+
+#[test]
+fn late_pastes_and_files_do_not_follow_focus() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.typed("draft");
+    let channel = d.a.input_tx();
+    d.a.act(Act::Profile(MIRA));
+    d.paint();
+    let profile = d.a.input_tx();
+    d.a.act(Act::Close);
+    profile(Ev::Clipboard(Clip::Text("private".into())));
+    let next = |d: &Desk| d.ev.try_iter().find(|e| matches!(e, Ev::Input(..))).unwrap();
+    d.on(next(&d));
+    assert_eq!(d.a.ed_text, "draft");
+    d.a.begin_edit(999, "editing", vec![]);
+    channel(Ev::Clipboard(Clip::Text("late".into())));
+    d.on(next(&d));
+    assert_eq!(d.a.ed_text, "editing");
+    d.a.end_edit();
+    d.open(RANDOM, 990..1001);
+    channel(crate::attach::attached("private.txt".into(), vec![1]));
+    d.on(next(&d));
+    assert!(d.a.files.is_empty());
+    d.a.undo_text(false);
+    assert!(d.a.ed_text.is_empty());
+    d.a.open(GENERAL);
+    channel(Ev::Clipboard(Clip::Text(" here".into())));
+    d.on(next(&d));
+    assert_eq!(d.a.ed_text, "draft here");
+}
+
+#[test]
+fn finishing_a_forum_upload_keeps_files_renamed_in_the_meantime() {
+    let mut d = desk();
+    d.a.open(FORUM);
+    d.a.write_post(true);
+    d.a.typed("Trail");
+    d.a.add_file("old.txt".into(), crate::upload::Source::Memory(Arc::new(vec![1])));
+    d.a.submit_post();
+    assert!(d.a.posting.contains_key(&FORUM));
+    d.a.rename_file(d.a.files[0].id, "new.txt".into());
+    let post = Channel { id: 501, parent_id: FORUM, guild_id: TEA, kind: 11, ..Default::default() };
+    d.a.posted(FORUM, Ok(Box::new(post)));
+    assert_eq!(d.a.chan, FORUM);
+    assert_eq!(d.a.files[0].name, "new.txt");
+    assert!(d.a.d.channels.contains_key(&501));
+}
+
+#[test]
+fn adjacent_markdown_blocks_leave_space_between_their_borders() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let mut m = msg(1001, GENERAL, ME);
+    m.content = "> [!WARNING] High water\nStop|Distance\n---|---\nMeadow|3 km\n>>> Stay safe".into();
+    d.on(Ev::Create(Box::new(m)));
+    d.paint();
+    let at = |s| d.a.find_text(s).unwrap();
+    let pad = d.a.px(6.0);
+    assert!(at("Stop").y - pad > at("High water").bottom());
+    assert_eq!(at("Meadow").y - at("Stop").bottom(), 2 * pad - d.a.px(1.0));
+    assert!(at("Stay safe").y > at("Meadow").bottom() + pad);
+}
+
+#[test]
+fn selecting_table_cells_keeps_columns_and_stops_at_the_fold() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let mut m = msg(1001, GENERAL, ME);
+    m.content = format!("A|B|C\n-|-|-\nx||z\n```\n{}hidden\n```", "visible\n".repeat(12));
+    d.on(Ev::Create(Box::new(m)));
+    d.paint();
+    let passage = |s| {
+        let r = d.a.find_text(s).unwrap();
+        d.a.passage(r.x, r.y + r.h / 2).unwrap()
+    };
+    let first = passage("A").0;
+    let last = passage("visible").1;
+    for range in [(first, last), (last, first)] {
+        d.a.sel = Some(range);
+        assert_eq!(d.a.selected(), format!("A\tB\tC\nx\t\tz\n{}", "visible\n".repeat(12).trim_end()));
+    }
+}
+
+#[test]
+fn copying_a_selection_respects_the_spoilers_in_each_message() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let mut m = msg(1001, GENERAL, ME);
+    m.content = "Before ||hidden <@2>|| after".into();
+    d.on(Ev::Create(Box::new(m)));
+    d.paint();
+    let r = d.a.find_text("Before").unwrap();
+    d.a.sel = d.a.passage(r.x, r.y + r.h / 2);
+    assert_eq!(d.a.selected(), "Before ▒▒▒ after");
+    d.a.revealed.insert(1001);
+    assert_eq!(d.a.selected(), format!("Before hidden @{} after", d.a.d.user_name(MIRA, TEA)));
+}
+
+#[test]
+fn timestamps_follow_the_chat_clock_when_it_changes() {
+    use crate::view::display::Change;
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let mut m = msg(1001, GENERAL, ME);
+    m.content = "Meet <t:1700000003:t> and <t:1700000003:F>".into();
+    d.on(Ev::Create(Box::new(m)));
+    d.paint();
+    for change in [Change::Twelve(true), Change::Seconds] {
+        d.a.chat_change(change);
+        d.a.all();
+        d.paint();
+        let clock = d.a.cfg.display.clock(1700000003);
+        assert!(d.a.find_text(&format!("Meet {clock} and")).is_some());
+        assert!(d.a.find_text(&format!("{}, {clock}", crate::date(1700000003))).is_some());
+    }
+}
+
+#[test]
 fn show_more_anchors_the_first_line_and_lasts_for_this_visit() {
     for code in [false, true] {
         let mut d = desk();
@@ -922,6 +1055,10 @@ fn the_clock_of_a_profile_goes_on() {
     d.on(Ev::Profile { user: MIRA, guild: TEA, res: Ok(Box::new(from(profile))) });
     d.paint();
     assert!(d.a.minute.unwrap() <= Instant::now() + Duration::from_secs(60));
+    d.a.chat_change(crate::view::display::Change::Seconds);
+    d.a.all();
+    d.paint();
+    assert!(d.a.minute.unwrap() <= Instant::now() + Duration::from_secs(1));
     d.a.minute = Some(Instant::now());
     d.a.dirty = Rect::default();
     d.a.tick();
@@ -1680,6 +1817,23 @@ fn quick_reactions_use_available_favourites_without_moving_reply() {
 }
 
 #[test]
+fn quick_and_typed_reactions_use_the_picker_tone_unless_given_one() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.d.prefs.tone = 5;
+    d.a.d.prefs.emoji = vec!["unicode:wave".into()];
+    let quick = d.a.quick_reactions(1);
+    let wave = emojis::get_by_shortcode("wave").unwrap();
+    let dark = wave.with_skin_tone(emojis::SkinTone::Dark).unwrap().as_str();
+    assert_eq!(quick[0].name, dark);
+    assert!(d.a.shorthand("+:wave:"));
+    assert!(d.a.shorthand("+:wave::skin-tone-3:"));
+    let reactions = &d.a.log().msgs.last().unwrap().reactions;
+    assert_eq!(reactions[0].emoji.name, dark);
+    assert_eq!(reactions[1].emoji.name, wave.with_skin_tone(emojis::SkinTone::Medium).unwrap().as_str());
+}
+
+#[test]
 fn reaction_shorthand_adds_once_and_prefers_a_reply() {
     let mut d = desk();
     d.open(GENERAL, 990..1001);
@@ -2058,6 +2212,8 @@ fn writing_continues_lists_and_quotes_except_in_code() {
         ("> hello", "> hello\n> "),
         ("* one\n* ", "* one\n"),
         ("not - a", "not - a\n"),
+        ("+ ", "+ \n"),
+        ("+ one", "+ one\n"),
         ("```\n- a", "```\n- a\n"),
     ] {
         d.a.set_editor(before);

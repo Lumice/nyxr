@@ -17,7 +17,7 @@ impl App {
                     .or_else(|| emojis::get(name))
                     .or_else(|| crate::text::emoji_named(name).and_then(emojis::get));
                 let Some(e) = found else { continue };
-                Emoji { name: e.as_str().into(), ..Default::default() }
+                Emoji { name: prefs.toned(e.as_str()).into(), ..Default::default() }
             } else {
                 let Some(id) = crate::prefs::last_id(key) else { continue };
                 let allowed = self.d.guilds.iter().filter(|g| self.d.may_use_emoji(self.chan, g.id));

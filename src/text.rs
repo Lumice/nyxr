@@ -2,6 +2,7 @@
 
 use crate::canvas::{Canvas, Color, Rect};
 use crate::model::{Emoji, Id};
+use crate::view::display::Display;
 use cosmic_text::{
     fontdb, Attrs, Buffer, Color as CtColor, Ellipsize, EllipsizeHeightLimit, Fallback, Family, FontSystem, Metrics,
     PlatformFallback, Shaping, Style, SwashCache, SwashContent, Weight, Wrap,
@@ -100,7 +101,7 @@ fn push(out: &mut Vec<Run>, text: &str, st: u8, span: Option<Span>) {
 }
 
 /// `<...>` tokens: mentions, custom emoji, timestamps and bare links.
-fn angle(s: &str) -> Option<(usize, String, Span)> {
+fn angle(display: &Display, s: &str) -> Option<(usize, String, Span)> {
     let end = s.find('>')?;
     let t = &s[1..end];
     let n = end + 1;
@@ -117,7 +118,7 @@ fn angle(s: &str) -> Option<(usize, String, Span)> {
         return (!t.contains(char::is_whitespace)).then(|| (n, t.to_string(), Span::Link(t.to_string())));
     }
     if let Some(r) = t.strip_prefix("t:") {
-        let (label, span) = stamp::parse(r)?;
+        let (label, span) = stamp::parse(display, r)?;
         return Some((n, label, span));
     }
     let (animated, r) = match t.strip_prefix("a:") {
@@ -145,7 +146,7 @@ fn link_len(s: &str) -> usize {
     n
 }
 
-fn inline(s: &str, st: u8, span: Option<&Span>, depth: u8, out: &mut Vec<Run>) {
+fn inline(display: &Display, s: &str, st: u8, span: Option<&Span>, depth: u8, out: &mut Vec<Run>) {
     let mut i = 0;
     let mut plain = 0;
     let mut prev = ' ';
@@ -180,7 +181,7 @@ fn inline(s: &str, st: u8, span: Option<&Span>, depth: u8, out: &mut Vec<Run>) {
                 }
             }
             '<' => {
-                if let Some((n, text, sp)) = angle(rest) {
+                if let Some((n, text, sp)) = angle(display, rest) {
                     flush(out);
                     out.push(Run { text, st, span: Some(sp.covered(span)) });
                     used = n;
@@ -213,7 +214,7 @@ fn inline(s: &str, st: u8, span: Option<&Span>, depth: u8, out: &mut Vec<Run>) {
                         let e = if m.len() == 2 && body[e + 2..].starts_with(&m[..1]) { e + 1 } else { e };
                         flush(out);
                         let sp = if m == "||" { Some(&Span::Spoiler) } else { span };
-                        inline(&body[..e], st | bit, sp, depth + 1, out);
+                        inline(display, &body[..e], st | bit, sp, depth + 1, out);
                         used = e + 2 * m.len();
                         break;
                     }
@@ -229,7 +230,7 @@ fn inline(s: &str, st: u8, span: Option<&Span>, depth: u8, out: &mut Vec<Run>) {
                         let web = ["https://", "http://", "fluxer:/"].iter().any(|s| u.starts_with(s));
                         if web && !label.is_empty() && !label.contains('\n') && !u.contains(char::is_whitespace) {
                             flush(out);
-                            inline(label, st, Some(&Span::Link(u.into()).covered(span)), depth + 8, out);
+                            inline(display, label, st, Some(&Span::Link(u.into()).covered(span)), depth + 8, out);
                             used = 1 + label.len() + 2 + url.len() + 1;
                         }
                     }
@@ -294,18 +295,23 @@ pub(crate) fn tinted(lang: &str, code: &str) -> Vec<Run> {
     out
 }
 
+/// For callers that only inspect the structure, such as link extraction.
 pub fn parse(src: &str) -> Vec<Block> {
+    parse_with(&Display::default(), src)
+}
+
+pub fn parse_with(display: &Display, src: &str) -> Vec<Block> {
     let mut out: Vec<Block> = Vec::new();
     let mut rest = src.trim_end();
     let mut para = String::new();
-    fn flush(p: &mut String, out: &mut Vec<Block>) {
+    let flush = |p: &mut String, out: &mut Vec<Block>| {
         if !p.is_empty() {
             let mut runs = Vec::new();
-            inline(p.trim_end_matches('\n'), 0, None, 0, &mut runs);
+            inline(display, p.trim_end_matches('\n'), 0, None, 0, &mut runs);
             out.push(Block { kind: Kind::Para, runs });
             p.clear();
         }
-    }
+    };
     while !rest.is_empty() {
         // A spoiler at the start of a line can contain whole blocks. Its
         // first closing pair ends it, so the inner parse cannot nest these.
@@ -313,7 +319,7 @@ pub fn parse(src: &str) -> Vec<Block> {
         {
             if inside.contains('\n') && !inside.trim().is_empty() {
                 flush(&mut para, &mut out);
-                for mut block in parse(inside.trim_matches('\n')) {
+                for mut block in parse_with(display, inside.trim_matches('\n')) {
                     for run in &mut block.runs {
                         run.span = Some(match run.span.take() {
                             Some(s) => Span::Hidden(Box::new(s)),
@@ -348,7 +354,7 @@ pub fn parse(src: &str) -> Vec<Block> {
         let line = &rest[..n];
         let t = line.trim_end_matches('\n');
         if t.contains('|') {
-            if let Some((rows, used)) = blocks::table(rest) {
+            if let Some((rows, used)) = blocks::table(display, rest) {
                 flush(&mut para, &mut out);
                 out.extend(rows);
                 rest = &rest[used..];
@@ -358,22 +364,22 @@ pub fn parse(src: &str) -> Vec<Block> {
         if let Some(body) = rest.trim_start_matches(' ').strip_prefix(">>> ") {
             flush(&mut para, &mut out);
             let mut runs = Vec::new();
-            inline(body, 0, None, 0, &mut runs);
+            inline(display, body, 0, None, 0, &mut runs);
             out.push(Block { kind: Kind::Quote, runs });
             break;
         }
         if let Some((kind, body)) = blocks::heading(t) {
             flush(&mut para, &mut out);
             let mut runs = Vec::new();
-            inline(body, if kind == Kind::Small { 0 } else { BOLD }, None, 0, &mut runs);
+            inline(display, body, if kind == Kind::Small { 0 } else { BOLD }, None, 0, &mut runs);
             out.push(Block { kind, runs });
         } else if let Some(body) = t.trim_start().strip_prefix("> ") {
             flush(&mut para, &mut out);
-            if let Some(alert) = blocks::alert(body) {
+            if let Some(alert) = blocks::alert(display, body) {
                 out.push(alert);
             } else {
                 let mut runs = Vec::new();
-                inline(body, 0, None, 0, &mut runs);
+                inline(display, body, 0, None, 0, &mut runs);
                 match out.last_mut() {
                     Some(l) if matches!(l.kind, Kind::Quote | Kind::Alert(_)) => {
                         l.runs.push(Run { text: "\n".into(), st: 0, span: None });
@@ -382,7 +388,7 @@ pub fn parse(src: &str) -> Vec<Block> {
                     _ => out.push(Block { kind: Kind::Quote, runs }),
                 }
             }
-        } else if let Some(item) = blocks::item(t) {
+        } else if let Some(item) = blocks::item(display, t) {
             flush(&mut para, &mut out);
             out.push(item);
         } else {
@@ -395,14 +401,14 @@ pub fn parse(src: &str) -> Vec<Block> {
 }
 
 /// One line of plain text for previews and notifications.
-pub fn plain(src: &str, name: &dyn Fn(&Span) -> String) -> String {
-    readable(src, false, name).replace('\n', " ").trim().into()
+pub fn plain(display: &Display, src: &str, name: &dyn Fn(&Span) -> String) -> String {
+    readable(display, src, false, name).replace('\n', " ").trim().into()
 }
 
 /// Keep paragraph breaks and code indentation when copying a message.
-pub fn readable(src: &str, shown: bool, name: &dyn Fn(&Span) -> String) -> String {
+pub fn readable(display: &Display, src: &str, shown: bool, name: &dyn Fn(&Span) -> String) -> String {
     let mut s = String::new();
-    for (i, b) in parse(src).into_iter().enumerate() {
+    for (i, b) in parse_with(display, src).into_iter().enumerate() {
         if i > 0 {
             s.push('\n');
         }
@@ -1196,7 +1202,7 @@ fn glyphs(
 }
 
 /// The text between two places, with emoji pictures written as `:name:`.
-pub fn slice(t: &TextBlock, from: cosmic_text::Cursor, to: cosmic_text::Cursor) -> String {
+pub fn slice(t: &TextBlock, from: cosmic_text::Cursor, to: cosmic_text::Cursor, shown: bool) -> String {
     let mut out = String::new();
     for (n, line) in t.buf.lines.iter().enumerate().take(to.line + 1).skip(from.line) {
         if n > from.line {
@@ -1204,6 +1210,7 @@ pub fn slice(t: &TextBlock, from: cosmic_text::Cursor, to: cosmic_text::Cursor) 
         }
         let a = if n == from.line { from.index } else { 0 };
         let b = if n == to.line { to.index } else { usize::MAX };
+        let mut hidden = false;
         for (i, c) in line.text().char_indices().filter(|(i, _)| (a..b).contains(i)) {
             match line
                 .attrs_list()
@@ -1211,11 +1218,19 @@ pub fn slice(t: &TextBlock, from: cosmic_text::Cursor, to: cosmic_text::Cursor) 
                 .metadata
                 .checked_sub(1)
                 .and_then(|m| t.spans.get(m))
-                .map(|s| s.visible(true))
+                .map(|s| s.visible(shown))
             {
+                Some(Span::Spoiler) if !shown => {
+                    if !hidden {
+                        out.push_str("▒▒▒");
+                    }
+                    hidden = true;
+                    continue;
+                }
                 Some(Span::Emoji(e)) => out.push_str(&format!(":{}:", e.name)),
                 _ => out.push(c),
             }
+            hidden = false;
         }
     }
     out
@@ -1312,9 +1327,9 @@ mod tests {
     #[test]
     fn spoilers_cover_links_mentions_and_pictures() {
         let s = "||<@12> <@&21> <#4> @everyone <:hi:9> [secret](https://a.b) <https://a.b>||";
-        assert!(plain(s, &|_| "name".into()).chars().all(|c| c == '▒'));
+        assert!(plain(&Display::default(), s, &|_| "name".into()).chars().all(|c| c == '▒'));
         let blocks = "||\n# Secret\n```rust\nlet answer = 42;\n```\n||";
-        assert!(!plain(blocks, &|_| String::new()).contains("42"));
+        assert!(!plain(&Display::default(), blocks, &|_| String::new()).contains("42"));
         assert_eq!(parse(blocks)[1].kind, Kind::Code);
         let b = &parse(s)[0];
         let spans = || b.runs.iter().map(|r| r.span.as_ref().unwrap());
@@ -1328,9 +1343,9 @@ mod tests {
     fn copied_text_keeps_breaks_and_names_without_markers() {
         let s = "# A\n**Hi** <@12> <:nod:9> [here](https://a.b) ||secret||\n```py\nx\n  y\n```";
         let names = |_: &Span| "@Ada".to_string();
-        assert_eq!(readable(s, false, &names), "A\nHi @Ada :nod: here ▒▒▒\nx\n  y");
-        assert_eq!(readable(s, true, &names), "A\nHi @Ada :nod: here secret\nx\n  y");
-        assert_eq!(plain(s, &names), "A Hi @Ada :nod: here ▒▒▒ x   y");
+        assert_eq!(readable(&Display::default(), s, false, &names), "A\nHi @Ada :nod: here ▒▒▒\nx\n  y");
+        assert_eq!(readable(&Display::default(), s, true, &names), "A\nHi @Ada :nod: here secret\nx\n  y");
+        assert_eq!(plain(&Display::default(), s, &names), "A Hi @Ada :nod: here ▒▒▒ x   y");
     }
 
     #[test]
@@ -1415,7 +1430,7 @@ mod tests {
 
     #[test]
     fn names_of_emoji_in_messages() {
-        let say = |s: &str| plain(s, &|_| String::new());
+        let say = |s: &str| plain(&Display::default(), s, &|_| String::new());
         assert_eq!(say("I :heart: it, :slight_smile:"), "I ❤\u{fe0f} it, 🙂");
         assert_eq!(
             say("a:heart:b `:heart:` \\:heart: :nope: 12:30:45 ::"),

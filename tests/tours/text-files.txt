@@ -24,3 +24,25 @@ theme dusk
 wait 300
 check collapsed
 shot dusk.png
+# The file and the code above it both have a Show more button.
+size 1100 1000
+type !both
+key enter
+wait 1000
+hover ShowMore(
+hover-text First file line
+press ExpandText(*45678901234567)
+wait 300
+hover-text First file line
+press ShowMore(
+wait 300
+hover-text End of code
+check both-open
+shot both-open.png
+wheel -90000
+wait 500
+hover-text Last file line
+press ExpandText(*45678901234567)
+wait 300
+hover-text End of code
+check just-code

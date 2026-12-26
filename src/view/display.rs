@@ -15,7 +15,7 @@ pub struct Display {
     /// What the reader chose, comfortable and compact.
     gaps: [Option<usize>; 2],
     twelve: bool,
-    seconds: bool,
+    pub(super) seconds: bool,
     pub underline: bool,
     pub previews: bool,
     pub uploads: bool,
@@ -122,13 +122,42 @@ impl Display {
         self.time(hour, minute, secs.rem_euclid(60))
     }
 
+    /// The instant has already been shifted to the profile's time zone.
+    pub(super) fn utc_clock(&self, secs: i64) -> String {
+        let s = secs.rem_euclid(86400) as i32;
+        self.time(s / 3600, s / 60 % 60, i64::from(s % 60))
+    }
+
+    pub fn when(&self, secs: i64) -> String {
+        let day = crate::day_name(secs);
+        if day == "today" {
+            self.clock(secs)
+        } else {
+            day
+        }
+    }
+
+    pub fn full_time(&self, secs: i64) -> String {
+        format!("{}, {}", crate::date(secs), self.clock(secs))
+    }
+
+    /// Long timestamp styles and exact time hints always include seconds.
+    pub fn exact_clock(&self, secs: i64) -> String {
+        let (_, hour, minute, ..) = crate::local(secs);
+        self.format_time(hour, minute, secs.rem_euclid(60), true)
+    }
+
     pub(super) fn time(&self, hour: i32, minute: i32, second: i64) -> String {
+        self.format_time(hour, minute, second, self.seconds)
+    }
+
+    fn format_time(&self, hour: i32, minute: i32, second: i64, seconds: bool) -> String {
         let mut s = if self.twelve {
             format!("{}:{minute:02}", (hour + 11) % 12 + 1)
         } else {
             format!("{hour:02}:{minute:02}")
         };
-        if self.seconds {
+        if seconds {
             use std::fmt::Write;
             let _ = write!(s, ":{second:02}");
         }
@@ -300,6 +329,8 @@ mod tests {
         d.save(&mut t);
         let mut d = Display::load(&t);
         assert_eq!(d.time(0, 3, 5), "12:03:05 AM");
+        assert_eq!(d.utc_clock(-1), "11:59:59 PM");
+        assert_eq!(d.utc_clock(43201), "12:00:01 PM");
         assert_eq!(d.time(12, 0, 0), "12:00:00 PM");
         assert_eq!(d.time(23, 59, 59), "11:59:59 PM");
         assert_eq!(d.gap(14), 8.0);
