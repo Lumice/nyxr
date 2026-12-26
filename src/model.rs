@@ -730,6 +730,8 @@ pub struct VoiceState {
     pub self_deaf: bool,
     pub self_stream: bool,
     #[serde(deserialize_with = "nul")]
+    pub viewer_stream_keys: Vec<String>,
+    #[serde(deserialize_with = "nul")]
     pub self_video: bool,
     /// These two together say what someone does in a stage, see `part`.
     pub suppress: bool,

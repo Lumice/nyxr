@@ -38,7 +38,10 @@ pub enum Sign {
     Float,
     Dock,
     Stop,
-    Volume,
+    CallSound,
+    MuteStream,
+    UnmuteStream,
+    MutedHere,
     Record,
     PlayAudio,
     Pause,
@@ -373,7 +376,10 @@ impl Sign {
             Sign::StopAudio => {
                 ("stop", "Stop audio", None, &[Full(&[(5., 5.), (19., 5.), (19., 19.), (5., 19.), (5., 5.)])])
             }
-            Sign::Volume => ("volume", "Stream volume", None, SPEAKER),
+            Sign::CallSound => ("audio", "Call volume and devices", None, SPEAKER),
+            Sign::MuteStream => ("mute", "Mute stream", None, SPEAKER),
+            Sign::UnmuteStream => ("sound", "Unmute stream", None, Sign::Silent.row().3),
+            Sign::MutedHere => ("muted", "Muted for you", None, Sign::Silent.row().3),
             Sign::Stop => ("stop", "Stop watching", None, CROSS),
             Sign::Mute => ("mute", "Mute", Some(Cmd::Mute), MIC),
             Sign::Unmute => ("unmute", "Unmute", Some(Cmd::Mute), NO_MIC),
@@ -590,7 +596,7 @@ impl App {
 mod tests {
     use super::*;
 
-    const ALL: [Sign; 59] = [
+    const ALL: [Sign; 62] = [
         Sign::Favourites,
         Sign::Messages,
         Sign::Add,
@@ -617,7 +623,10 @@ mod tests {
         Sign::Float,
         Sign::Dock,
         Sign::Stop,
-        Sign::Volume,
+        Sign::CallSound,
+        Sign::MuteStream,
+        Sign::UnmuteStream,
+        Sign::MutedHere,
         Sign::Record,
         Sign::PlayAudio,
         Sign::Pause,

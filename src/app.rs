@@ -330,6 +330,11 @@ pub enum Act {
     WatchFit,
     WatchMenu,
     WatchVolume,
+    LocalMute(Id),
+    CallSound,
+    Viewers,
+    Viewer(Id),
+    PickDevice(bool),
     /// How loud someone is, as a row to drag in.
     Volume(Id),
     Device(Box<crate::calls::Device>),
@@ -734,6 +739,8 @@ pub struct Config {
     pub smooth: bool,
     /// How loud the own voice is sent, in percent.
     pub gain: i32,
+    pub output: i32,
+    pub lift: bool,
     /// Whether a key has to be held to be heard, and which.
     pub push: bool,
     pub talk_key: String,
@@ -744,6 +751,7 @@ pub struct Config {
     pub sound_volume: i32,
     /// How loud people are, in percent, where that isn't 100.
     pub volumes: HashMap<Id, i32>,
+    pub local_mutes: HashSet<Id>,
     /// The kinds of mention the inbox leaves out, as bits.
     pub inbox_off: u8,
     /// The reasons a moderator gave last.
@@ -801,12 +809,17 @@ impl Config {
             },
             smooth: on("smooth"),
             gain: loud("microphone_volume"),
+            output: loud("call_volume"),
+            lift: t.get("lift_quiet_voices").and_then(|v| v.as_bool()).unwrap_or(false),
             push: t.get("push_to_talk").and_then(|v| v.as_bool()).unwrap_or(false),
             talk_key: s("talk_key").unwrap_or_else(|| "ControlRight".into()),
             call_sounds: on("call_sounds"),
             message_sounds: on("message_sounds"),
             movie_volume: loud("video_volume").min(100),
             sound_volume: loud("sound_volume"),
+            local_mutes: (t.get("local_mutes").and_then(|v| v.as_array()).into_iter().flatten())
+                .filter_map(|v| v.as_str()?.parse().ok())
+                .collect(),
             volumes: (t.get("volumes").and_then(|v| v.as_table()).into_iter().flatten())
                 .filter_map(|(u, v)| Some((u.parse().ok()?, v.as_integer()?.clamp(0, 200) as i32)))
                 .collect(),
@@ -846,6 +859,9 @@ impl Config {
         t.insert("been".into(), been.into());
         let volumes: toml::Table = self.volumes.iter().map(|(u, v)| (u.to_string(), i64::from(*v).into())).collect();
         t.insert("volumes".into(), volumes.into());
+        let mut muted: Vec<_> = self.local_mutes.iter().map(Id::to_string).collect();
+        muted.sort();
+        t.insert("local_mutes".into(), muted.into());
         t.insert("keys".into(), self.keys.save().into());
         for (k, v) in [("microphone", &self.mic), ("speakers", &self.out)] {
             t.insert(k.into(), v.clone().into());
@@ -868,6 +884,8 @@ impl Config {
         t.insert("smooth".into(), self.smooth.into());
         t.insert("auto_update".into(), self.auto_update.into());
         t.insert("microphone_volume".into(), i64::from(self.gain).into());
+        t.insert("call_volume".into(), i64::from(self.output).into());
+        t.insert("lift_quiet_voices".into(), self.lift.into());
         t.insert("push_to_talk".into(), self.push.into());
         t.insert("talk_key".into(), self.talk_key.clone().into());
         t.insert("call_sounds".into(), self.call_sounds.into());
@@ -2282,10 +2300,7 @@ impl App {
             Ev::Stage(e) => self.stage_ev(e),
             Ev::Voice(no, n) => self.voice_news(no, n),
             Ev::Level(l) => self.level(l),
-            Ev::Devices(d) => {
-                self.voice.devices = d;
-                self.all();
-            }
+            Ev::Devices(d) => self.devices_found(d),
             Ev::Update(mut p) => {
                 if let Some(text) = &p.content {
                     self.pending.retain(|q| q.edit != Some(p.id) || q.body["content"].as_str() != Some(text.as_str()));
@@ -2800,6 +2815,7 @@ impl App {
                 }
                 self.d.heard_of(v);
             }
+            self.viewers_changed();
         }
         self.d.stages.retain(|c, _| self.d.channels.get(c).is_some_and(|c| c.guild_id != g.id));
         self.d.put_stages(g.stage_instances, g.stage_counts);
@@ -3282,10 +3298,14 @@ impl App {
             Act::WatchFloat(on) => self.watch_float(on),
             Act::WatchFit => self.watch_fit(),
             Act::WatchVolume => self.watch_volume(),
+            Act::LocalMute(u) => self.local_mute(u),
             Act::WatchMenu => {
                 let items = self.watch_items();
                 self.popup = Some(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
             }
+            Act::CallSound => self.call_sound(),
+            Act::Viewers => self.show_viewers(self.mouse),
+            Act::PickDevice(mic) => self.pick_device(mic),
             Act::Device(d) => self.set_device(*d),
             Act::Bookmark(a) => self.bookmark_act(a),
             Act::Inbox(d) => self.inbox_act(d),
@@ -3775,7 +3795,7 @@ impl App {
                     (s.tab, s.scroll) = (n, 0.0);
                 }
             }
-            Act::Profile(user) | Act::FullProfile(user) => {
+            Act::Profile(user) | Act::FullProfile(user) | Act::Viewer(user) => {
                 let guild = self.guild_of(self.chan);
                 self.under = None;
                 let old = match self.popup.take() {

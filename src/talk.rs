@@ -12,6 +12,7 @@ use crate::voice::Check;
 pub const MIC: Id = 1;
 pub const SOUNDS: Id = 2;
 pub const NOISE: Id = 3;
+pub const OUTPUT: Id = 4;
 
 /// Speaking without holding a key.
 const VAD: u8 = 25;

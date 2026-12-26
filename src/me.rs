@@ -53,6 +53,7 @@ pub enum Flip {
     Preview,
     Clean,
     Echo,
+    Lift,
     Icons,
     QuickReactions,
     Smooth,
@@ -368,6 +369,10 @@ impl App {
             Flip::Preview => self.cfg.preview = !self.cfg.preview,
             Flip::Clean => self.set_clean(),
             Flip::Echo => self.set_echo(),
+            Flip::Lift => {
+                self.cfg.lift = !self.cfg.lift;
+                self.set_playback();
+            }
             Flip::Icons => self.cfg.icons = !self.cfg.icons,
             Flip::QuickReactions => self.cfg.quick_reactions = !self.cfg.quick_reactions,
             Flip::Smooth => self.cfg.smooth = !self.cfg.smooth,
@@ -561,6 +566,9 @@ impl App {
                 }
                 v.push(switch("Keep the sound of my speakers out of it", self.cfg.echo, Act::Flip(Flip::Echo)));
                 v.extend(self.talk_rows());
+                v.push(head("What you hear"));
+                v.push(Line { text: "Call volume".into(), slide: Some(crate::talk::OUTPUT), ..Default::default() });
+                v.push(switch("Make quiet voices louder", self.cfg.lift, Act::Flip(Flip::Lift)));
                 for (title, mic, now) in [("Microphone", true, &self.cfg.mic), ("Speakers", false, &self.cfg.out)] {
                     v.push(head(title));
                     let device = |id: &str, name: &str| {

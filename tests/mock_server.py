@@ -833,6 +833,10 @@ class H(BaseHTTPRequestHandler):
                     emit("VOICE_STATE_UPDATE", in_voice(u, m[1], live(m[1])["guild_id"]))
                 part(USERS[2], m[1], True, "2026-01-01T00:00:00Z")
                 part(USERS[3], m[1], False)
+            if text == "!watchme":
+                v = next(v for v in VOICE.values() if v["user_id"] == ME["id"] and v["self_stream"])
+                key = f"{v['guild_id'] or 'dm'}:{v['channel_id']}:{v['connection_id']}"
+                emit("VOICE_STATE_UPDATE", in_voice(USERS[1], v["channel_id"], v["guild_id"], viewer_stream_keys=[key]))
             if text == "!cameras":
                 for i in [1, 2, 3, 5]:
                     emit("VOICE_STATE_UPDATE", in_voice(USERS[i], LOUNGE["id"], G0["id"], self_video=True, self_stream=i == 3))

@@ -64,6 +64,8 @@ pub struct Choice {
     pub push: bool,
     /// How loud the own voice is sent, in percent.
     pub gain: i32,
+    pub output: i32,
+    pub lift: bool,
     pub bits: i32,
     pub ports: Ports,
 }
@@ -72,6 +74,8 @@ pub struct Choice {
 pub enum News {
     /// Sound goes both ways.
     Live,
+    /// Round trip on the receiving media connection, when measured.
+    Latency(Option<Duration>),
     /// The connection broke and is being made again.
     Again,
     /// It is over, and why.
@@ -123,6 +127,8 @@ impl Call {
         shared.echo.store(choice.echo, Relaxed);
         shared.push.store(choice.push, Relaxed);
         shared.gain.store(choice.gain, Relaxed);
+        shared.output.store(choice.output, Relaxed);
+        shared.lift.store(choice.lift, Relaxed);
         shared.bits.store(choice.bits, Relaxed);
         let (orders, rx) = mpsc::channel();
         let (frames_tx, frames) = mpsc::channel();
@@ -194,6 +200,10 @@ impl Call {
     }
     pub fn gain(&self, percent: i32) {
         self.shared.gain.store(percent, Relaxed);
+    }
+    pub fn playback(&self, percent: i32, lift: bool) {
+        self.shared.output.store(percent, Relaxed);
+        self.shared.lift.store(lift, Relaxed);
     }
     pub fn bitrate(&self, bits: i32) {
         self.shared.bits.store(bits, Relaxed);
@@ -315,6 +325,8 @@ impl Leg {
             .enable_h264(can(video::Codec::H264))
             // A whole picture can take a few hundred packets.
             .set_reordering_size_video(500)
+            // Read the existing ICE keepalive measurements, also for listeners.
+            .set_stats_interval((side == Side::Down).then_some(Duration::from_secs(10)))
             // Better a short hole than everything after it late.
             .set_reordering_size_audio(4)
             .set_reordering_timeout_audio(Some(Duration::from_millis(40)))
@@ -1071,6 +1083,10 @@ impl Run {
             for e in std::mem::take(&mut leg.events) {
                 match e {
                     Event::Connected => leg.up = true,
+                    Event::PeerStats(stats) if s.live && leg.side == Side::Down => {
+                        let ping = stats.selected_candidate_pair.and_then(|p| p.current_round_trip_time);
+                        (self.tell)(News::Latency(ping.or(stats.rtt)));
+                    }
                     Event::KeyframeRequest(k) if leg.side == Side::Up => {
                         if let Some(v) = s.shares.iter().flatten().find(|v| v.mid == Some(k.mid)) {
                             v.whole();
@@ -1324,7 +1340,8 @@ mod tests {
         let grant =
             Grant { endpoint: v[0].into(), token: v[1].into(), key: Some(v[2].to_string()).filter(|k| k != "-") };
         let ports = Ports { tone: Some(v[3].parse().unwrap()), file: v[5].into(), ..Ports::default() };
-        let choice = Choice { bits: 64000, gain: 100, push: v.get(7).is_some(), ports, ..Choice::default() };
+        let choice =
+            Choice { bits: 64000, gain: 100, output: 100, push: v.get(7).is_some(), ports, ..Choice::default() };
         let cues = Arc::new(Cues::default());
         cues.volume.store(100, Relaxed);
         let began = Instant::now();

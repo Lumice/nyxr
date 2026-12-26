@@ -173,6 +173,7 @@ impl App {
                 for v in p.voice_states {
                     self.d.heard_of(VoiceState { guild_id: p.guild_id, channel_id: p.channel_id, ..v });
                 }
+                self.viewers_changed();
             }
             StageEv::Queued(q) => {
                 if let Some(c) = self.voice.call.as_mut().filter(|c| c.chan == q.channel_id) {

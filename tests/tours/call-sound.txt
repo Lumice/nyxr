@@ -1,0 +1,35 @@
+size 1180 820
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 1200
+press Voice(
+wait 900
+talking 1003
+press Watch(
+screen 1920 1080
+press WatchVolume
+slide Volume( 75
+release
+key esc
+press LocalMute(
+check muted stream
+shot muted-stream.png
+press-right Profile(1003)
+shot separate.png
+press LocalMute(1003)
+check both silent
+theme dusk
+shot muted-both.png
+press LocalMute(
+check stream restored
+theme page
+shot restored-stream.png
+press-right Profile(1003)
+shot unmute-here.png
+press LocalMute(1003)
+check voice restored
+press Leave

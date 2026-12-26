@@ -2,13 +2,16 @@
 //! calls that ring, and the bar at the bottom of the sidebar. The sound itself is
 //! in voice/.
 
+mod playback;
+mod viewers;
+
 use crate::admin::req;
 use crate::app::{Act, App, Data, Hit};
 use crate::canvas::{Canvas, Rect};
 use crate::icons::Sign;
 use crate::model::*;
 use crate::net::Ev;
-use crate::talk::{MIC, NOISE, SOUNDS};
+use crate::talk::{MIC, NOISE, OUTPUT, SOUNDS};
 use crate::view::Face;
 use crate::voice::{self, Choice, Cue, Grant, News, Ports};
 use serde::Deserialize;
@@ -75,6 +78,7 @@ pub struct InCall {
     /// Includes the picker. Only the current request may turn self_stream on.
     share: Option<u64>,
     sending: bool,
+    viewers: Vec<Id>,
     /// Our screen as the others see it, and where the window shows it.
     own: Option<Arc<voice::Screen>>,
     own_at: Rect,
@@ -87,6 +91,10 @@ pub struct InCall {
     share_seen: bool,
     /// Since when we have been told that we are in it.
     pub greeted: Option<Instant>,
+    /// First connection in this channel, including time spent reconnecting.
+    since: Option<Instant>,
+    minutes: u64,
+    ping: Option<u64>,
     /// When to stop waiting for Fluxer's answer.
     pub until: Option<Instant>,
     /// When to ask again to be let into a full stage.
@@ -102,8 +110,21 @@ impl InCall {
         self.stop_share();
         (self.chan, self.no, self.live, self.broken) = (chan, no, false, false);
         self.greeted = None;
+        (self.since, self.minutes, self.ping) = (None, 0, None);
         self.queued = None;
         self.until = Some(Instant::now() + ANSWER);
+    }
+
+    fn connection(&self) -> String {
+        let age = match self.minutes {
+            0 => "<1 min".into(),
+            m @ 1..60 => format!("{m} min"),
+            m => format!("{}h {:02}m", m / 60, m % 60),
+        };
+        match self.ping {
+            None => age,
+            Some(ms) => format!("{age} · {ms} ms"),
+        }
     }
 
     fn stop_share(&mut self) {
@@ -114,6 +135,7 @@ impl InCall {
         }
         self.own = None;
         self.sending = false;
+        self.viewers.clear();
         self.screen_sound = false;
     }
 
@@ -452,6 +474,7 @@ impl App {
                     moved: false,
                     share: None,
                     sending: false,
+                    viewers: vec![],
                     own: None,
                     own_at: Rect::default(),
                     screen_sound: false,
@@ -461,6 +484,9 @@ impl App {
                     camera_seen: false,
                     share_seen: false,
                     greeted: None,
+                    since: None,
+                    minutes: 0,
+                    ping: None,
                     until,
                     queued: None,
                 });
@@ -552,6 +578,8 @@ impl App {
             echo: self.cfg.echo,
             push: self.must_hold(chan),
             gain: self.cfg.gain,
+            output: self.cfg.output,
+            lift: self.cfg.lift,
             bits: rate(self.d.channels.get(&chan).map_or(0, |c| c.bitrate)),
             // Scripts must never listen in on anyone.
             ports: if self.headless { Ports::test() } else { ports },
@@ -561,7 +589,8 @@ impl App {
     /// Fluxer let us in.
     pub fn way_came(&mut self, w: Way) {
         let choice = self.choice(w.channel_id);
-        let volumes = self.cfg.volumes.iter().map(|(u, v)| (*u, *v as f32 / 100.0)).collect();
+        let volumes =
+            self.cfg.volumes.keys().chain(&self.cfg.local_mutes).map(|&u| (u, self.volume(u) as f32 / 100.0)).collect();
         let Some(c) = self.voice.call.as_mut().filter(|c| c.chan == w.channel_id) else { return };
         (c.conn, c.until, c.queued) = (w.connection_id, None, None);
         if w.endpoint.is_empty() || w.token.is_empty() {
@@ -596,12 +625,26 @@ impl App {
                 (c.live, c.broken) = (true, false);
                 let moved = std::mem::take(&mut c.moved);
                 if c.greeted.is_none() {
-                    c.greeted = Some(Instant::now());
+                    let now = Instant::now();
+                    c.greeted = Some(now);
+                    c.since.get_or_insert(now);
                     self.cue(Cue::Join);
                 }
                 if moved {
                     self.tell_voice();
                 }
+            }
+            News::Latency(ping) => {
+                let Some(since) = c.since.filter(|_| c.live) else { return };
+                let minutes = since.elapsed().as_secs() / 60;
+                let ms = ping.map(|d| d.as_millis() as u64);
+                if (minutes, ms) != (c.minutes, c.ping) {
+                    (c.minutes, c.ping) = (minutes, ms);
+                    if !self.voice.hidden {
+                        self.dirty = self.dirty.union(&self.area_side);
+                    }
+                }
+                return;
             }
             News::Camera(id, on) => {
                 if c.camera != Some(id) {
@@ -630,6 +673,7 @@ impl App {
                 }
                 if c.sending != on {
                     c.sending = on;
+                    self.viewers_changed();
                     self.tell_voice();
                     // The preview needs room, or gives it back.
                     self.all();
@@ -639,6 +683,7 @@ impl App {
                 c.stop_camera();
                 c.stop_share();
                 (c.live, c.broken) = (false, true);
+                c.ping = None;
                 let had = c.greeted.take().is_some();
                 self.voice.talking.clear();
                 if had {
@@ -721,6 +766,7 @@ impl App {
             }
             self.all();
             self.compare(before);
+            self.viewers_changed();
             self.check_watch();
         }
         if !ours {
@@ -754,6 +800,7 @@ impl App {
         if !over {
             self.compare(before);
         }
+        self.viewers_changed();
         self.check_watch();
         let rings = !over && c.ringing.contains(&self.d.me.id);
         let here = self.voice.call.as_ref().is_some_and(|c| c.chan == id);
@@ -814,6 +861,14 @@ impl App {
         a.into_iter().chain(b).chain(c).min()
     }
     pub fn voice_tick(&mut self, now: Instant) {
+        if let Some(crate::app::Popup::Menu { items, .. }) = &self.popup {
+            if matches!(items.first(), Some((_, Act::Viewer(_))))
+                && !self.voice.call.as_ref().is_some_and(|c| c.sending)
+            {
+                self.popup = None;
+                self.all();
+            }
+        }
         if self.voice.call.as_ref().is_some_and(|c| c.camera.is_some()) && !self.may_share() {
             self.stop_camera();
             self.say("You can no longer use a camera here.");
@@ -846,7 +901,11 @@ impl App {
 
     /// Takes another microphone or other speakers, also in the middle of a call.
     pub fn set_device(&mut self, d: Device) {
-        *(if d.mic { &mut self.cfg.mic } else { &mut self.cfg.out }) = d.id;
+        let current = if d.mic { &mut self.cfg.mic } else { &mut self.cfg.out };
+        if *current == d.id {
+            return;
+        }
+        *current = d.id;
         self.cfg.save();
         if let Some(s) = self.sound() {
             s.ports(self.choice(0).ports);
@@ -871,15 +930,50 @@ impl App {
             s.echo(self.cfg.echo);
         }
     }
-    /// How loud someone is, in percent. MIC, SOUNDS and NOISE stand for what is our own.
+    pub fn set_playback(&self) {
+        if let Some(s) = self.sound() {
+            s.playback(self.cfg.output, self.cfg.lift);
+        }
+    }
+
+    /// How loud someone is, in percent.
     pub fn volume(&self, u: Id) -> i32 {
         match u {
             MIC => self.cfg.gain,
+            OUTPUT => self.cfg.output,
             SOUNDS => self.cfg.sound_volume,
             NOISE => self.cfg.strength,
+            _ if self.cfg.local_mutes.contains(&u) => 0,
             _ => self.cfg.volumes.get(&u).copied().unwrap_or(100),
         }
     }
+    /// The microphone and the shared screen have independent local controls.
+    pub fn local_label(&self, u: Id) -> &'static str {
+        match (u & voice::SCREEN != 0, self.volume(u) == 0) {
+            (false, false) => "Mute for me",
+            (false, true) => "Unmute for me",
+            (true, false) => "Mute stream",
+            (true, true) => "Unmute stream",
+        }
+    }
+
+    pub fn local_mute(&mut self, u: Id) {
+        if self.volume(u) == 0 {
+            self.cfg.local_mutes.remove(&u);
+            // A slider left at zero has no earlier setting to restore.
+            if self.cfg.volumes.get(&u) == Some(&0) {
+                self.cfg.volumes.remove(&u);
+            }
+        } else {
+            self.cfg.local_mutes.insert(u);
+        }
+        if let Some(s) = self.sound() {
+            s.volume(u, self.volume(u) as f32 / 100.0);
+        }
+        self.cfg.save();
+        self.all();
+    }
+
     /// The line that a volume moves along, within its row.
     pub fn track(&self, row: &Rect) -> Rect {
         let (p, h) = (self.px(10.0), self.px(4.0));
@@ -897,12 +991,17 @@ impl App {
                 self.cfg.gain = v;
                 self.set_gain();
             }
+            OUTPUT => {
+                self.cfg.output = v;
+                self.set_playback();
+            }
             SOUNDS => self.cfg.sound_volume = v,
             NOISE => {
                 self.cfg.strength = v;
                 self.tell_strength();
             }
             _ => {
+                self.cfg.local_mutes.remove(&u);
                 if v == 100 {
                     self.cfg.volumes.remove(&u);
                 } else {
@@ -923,7 +1022,12 @@ impl App {
         let line = self.track(&row);
         let (cy, now) = (row.y + self.px(15.0), format!("{v}%"));
         let w = self.tw(&now, Face::Small);
-        let what = if u & voice::SCREEN == 0 { "Volume" } else { "Stream volume" };
+        let what = match u {
+            OUTPUT => "Call volume",
+            MIC => "Microphone volume",
+            _ if u & voice::SCREEN != 0 => "Stream volume",
+            _ => "Volume",
+        };
         self.txt(cv, what, line.x, cy, line.w - w - self.px(8.0), Face::Ui, c.text);
         self.txt(cv, &now, line.right() - w, cy, w, Face::Small, c.muted);
         self.knob(cv, line, v, MAX);
@@ -972,17 +1076,29 @@ impl App {
     /// What can be done with someone in a voice channel.
     pub fn voice_items(&self, u: Id) -> Vec<(String, Act)> {
         let mut v = Vec::new();
-        let Some(at) = self.d.voices.values().find(|v| v.user_id == u) else { return v };
+        let call = self.voice.call.as_ref().map(|c| c.chan);
+        let Some(at) = self
+            .d
+            .voices
+            .values()
+            .filter(|v| v.user_id == u)
+            .max_by_key(|v| (Some(v.channel_id) == call, v.self_stream))
+        else {
+            return v;
+        };
         let (chan, g) = (at.channel_id, at.guild_id);
         let ours = self.voice.call.as_ref().is_some_and(|c| c.chan == chan);
         if ours && u != self.d.me.id {
             v.push(("Volume".into(), Act::Volume(u)));
+            v.push((self.local_label(u).into(), Act::LocalMute(u)));
         }
         if self.d.channels.get(&chan).is_some_and(|c| c.kind == 13) {
             v.extend(self.stage_items(at));
         }
         if ours && at.self_stream && u != self.d.me.id {
-            v.push(("Stream volume".into(), Act::Volume(u | voice::SCREEN)));
+            let stream = u | voice::SCREEN;
+            v.push(("Stream volume".into(), Act::Volume(stream)));
+            v.push((self.local_label(stream).into(), Act::LocalMute(stream)));
             v.push(("Watch their screen".into(), Act::Watch(at.connection_id.clone())));
         }
         if g == 0 || u == self.d.me.id {
@@ -1169,10 +1285,18 @@ impl App {
         let part = self.my_part().filter(|p| *p != crate::stage::Part::Speaks);
         let (word, stage) = part.map(|p| self.stage_bar(p)).unwrap_or_default();
         let state = match (live, broken) {
+            (true, _) if c.sending && !c.viewers.is_empty() => format!("{} watching", c.viewers.len()),
             (true, _) if c.sending => "sharing".into(),
             (true, _) if c.share.is_some() => "choosing".into(),
             (true, _) if part.is_some() => word.into(),
-            (true, _) => self.hold_hint(id),
+            (true, _) => {
+                let hint = self.hold_hint(id);
+                if hint.is_empty() {
+                    c.connection()
+                } else {
+                    hint
+                }
+            }
             (_, true) => "reconnecting".into(),
             _ if queued => "waiting in line".into(),
             _ => "connecting".into(),
@@ -1182,6 +1306,7 @@ impl App {
         let mut acts =
             if part.is_some() { stage } else { vec![(if m { Sign::Unmute } else { Sign::Mute }, Act::Mute, m)] };
         acts.push((if d { Sign::Undeafen } else { Sign::Deafen }, Act::Deafen, d));
+        acts.push((Sign::CallSound, Act::CallSound, self.cfg.output != 100));
         if self.has_cameras() {
             acts.push((Sign::Cameras, Act::Cameras, false));
         }
@@ -1198,6 +1323,12 @@ impl App {
         } else if self.may_share() {
             acts.push((Sign::ShareScreen, Act::ShareScreen, false));
         }
+        // Words take more room than icons. Keep Leave in reach even in a narrow list.
+        let room = area.w - self.px(16.);
+        if !self.cfg.icons || room < (acts.len() + 1) as i32 * self.px(21.) {
+            let leave = self.sign_w(Sign::Leave);
+            self.fit_tools(&mut acts, room - leave);
+        }
         acts.push((Sign::Leave, Act::Leave, false));
         let name = self.d.chan_name(id);
         self.bar(cv, Rect { y, h: self.px(62.0), ..area }, &name, &state, id, acts);
@@ -1212,13 +1343,25 @@ impl App {
         let top = Rect::new(r.x, r.y + self.px(2.0), r.w, self.px(30.0));
         let col = if self.hot(&top) { c.bright } else { c.text };
         self.txt(cv, name, r.x + pad, cy, r.w - 2 * pad - sw, Face::Name, col);
-        if sw > 0 {
-            self.txt(cv, state, r.right() - pad - sw + self.px(8.0), cy, sw, Face::Small, c.muted);
-        }
         self.hits.push(Hit { r: top, act: Act::Open(id), alt: Some(Act::ChanMenu(id)) });
+        if sw > 0 {
+            let at = Rect { x: r.right() - pad - sw, w: sw + pad, ..top };
+            let watching = self.voice.call.as_ref().is_some_and(|v| v.chan == id && v.sending && !v.viewers.is_empty());
+            let col = if watching {
+                self.on(at, Act::Viewers);
+                if self.hot(&at) {
+                    c.bright
+                } else {
+                    c.accent
+                }
+            } else {
+                c.muted
+            };
+            self.txt(cv, state, at.x + self.px(8.0), cy, sw, Face::Small, col);
+        }
         // What shows of the first icon is below the name.
         let mut x = r.x + self.px(8.0);
-        let max_width = (r.w - self.px(16.)) / acts.len().max(1) as i32;
+        let max_width = if self.cfg.icons { (r.w - self.px(16.)) / acts.len().max(1) as i32 } else { r.w };
         for (s, act, on) in acts {
             let b = Rect::new(x, r.y + self.px(30.0), self.sign_w(s).min(max_width), self.px(28.0));
             let hot = self.hot(&b);
@@ -1231,7 +1374,12 @@ impl App {
                 _ => c.muted,
             };
             self.sign(cv, s, b, Face::Small, col);
-            self.on(b, act);
+            let alt = match act {
+                Act::Mute => Some(Act::PickDevice(true)),
+                Act::Deafen => Some(Act::PickDevice(false)),
+                _ => None,
+            };
+            self.hits.push(Hit { r: b, act, alt });
             x += b.w;
         }
     }
@@ -1266,6 +1414,11 @@ impl App {
             let w = self.sign_w(s) - self.px(if self.cfg.icons { 14.0 } else { 16.0 });
             self.sign(cv, s, Rect::new(right - w, r.y, w, r.h), Face::Small, c.faint);
             right -= w + self.px(8.0);
+        }
+        if ours && v.user_id != self.d.me.id && self.volume(v.user_id) == 0 {
+            let w = self.sign_w(Sign::MutedHere) - self.px(12.);
+            self.sign(cv, Sign::MutedHere, Rect::new(right - w, r.y, w, r.h), Face::Small, c.accent);
+            right -= w + self.px(8.);
         }
         let mut watch = None;
         for (s, _) in [(part, listens), ("live", v.self_stream)].into_iter().filter(|w| w.1).rev() {
@@ -1334,7 +1487,7 @@ mod tests {
         }
     }
 
-    fn sharing() -> (App, std::sync::mpsc::Receiver<Value>) {
+    pub(super) fn sharing() -> (App, std::sync::mpsc::Receiver<Value>) {
         let (net, _, sent) = crate::net::fake("http://127.0.0.1:1".into());
         let mut a = App::new(net, crate::app::Config::load(), 1.);
         a.headless = true;
@@ -1356,6 +1509,46 @@ mod tests {
         assert!(c.video && c.sending);
         sent.try_iter().for_each(drop);
         (a, sent)
+    }
+
+    #[test]
+    fn local_mutes_restore_each_level_and_never_tell_the_channel() {
+        let (mut a, sent) = sharing();
+        let stream = 5 | voice::SCREEN;
+        a.cfg.volumes.extend([(5, 65), (stream, 145)]);
+        a.local_mute(5);
+        assert_eq!((a.volume(5), a.volume(stream)), (0, 145));
+        assert!(a.voice_items(5).iter().any(|(s, a)| s == "Unmute for me" && matches!(a, Act::LocalMute(5))));
+        a.local_mute(stream);
+        a.local_mute(5);
+        assert_eq!((a.volume(5), a.volume(stream)), (65, 0));
+        a.local_mute(stream);
+        assert_eq!(a.volume(stream), 145);
+        a.local_mute(stream);
+        a.slide = Some((stream, Rect::new(0, 0, 200, 1)));
+        a.slide_to(75);
+        assert_eq!(a.volume(stream), 75);
+        a.slide_to(0);
+        a.local_mute(stream);
+        assert_eq!(a.volume(stream), 100);
+        assert!(sent.try_recv().is_err());
+    }
+
+    #[test]
+    fn elapsed_time_survives_reconnecting_but_latency_does_not() {
+        let (mut a, _) = sharing();
+        let c = a.voice.call.as_mut().unwrap();
+        let no = c.no;
+        assert_eq!(c.connection(), "<1 min");
+        c.since = Some(Instant::now() - Duration::from_secs(65 * 60));
+        a.voice_news(no, News::Latency(Some(Duration::from_millis(32))));
+        assert_eq!(a.voice.call.as_ref().unwrap().connection(), "1h 05m · 32 ms");
+        a.voice_news(no, News::Again);
+        a.voice_news(no, News::Live);
+        assert_eq!(a.voice.call.as_ref().unwrap().connection(), "1h 05m");
+        a.join(2);
+        let c = a.voice.call.as_ref().unwrap();
+        assert!(c.since.is_none() && c.minutes == 0 && c.ping.is_none());
     }
 
     #[test]
