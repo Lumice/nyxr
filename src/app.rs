@@ -3705,7 +3705,11 @@ impl App {
                 let there = |c: &Channel, g: Id| c.guild_id == g && (g != 0 || c.is_dm());
                 if let Some(g) = to.filter(|g| !self.d.channels.get(&self.chan).is_some_and(|c| there(c, *g))) {
                     let been = self.cfg.been.get(&g).copied();
-                    let been = been.filter(|c| self.d.channels.get(c).is_some_and(|c| there(c, g)));
+                    let been = been.filter(|c| {
+                        self.d.channels.get(c).is_some_and(|c| there(c, g))
+                            && self.d.sees(*c)
+                            && (g == 0 || !self.d.hidden_by_mute(*c))
+                    });
                     let first = || if g == 0 { self.d.dms().first().copied() } else { self.first_channel(g) };
                     if let Some(c) = been.or_else(first) {
                         self.open(c);
@@ -4317,8 +4321,11 @@ impl App {
     }
 
     pub fn first_channel(&self, g: Id) -> Option<Id> {
-        let all = crate::view::guild_rows(&self.d, g, &HashSet::new(), 0);
-        let first = |f: fn(&Channel) -> bool| all.iter().copied().find(|c| self.d.channels.get(c).is_some_and(f));
+        let call = self.voice.call.as_ref().map_or(0, |c| c.chan);
+        let all = self.d.sidebar_rows(g, &HashSet::new(), 0, call);
+        let first = |f: fn(&Channel) -> bool| {
+            all.iter().copied().find(|c| self.d.channels.get(c).is_some_and(f) && self.d.sees(*c))
+        };
         first(|c| c.has_text() && !c.is_voice()).or_else(|| first(|c| c.is_forum()))
     }
 

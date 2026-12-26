@@ -433,6 +433,24 @@ fn tabs_open_by_modifier_and_use_one_navigation_history() {
 }
 
 #[test]
+fn server_navigation_and_recents_skip_hidden_channels_but_explicit_search_finds_them() {
+    use crate::switcher::Choice;
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.open(QUARTZ, 990..1001);
+    d.on(Ev::GuildSettings(Box::new(from(json!({
+        "guild_id": "10", "hide_muted_channels": true, "channel_overrides": {"100": {"muted": true}}
+    })))));
+    assert_eq!(d.a.first_channel(TEA), Some(RANDOM));
+    assert!(!d.a.switch_items("").contains(&Choice::Channel(GENERAL)));
+    assert_eq!(d.a.switch_items("#general"), [Choice::Channel(GENERAL)]);
+    d.a.act(Act::View(Place::Guild(TEA)));
+    assert_eq!(d.a.chan, RANDOM);
+    d.a.d.reads.insert(GENERAL, (999, 1));
+    assert_eq!(d.a.first_channel(TEA), Some(GENERAL));
+}
+
+#[test]
 fn cancelling_a_gate_keeps_the_current_history_position() {
     let mut d = desk();
     d.open(GENERAL, 990..1001);

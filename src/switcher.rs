@@ -87,6 +87,9 @@ pub fn choices(d: &Data, trail: impl IntoIterator<Item = Id>, here: Id, q: &str)
             {
                 continue;
             }
+            if q.is_empty() && c.id != here && d.hidden_by_mute(c.id) {
+                continue;
+            }
             let (visits, last) = usage.get(&c.id).copied().unwrap_or_default();
             let (quality, score) = if q.is_empty() {
                 (u8::from(c.id == here), last)

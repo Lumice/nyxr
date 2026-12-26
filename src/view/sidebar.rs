@@ -24,6 +24,15 @@ impl Data {
             .collect()
     }
 
+    pub(crate) fn hidden_by_mute(&self, id: Id) -> bool {
+        let Some(c) = self.channels.get(&id) else { return false };
+        if !self.gset.get(&c.guild_id).is_some_and(|s| s.hide_muted_channels) || self.badge_mentions(id) > 0 {
+            return false;
+        }
+        let parent = if c.is_thread() { self.channels.get(&c.parent_id).unwrap_or(c) } else { c };
+        self.hushed(id) || self.hushed(parent.parent_id)
+    }
+
     pub(crate) fn sidebar_rows(&self, g: Id, collapsed: &HashSet<Id>, open: Id, call: Id) -> Vec<Id> {
         if !self.gset.get(&g).is_some_and(|s| s.hide_muted_channels) {
             return super::guild_rows(self, g, collapsed, open);
