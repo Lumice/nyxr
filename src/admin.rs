@@ -567,11 +567,14 @@ impl App {
         if !me {
             v.push(("Message".into(), Act::Message(u)));
         }
-        if g == self.guild_of(self.chan) {
+        let here = g == self.guild_of(self.chan);
+        if here {
             v.extend(self.voice_items(u));
-            v.extend(self.d.group_person_items(self.chan, u));
         }
         v.extend(self.bond_items(u));
+        if here {
+            v.extend(self.d.group_person_items(self.chan, u));
+        }
         let name = self.d.user_name(u, g);
         let above = g != 0 && self.d.outranks(g, u);
         v.push(gap());

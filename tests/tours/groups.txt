@@ -34,7 +34,7 @@ press Group(Go)
 wait 700
 shot groups-added.png
 press-right Profile(1001)
-press Sure("Remove
+press Sure("Remove*from the group
 wait 200
 press Do(
 wait 700

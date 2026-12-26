@@ -416,6 +416,8 @@ def run(tour, binary, out, verbose=False, server_args=()):
             bad.append("unexpected app lookup, including while streaming")
     if tour.stem == "webhooks" and sum(bool(re.match(r"POST /channels/\d+/followers ", s)) for s in sent) != 1:
         bad.append("expected one confirmed follow and no request on cancel")
+    if tour.stem == "groups" and any(s.startswith("DELETE /users/@me/relationships/") for s in sent):
+        bad.append("removing a group member must not remove a friend")
     if tour.stem == "role-sections" and sum("/self-assignable-roles " in s for s in sent) != 3:
         bad.append("expected one edit, one new section and one deletion")
     if tour.stem == "advanced-server" and any('"nsfw":' in s for s in sent if s.startswith('PATCH /guilds/')):
