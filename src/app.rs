@@ -2221,6 +2221,10 @@ impl App {
                 self.net.disconnected();
                 self.offline = None;
                 self.typing.clear();
+                self.status_at = None;
+                self.recorder = None;
+                (self.popup, self.under) = (None, None);
+                self.leave();
                 self.stop_audio();
                 self.stop_camera();
                 self.stop_sharing();
@@ -2831,7 +2835,6 @@ impl App {
         self.typing.clear();
         self.offline = None;
         self.stars = Kept::default();
-        self.polls.session = r.session_id;
         let limits = &self.net.http.limits;
         self.max_recording = crate::attach::limit(limits, &r.traits, "max_voice_message_duration", 1200);
         let max_file = crate::attach::max_size(limits, &r.traits);
@@ -2846,16 +2849,35 @@ impl App {
         if old.me.id != self.d.me.id {
             if old.me.id != 0 {
                 // A different account signed in after the session ended.
+                self.leave();
                 self.stop_audio();
+                self.recorder = None;
                 self.stash(0);
                 self.drafts.clear();
                 self.drafts_read = false;
+                self.drafts_written.clear();
                 self.pending.clear();
-                self.search = None;
-                self.chan = 0;
+                self.polls = Default::default();
+                (self.popup, self.under) = (None, None);
+                (self.edits, self.devices) = (None, None);
+                (self.favs, self.fav_next) = (Vec::new(), None);
+                (self.search, self.forum, self.sel, self.picks, self.comp, self.flash) =
+                    (None, None, None, None, None, None);
+                (self.arriving, self.picture_for, self.large, self.keyboard) = (None, 0, None, None);
+                self.invites.clear();
+                self.revealed.clear();
+                self.cool.clear();
+                self.slow_shown.clear();
+                self.undo.clear();
+                (self.kept, self.ack_at, self.hush, self.status_at, self.counted) = (0, None, None, None, None);
+                (self.place, self.chan, self.cfg.last) = (Place::Dms, 0, 0);
+                self.cfg.been.clear();
+                self.trail.clear();
+                self.at = 0;
             }
             old = Data::default();
         }
+        self.polls.session = r.session_id;
         // After a lost connection nobody turns into a stranger.
         self.d.accepted = old.accepted;
         self.d.users = old.users;
@@ -3572,6 +3594,9 @@ impl App {
                 crate::recent::forget();
                 self.search = None;
                 self.drafts_read = false;
+                self.drafts_written.clear();
+                self.status_at = None;
+                self.recorder = None;
                 self.leave();
                 (self.popup, self.under) = (None, None);
                 self.stop_audio();
