@@ -39,6 +39,12 @@ shot chat-dusk.png
 theme page
 wait 250
 shot chat-page.png
+press ChooseFont
+wait 200
+shot chat-fonts.png
+press Font("")
+wait 100
+check font
 press Flip(Chat(Compact(false
 wait 200
 check comfortable

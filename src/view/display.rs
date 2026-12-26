@@ -8,6 +8,7 @@ const GAPS: [i32; 6] = [0, 4, 8, 12, 16, 24];
 
 pub struct Display {
     pub compact: bool,
+    pub font: String,
     gaps: [usize; 2],
     twelve: bool,
     seconds: bool,
@@ -51,6 +52,7 @@ impl Display {
         };
         Self {
             compact: on("compact"),
+            font: t.get("interface_font").and_then(|v| v.as_str()).unwrap_or_default().into(),
             gaps: [gap("message_gap", 3), gap("compact_gap", 0)],
             twelve: on("twelve_hour"),
             seconds: on("show_seconds"),
@@ -67,6 +69,9 @@ impl Display {
 
     pub fn save(&self, t: &mut toml::Table) {
         t.insert("compact".into(), self.compact.into());
+        if !self.font.is_empty() {
+            t.insert("interface_font".into(), self.font.clone().into());
+        }
         t.insert("message_gap".into(), GAPS[self.gaps[0]].into());
         t.insert("compact_gap".into(), GAPS[self.gaps[1]].into());
         t.insert("twelve_hour".into(), self.twelve.into());
@@ -164,12 +169,36 @@ impl Display {
             switch("Always underline links", self.underline, Underline),
             switch("Show link previews", self.previews, Previews),
             switch("Show uploaded pictures and videos in chat", self.uploads, Uploads),
+            Line {
+                text: "Interface font".into(),
+                sub: if self.font.is_empty() { "From the theme".into() } else { self.font.clone() },
+                acts: vec![("Choose", Act::ChooseFont)],
+                ..Default::default()
+            },
         ];
         (String::new(), vec![], rows)
     }
 }
 
 impl App {
+    /// Build the list only on demand. Long lists open in alphabetical ranges.
+    pub fn choose_font(&mut self) {
+        let mut names: Vec<_> = self.fonts.families().filter(|s| !s.is_empty() && *s != text::EMOJI_FONT).collect();
+        names.sort_by_cached_key(|s| s.to_lowercase());
+        names.dedup();
+        let mut items = vec![("From the theme".into(), Act::Font(String::new()))];
+        for group in names.chunks(24) {
+            let fonts = group.iter().map(|&s| (s.to_string(), Act::Font(s.into())));
+            if names.len() <= 24 {
+                items.extend(fonts);
+            } else {
+                let label = format!("{}  to  {}", group[0], group[group.len() - 1]);
+                items.push((label, Act::More(fonts.collect())));
+            }
+        }
+        self.over(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
+    }
+
     /// The colour to use for a person's name and the optional dot before it.
     pub(super) fn role_ink(&self, role: Option<Color>, plain: Color) -> (Color, Option<Color>) {
         match (role, self.cfg.display.roles) {

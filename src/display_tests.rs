@@ -102,3 +102,35 @@ fn underlines_show_without_hover_and_role_dots_leave_the_name_clickable() {
     d.paint();
     assert_eq!(name(&d), initial);
 }
+
+#[test]
+fn the_interface_font_survives_theme_changes_and_can_be_reset() {
+    fn first_font(items: &[(String, Act)]) -> Option<String> {
+        items.iter().find_map(|(_, act)| match act {
+            Act::Font(s) if !s.is_empty() => Some(s.clone()),
+            Act::More(items) => first_font(items),
+            _ => None,
+        })
+    }
+
+    let mut d = desk();
+    d.a.open_settings(me::Page::Chat);
+    d.a.act(Act::ChooseFont);
+    let Some(Popup::Menu { items, .. }) = &d.a.popup else { panic!("font list") };
+    let Some(name) = first_font(items) else {
+        assert_eq!(d.a.fonts.families().filter(|n| *n != crate::text::EMOJI_FONT).count(), 0);
+        return;
+    };
+    d.a.act(Act::Font(name.clone()));
+    assert_eq!(d.a.theme.fonts.ui, name);
+    assert!(matches!(d.a.popup, Some(Popup::Settings { page: me::Page::Chat, .. })));
+    d.a.set_theme("page");
+    assert_eq!(d.a.theme.fonts.ui, name);
+    let mut t = toml::Table::new();
+    d.a.cfg.display.save(&mut t);
+    assert_eq!(crate::view::display::Display::load(&t).font, name);
+    d.a.act(Act::Font(String::new()));
+    let fonts = crate::theme::load("page").unwrap().fonts;
+    assert_eq!(d.a.theme.fonts.ui, d.a.fonts.pick(&fonts.ui));
+    assert_eq!(d.a.theme.fonts.code, d.a.fonts.pick(&fonts.code));
+}

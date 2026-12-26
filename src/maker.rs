@@ -250,7 +250,10 @@ impl App {
 
     fn fitting(&self, f: &Fonts) -> Fonts {
         let pick = |s: &str| self.fonts.pick(s);
-        Fonts { ui: pick(&f.ui), names: pick(&f.names), code: pick(&f.code), ..f.clone() }
+        let font = &self.cfg.display.font;
+        let ui =
+            if !font.is_empty() && self.fonts.families().any(|name| name == font) { font.clone() } else { pick(&f.ui) };
+        Fonts { ui, names: pick(&f.names), code: pick(&f.code), ..f.clone() }
     }
 
     fn maker(&mut self) -> Option<&mut Maker> {

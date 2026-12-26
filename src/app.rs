@@ -185,6 +185,8 @@ pub enum Act {
     Emoji(Emoji),
     Sticker(Id),
     Theme(String),
+    ChooseFont,
+    Font(String),
     /// Own themes: making, changing and sharing them.
     Make(maker::Do),
     /// The settings window, at one of its pages.
@@ -3572,6 +3574,12 @@ impl App {
                 self.over(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
             }
             Act::Theme(n) => self.set_theme(&n),
+            Act::ChooseFont => self.choose_font(),
+            Act::Font(name) => {
+                self.cfg.display.font = name;
+                let theme = self.cfg.theme.clone();
+                self.set_theme(&theme);
+            }
             Act::Make(d) => self.make(d),
             Act::Switcher => self.popup = Some(Popup::Switcher { q: String::new(), sel: 0 }),
             Act::Close => self.close(),
