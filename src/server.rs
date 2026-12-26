@@ -9,12 +9,18 @@ use crate::net::Ev;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+mod info;
+
 /// The permission to add stickers, and to change one's own.
 pub const CREATE_EXPRESSIONS: u8 = 43;
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct Overview {
+    #[serde(deserialize_with = "nul")]
+    banner: String,
+    #[serde(deserialize_with = "oid")]
+    rules_channel_id: Id,
     #[serde(deserialize_with = "oid")]
     system_channel_id: Id,
     #[serde(deserialize_with = "nul")]
@@ -68,7 +74,7 @@ impl App {
     pub fn fetch_overview(&self, guild: Id, page: Page) {
         self.net.side(move |h| {
             let rows = h.get::<Overview>(&format!("/guilds/{guild}")).and_then(|mut o| {
-                if o.features.iter().any(|f| f == "VANITY_URL") {
+                if page == Page::Overview && o.features.iter().any(|f| f == "VANITY_URL") {
                     o.vanity = h.get::<Vanity>(&format!("/guilds/{guild}/vanity-url"))?.code;
                 }
                 Ok(Rows::Overview(Box::new(o)))

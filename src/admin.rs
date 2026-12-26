@@ -169,6 +169,7 @@ pub enum Page {
     Webhooks(Id),
     /// Where to make a webhook (0) or move one, and the page to go back to.
     HookTo(Id, Id),
+    Info,
     Overview,
     /// Choosing where joins are announced.
     SystemChannel,
@@ -425,7 +426,7 @@ pub fn data_url(file: &str, data: &[u8]) -> Result<String, String> {
 
 impl App {
     pub fn guild_items(&self, g: Id) -> Vec<(String, Act)> {
-        let mut v = Vec::new();
+        let mut v = vec![("Server info and privacy".into(), Act::Admin(g, Page::Info))];
         if let Some(p) = self.d.pages(g).first() {
             v.push(("Server settings".into(), Act::Admin(g, p.1)));
         }
@@ -583,7 +584,7 @@ impl App {
             Page::Log(..) => return self.fetch_log(guild, false),
             Page::Members => return self.fetch_people(guild, false),
             Page::Webhooks(c) => return self.fetch_hooks(guild, c, page),
-            Page::Overview => return self.fetch_overview(guild, page),
+            Page::Info | Page::Overview => return self.fetch_overview(guild, page),
             Page::Stickers => return self.fetch_stickers(guild, page),
             Page::Person(u) => return self.ask_member(guild, u),
             _ => return,
@@ -848,6 +849,7 @@ impl App {
             Page::Access(chan, who) => self.access_lines(a, chan, who),
             Page::Webhooks(chan) => self.hook_lines(a, chan),
             Page::HookTo(hook, back) => self.hook_targets(g, hook, back),
+            Page::Info => self.server_info(a),
             Page::Overview => self.overview_lines(a),
             Page::SystemChannel => self.system_channels(g),
             Page::Stickers => self.sticker_lines(a),
@@ -1156,7 +1158,13 @@ impl App {
                 || page == Page::Webhooks(0) && matches!(a.page, Page::Webhooks(_) | Page::HookTo(..));
             (s, Act::Admin(a.guild, page), on)
         });
-        let mut area = self.shell(cv, &name, tabs.collect());
+        let mut area = if a.page == Page::Info {
+            let mut r = self.shell(cv, "Server info and privacy", vec![]);
+            self.info_header(cv, a, &mut r);
+            r
+        } else {
+            self.shell(cv, &name, tabs.collect())
+        };
         if a.page.searches() {
             let h = self.px(36.0);
             let hint = if a.page == Page::Bans { "Name, reason or ID" } else { "Find someone" };

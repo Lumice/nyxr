@@ -610,6 +610,8 @@ pub struct Settings {
     /// Servers whose members can't start a direct message.
     #[serde(deserialize_with = "ids")]
     pub restricted_guilds: Vec<Id>,
+    #[serde(deserialize_with = "ids")]
+    pub bot_restricted_guilds: Vec<Id>,
     /// Sites that open without a question.
     #[serde(deserialize_with = "nul")]
     pub trusted_domains: Vec<String>,

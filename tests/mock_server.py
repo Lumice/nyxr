@@ -1183,7 +1183,8 @@ class H(BaseHTTPRequestHandler):
         g = next(g for g in GUILDS if g["id"] == m[1])
         if not m[2]:
             general = next(c["id"] for c in g["channels"] if c["name"] == "general")
-            return ({"id": g["id"], **g["properties"], "system_channel_id": general, "system_channel_flags": 0, "default_message_notifications": 0,
+            rules = next((c["id"] for c in g["channels"] if c["name"] == "welcome"), None)
+            return ({"id": g["id"], **g["properties"], "rules_channel_id": rules, "banner": "relay", "system_channel_id": general, "system_channel_flags": 0, "default_message_notifications": 0,
                      "verification_level": 1, "explicit_content_filter": 0, "features": ["VANITY_URL", "CHANNEL_THREADS"], **SETUP.get(g["id"], {})},)
         if m[2] == "/vanity-url":
             if method == "PATCH":
