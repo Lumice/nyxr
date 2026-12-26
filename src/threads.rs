@@ -30,6 +30,8 @@ pub enum Tab {
     Active,
     Old,
     Private,
+    ArchiveAfter,
+    Slow,
     /// The tags of one post.
     Post,
     /// The tags a forum has.
@@ -113,6 +115,13 @@ impl Data {
     /// Whether this account may close, rename and delete other people's threads.
     pub fn runs_threads(&self, chan: Id) -> bool {
         self.quiet_until(chan) == 0 && self.can_in(chan, THREADS)
+    }
+
+    fn can_set_time(&self, c: &Channel, slow: bool) -> bool {
+        c.is_thread()
+            && !c.archived()
+            && self.quiet_until(c.id) == 0
+            && (self.runs_threads(c.id) || !slow && c.owner_id == self.me.id && !c.locked())
     }
 
     fn has_threads(&self, c: &Channel) -> bool {
@@ -308,6 +317,7 @@ impl App {
             if !old {
                 let edit = req("PATCH", format!("/channels/{id}"), json!({}), "");
                 v.push(("Rename".into(), ask(format!("Rename {}", c.name), &c.name, "Name", "name", edit)));
+                v.push(("Archive after inactivity".into(), Act::Threads(id, Tab::ArchiveAfter)));
                 if post && self.d.parent(c).is_some_and(|p| !p.available_tags.is_empty()) {
                     v.push(("Tags".into(), Act::Threads(id, Tab::Post)));
                 }
@@ -483,6 +493,31 @@ impl App {
                 };
                 (note, top, rows)
             }
+            Tab::ArchiveAfter | Tab::Slow => {
+                if !self.d.can_set_time(c, t.tab == Tab::Slow) {
+                    return ("You can no longer change this setting.".into(), vec![], vec![]);
+                }
+                let row = |text, on, body| Line {
+                    text,
+                    on: Some(on),
+                    main: (!on).then(|| self.patch(c.id, body)),
+                    ..Default::default()
+                };
+                if t.tab == Tab::Slow {
+                    let seconds = [0, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 21600];
+                    let rows = seconds.into_iter().map(|n| {
+                        let label = if n == 0 { "Off".into() } else { crate::view::span(n) };
+                        row(label, n == c.rate_limit_per_user, json!({"rate_limit_per_user": n}))
+                    });
+                    return ("Time between messages from the same person.".into(), vec![], rows.collect());
+                }
+                let after = c.thread_metadata.as_ref().map_or(0, |m| m.auto_archive_duration);
+                let choices = [(60, "1 hour"), (1440, "1 day"), (4320, "3 days"), (10080, "1 week")];
+                let rows = choices
+                    .into_iter()
+                    .map(|(n, label)| row(label.into(), n == after, json!({"auto_archive_duration":n})));
+                ("Archive after this long without a message.".into(), vec![], rows.collect())
+            }
             Tab::Post => {
                 let tags = self.d.parent(c).map(|p| p.available_tags.as_slice()).unwrap_or_default();
                 let has: Vec<Id> = c.applied_tags.iter().copied().filter(|i| tags.iter().any(|t| t.id == *i)).collect();
@@ -532,10 +567,17 @@ impl App {
         let Some(c) = self.d.channels.get(&t.chan) else { return };
         let (kind, name) = (c.kind, c.name.clone());
         let title = match t.tab {
+            Tab::ArchiveAfter | Tab::Slow => name.clone(),
             Tab::Post | Tab::Forum => format!("Tags of {name}"),
             _ => format!("Threads in #{name}"),
         };
         let mut tabs = Vec::new();
+        if matches!(t.tab, Tab::ArchiveAfter | Tab::Slow) {
+            tabs.push(("Auto-archive", Tab::ArchiveAfter));
+            if self.d.can_set_time(c, true) {
+                tabs.push(("Slow mode", Tab::Slow));
+            }
+        }
         if matches!(t.tab, Tab::Active | Tab::Old | Tab::Private) {
             tabs.extend([("Active", Tab::Active), ("Archived", Tab::Old)]);
             if kind == 0 {
@@ -1287,6 +1329,22 @@ mod tests {
 
     fn state(archived: bool, locked: bool) -> Option<Box<ThreadMeta>> {
         Some(Box::new(ThreadMeta { archived, locked, ..Default::default() }))
+    }
+
+    #[test]
+    fn only_moderators_set_slow_mode_and_archived_threads_keep_their_settings() {
+        let mut d = data(IN_THREADS);
+        d.channels.insert(20, Channel { owner_id: 1, ..thread(20, 5) });
+        let c = &d.channels[&20];
+        assert!(d.can_set_time(c, false));
+        assert!(!d.can_set_time(c, true));
+        let mut m = data(IN_THREADS | 1 << THREADS);
+        let mut c = thread(20, 5);
+        m.channels.insert(20, c.clone());
+        assert!(m.can_set_time(&c, true));
+        c.thread_metadata = state(true, false);
+        assert!(!m.can_set_time(&c, true));
+        assert!(!m.can_set_time(&c, false));
     }
 
     #[test]

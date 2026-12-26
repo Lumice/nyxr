@@ -212,7 +212,7 @@ pub fn fit(w: u32, h: u32, mw: i32, mh: i32, scale: f32) -> (i32, i32) {
 }
 
 /// A length of time in the largest unit that fits it.
-fn span(secs: u32) -> String {
+pub(crate) fn span(secs: u32) -> String {
     let (n, unit) = match secs {
         0..=59 => (secs, "second"),
         60..=3599 => (secs / 60, "minute"),

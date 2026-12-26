@@ -182,6 +182,8 @@ pub struct Channel {
 #[derive(Deserialize, Clone, Default)]
 #[serde(default)]
 pub struct ThreadMeta {
+    #[serde(deserialize_with = "oid")]
+    pub auto_archive_duration: u64,
     pub archived: bool,
     pub locked: bool,
     #[serde(deserialize_with = "nul")]
