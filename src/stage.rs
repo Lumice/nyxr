@@ -174,6 +174,7 @@ impl App {
                     self.d.heard_of(VoiceState { guild_id: p.guild_id, channel_id: p.channel_id, ..v });
                 }
                 self.viewers_changed();
+                self.check_watch();
             }
             StageEv::Queued(q) => {
                 if let Some(c) = self.voice.call.as_mut().filter(|c| c.chan == q.channel_id) {
@@ -285,6 +286,23 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stage_sync_removes_a_departed_speakers_picture() {
+        let (net, _, _) = crate::net::fake("http://127.0.0.1:1".into());
+        let mut a = App::new(net, crate::app::Config::load(), 1.);
+        a.headless = true;
+        a.d.me.id = 42;
+        a.d.channels.insert(7, Channel { id: 7, guild_id: 3, kind: 13, ..Default::default() });
+        a.join(7);
+        let speaker = VoiceState { user_id: 43, connection_id: "peer".into(), self_stream: true, ..Default::default() };
+        let sync = |voice_states| StageEv::People(People { guild_id: 3, channel_id: 7, voice_states });
+        a.stage_ev(sync(vec![speaker]));
+        a.watch("peer");
+        assert!(a.watch.is_some());
+        a.stage_ev(sync(vec![]));
+        assert!(a.watch.is_none());
+    }
 
     #[test]
     fn speakers_come_first_and_the_audience_is_left_out() {
