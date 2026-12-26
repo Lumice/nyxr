@@ -949,17 +949,33 @@ class H(BaseHTTPRequestHandler):
                 x["edited_timestamp"] = "2026-01-01T00:00:00Z"
                 emit("MESSAGE_UPDATE", x)
             return self.out(x)
-        if m := re.fullmatch(r"/channels/(\d+)/messages/(\d+)/reactions/([^/]+)", path):
-            LOG.append([method, path, q])
+        if m := re.fullmatch(r"/channels/(\d+)/messages/(\d+)/reactions/([^/]+)(/@me)?", path):
             name, _, eid = m[3].partition(":")
-            x = next(x for x in MSGS[m[1]] if x["id"] == m[2])
-            r = next(r for r in x["reactions"] if (r["emoji"]["id"] or "") == eid and r["emoji"]["name"] == name)
-            who = ([ME] if r["me"] else []) + USERS[1:]
-            return self.out(who[:min(r["count"], int(q.get("limit", 25)))])
-        if m := re.fullmatch(r"/channels/(\d+)/messages/(\d+)/reactions/([^/]+)/@me", path):
-            name, _, eid = m[3].partition(":")
+            x = next((x for x in MSGS[m[1]] if x["id"] == m[2]), None)
+            if not x:
+                return self.out({"message": "Unknown message"}, 404)
             emoji = {"id": eid or None, "name": name}
-            emit("MESSAGE_REACTION_" + ("ADD" if method == "PUT" else "REMOVE"), {"channel_id": m[1], "message_id": m[2], "user_id": ME["id"], "emoji": emoji})
+            reactions = x["reactions"]
+            r = next((r for r in reactions if r["emoji"]["id"] == emoji["id"] and (eid or r["emoji"]["name"] == name)), None)
+            if not m[4]:
+                LOG.append([method, path, q])
+                # The last reaction can disappear while the tooltip is loading.
+                if r is None:
+                    return self.out([])
+                who = ([ME] if r["me"] else []) + USERS[1:]
+                LOG.append(["REACTORS", path, {"me": r["me"], "count": r["count"]}])
+                return self.out(who[:min(r["count"], int(q.get("limit", 25)))])
+            # Both the gateway and the next GET must see this change.
+            add = method == "PUT"
+            if add != bool(r and r["me"]):
+                if r is None:
+                    r = {"emoji": emoji, "me": False, "count": 0}
+                    reactions.append(r)
+                r["me"] = add
+                r["count"] += 1 if add else -1
+                if not r["count"]:
+                    reactions.remove(r)
+                emit("MESSAGE_REACTION_" + ("ADD" if add else "REMOVE"), {"channel_id": m[1], "message_id": m[2], "user_id": ME["id"], "emoji": emoji})
             return self.out(b"", 204)
         if m := re.fullmatch(r"/channels/(\d+)/messages/(\d+)/ack", path):
             READ.setdefault(m[1], {"id": m[1]}).update(last_message_id=m[2], mention_count=0)
