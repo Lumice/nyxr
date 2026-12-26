@@ -5060,15 +5060,21 @@ impl App {
                     let (offered, empty) = (self.comp.is_some(), self.ed_text.is_empty());
                     let count = self.ed_count;
                     self.edited();
-                    // A change in height moves the conversation. Suggestions also reach above the editor.
+                    // Once the box is full, more lines scroll inside it without moving the chat.
                     let same = self.ed.with_buffer(|b| {
-                        let lines = b.layout_runs().take(10).count().max(1) as i32;
-                        lines <= 9 && lines * b.metrics().line_height as i32 == self.area_ed.h
+                        let lines = b.layout_runs().take(9).count().max(1) as i32;
+                        let lh = b.metrics().line_height as i32;
+                        lines * lh == self.area_ed.h.min(9 * lh)
                     });
                     // The microphone button is only there beside an empty line.
-                    let same = same && empty == self.ed_text.is_empty() && count.is_none() && self.ed_count.is_none();
+                    let same = same && empty == self.ed_text.is_empty();
                     if same && !self.area_ed.empty() && !offered && self.comp.is_none() {
-                        self.dirty = self.dirty.union(&self.area_ed);
+                        let area = if count.is_some() || self.ed_count.is_some() {
+                            self.lay.draft
+                        } else {
+                            self.area_ed.intersect(&self.lay.draft)
+                        };
+                        self.dirty = self.dirty.union(&area);
                     } else {
                         self.all();
                     }
