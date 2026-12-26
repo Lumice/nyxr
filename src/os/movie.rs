@@ -215,7 +215,7 @@ impl Movie {
             if start != i64::MIN {
                 m.start = start / 1000;
             }
-            m.duration = (field::<i64>(f, 104) / 1000).max(0);
+            m.duration = (field::<i64>(f, 104) / 1000).max(m.duration);
             check(m.duration <= 86_400_000)?;
             Ok(m)
         }
@@ -252,6 +252,9 @@ impl Movie {
         let [num, den] = field::<[i32; 2]>(s, 32);
         check(num > 0 && den > 0)?;
         t.ms = 1000. * num as f64 / den as f64;
+        if k == 0 {
+            self.duration = (field::<i64>(s, 48).max(0) as f64 * t.ms).round() as i64;
+        }
         t.index = index;
         let dec = (a.decoder)(id);
         check(!dec.is_null())?;
@@ -405,6 +408,7 @@ mod tests {
                 assert!(open(bad).is_err());
             }
             let mut movie = open(CLIP).unwrap();
+            assert_eq!(movie.duration, 3000);
             let (mut pic, mut sound) = (Picture::default(), vec![]);
             let (mut frames, mut samples) = (0, 0);
             loop {

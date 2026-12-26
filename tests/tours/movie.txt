@@ -1,0 +1,28 @@
+size 1100 740
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 900
+theme dusk
+type !movie
+key enter
+wait 800
+press Film(
+move 10 10
+wait 350
+shot playing-dusk.png
+hover Movie(Toggle
+shot hover-dusk.png
+press Movie(Toggle
+slide Movie(Seek 45
+release
+slide Movie(Volume 30
+release
+press Movie(Mute
+move 10 10
+wait 200
+check paused
+shot paused-dusk.png

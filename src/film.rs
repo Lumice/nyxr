@@ -1,6 +1,22 @@
 //! One movie in the chat. The worker owns the reader, decoder and speakers.
 //! Only the most recent picture crosses to the window.
-use crate::app::App;
+use crate::app::{Act, App, Hit};
+use crate::canvas::with_alpha;
+use crate::icons::Sign;
+use crate::view::Face;
+
+#[derive(Clone, Copy, Debug)]
+pub enum Control {
+    Toggle,
+    Mute,
+    Seek(Rect),
+    Volume(Rect),
+}
+impl State {
+    fn jump(&mut self, ms: i64) {
+        self.seek = Some(ms.clamp(0, (self.duration - 80).max(0)));
+    }
+}
 use crate::canvas::{Canvas, Rect};
 use crate::net::{spawn, Ev, Http, Tx};
 use crate::os::{Movie, Sample};
@@ -63,6 +79,8 @@ struct State {
     done: Option<bool>,
     stop: bool,
     paused: bool,
+    volume: i32,
+    mute: bool,
     seek: Option<i64>,
     ms: i64,
     duration: i64,
@@ -77,6 +95,7 @@ pub struct Film {
     original: String,
     shared: Arc<Shared>,
     pub area: Rect,
+    pub drag: Option<Control>,
 }
 impl Drop for Film {
     fn drop(&mut self) {
@@ -160,13 +179,14 @@ fn run(mut movie: Movie, ports: Ports, shared: &Shared, tx: &Tx) -> Result<(), (
             if s.stop || s.seek.is_some() || s.paused && target.is_none() {
                 continue 'decode;
             }
+            let gain = if s.mute { 0. } else { s.volume as f32 / 100. };
             drop(s);
             if out.is_none() {
                 out = Some(Speakers::open(&ports).map_err(|_| ())?);
             }
             let mut chunk = [0.; 960];
             for v in &mut chunk {
-                *v = clock.samples.pop_front().unwrap_or_default().clamp(-1., 1.);
+                *v = gain * clock.samples.pop_front().unwrap_or_default().clamp(-1., 1.);
             }
             out.as_mut().unwrap().write(&chunk).map_err(|_| ())?;
             clock.step();
@@ -202,9 +222,16 @@ impl App {
         }
         self.stop_audio();
         let shared = Arc::new(Shared::default());
+        shared.state.lock().unwrap().volume = self.cfg.movie_volume;
         let ports = self.choice(0).ports;
         let (http, tx) = (self.net.http.clone(), self.net.tx.clone());
-        self.film = Some(Box::new(Film { url: url.clone(), original, shared: shared.clone(), area: Rect::default() }));
+        self.film = Some(Box::new(Film {
+            drag: None,
+            url: url.clone(),
+            original,
+            shared: shared.clone(),
+            area: Rect::default(),
+        }));
         spawn("film", move || {
             let result =
                 Source::fetch(&http, &url).and_then(Movie::open).and_then(|movie| run(movie, ports, &shared, &tx));
@@ -236,9 +263,45 @@ impl App {
         }
     }
 
-    pub fn film_view(&mut self, cv: &mut Canvas, r: Rect, area: Rect, url: &str) -> bool {
+    pub fn control_film(&mut self, control: Control) {
+        let Some(p) = &mut self.film else { return };
+        let mut s = p.shared.state.lock().unwrap();
+        let x = self.mouse.0;
+        let fraction = |r: Rect, total: i64| i64::from((x - r.x).clamp(0, r.w)) * total / i64::from(r.w.max(1));
+        match control {
+            Control::Toggle => s.paused = !s.paused,
+            Control::Mute => {
+                if s.volume == 0 {
+                    s.volume = 100;
+                } else {
+                    s.mute = !s.mute;
+                }
+            }
+            Control::Volume(r) => {
+                s.volume = fraction(r, 100) as i32;
+                s.mute = false;
+            }
+            Control::Seek(r) => {
+                let len = s.duration;
+                s.jump(fraction(r, len));
+            }
+        }
+        let volume = s.volume;
+        drop(s);
+        if matches!(control, Control::Volume(_) | Control::Mute) && self.cfg.movie_volume != volume {
+            self.cfg.movie_volume = volume;
+            if p.drag.is_none() {
+                self.cfg.save();
+            }
+        }
+        p.shared.wake.notify_one();
+        self.dirty = self.dirty.union(&p.area);
+    }
+
+    pub fn film_view(&mut self, cv: &mut Canvas, r: Rect, area: Rect, url: &str, alt: Option<Act>) -> bool {
         let Some(p) = self.film.as_mut().filter(|p| p.url == url) else { return false };
-        p.area = p.area.union(&r.intersect(&area));
+        let visible = r.intersect(&area);
+        p.area = p.area.union(&visible);
         let mut s = p.shared.state.lock().unwrap();
         s.fresh = false;
         if s.picture.w == 0 {
@@ -248,8 +311,65 @@ impl App {
         let w = r.w.min((r.h as f32 * ratio).round() as i32).max(1);
         let h = r.h.min((r.w as f32 / ratio).round() as i32).max(1);
         let dst = Rect::new(r.x + (r.w - w) / 2, r.y + (r.h - h) / 2, w, h);
-        cv.fill(r, self.theme.colors.bg);
+        let c = self.theme.colors.clone();
+        cv.fill(r, c.bg);
         cv.video(dst, &s.picture);
+        let (paused, ms, len, volume) =
+            (s.paused, s.seek.unwrap_or(s.ms), s.duration, if s.mute { 0 } else { s.volume });
+        drop(s);
+        let drag = p.drag.is_some();
+        let hit = |r: Rect, act| Hit { r: r.intersect(&visible), act: Act::Movie(act), alt: alt.clone() };
+        self.hits.push(hit(r, Control::Toggle));
+        if !self.hot(&visible) && !paused && !drag {
+            return true;
+        }
+        let old = cv.push_clip(r);
+        let pad = self.px(8.);
+        let side = self.px(32.).min(r.w / 3);
+        let bottom = r.bottom() - side;
+        let panel = Rect::new(r.x, bottom - pad * 2, r.w, side + pad * 2);
+        cv.fill(panel, with_alpha(c.bg, 235));
+        let button = |x| Rect::new(x, bottom, side, side);
+        let play = button(r.x);
+        let mute = button(r.right() - side);
+        for (b, sign, act) in [
+            (play, if paused { Sign::PlayAudio } else { Sign::Pause }, Control::Toggle),
+            (mute, if volume > 0 { Sign::Sound } else { Sign::Silent }, Control::Mute),
+        ] {
+            if self.hot(&b) {
+                cv.rrect(b, self.px(5.), c.hover);
+            }
+            self.sign(cv, sign, b, Face::Small, c.bright);
+            self.hits.push(hit(b, act));
+        }
+        let track = |cv: &mut Canvas, r: Rect, n: i64, total: i64| {
+            let y = r.y + r.h / 2;
+            let h = (pad / 2).max(2);
+            let fill = (n.clamp(0, total) * i64::from(r.w) / total.max(1)) as i32;
+            cv.rrect(Rect::new(r.x, y - h / 2, r.w, h), h / 2, c.faint);
+            cv.rrect(Rect::new(r.x, y - h / 2, fill, h), h / 2, c.accent);
+            cv.rrect(Rect::new(r.x + fill - h, y - h, 2 * h, 2 * h), h, c.bright);
+        };
+        let seek = Rect::new(r.x + pad, panel.y, (r.w - 2 * pad).max(1), 2 * pad);
+        if len > 0 {
+            track(cv, seek, ms, len);
+            self.hits.push(hit(seek, Control::Seek(seek)));
+        }
+        let time = |v: i64| format!("{}:{:02}", v / 60000, v / 1000 % 60);
+        let mut stamp = format!("{} / {}", time(ms), time(len));
+        let mut end = mute.x;
+        if r.w > self.px(208.) {
+            let width = self.px(68.).min(r.w / 5);
+            let v = Rect::new(end - width - pad, bottom, width, side);
+            track(cv, v, volume as i64, 100);
+            self.hits.push(hit(v, Control::Volume(v)));
+            end = v.x - pad;
+        }
+        if len == 0 || self.tw(&stamp, Face::Small) > end - play.right() {
+            stamp = time(ms);
+        }
+        self.txt(cv, &stamp, play.right(), bottom + side / 2, (end - play.right()).max(0), Face::Small, c.bright);
+        cv.clip = old;
         true
     }
 }

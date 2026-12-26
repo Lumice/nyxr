@@ -1824,12 +1824,7 @@ impl App {
                 }
                 Pk::Pic(req, rad) => {
                     if let Some(Act::Film(url, _)) = &p.act {
-                        if self.film_view(cv, pr, area, url) {
-                            self.hits.push(Hit {
-                                r: pr.intersect(&area),
-                                act: p.act.clone().unwrap(),
-                                alt: alt.clone(),
-                            });
+                        if self.film_view(cv, pr, area, url, alt.clone()) {
                             continue;
                         }
                     }
