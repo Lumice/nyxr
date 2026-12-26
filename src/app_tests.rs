@@ -104,6 +104,44 @@ impl Desk {
 }
 
 #[test]
+fn show_more_anchors_the_first_line_and_lasts_for_this_visit() {
+    for code in [false, true] {
+        let mut d = desk();
+        d.open(GENERAL, 990..1001);
+        let mut m = msg(1001, GENERAL, ME);
+        let lines = "one line\n".repeat(34);
+        m.content = if code {
+            format!("```py\n# start here\n{lines}# last line\n```")
+        } else {
+            format!("start here {}", "a long wrapped paragraph ".repeat(110))
+        };
+        d.on(Ev::Create(Box::new(m)));
+        d.paint();
+        let folded = |d: &Desk| d.a.hits.iter().any(|h| matches!(h.act, Act::ShowMore(1001)));
+        assert!(folded(&d));
+        if code {
+            assert!(d.a.hits.iter().any(|h| matches!(&h.act, Act::CopyCode(s) if s.ends_with("# last line"))));
+        }
+        let top = d.a.find_phrase("start here").unwrap().y;
+        d.a.act(Act::ShowMore(1001));
+        d.paint();
+        assert_eq!(d.a.find_phrase("start here").unwrap().y, top);
+        assert!(!folded(&d));
+        d.a.lay.clear();
+        d.a.act(Act::Bottom);
+        d.paint();
+        assert!(!folded(&d));
+        if code {
+            assert!(d.a.find_phrase("last line").is_some());
+        }
+        d.open(RANDOM, 990..1001);
+        d.a.open(GENERAL);
+        d.paint();
+        assert!(folded(&d));
+    }
+}
+
+#[test]
 fn stamp_hints_and_only_visible_relative_times_wake() {
     let mut d = desk();
     d.open(GENERAL, 990..1001);

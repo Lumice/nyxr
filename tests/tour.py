@@ -12,6 +12,8 @@ import argparse, concurrent.futures, json, os, pathlib, re, socket, subprocess, 
 HERE = pathlib.Path(__file__).resolve().parent
 # Requests each tour has to make: a pattern for "METHOD path body".
 EXPECT = {
+    "gifts": [r"GET /gifts/free ", r"GET /gifts/used ", r"GET /gifts/old ", r"GET /gifts/missing ",
+              r"opened https://gifts.example/free"],
     "copying": [r'copied "def add\(a, b\):\\n    return a \+ b"', r'copied "Remember this\\ndef add',
                 r'copied "\*\*Remember\*\* \[this\]\(https://example.org\)\\n```py'],
     "previews": [r'PATCH /channels/\d+/messages/\d+ \{"flags": 4\}', r'PATCH /channels/\d+/messages/\d+ \{"flags": 0\}'],
@@ -272,7 +274,7 @@ EXPECT = {
 
 
 # Requests no tour may make.
-NEVER = [r"nothing of this may be sent", r'"accent_color": 0,', r' /invites/(hidden|code) ', r"opened http://127\.0\.0\.1:\d+/(channels|users)/", r"opened (https://web\.fluxer\.app|fluxer:)"]
+NEVER = [r"GET /gifts/(hidden|private) ", r"POST /gifts/", r"nothing of this may be sent", r'"accent_color": 0,', r' /invites/(hidden|code) ', r"opened http://127\.0\.0\.1:\d+/(channels|users)/", r"opened (https://web\.fluxer\.app|fluxer:)"]
 
 
 def sample_files(where):

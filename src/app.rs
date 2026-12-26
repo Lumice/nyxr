@@ -146,6 +146,7 @@ pub enum Act {
     Go(crate::links::Way, bool),
     Zoom(Box<Zoom>),
     Spoiler(Id),
+    ShowMore(Id),
     React(Id, Emoji),
     Quick(Id, Emoji),
     Reply(Id),
@@ -1085,6 +1086,7 @@ pub struct App {
     pub under: Option<Box<Popup>>,
     /// Invites looked up this run, by code.
     pub invites: HashMap<String, crate::join::Info>,
+    pub gifts: HashMap<String, crate::gift::State>,
     /// The server and channel to open once they are there; server 0 is a group.
     pub arriving: Option<(Id, Id)>,
     /// The group a chosen picture is for.
@@ -1385,6 +1387,7 @@ impl App {
             texts: Vec::new(),
             under: None,
             invites: HashMap::new(),
+            gifts: HashMap::new(),
             arriving: None,
             picture_for: 0,
             edits: None,
@@ -2024,6 +2027,7 @@ impl App {
         }
         self.lay.clear();
         self.revealed.clear();
+        self.lay.expanded.clear();
         self.want_ack();
         self.all();
     }
@@ -2929,6 +2933,7 @@ impl App {
                     }
                 }
             }
+            Ev::Gift(code, reply) => self.gift_known(code, reply),
             Ev::Invited(link) => {
                 self.copy(&link);
                 self.done(Ok("Invite link copied."));
@@ -3216,7 +3221,9 @@ impl App {
                     (None, None, None, None, None, None);
                 (self.arriving, self.picture_for, self.large, self.keyboard) = (None, 0, None, None);
                 self.invites.clear();
+                self.gifts.clear();
                 self.revealed.clear();
+                self.lay.expanded.clear();
                 self.cool.clear();
                 self.slow_shown.clear();
                 self.undo.clear();
@@ -3711,6 +3718,7 @@ impl App {
             Act::Out(w) => self.over(Popup::Way(w)),
             Act::Go(w, always) => self.go(w, always),
             Act::Zoom(z) => self.over(Popup::Zoom(*z)),
+            Act::ShowMore(id) => self.show_more(id),
             Act::Spoiler(m) => {
                 self.revealed.insert(m);
                 self.lay.forget(m);

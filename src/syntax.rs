@@ -1,6 +1,8 @@
 //! Colours for code blocks: comments, strings, numbers and keywords. It knows
 //! how each family of languages writes those and nothing more.
 
+mod chat;
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Tint {
     Keyword,
@@ -25,7 +27,7 @@ const HASH: Lang = Lang { words: "", line: &["#"], block: None, quotes: &["\"", 
 
 /// Longer marks come first, so that `"""` is not read as `""` and `"`.
 fn lang(name: &str) -> Option<Lang> {
-    Some(match name.to_ascii_lowercase().as_str() {
+    Some(match name {
         "rust" | "rs" => Lang {
             words: "as async await break const continue crate dyn else enum extern false fn for if impl in let loop \
                     match mod move mut pub ref return self Self static struct super trait true type unsafe use where \
@@ -33,7 +35,7 @@ fn lang(name: &str) -> Option<Lang> {
                     Some None Ok Err",
             ..C_LIKE
         },
-        "js" | "javascript" | "jsx" | "ts" | "typescript" | "tsx" | "mjs" | "cjs" => Lang {
+        "js" | "javascript" | "jsx" | "ts" | "typescript" | "tsx" | "mjs" | "cjs" | "mts" | "cts" => Lang {
             words: "abstract as async await break case catch class const continue debugger default delete do else \
                     enum export extends false finally for from function get if implements import in instanceof \
                     interface let new null of private protected public readonly return set static super switch this \
@@ -73,7 +75,7 @@ fn lang(name: &str) -> Option<Lang> {
             line: &["//", "#"],
             ..C_LIKE
         },
-        "python" | "py" => Lang {
+        "python" | "py" | "python3" | "py3" => Lang {
             words: "and as assert async await break class continue def del elif else except False finally for from \
                     global if import in is lambda match None nonlocal not or pass raise return self True try while \
                     with yield",
@@ -86,7 +88,7 @@ fn lang(name: &str) -> Option<Lang> {
                     while yield",
             ..HASH
         },
-        "sh" | "bash" | "shell" | "zsh" | "fish" | "console" => Lang {
+        "sh" | "bash" | "shell" | "zsh" | "fish" | "console" | "shellsession" => Lang {
             words: "case cd do done elif else esac exit export fi for function if in local read return set shift \
                     source sudo then trap unset until while begin end switch and or not",
             ..HASH
@@ -118,7 +120,7 @@ fn lang(name: &str) -> Option<Lang> {
         "html" | "xml" | "svg" | "vue" | "svelte" => {
             Lang { words: "", line: &[], block: Some(("<!--", "-->")), quotes: &["\""], any_case: false }
         }
-        _ => return None,
+        _ => return chat::language(name),
     })
 }
 
@@ -126,8 +128,18 @@ fn lang(name: &str) -> Option<Lang> {
 pub fn tint(name: &str, code: &str) -> Vec<(std::ops::Range<usize>, Tint)> {
     let mut out = Vec::new();
     // Very long blocks stay plain rather than become thousands of pieces.
-    let Some(l) = lang(name).filter(|_| code.len() <= 16 << 10) else { return out };
-    let word = |c: char| c.is_alphanumeric() || c == '_';
+    if code.len() > 16 << 10 || name.len() > 32 {
+        return out;
+    }
+    let lower = name.to_ascii_lowercase();
+    let name = lower.as_str();
+    if matches!(name, "diff" | "patch") {
+        return chat::diff(code);
+    }
+    let Some(l) = lang(name) else { return out };
+    let powershell = matches!(name, "ps1" | "powershell" | "pwsh");
+    let batch = matches!(name, "bat" | "batch" | "cmd");
+    let word = |c: char| c.is_alphanumeric() || c == '_' || powershell && c == '-';
     let mut i = 0;
     while i < code.len() {
         let rest = &code[i..];
@@ -144,7 +156,11 @@ pub fn tint(name: &str, code: &str) -> Vec<(std::ops::Range<usize>, Tint)> {
             .line
             .iter()
             .any(|m| rest.starts_with(m) && (*m != "#" || before.is_none_or(|c| c.is_whitespace() || c == ';')));
-        if comment {
+        let rem = batch
+            && rest.get(..3).is_some_and(|s| s.eq_ignore_ascii_case("rem"))
+            && rest[3..].starts_with(char::is_whitespace)
+            && before.is_none_or(char::is_whitespace);
+        if comment || rem {
             let end = rest.find('\n').unwrap_or(rest.len());
             out.push((i..i + end, Tint::Comment));
             i += end;
@@ -227,6 +243,29 @@ mod tests {
         assert_eq!(show("lua", "--[[ a\nb ]] local"), "Comment(--[[ a\nb ]]) Keyword(local)");
         assert_eq!(show("js", "`a\nb` /* c"), "Str(`a\nb`) Comment(/* c)");
         assert_eq!(show("c", "#include <a.h>"), "Keyword(#include)");
+    }
+
+    #[test]
+    fn chat_languages_and_patches() {
+        assert_eq!(show("diff", "@@ title\n-old\n+new\n+more"), "Keyword(@@ title\n) Number(-old\n) Str(+new\n+more)");
+        assert_eq!(show("PS1", "Write-Host 'ok' # done"), "Keyword(Write-Host) Str('ok') Comment(# done)");
+        assert_eq!(show("cmd", "REM echo off"), "Comment(REM echo off)");
+        assert_eq!(show("haskell", "where -- text"), "Keyword(where) Comment(-- text)");
+        for (alias, word) in [
+            ("zig", "comptime"),
+            ("gql", "query"),
+            ("asm", "MOV"),
+            ("elixir", "defmodule"),
+            ("r", "function"),
+            ("pl", "print"),
+            ("glsl", "#version"),
+            ("cmake", "add_library"),
+            ("py3", "def"),
+        ] {
+            assert_eq!(show(alias, word), format!("Keyword({word})"));
+        }
+        assert!(tint("patch", &"+line\n".repeat(3000)).is_empty());
+        assert!(tint("powershell", &"return ".repeat(3000)).is_empty());
     }
 
     #[test]

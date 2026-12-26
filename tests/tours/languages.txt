@@ -1,0 +1,42 @@
+size 1200 860
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 1000
+type ```diff
+key shift+enter
+type @@ -1 +1 @@
+key shift+enter
+type -let total = 0;
+key shift+enter
+type +let total = 1;
+key shift+enter
+type ```
+key shift+enter
+type ```powershell
+key shift+enter
+type Write-Host "starting" # show progress
+key shift+enter
+type ```
+key shift+enter
+type ```zig
+key shift+enter
+type const count: u32 = 12;
+key shift+enter
+type ```
+key enter
+wait 900
+hover-text Write-Host
+check highlighted
+shot languages-wired.png
+move -1 -1
+theme page
+wait 300
+shot languages-page.png
+theme dusk
+wait 300
+check dusk
+shot languages-dusk.png

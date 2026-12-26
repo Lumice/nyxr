@@ -1,0 +1,39 @@
+size 1160 920
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 1000
+type https://gifts.example/free https://gifts.example/used https://gifts.example/old https://gifts.example/missing ||https://gifts.example/hidden||
+key enter
+wait 1200
+hover Url("https://gifts.example/free")
+check gifts
+shot gifts-wired.png
+move -1 -1
+theme page
+wait 400
+check light
+shot gifts-page.png
+theme dusk
+size 560 900
+wait 600
+shot gifts-dusk.png
+press Url("https://gifts.example/free")
+wait 300
+size 1160 920
+key ctrl+,
+wait 400
+press Settings(Privacy)
+wait 250
+press Flip(Streamer)
+key esc
+wait 400
+type https://gifts.example/private
+key enter
+wait 800
+hover-text (gift hidden)
+check streamer
+shot gifts-private.png

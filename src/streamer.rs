@@ -10,7 +10,7 @@ const HIDDEN: &str = "(invite hidden)";
 
 /// The text with every invite link taken out. `bases` are what such a link
 /// starts with, after the scheme.
-fn hide_invites<'a>(text: &'a str, bases: &[String]) -> Cow<'a, str> {
+fn hide_codes<'a>(text: &'a str, bases: &[String], replacement: &str) -> Cow<'a, str> {
     let code = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
     let mut out = String::new();
     let (mut done, mut from) = (0, 0);
@@ -24,7 +24,7 @@ fn hide_invites<'a>(text: &'a str, bases: &[String]) -> Cow<'a, str> {
         }
         let before = &text[done..at];
         out += before.strip_suffix("https://").or_else(|| before.strip_suffix("http://")).unwrap_or(before);
-        out += HIDDEN;
+        out += replacement;
         (done, from) = (end, end);
     }
     if done == 0 {
@@ -51,7 +51,18 @@ impl App {
             return text.into();
         }
         let http = &self.net.http;
-        hide_invites(text, &bases(&http.invite, &http.web))
+        let text = hide_codes(text, &bases(&http.invite, &http.web), HIDDEN);
+        if !text.contains('/') || http.gift.is_empty() {
+            return text;
+        }
+        let mut gifts = crate::gift::bases(&http.gift, &http.web);
+        for base in &mut gifts {
+            base.push('/');
+        }
+        match hide_codes(&text, &gifts, "(gift hidden)") {
+            Cow::Borrowed(_) => text,
+            Cow::Owned(s) => Cow::Owned(s),
+        }
     }
 
     /// The name to add someone by, cut short while streaming.
@@ -72,7 +83,7 @@ mod tests {
         let bases = bases("https://fluxer.gg", "https://web.fluxer.app");
         assert_eq!(bases, ["fluxer.gg/", "web.fluxer.app/invite/"]);
         assert!(super::bases("", "").is_empty());
-        let hide = |s| hide_invites(s, &bases).into_owned();
+        let hide = |s| hide_codes(s, &bases, HIDDEN).into_owned();
         assert_eq!(hide("join https://fluxer.gg/abc-1 now"), "join (invite hidden) now");
         assert_eq!(hide("fluxer.gg/x, http://web.fluxer.app/invite/Y_2)"), "(invite hidden), (invite hidden))");
         for plain in ["no links", "https://fluxer.gg/", "https://fluxer.gg", "https://example.org/fluxer.gg"] {

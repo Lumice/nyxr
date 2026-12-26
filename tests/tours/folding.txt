@@ -1,0 +1,39 @@
+size 1200 860
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 1000
+type !paragraph
+key enter
+wait 900
+hover ShowMore(
+check folded
+shot notes-wired.png
+press ShowMore(
+wait 200
+hover-text Start of the notes
+check same-place
+shot notes-open.png
+wheel -90000
+wait 600
+theme page
+type !listing
+key enter
+wait 1000
+hover ShowMore(
+shot listing-page.png
+press CopyCode(*total += 40
+press ShowMore(
+wait 300
+hover-text Start of the listing
+check opened
+shot listing-open.png
+theme dusk
+wheel -90000
+wait 600
+hover-text total += 40
+check stayed-open
+shot listing-end.png
