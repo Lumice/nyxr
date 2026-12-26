@@ -1170,7 +1170,7 @@ impl App {
             v.push((s.into(), to(json!({"mute": !at.mute}), say)));
         }
         if self.d.can_in(chan, MOVE) {
-            if let Some(c) = self.voice.call.as_ref().filter(|c| c.guild == g && c.chan != chan) {
+            if let Some(c) = self.voice.call.as_ref().filter(|c| c.guild == g && self.may_carry(u, chan, c.chan)) {
                 let to_us = to(json!({"channel_id": c.chan.to_string()}), "Moved.");
                 v.push(("Bring to my channel".into(), to_us));
             }
@@ -1594,6 +1594,23 @@ mod tests {
         assert!(c.video && c.sending);
         sent.try_iter().for_each(drop);
         (a, sent)
+    }
+
+    #[test]
+    fn bring_to_my_channel_checks_the_destination_like_dragging() {
+        let (mut a, _) = sharing();
+        a.d.me.id = 5;
+        let mut guild = Guild { id: 3, ..Default::default() };
+        guild.members.insert(5, Mem::default());
+        guild.roles.insert(3, Role { id: 3, permissions: (1 << CONNECT) | (1 << MOVE), ..Default::default() });
+        a.d.guilds.push(guild);
+        a.voice_state(VoiceState { guild_id: 3, user_id: 6, ..state("peer", 2, 1) });
+        let offered = |a: &App| a.voice_items(6).iter().any(|(label, _)| label == "Bring to my channel");
+        assert!(offered(&a) && a.may_carry(6, 2, 1));
+        let rule = Overwrite { id: 3, deny: 1 << MOVE, ..Default::default() };
+        a.d.channels.get_mut(&1).unwrap().permission_overwrites.push(rule);
+        assert!(!a.may_carry(6, 2, 1));
+        assert!(!offered(&a));
     }
 
     #[test]
