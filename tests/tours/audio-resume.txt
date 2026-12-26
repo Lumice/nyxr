@@ -1,0 +1,25 @@
+size 1100 740
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 900
+type !long-audio
+key enter
+wait 700
+press Audio(*long.wav*Some
+wait 1200
+audio before
+press View(Dms
+wait 400
+audio away
+key ctrl+k
+type gen
+key enter
+wait 1000
+press Audio(*long.wav*None
+wait 1200
+audio resumed
+check resumed

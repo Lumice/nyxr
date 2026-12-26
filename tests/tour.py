@@ -35,6 +35,7 @@ EXPECT = {
     "external": [r"opened .*/files/test.mp4"],
     "movie": [r"log floating video moved: 12 12 336", r"log floating video wider: 12 12 424",
               r"log floating video away: 12 12 424", r"GET /files/test.mp4 .*bytes=0-", r"GET /files/test.mp4 .*bytes=16384-"],
+    "audio-resume": [r'log audio before: 4[5-9] / 90', r'log audio resumed: (4[5-9]|5[0-2]) / 90', r'log audio away: idle'],
     "audio": [r'GET /files/voice.wav', r'GET /files/test.wav', r'log audio halfway: [345] / 6',
               r'log audio resumed: [345] / 6', r'log audio switched: [01] / 6', r'log audio gone: idle', r'opened .*/files/other.flac'],
     "keyboard": [r'log target login: Some\(\(Login', r'log target code: Some\(\(CopyText', r'copied "WXYZ-1234"',

@@ -2288,7 +2288,6 @@ impl App {
                 self.net.disconnected();
                 self.posting.clear();
                 self.file_text = Default::default();
-                self.listening = Default::default();
                 self.offline = None;
                 self.typing.clear();
                 self.status_at = None;
@@ -2297,6 +2296,7 @@ impl App {
                 self.give_up();
                 self.leave();
                 self.stop_audio();
+                self.listening = Default::default();
                 self.stop_camera();
                 self.stop_sharing();
                 let _ = std::fs::remove_file(token_path());

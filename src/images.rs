@@ -43,6 +43,10 @@ fn hash(t: impl Hash) -> u64 {
     h.finish()
 }
 
+pub(crate) fn media_key(url: &str) -> u64 {
+    hash(stable(url))
+}
+
 impl ImgReq {
     pub fn key(&self) -> u64 {
         hash((stable(&self.url), self.w, self.h, self.animate))

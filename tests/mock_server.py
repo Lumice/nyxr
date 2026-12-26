@@ -722,10 +722,10 @@ class H(BaseHTTPRequestHandler):
                 import mock_audio
                 LOG.append(["GET", path, {}])
                 return self.out(mock_audio.recording, kind="audio/ogg")
-            if path in ("/files/voice.wav", "/files/test.wav"):
+            if path in ("/files/voice.wav", "/files/test.wav", "/files/long.wav"):
                 import mock_audio
                 LOG.append(["GET", path, {}])
-                return self.out(mock_audio.file(), kind="audio/wav")
+                return self.out(mock_audio.file(90 if path.endswith("/long.wav") else 6), kind="audio/wav")
             if path == "/log":
                 return self.out(LOG)
             if "a0" in path or path == "/files/broken":
@@ -888,6 +888,11 @@ class H(BaseHTTPRequestHandler):
             if text == "!movie":
                 clip = dict(pic("test.mp4", 640, 360, "video/mp4"), id=snow(), filename="test.mp4", size=37865)
                 self.post(message(m[1], USERS[1], "Test card", attachments=[clip]))
+            if text == "!long-audio":
+                url = f"{BASE}/files/long.wav"
+                a = dict(id=snow(), filename="long.wav", url=url, proxy_url=url, size=1440044,
+                         content_type="audio/wav", duration="90")
+                self.post(message(m[1], USERS[1], "", attachments=[a]))
             if text == "!audio":
                 import mock_audio
                 for item in mock_audio.messages(BASE, snow, message, m[1], USERS):
