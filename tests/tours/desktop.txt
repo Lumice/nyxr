@@ -8,12 +8,15 @@ wait 250
 shot desktop-wired.png
 press Flip(Tray)
 press Flip(CloseToTray)
+press Flip(Autostart)
+press Flip(StartHidden)
 wait 200
 check desktop-tray
 theme dusk
 shot desktop-dusk.png
 theme page
 shot desktop-page.png
+press Flip(Autostart)
 press Flip(Tray)
 wait 200
 check desktop-off

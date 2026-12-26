@@ -5,6 +5,9 @@ mod badge;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod bus;
 pub mod instance;
+#[cfg(windows)]
+mod registry;
+pub mod startup;
 pub mod tray;
 pub use badge::Badge;
 

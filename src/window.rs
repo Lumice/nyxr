@@ -62,6 +62,7 @@ struct Win {
     badge: crate::os::Badge,
     tray: Tray,
     hidden: bool,
+    wait_tray: Option<Instant>,
     /// Whether the frame of the window was asked to be dark.
     dark: Option<bool>,
     cursor: CursorIcon,
@@ -77,7 +78,7 @@ struct Win {
     dnd: Option<crate::dnd::Dnd>,
 }
 
-pub fn run(link: String) {
+pub fn run(link: String, login: bool) {
     let Ok(el) = EventLoop::<Ev>::with_user_event().build() else {
         crate::os::complain("No display to open a window on.");
         std::process::exit(1);
@@ -91,6 +92,8 @@ pub fn run(link: String) {
         Err(_) => None,
     };
     let cfg = Config::load();
+    let wait_tray = (login && cfg.autostart && cfg.tray && cfg.start_hidden)
+        .then(|| Instant::now() + std::time::Duration::from_secs(3));
     let net = Net::opening(cfg.instance.clone(), tx);
     crate::net::spawn("prune", crate::images::prune_disk);
     crate::os::hear_clicks(net.tx.clone());
@@ -110,6 +113,7 @@ pub fn run(link: String) {
         badge: crate::os::Badge::default(),
         tray: Tray::default(),
         hidden: false,
+        wait_tray,
         dark: None,
         cursor: CursorIcon::Default,
         down: false,
@@ -135,12 +139,12 @@ fn listen_for_drops(el: &ActiveEventLoop, win: &Window, tx: crate::net::Tx) -> O
 
 impl Win {
     fn hide(&mut self) {
-        let Some((win, _)) = &self.win else { return };
         self.hidden = true;
         self.app.focus(false);
         self.app.video_hidden(true);
         self.down = false;
         self.mods = ModifiersState::empty();
+        let Some((win, _)) = &self.win else { return };
         // Wayland cannot hide a mapped surface through winit. Drop it and
         // its clipboard listener, keeping the account and call alive.
         #[cfg(target_os = "linux")]
@@ -162,7 +166,7 @@ impl Win {
     }
 
     fn show(&mut self, el: &ActiveEventLoop) {
-        if self.hidden {
+        if self.wait_tray.take().is_some() || self.hidden {
             self.hidden = false;
             self.app.video_hidden(false);
             if let Some((win, _)) = &self.win {
@@ -226,6 +230,14 @@ impl Win {
             color: self.app.theme.colors.danger,
         });
         self.tray.update(state, &self.app.net.tx);
+        if let Some(deadline) = self.wait_tray {
+            if self.tray.ready() {
+                self.wait_tray = None;
+                self.hide();
+            } else if Instant::now() >= deadline {
+                return self.show(el);
+            }
+        }
         if self.hidden && !self.tray.ready() {
             self.show(el);
         }
@@ -245,7 +257,8 @@ impl Win {
                 self.title = t;
             }
         }
-        el.set_control_flow(self.app.next_wake().map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
+        let wake = self.app.next_wake().into_iter().chain(self.wait_tray).min();
+        el.set_control_flow(wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 }
 
@@ -253,6 +266,9 @@ impl ApplicationHandler<Ev> for Win {
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if self.hidden || self.win.is_some() {
             return;
+        }
+        if self.wait_tray.is_some() {
+            return self.settle(el);
         }
         let attrs = self.placement.attributes(el);
         #[cfg(windows)]
@@ -313,6 +329,9 @@ impl ApplicationHandler<Ev> for Win {
                 self.show(el)
             }
             Ev::Tray(Command::Changed) if self.app.cfg.tray && !self.tray.ready() => {
+                if self.wait_tray.is_some() {
+                    self.show(el);
+                }
                 self.app.say("No tray is available. Closing the window will quit nyxr.");
             }
             _ => {}

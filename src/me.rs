@@ -58,6 +58,8 @@ pub enum Flip {
     AppBadge,
     Tray,
     CloseToTray,
+    Autostart,
+    StartHidden,
     Preview,
     Clean,
     Echo,
@@ -381,6 +383,14 @@ impl App {
             Flip::AppBadge => self.cfg.app_badge = !self.cfg.app_badge,
             Flip::Tray => self.cfg.tray = !self.cfg.tray,
             Flip::CloseToTray => self.cfg.close_to_tray = !self.cfg.close_to_tray,
+            Flip::Autostart => {
+                let on = !self.cfg.autostart;
+                if !self.headless && crate::os::startup::set(on).is_err() {
+                    return self.say("Couldn't change login startup. Check your account permissions.");
+                }
+                self.cfg.autostart = on;
+            }
+            Flip::StartHidden => self.cfg.start_hidden = !self.cfg.start_hidden,
             Flip::Preview => self.cfg.preview = !self.cfg.preview,
             Flip::Clean => self.set_clean(),
             Flip::Echo => self.set_echo(),
@@ -540,6 +550,11 @@ impl App {
                 if self.cfg.tray {
                     v.push(switch("Close to the tray", self.cfg.close_to_tray, Act::Flip(Flip::CloseToTray)));
                     note = "Without a tray, closing the window quits nyxr.".into();
+                }
+                v.push(head("Login"));
+                v.push(switch("Start nyxr when I sign in", self.cfg.autostart, Act::Flip(Flip::Autostart)));
+                if self.cfg.autostart && self.cfg.tray {
+                    v.push(switch("Start in the tray", self.cfg.start_hidden, Act::Flip(Flip::StartHidden)));
                 }
             }
             Page::Alerts => {
