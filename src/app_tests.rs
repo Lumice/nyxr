@@ -1106,3 +1106,27 @@ fn a_forbidden_member_list_does_not_claim_to_load() {
     assert!(!see(&mut d, 1 << 3));
     assert!(!d.a.people_hidden(&Channel::default()));
 }
+
+#[test]
+fn sticker_and_emoji_pickers_hide_external_expressions_without_permission() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.d.global_emoji = false;
+    for g in &mut d.a.d.guilds {
+        g.stickers = from(json!([{"id": g.id, "name": format!("s{}", g.id)}]));
+        g.emojis = from(json!([{"id": g.id * 10, "name": format!("e{}", g.id)}]));
+    }
+    d.a.d.prefs.emoji = vec![format!("custom:{ROCKS}:{}", ROCKS * 10)];
+
+    d.a.act(Act::Picker(Tab::Stickers, None));
+    d.paint();
+    assert!(d.a.hits.iter().any(|h| matches!(h.act, Act::Sticker(TEA))));
+    assert!(!d.a.hits.iter().any(|h| matches!(h.act, Act::Sticker(ROCKS))));
+    d.a.act(Act::Sticker(ROCKS));
+    assert!(d.a.pending.is_empty());
+
+    d.a.act(Act::Picker(Tab::Emoji, None));
+    d.paint();
+    assert!(d.a.hits.iter().any(|h| matches!(&h.act, Act::Emoji(e) if e.id == TEA * 10)));
+    assert!(!d.a.hits.iter().any(|h| matches!(&h.act, Act::Emoji(e) if e.id == ROCKS * 10)));
+}

@@ -3498,6 +3498,14 @@ impl App {
                 }
             }
             Act::Sticker(id) => {
+                if !self
+                    .d
+                    .guilds
+                    .iter()
+                    .any(|g| g.stickers.iter().any(|s| s.image.id == id) && self.may_send_sticker(g.id))
+                {
+                    return self.say("That sticker is no longer available here.");
+                }
                 self.post(json!({"sticker_ids": [id.to_string()]}), vec![], String::new());
                 self.close();
             }
