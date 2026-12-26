@@ -1929,7 +1929,7 @@ impl App {
                     cv.fill(*sr, c.mention_bg)
                 }
                 Span::Spoiler => cv.fill(*sr, if shown { c.raised } else { c.faint }),
-                Span::Link(_) | Span::External(_) | Span::Tap(_) if self.hot(sr) => {
+                Span::Link(_) | Span::External(_) | Span::Tap(_) if self.cfg.display.underline || self.hot(sr) => {
                     cv.fill(Rect::new(sr.x, sr.bottom() - self.px(3.0), sr.w, self.px(1.0)), c.link)
                 }
                 _ => {}
@@ -2288,7 +2288,10 @@ impl App {
         let c = &t.colors;
         // A message that is only the link of its own GIF or picture shows
         // just the picture.
-        let only = s.embeds.len() == 1
+        // Standalone embeds can be the entire message, for example a bot announcement.
+        let previews = self.cfg.display.previews || s.content.is_empty();
+        let only = previews
+            && s.embeds.len() == 1
             && matches!(s.embeds[0].kind.as_str(), "gifv" | "image")
             && !s.content.trim().contains(char::is_whitespace)
             && s.content.trim().starts_with("http");
@@ -2316,7 +2319,11 @@ impl App {
                 let r = Rect::new(x, y + self.px(2.0), w.min(self.px(340.0)), self.px(52.0));
                 out.push(Part { r, k: Pk::Audio(clip), act: None });
                 y = r.bottom() + self.px(6.0);
-            } else if ((img && k != "image/svg+xml") || vid) && a.media.width > 0 && a.media.height > 0 {
+            } else if self.cfg.display.uploads
+                && ((img && k != "image/svg+xml") || vid)
+                && a.media.width > 0
+                && a.media.height > 0
+            {
                 let from = out.len();
                 y = self.media(out, &a.media, x, y + self.px(2.0), w, &a.media.url, false, vid);
                 self.star(out, from, || match at {
@@ -2345,7 +2352,7 @@ impl App {
                 y += h + self.px(2.0);
             }
         }
-        for (n, e) in s.embeds.iter().enumerate() {
+        for (n, e) in s.embeds.iter().enumerate().filter(|_| previews) {
             let from = out.len();
             y = self.embed(out, e, x, y + self.px(2.0), w, guild);
             let media = [&e.image, &e.video, &e.thumbnail].into_iter().flatten().next();
@@ -2504,7 +2511,10 @@ impl App {
                     nx += s + small;
                 }
             }
-            let tint = col.map_or(c.text, |r| t.readable(r));
+            let (tint, dot) = self.role_ink(col, c.text);
+            if let Some(col) = dot {
+                self.role_dot(&mut out, &mut nx, y + h / 2, col);
+            }
             for (s, col) in [(who, tint), (said, c.muted)] {
                 let room = x + w - nx;
                 if s.is_empty() || room < small {
@@ -2557,9 +2567,13 @@ impl App {
             }
             let suffix = self.tw(&t.shape.author_suffix, Face::MsgName);
             let mut nx = x;
+            let (ink, dot) = self.role_ink(col, c.bright);
+            if let Some(col) = dot.filter(|_| name_w > self.px(48.0 * self.cfg.size(Sz::Text))) {
+                self.role_dot(&mut out, &mut nx, y + h / 2, col);
+            }
             for (s, col, act, reserve) in [
                 (t.shape.author_prefix.clone(), c.muted, None, 0),
-                (name, col.map_or(c.bright, |r| t.readable(r)), who, suffix),
+                (name, ink, who, suffix),
                 (t.shape.author_suffix.clone(), c.muted, None, 0),
             ] {
                 let room = x + name_w - nx - reserve;
@@ -2902,9 +2916,15 @@ impl App {
                         cv.fill(ar, with_alpha(c.sidebar, 150));
                     }
                     self.mark_view(cv, ar, mark.unwrap_or_default(), c.sidebar);
-                    let col = self.d.guild(guild).and_then(|g| g.color_of(id)).map(|r| t.readable(r)).unwrap_or(c.text);
+                    let role = self.d.guild(guild).and_then(|g| g.color_of(id));
+                    let (col, dot) = self.role_ink(role, c.text);
                     let col = if here { col } else { c.faint };
-                    let tx = ar.right() + pad;
+                    let mut tx = ar.right() + pad;
+                    if let Some(col) = dot.filter(|_| here) {
+                        let d = self.px(8.0);
+                        cv.rrect(Rect::new(tx, r.y + (rh - d) / 2, d, d), d / 2, col);
+                        tx += d + self.px(5.0);
+                    }
                     let mut tw = r.right() - tx - pad;
                     if u.bot {
                         let w = self.tw("BOT", Face::Tag) + self.px(8.0);

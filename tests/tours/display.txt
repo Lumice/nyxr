@@ -14,6 +14,10 @@ press Flip(Chat(Compact(true
 press Flip(Chat(Gap(2
 press Flip(Chat(Twelve(true
 press Flip(Chat(Seconds
+press Flip(Chat(Colour(Dots
+press Flip(Chat(Underline
+press Flip(Chat(Previews
+press Flip(Chat(Uploads
 wait 200
 check compact
 shot chat-compact.png
@@ -23,6 +27,11 @@ shot compact-wired.png
 theme dusk
 wait 250
 shot compact-dusk.png
+size 1160 1700
+wait 400
+hover Url("https://klipy.com/gifs/spin
+shot hidden-media.png
+size 1160 800
 key ctrl+t
 press Settings(Chat
 wait 250

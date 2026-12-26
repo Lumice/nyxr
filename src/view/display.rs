@@ -11,6 +11,17 @@ pub struct Display {
     gaps: [usize; 2],
     twelve: bool,
     seconds: bool,
+    pub underline: bool,
+    pub previews: bool,
+    pub uploads: bool,
+    roles: Roles,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Roles {
+    Names,
+    Dots,
+    Off,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -19,6 +30,10 @@ pub enum Change {
     Gap(usize),
     Twelve(bool),
     Seconds,
+    Underline,
+    Previews,
+    Uploads,
+    Colour(Roles),
 }
 
 impl Default for Display {
@@ -39,6 +54,14 @@ impl Display {
             gaps: [gap("message_gap", 3), gap("compact_gap", 0)],
             twelve: on("twelve_hour"),
             seconds: on("show_seconds"),
+            underline: on("underline_links"),
+            previews: !on("hide_link_previews"),
+            uploads: !on("hide_uploads"),
+            roles: match t.get("role_colours").and_then(|v| v.as_str()) {
+                Some("dots") => Roles::Dots,
+                Some("off") => Roles::Off,
+                _ => Roles::Names,
+            },
         }
     }
 
@@ -48,6 +71,15 @@ impl Display {
         t.insert("compact_gap".into(), GAPS[self.gaps[1]].into());
         t.insert("twelve_hour".into(), self.twelve.into());
         t.insert("show_seconds".into(), self.seconds.into());
+        t.insert("underline_links".into(), self.underline.into());
+        t.insert("hide_link_previews".into(), (!self.previews).into());
+        t.insert("hide_uploads".into(), (!self.uploads).into());
+        let roles = match self.roles {
+            Roles::Names => "names",
+            Roles::Dots => "dots",
+            Roles::Off => "off",
+        };
+        t.insert("role_colours".into(), roles.into());
     }
 
     pub fn change(&mut self, change: Change) {
@@ -56,6 +88,10 @@ impl Display {
             Change::Gap(i) => self.gaps[self.compact as usize] = i,
             Change::Twelve(v) => self.twelve = v,
             Change::Seconds => self.seconds = !self.seconds,
+            Change::Underline => self.underline = !self.underline,
+            Change::Previews => self.previews = !self.previews,
+            Change::Uploads => self.uploads = !self.uploads,
+            Change::Colour(v) => self.roles = v,
         }
     }
 
@@ -101,6 +137,12 @@ impl Display {
             }
         };
         let gaps = ["0", "4", "8", "12", "16", "24"].into_iter().enumerate().map(|(i, s)| (s, Gap(i))).collect();
+        let switch = |text: &str, on, change| Line {
+            text: text.into(),
+            on: Some(on),
+            main: Some(act(change)),
+            ..Default::default()
+        };
         let rows = vec![
             choice(
                 "Messages",
@@ -113,18 +155,37 @@ impl Display {
                 gaps,
             ),
             choice("Time", self.twelve as usize, vec![("24 hour", Twelve(false)), ("12 hour", Twelve(true))]),
-            Line {
-                text: "Show seconds".into(),
-                on: Some(self.seconds),
-                main: Some(act(Seconds)),
-                ..Default::default()
-            },
+            switch("Show seconds", self.seconds, Seconds),
+            choice(
+                "Role colours",
+                self.roles as usize,
+                vec![("Names", Colour(Roles::Names)), ("Dots", Colour(Roles::Dots)), ("Off", Colour(Roles::Off))],
+            ),
+            switch("Always underline links", self.underline, Underline),
+            switch("Show link previews", self.previews, Previews),
+            switch("Show uploaded pictures and videos in chat", self.uploads, Uploads),
         ];
         (String::new(), vec![], rows)
     }
 }
 
 impl App {
+    /// The colour to use for a person's name and the optional dot before it.
+    pub(super) fn role_ink(&self, role: Option<Color>, plain: Color) -> (Color, Option<Color>) {
+        match (role, self.cfg.display.roles) {
+            (Some(col), Roles::Names) => (self.theme.readable(col), None),
+            (Some(col), Roles::Dots) => (plain, Some(self.theme.readable(col))),
+            _ => (plain, None),
+        }
+    }
+
+    pub(super) fn role_dot(&self, out: &mut Vec<Part>, x: &mut i32, cy: i32, col: Color) {
+        let d = self.px(8.0 * self.cfg.size(Sz::Text));
+        let r = Rect::new(*x, cy - d / 2, d, d);
+        out.push(Part { r, k: Pk::Box(col, col, d / 2), act: None });
+        *x += d + self.px(5.0);
+    }
+
     /// Keep the controls still when the messages get shorter.
     pub fn chat_sample(&mut self, cv: &mut Canvas, area: Rect) -> Rect {
         let h = self.px(144.0 * self.cfg.size(Sz::Text).max(1.0));
@@ -136,7 +197,9 @@ impl App {
         cv.rrect(r, self.px(self.theme.shape.radius as f32), self.theme.colors.bg);
         let mut y = r.y + self.px(if self.cfg.display.compact { 24.0 } else { 4.0 });
         let hits = self.hits.len();
-        for (name, content) in [("Mira", "Tea in the garden?"), ("Robin", "I'll bring the cups.")] {
+        for (name, content) in
+            [("Mira", "Tea in the [garden](https://example.org)?"), ("Robin", "I'll bring the cups.")]
+        {
             let m = Message {
                 author: User { username: name.into(), ..Default::default() },
                 content: content.into(),

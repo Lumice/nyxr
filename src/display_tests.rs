@@ -30,3 +30,75 @@ fn compact_names_share_the_line_and_spacing_only_separates_groups() {
     d.paint();
     assert_eq!(line(&d, 998), original);
 }
+
+#[test]
+fn hiding_media_keeps_links_files_and_spoilers_in_place() {
+    let mut d = desk();
+    d.open(GENERAL, 1000..1001);
+    let gif = "https://example.org/animation";
+    let m = &mut d.a.log().msgs[0];
+    m.content = gif.into();
+    m.embeds.push(Embed { kind: "gifv".into(), url: gif.into(), ..Default::default() });
+    let image = |flags| Attachment {
+        filename: "image.png".into(),
+        media: Media {
+            content_type: "image/png".into(),
+            width: 120,
+            height: 75,
+            url: "file".into(),
+            proxy_url: "picture".into(),
+            flags,
+        },
+        ..Default::default()
+    };
+    m.attachments.push(image(0));
+    m.attachments.push(image(crate::attach::SPOILER as u32));
+    m.message_snapshots.push(Snapshot { content: m.content.clone(), embeds: m.embeds.clone(), ..Default::default() });
+    d.a.act(chat(Change::Previews));
+    d.a.act(chat(Change::Uploads));
+    d.paint();
+    let urls = |u: &str| d.a.hits.iter().filter(|h| matches!(&h.act, Act::Url(url) if url == u)).count();
+    assert_eq!(urls(gif), 2);
+    assert_eq!(urls("file"), 1);
+    assert!(d.a.hits.iter().any(|h| matches!(h.act, Act::Spoiler(1000))));
+    assert!(!d.a.hits.iter().any(|h| matches!(h.act, Act::Zoom(_))));
+    assert_eq!(d.a.log().msgs[0].flags, 0);
+}
+
+#[test]
+fn underlines_show_without_hover_and_role_dots_leave_the_name_clickable() {
+    use crate::view::display::Roles;
+    let mut d = desk();
+    d.open(GENERAL, 1000..1001);
+    let guild = d.a.d.guilds.iter_mut().find(|g| g.id == TEA).unwrap();
+    guild.members.insert(MIRA, Mem { roles: vec![33], ..Default::default() });
+    guild.roles.insert(33, Role { id: 33, color: 0xdd9933, ..Default::default() });
+    d.a.log().msgs[0].content = "[garden](https://example.org)".into();
+    d.paint();
+    let name = |d: &Desk| {
+        d.a.hits
+            .iter()
+            .find(|h| {
+                matches!(h.act, Act::Profile(MIRA))
+                    && h.r.x >= d.a.area_msgs.x + d.a.px(crate::view::TEXT)
+                    && h.r.x < d.a.area_msgs.right()
+            })
+            .unwrap()
+            .r
+    };
+    let initial = name(&d);
+    let link = d.a.hits.iter().find(|h| matches!(h.act, Act::Out(_))).unwrap().r;
+    let at = ((link.bottom() - d.a.px(3.0)) * d.a.size.0 + link.x) as usize;
+    let ink =
+        |d: &Desk| d.px[at..at + link.w as usize].iter().filter(|&&p| p == (d.a.theme.colors.link & 0xffffff)).count();
+    let before = ink(&d);
+    d.a.act(chat(Change::Underline));
+    d.paint();
+    assert!(ink(&d) > before);
+    d.a.act(chat(Change::Colour(Roles::Dots)));
+    d.paint();
+    assert!(name(&d).x > initial.x);
+    d.a.act(chat(Change::Colour(Roles::Off)));
+    d.paint();
+    assert_eq!(name(&d), initial);
+}
