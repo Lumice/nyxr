@@ -856,7 +856,7 @@ impl App {
             None if fresh && rings && !here && self.d.set.status != "dnd" => {
                 self.voice.alerted = Some((id, c.message_id));
                 let quiet = self.headless || self.cfg.streamer || !self.cfg.call_sounds || self.cfg.sound_volume == 0;
-                let sound = if quiet { None } else { voice::Chime::ring(&self.cfg.out) };
+                let sound = if quiet { None } else { voice::Chime::ring(&self.cfg.out, self.cfg.sound_volume) };
                 self.voice.ring = Some((id, Instant::now() + RING, sound));
                 let who = self.d.chan_name(id);
                 self.ring_notice(&who, id);
