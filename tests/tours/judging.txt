@@ -76,9 +76,21 @@ press Admin(*Members
 wait 600
 shot judge-members.png
 check members
+press Judge(Oldest)
+wait 600
+press Judge(Roles)
+press Judge(Role(8000))
+wait 600
+theme page
+shot judge-operators.png
+press Judge(Role(0))
+wait 600
+press Judge(Mark(
 type sash
 wait 700
+hover Judge(Oldest)
 shot judge-found.png
+theme wired
 key ctrl+back
 wait 600
 press Judge(Young
@@ -120,6 +132,13 @@ press Admin(*Log(22
 wait 500
 shot judge-log.png
 check log
+press Admin(*Log(22, 100
+wait 500
+theme dusk
+shot judge-actor.png
+press Admin(*Log(22, 0))
+wait 400
+theme wired
 key esc
 right 150 151
 wait 100

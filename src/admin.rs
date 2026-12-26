@@ -182,9 +182,9 @@ pub struct Admin {
     pub picking: Id,
     /// What is looked for among members or bans.
     pub q: String,
-    /// Members that are selected, and whether only new accounts are shown.
+    /// Members selected for moderation and the current search filters.
     pub marked: Vec<Id>,
-    pub young: bool,
+    pub members: crate::judge::Filters,
 }
 
 impl Page {
@@ -535,15 +535,21 @@ impl App {
     }
 
     pub fn person_items(&self, u: Id) -> Vec<(String, Act)> {
-        let g = self.guild_of(self.chan);
+        // The settings can belong to a different server than the open chat.
+        let g = match &self.popup {
+            Some(Popup::Admin(a)) => a.guild,
+            _ => self.guild_of(self.chan),
+        };
         let me = u == self.d.me.id;
         let mut v: Vec<(String, Act)> = vec![("View profile".into(), Act::FullProfile(u))];
         if !me {
             v.push(("Message".into(), Act::Message(u)));
         }
-        v.extend(self.voice_items(u));
+        if g == self.guild_of(self.chan) {
+            v.extend(self.voice_items(u));
+            v.extend(self.d.group_person_items(self.chan, u));
+        }
         v.extend(self.bond_items(u));
-        v.extend(self.d.group_person_items(self.chan, u));
         let name = self.d.user_name(u, g);
         let above = g != 0 && self.d.outranks(g, u);
         v.push(gap());
@@ -568,7 +574,7 @@ impl App {
 
     /// Opens a settings page, fetching what only the server knows.
     pub fn admin(&mut self, guild: Id, page: Page) {
-        let same = matches!(&self.popup, Some(Popup::Admin(a)) if a.page == page);
+        let same = matches!(&self.popup, Some(Popup::Admin(a)) if a.guild == guild && a.page == page);
         if !same {
             self.under = None;
             self.popup = Some(Popup::Admin(Admin {
@@ -579,7 +585,7 @@ impl App {
                 picking: 0,
                 q: String::new(),
                 marked: vec![],
-                young: false,
+                members: Default::default(),
             }));
         }
         let bans = match page {

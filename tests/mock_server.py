@@ -471,7 +471,8 @@ def search_members(g, b):
                 "role_ids": x["roles"], "joined_at": int(time.time() - (600 + 30 * i if new else 86400 * (3 + i) + 3600)), "is_bot": bool(u.get("bot"))}
     young = b.get("user_created_at_gte")
     v = [x for x in g["members"] if (b.get("query") or "").lower() in (x["user"]["username"] + (x["nick"] or "")).lower() and (not young or x["user"] in RAID)]
-    v = sorted((one(i, x) for i, x in enumerate(v)), key=lambda m: -m["joined_at"])
+    v = [one(i, x) for i, x in enumerate(v) if set(b.get("role_ids", [])) <= set(x["roles"])]
+    v.sort(key=lambda m: m["joined_at"], reverse=b.get("sort_order") != "asc")
     at = b.get("offset", 0)
     return {"guild_id": g["id"], "members": v[at:at + b["limit"]], "total_result_count": len(v), "page_result_count": len(v), "indexing": False}
 
@@ -1004,6 +1005,7 @@ class H(BaseHTTPRequestHandler):
         if a := self.bonds(method, path, b):
             return self.out(*a)
         if m := re.fullmatch(r"/guilds/(\d+)/audit-logs", path):
+            LOG.append([method, path, q])
             v = [e for e in AUDIT if q.get("action_type") in (None, str(e["action_type"])) and q.get("user_id") in (None, e["user_id"])]
             v = [e for e in v if int(e["id"]) < int(q.get("before", 1 << 63))][:int(q["limit"])]
             return self.out({"audit_log_entries": v, "users": USERS, "webhooks": []})

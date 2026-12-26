@@ -67,6 +67,9 @@ pub enum Do {
     Unmark,
     /// Only shows accounts that are new to Fluxer.
     Young,
+    Oldest,
+    Roles,
+    Role(Id),
     MorePeople,
     /// Asks which entries of the log are shown.
     Kinds(Id, Id),
@@ -95,10 +98,16 @@ pub struct Picks {
     last: Id,
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct Filters {
+    young: bool,
+    oldest: bool,
+    role: Id,
+}
+
 #[derive(Default)]
 pub struct People {
-    /// What was asked for: a name, and whether only new accounts.
-    asked: (String, bool),
+    asked: (String, Filters),
     list: Vec<Found>,
     total: usize,
     indexing: bool,
@@ -304,23 +313,18 @@ impl App {
                 self.over(Popup::Menu { x, y, items });
             }
             Do::Kinds(g, by) => {
-                let kinds = [
-                    ("Everything", 0),
-                    ("Timeouts and nicknames", 24),
-                    ("Kicks", 20),
-                    ("Bans", 22),
-                    ("Unbans", 23),
-                    ("Deleted messages", 72),
-                    ("Messages deleted at once", 73),
-                    ("Roles people got or lost", 25),
-                    ("Changes to channels", 11),
-                    ("Changes to roles", 31),
-                ];
-                let items = kinds.iter().map(|(s, k)| (s.to_string(), Act::Admin(g, Page::Log(*k, by)))).collect();
+                let items = crate::log::kinds(g, by);
                 let (x, y) = self.mouse;
                 self.over(Popup::Menu { x, y, items });
             }
-            Do::Mark(_) | Do::MarkAll | Do::Unmark | Do::Young | Do::MorePeople => return self.people_act(d),
+            Do::Mark(_)
+            | Do::MarkAll
+            | Do::Unmark
+            | Do::Young
+            | Do::Oldest
+            | Do::Roles
+            | Do::Role(_)
+            | Do::MorePeople => return self.people_act(d),
             Do::Deed(_) | Do::For(_) | Do::Wipe(_) | Do::Why(_) => {
                 let Some(Popup::Case(c)) = &mut self.popup else { return };
                 match d {
@@ -339,16 +343,13 @@ impl App {
 
     // ---- the window ----
 
-    fn open_case(&mut self, guild: Id, mut who: Vec<Id>, deed: Deed) {
-        let all = who.len();
-        who.retain(|u| !self.d.deeds(guild, *u).is_empty());
-        // What can be done to every one of them.
+    fn open_case(&mut self, guild: Id, who: Vec<Id>, deed: Deed) {
+        // A changed selection must never silently turn a timeout into a kick or a ban.
         let can: Vec<Deed> =
             DEEDS.iter().map(|d| d.0).filter(|d| who.iter().all(|u| self.d.deeds(guild, *u).contains(d))).collect();
-        let Some(first) = can.first() else {
-            return self.say(if all == 1 { "You can't moderate them." } else { "You can't moderate these people." });
-        };
-        let deed = if can.contains(&deed) { deed } else { *first };
+        if who.is_empty() || !can.contains(&deed) {
+            return self.say("You can't do that to everyone selected. Check their roles.");
+        }
         for u in &who {
             self.ask_member(guild, *u);
         }
@@ -376,8 +377,12 @@ impl App {
         }
         (c.joined, c.past) = (joined, past);
         // Whoever isn't here can only be kept out.
-        if joined == Some(None) && c.can.contains(&Deed::Ban) {
-            (c.can, c.deed) = (vec![Deed::Ban], Deed::Ban);
+        if joined == Some(None) {
+            if c.deed != Deed::Ban {
+                self.popup = self.under.take().map(|p| *p);
+                return self.say("They are no longer in this server.");
+            }
+            c.can = vec![Deed::Ban];
         }
         self.all();
     }
@@ -408,6 +413,7 @@ impl App {
     /// The people a window is about, in few words.
     fn case_name(&self, c: &Case) -> String {
         match c.who[..] {
+            [u] if !self.d.users.contains_key(&u) => format!("User {u}"),
             [u] => self.d.user_name(u, c.guild),
             _ => count(c.who.len(), "person").replace("persons", "people"),
         }
@@ -415,7 +421,10 @@ impl App {
 
     /// Does what the window says.
     fn sentence(&mut self) {
-        let Some(Popup::Case(_)) = &self.popup else { return };
+        let Some(Popup::Case(c)) = &self.popup else { return };
+        if c.who.iter().any(|u| !self.d.deeds(c.guild, *u).contains(&c.deed)) {
+            return self.say("Permissions changed. Close this window and check the selection.");
+        }
         let Some(Popup::Case(c)) = self.popup.take() else { return };
         self.popup = self.under.take().map(|p| *p);
         let (g, why) = (c.guild, c.why.trim().to_string());
@@ -828,17 +837,27 @@ impl App {
 
     /// Asks for members, or for those after the ones that are shown.
     pub fn fetch_people(&mut self, guild: Id, more: bool) {
-        let Some(Popup::Admin(a)) = &self.popup else { return };
-        let asked = (a.q.trim().to_string(), a.young);
+        let Some(Popup::Admin(a)) = &mut self.popup else { return };
+        if a.guild != guild || a.page != Page::Members {
+            return;
+        }
+        self.search_at = None;
+        let asked = (a.q.trim().to_string(), a.members);
+        if asked.0.encode_utf16().count() > 100 {
+            a.rows = Some(Err("Shorten the search to 100 characters.".into()));
+            return self.all();
+        }
         let have = match &a.rows {
             Some(Ok(Rows::People(p))) if more && p.asked == asked => p.list.len(),
             _ => 0,
         };
         let mut b = json!({"query": asked.0, "limit": PAGE, "offset": have});
-        if asked.0.is_empty() {
-            (b["sort_by"], b["sort_order"]) = (json!("joinedAt"), json!("desc"));
+        b["sort_by"] = json!("joinedAt");
+        b["sort_order"] = json!(if a.members.oldest { "asc" } else { "desc" });
+        if a.members.role != 0 {
+            b["role_ids"] = json!([a.members.role.to_string()]);
         }
-        if asked.1 {
+        if a.members.young {
             b["user_created_at_gte"] = json!(crate::now() - 30 * DAY);
         }
         self.net.side(move |h| {
@@ -861,7 +880,7 @@ impl App {
         match rows {
             Ok(Rows::People(new)) => {
                 // An answer to what is no longer asked.
-                if new.asked != (a.q.trim().to_string(), a.young) {
+                if new.asked != (a.q.trim().to_string(), a.members) {
                     return;
                 }
                 unknown.extend(new.list.iter().map(|m| m.user_id));
@@ -884,6 +903,9 @@ impl App {
     }
 
     fn people_act(&mut self, d: Do) {
+        if matches!(d, Do::Role(_)) && self.popup.is_none() {
+            self.popup = self.under.take().map(|p| *p);
+        }
         let Some(Popup::Admin(a)) = &mut self.popup else { return };
         let guild = a.guild;
         match d {
@@ -897,8 +919,24 @@ impl App {
                 let all: Vec<Id> = p.list.iter().filter(|m| self.d.above(guild, m)).map(|m| m.user_id).collect();
                 a.marked = all;
             }
-            Do::Young => {
-                a.young = !a.young;
+            Do::Roles => {
+                let Some(g) = self.d.guild(guild) else { return };
+                let mut roles: Vec<_> = g.roles.values().filter(|r| r.id != guild).collect();
+                roles.sort_by_key(|r| (std::cmp::Reverse(r.position), r.id));
+                let mut items = vec![("All roles".into(), act(Do::Role(0)))];
+                items.extend(roles.into_iter().map(|r| (r.name.clone(), act(Do::Role(r.id)))));
+                if self.search_at.is_some() {
+                    self.fetch_people(guild, false);
+                }
+                self.over(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
+            }
+            Do::Young | Do::Oldest | Do::Role(_) => {
+                match d {
+                    Do::Young => a.members.young = !a.members.young,
+                    Do::Oldest => a.members.oldest = !a.members.oldest,
+                    Do::Role(id) => a.members.role = id,
+                    _ => unreachable!(),
+                }
                 (a.rows, a.scroll) = (None, 0.0);
                 a.marked.clear();
                 self.fetch_people(guild, false);
@@ -921,6 +959,9 @@ impl App {
         let Some(Popup::Admin(a)) = &mut self.popup else { return };
         a.scroll = 0.0;
         if a.page == Page::Members {
+            // Never carry a selection into a different search, even during the delay.
+            a.marked.clear();
+            a.rows = None;
             self.search_at = Some(Instant::now() + Duration::from_millis(250));
         }
         self.all();
@@ -928,8 +969,9 @@ impl App {
 
     pub fn people_lines(&self, a: &Admin) -> Listing {
         let g = a.guild;
-        let young = if a.young { "All accounts" } else { "New accounts" };
-        let mut top = vec![(young, act(Do::Young))];
+        let young = if a.members.young { "All accounts" } else { "New accounts" };
+        let order = if a.members.oldest { "Oldest first" } else { "Newest first" };
+        let mut top = vec![(order, act(Do::Oldest)), ("Role", act(Do::Roles)), (young, act(Do::Young))];
         let p = match &a.rows {
             None => return ("Loading".into(), top, vec![]),
             Some(Err(e)) => return (e.clone(), top, vec![]),
@@ -939,13 +981,12 @@ impl App {
         let note = match (a.marked.len(), p.total) {
             (0, 0) if p.indexing => "Fluxer is still going through the members. Try again in a minute.".into(),
             (0, 0) => "Nobody matches.".into(),
-            (0, n) if a.young => format!("{}, made in the last 30 days", count(n, "account")),
-            (0, n) if a.q.trim().is_empty() => format!("{}, newest first", count(n, "member")),
+            (0, n) if a.members.young => format!("{} under 30 days old", count(n, "account")),
             (0, n) => count(n, "member"),
             (n, _) => format!("{n} selected"),
         };
         if a.marked.is_empty() {
-            if a.young && p.list.iter().any(|m| self.d.above(g, m)) {
+            if a.members.young && p.list.iter().any(|m| self.d.above(g, m)) {
                 top.push(("Select all", act(Do::MarkAll)));
             }
         } else {
@@ -958,6 +999,16 @@ impl App {
         }
         let guild = self.d.guild(g);
         let mut rows: Vec<Line> = p.list.iter().map(|m| self.person_line(g, guild, m, a)).collect();
+        if let Some(role) = guild.and_then(|g| g.roles.get(&a.members.role)) {
+            rows.insert(
+                0,
+                Line {
+                    text: format!("With role {}", role.name),
+                    acts: vec![("Clear", act(Do::Role(0)))],
+                    ..Default::default()
+                },
+            );
+        }
         if p.list.len() < p.total {
             rows.push(Line { text: "Show more".into(), main: Some(act(Do::MorePeople)), ..Default::default() });
         }
@@ -986,7 +1037,10 @@ impl App {
         });
         let mut acts = Vec::new();
         if over {
-            let can = |d: &&(Deed, &str, u8)| d.0 != Deed::Kick && self.d.can(g, d.2);
+            let boss = guild.is_some_and(|g| {
+                m.role_ids.iter().filter_map(|r| g.roles.get(r)).any(|r| r.permissions & (1 << admin::ADMIN) != 0)
+            });
+            let can = |d: &&(Deed, &str, u8)| d.0 != Deed::Kick && !(boss && d.0 == Deed::Quiet) && self.d.can(g, d.2);
             acts.extend(DEEDS.iter().filter(can).map(|d| (d.1, act(Do::Open(g, vec![u], d.0)))));
         }
         acts.push(("More", Act::PersonMenu(u)));

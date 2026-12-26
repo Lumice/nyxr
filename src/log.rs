@@ -9,6 +9,58 @@ use serde_json::Value;
 
 const PAGE: usize = 50;
 
+const KINDS: &[(u32, &str)] = &[
+    (0, "All actions"),
+    (24, "Timeouts and nicknames"),
+    (20, "Kicks"),
+    (22, "Bans"),
+    (23, "Unbans"),
+    (72, "Deleted messages"),
+    (73, "Messages deleted at once"),
+    (25, "Member role changes"),
+    (11, "Channel changes"),
+    (31, "Role changes"),
+    (1, "Server changes"),
+    (10, "New channels"),
+    (12, "Deleted channels"),
+    (13, "New channel permissions"),
+    (14, "Changed channel permissions"),
+    (15, "Reset channel permissions"),
+    (21, "Inactive members removed"),
+    (26, "Voice moves"),
+    (27, "Voice disconnections"),
+    (28, "Bots added"),
+    (30, "New roles"),
+    (32, "Deleted roles"),
+    (40, "New invites"),
+    (41, "Changed invites"),
+    (42, "Revoked invites"),
+    (50, "New webhooks"),
+    (51, "Changed webhooks"),
+    (52, "Deleted webhooks"),
+    (60, "New emoji"),
+    (61, "Changed emoji"),
+    (62, "Deleted emoji"),
+    (74, "Pinned messages"),
+    (75, "Unpinned messages"),
+    (83, "Stages started"),
+    (84, "Changed stages"),
+    (85, "Stages ended"),
+    (90, "New stickers"),
+    (91, "Changed stickers"),
+    (92, "Deleted stickers"),
+    (110, "New threads"),
+    (111, "Changed threads"),
+    (112, "Deleted threads"),
+    (130, "New soundboard sounds"),
+    (131, "Changed soundboard sounds"),
+    (132, "Deleted soundboard sounds"),
+];
+
+pub fn kinds(g: Id, by: Id) -> Vec<(String, Act)> {
+    KINDS.iter().map(|&(kind, label)| (label.into(), Act::Admin(g, Page::Log(kind, by)))).collect()
+}
+
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct Log {
@@ -134,12 +186,18 @@ fn verb(kind: u32) -> &'static str {
         73 => "deleted many messages in",
         74 => "pinned a message in",
         75 => "unpinned a message in",
+        83 => "started a stage",
+        84 => "changed a stage",
+        85 => "ended a stage",
         90 => "added the sticker",
         91 => "changed the sticker",
         92 => "deleted the sticker",
         110 => "started the thread",
         111 => "changed the thread",
         112 => "deleted the thread",
+        130 => "added the sound",
+        131 => "changed the sound",
+        132 => "deleted the sound",
         _ => "did something this version doesn't know",
     }
 }
@@ -247,7 +305,7 @@ impl App {
             }
             40..=42 if self.cfg.streamer => Some("(hidden)".into()),
             40..=42 => was("code").or_else(|| Some(e.target_id.clone())),
-            50..=52 | 60..=62 | 90..=92 => was("name"),
+            50..=52 | 60..=62 | 90..=92 | 130..=132 => was("name"),
             72..=75 => chan(opt("channel_id").parse().unwrap_or(id)),
             _ => return String::new(),
         };
@@ -257,20 +315,23 @@ impl App {
     pub fn log_page(&self, a: &crate::admin::Admin, kind: u32, by: Id) -> crate::admin::Listing {
         let g = a.guild;
         let mut top = vec![("Filter", Act::Judge(crate::judge::Do::Kinds(g, by)))];
-        if kind != 0 || by != 0 {
+        if by != 0 {
+            top.push(("Everyone", Act::Admin(g, Page::Log(kind, 0))));
+        }
+        if kind != 0 {
             top.push(("Show all", Act::Admin(g, Page::Log(0, 0))));
         }
-        let mut note = String::new();
+        let mut note = KINDS.iter().find(|k| k.0 == kind).map_or(String::new(), |k| k.1.into());
         if by != 0 {
-            note = format!("Only what {} did", self.d.user_name(by, g));
+            note += &format!(" by {}", self.d.user_name(by, g));
         }
         match &a.rows {
             None => ("Loading".into(), top, vec![]),
             Some(Err(e)) => (e.clone(), top, vec![]),
             Some(Ok(Rows::Log(l))) => {
-                let rows = self.log_lines(g, l, by);
+                let rows = self.log_lines(g, l, kind, by);
                 if rows.is_empty() {
-                    note = "Nothing like that in the log.".into();
+                    note += " (none)";
                 }
                 (note, top, rows)
             }
@@ -278,7 +339,7 @@ impl App {
         }
     }
 
-    fn log_lines(&self, g: Id, l: &Log, by: Id) -> Vec<Line> {
+    fn log_lines(&self, g: Id, l: &Log, kind: u32, by: Id) -> Vec<Line> {
         let mut day = String::new();
         let mut rows = Vec::new();
         for e in &l.audit_log_entries {
@@ -307,7 +368,7 @@ impl App {
             sub.extend(e.changes.iter().filter(|c| !named(c)).filter_map(told));
             let mut acts = Vec::new();
             if by == 0 && e.user_id != 0 {
-                acts.push(("Only theirs", Act::Admin(g, Page::Log(0, e.user_id))));
+                acts.push(("Only theirs", Act::Admin(g, Page::Log(kind, e.user_id))));
             }
             rows.push(Line { text: text.trim_end().into(), sub: sub.join(", "), acts, ..Default::default() });
         }
