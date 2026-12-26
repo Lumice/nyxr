@@ -9,6 +9,8 @@ use crate::net::Ev;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+mod choices;
+pub(crate) use choices::Edit;
 mod info;
 
 /// The permission to add stickers, and to change one's own.
@@ -17,6 +19,12 @@ pub const CREATE_EXPRESSIONS: u8 = 43;
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct Overview {
+    #[serde(deserialize_with = "nul")]
+    self_assignable_role_sections: Vec<choices::Section>,
+    #[serde(skip)]
+    draft: Option<choices::Section>,
+    #[serde(skip)]
+    problem: String,
     #[serde(deserialize_with = "nul")]
     banner: String,
     #[serde(deserialize_with = "oid")]
@@ -70,7 +78,40 @@ const LEVELS: [&str; 4] = [
 
 const FILTERS: [&str; 3] = ["Scan nothing", "Scan what members without a role send", "Scan what everyone sends"];
 
+impl Overview {
+    fn feature_line(&self, g: Id, text: &str, feature: &'static str, enable: &str, disable: &str) -> Line {
+        let on = self.features.iter().any(|f| f == feature);
+        let question = if on { disable } else { enable };
+        let items = vec![(question.into(), Act::GuildFeature(g, feature, !on)), ("Cancel".into(), Act::Close)];
+        Line { text: text.into(), on: Some(on), main: Some(Act::More(items)), ..Default::default() }
+    }
+}
+
 impl App {
+    /// This endpoint replaces every feature. Read the current set on the
+    /// serial queue so two quick changes don't undo one another.
+    pub(crate) fn guild_feature(&self, g: Id, feature: &'static str, enabled: bool) {
+        if !self.d.can(g, GUILD) || feature == "SELF_ASSIGNABLE_ROLES_ENABLED" && !self.d.can(g, ROLES) {
+            return;
+        }
+        self.net.job(move |h| {
+            let path = format!("/guilds/{g}");
+            let update = h.get::<Overview>(&path).and_then(|o| {
+                let mut features = o.features;
+                if features.iter().any(|f| f == feature) == enabled {
+                    return Ok("");
+                }
+                if enabled {
+                    features.push(feature.into());
+                } else {
+                    features.retain(|f| f != feature);
+                }
+                h.call("PATCH", &path, Some(json!({"features":features}))).map(|_| "")
+            });
+            Some(Ev::Done(update))
+        });
+    }
+
     pub fn fetch_overview(&self, guild: Id, page: Page) {
         self.net.side(move |h| {
             let rows = h.get::<Overview>(&format!("/guilds/{guild}")).and_then(|mut o| {
@@ -155,7 +196,11 @@ impl App {
             }
             v.push(Line { text, acts, ..Default::default() });
         }
-        (String::new(), vec![], v)
+        let mut top = vec![];
+        if o.sections_allowed(&self.d, g) {
+            top.push(("Role sections", Act::Admin(g, Page::Sections)));
+        }
+        (String::new(), top, v)
     }
 
     /// Where joins can be announced.

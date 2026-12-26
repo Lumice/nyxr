@@ -1,0 +1,22 @@
+size 1180 760
+wait 300
+press Login
+wait 3000
+right 30 230
+press Admin(*Choices)
+wait 600
+shot roles-free.png
+press Do(*@me/roles/8011
+wait 700
+theme dusk
+shot roles-taken.png
+press Sure("Give up Listeners
+key esc
+hover Sure("Give up Listeners
+theme page
+shot roles-mine.png
+press Sure("Give up Listeners
+press Do(*DELETE*@me/roles/8011
+wait 700
+hover Do(*PUT*@me/roles/8011
+check released

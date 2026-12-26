@@ -1,0 +1,51 @@
+size 1180 760
+wait 300
+press Login
+wait 3000
+right 30 182
+press Admin(*Overview)
+press Admin(*Sections)
+press Sections(Section(3000))
+press Ask(*Section text
+key ctrl+back
+type Team news
+key enter
+press Ask(*Maximum roles
+type 1
+key enter
+press More(*Require(8000
+press Sections(Require(8000
+press Ask(*Describe Listeners
+key ctrl+back
+type Events on the air
+key enter
+shot section-draft.png
+press Sections(Save)
+key esc
+press Sections(Save)
+press Sections(Confirm(0))
+wait 600
+press Sections(Section(0))
+press Ask(*Section text
+type On duty
+key enter
+press More(*Toggle(8000
+press Sections(Toggle(8000
+theme page
+shot section-power.png
+press Sections(Save)
+shot section-confirm.png
+press Sections(Confirm(0))
+wait 700
+theme dusk
+shot sections-dusk.png
+press Sections(Delete(3101))
+key esc
+press Sections(Delete(3101))
+press Sections(Confirm(3101))
+wait 600
+press More(*Turn off role selection
+press GuildFeature(*SELF_ASSIGNABLE_ROLES_ENABLED
+wait 600
+hover More(*Enable role selection
+check sections

@@ -183,6 +183,8 @@ pub enum Page {
     /// Where to make a webhook (0) or move one, and the page to go back to.
     HookTo(Id, Id),
     Info,
+    Choices,
+    Sections,
     Follow(Id),
     Overview,
     /// Choosing where joins are announced.
@@ -442,6 +444,9 @@ pub fn data_url(file: &str, data: &[u8]) -> Result<String, String> {
 impl App {
     pub fn guild_items(&self, g: Id) -> Vec<(String, Act)> {
         let mut v = vec![("Server info and privacy".into(), Act::Admin(g, Page::Info))];
+        if self.d.guild(g).is_some_and(|guild| guild.features.iter().any(|f| f == "SELF_ASSIGNABLE_ROLES_ENABLED")) {
+            v.push(("Choose your roles".into(), Act::Admin(g, Page::Choices)));
+        }
         if let Some(p) = self.d.pages(g).first() {
             v.push(("Server settings".into(), Act::Admin(g, p.1)));
         }
@@ -609,7 +614,7 @@ impl App {
             Page::Log(..) => return self.fetch_log(guild, false),
             Page::Members => return self.fetch_people(guild, false),
             Page::Webhooks(c) => return self.fetch_hooks(guild, c, page),
-            Page::Info | Page::Overview => return self.fetch_overview(guild, page),
+            Page::Info | Page::Choices | Page::Sections | Page::Overview => return self.fetch_overview(guild, page),
             Page::Emoji => return self.own_emoji(guild),
             Page::Stickers => return self.fetch_stickers(guild, page),
             Page::Person(u) => return self.ask_member(guild, u),
@@ -675,6 +680,9 @@ impl App {
         let Some(Popup::Ask(a)) = &self.popup else { return };
         let q = a.q.trim();
         let mut r = a.req.clone();
+        if a.field.starts_with("section_") {
+            return self.section_answer(a.field, r.path.parse().unwrap_or_default(), q.to_string());
+        }
         if a.field == "jump_date" {
             const FORMAT: &str = "Write a date as 2026-12-31, today or yesterday.";
             const EMPTY: &str = "No messages on that date.";
@@ -882,6 +890,8 @@ impl App {
             Page::Webhooks(chan) => self.hook_lines(a, chan),
             Page::HookTo(hook, back) => self.hook_targets(g, hook, back),
             Page::Info => self.server_info(a),
+            Page::Choices => self.choice_lines(a, guild),
+            Page::Sections => self.section_lines(a, guild),
             Page::Follow(id) => self.follow_lines(id),
             Page::Overview => self.overview_lines(a),
             Page::SystemChannel => self.system_channels(g),
@@ -1178,6 +1188,8 @@ impl App {
         });
         let mut area = if matches!(a.page, Page::Follow(_)) {
             self.shell(cv, "Follow announcements", vec![])
+        } else if matches!(a.page, Page::Choices | Page::Sections) {
+            self.shell(cv, &name, vec![])
         } else if a.page == Page::Info {
             let mut r = self.shell(cv, "Server info and privacy", vec![]);
             self.info_header(cv, a, &mut r);

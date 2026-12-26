@@ -39,6 +39,13 @@ impl App {
                 ..Default::default()
             });
         }
+        if o.can_pick(&self.d, guild) {
+            rows.push(Line {
+                text: "Choose your roles".into(),
+                acts: vec![("Choose", Act::Admin(g, Page::Choices))],
+                ..Default::default()
+            });
+        }
         let level = o.verification_level.max(u8::from(has("DISCOVERABLE")));
         if let Some(label) = LEVELS.get(usize::from(level)) {
             rows.push(Line { text: "Who may write".into(), sub: (*label).into(), ..Default::default() });

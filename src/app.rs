@@ -378,6 +378,8 @@ pub enum Act {
     Folders(crate::folders::Do),
     /// Where channels and roles stand.
     Order(crate::order::Do),
+    Sections(crate::server::Edit),
+    GuildFeature(Id, &'static str, bool),
     /// Starts or stops trying the microphone.
     TryMic,
     /// The next key becomes the one to hold for talking.
@@ -3542,6 +3544,8 @@ impl App {
             Act::Group(d) => self.group_act(d),
             Act::Folders(d) => self.folder_act(d),
             Act::Order(d) => self.order_act(d),
+            Act::Sections(d) => self.edit_sections(d),
+            Act::GuildFeature(g, feature, on) => self.guild_feature(g, feature, on),
             Act::TryMic => self.try_mic(),
             Act::TalkKey => self.choose_key(),
             Act::View(p) => {
