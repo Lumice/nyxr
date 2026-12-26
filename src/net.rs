@@ -1394,7 +1394,7 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
 /// gateway comes out at the end.
 #[cfg(test)]
 pub fn fake(api: String) -> (Net, mpsc::Receiver<Ev>, mpsc::Receiver<Value>) {
-    let http = Http { api, ..Http::empty() };
+    let http = Http { api, invite: "https://fluxer.example".into(), ..Http::empty() };
     let (tx, rx) = mpsc::channel();
     let tx = Mutex::new(tx);
     let mut net = Net::start(http, Arc::new(move |e| drop(tx.lock().unwrap().send(e))));
