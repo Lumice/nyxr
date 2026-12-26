@@ -257,6 +257,7 @@ pub enum Act {
     /// Asks before doing it, saying what it is.
     Sure(String, Box<Req>),
     RevokeApp(Id, bool),
+    LinkAccount(me::connections::Action),
     EndDevice(crate::devices::Action),
     Zone(me::zone::Action),
     GuildDms {
@@ -1022,6 +1023,7 @@ pub struct App {
     pub confirmed: Option<crate::net::verify::Pass>,
     pub zone_pending: Option<Instant>,
     pub grants: Option<Result<Vec<me::apps::Grant>, String>>,
+    pub connections: Option<Result<Vec<me::connections::Link>, String>>,
     pub people: Option<People>,
     pub search: Option<Search>,
     /// The open forum, kept while one of its posts is open.
@@ -1280,6 +1282,7 @@ impl App {
             confirmed: None,
             zone_pending: None,
             grants: None,
+            connections: None,
             search: None,
             forum: None,
             sel: None,
@@ -2282,6 +2285,7 @@ impl App {
                 self.zone_pending = None;
                 self.devices = None;
                 self.grants = None;
+                self.connections = None;
                 self.net.disconnected();
                 self.offline = None;
                 self.typing.clear();
@@ -2678,6 +2682,13 @@ impl App {
             Ev::MemberList(e) => self.people_came(*e),
             Ev::Counts(c) => self.people_counted(c),
             Ev::Done(r) => self.done(r),
+            Ev::Connections(r) => {
+                if matches!(self.popup, Some(Popup::Settings { page: me::Page::Connections, .. })) && !self.cfg.streamer
+                {
+                    self.connections = Some(r);
+                    self.all();
+                }
+            }
             Ev::Apps(r) => {
                 if matches!(self.popup, Some(Popup::Settings { page: me::Page::Apps, .. })) {
                     self.grants = Some(r);
@@ -2945,7 +2956,7 @@ impl App {
                 self.polls = Default::default();
                 (self.popup, self.under) = (None, None);
                 (self.edits, self.devices) = (None, None);
-                (self.confirmed, self.grants) = (None, None);
+                (self.confirmed, self.grants, self.connections) = (None, None, None);
                 self.zone_pending = None;
                 (self.favs, self.fav_next) = (Vec::new(), None);
                 (self.search, self.forum, self.sel, self.picks, self.comp, self.flash) =
@@ -3647,6 +3658,7 @@ impl App {
             Act::GuildDms { guild, bots, allow } => self.guild_dms(guild, bots, allow),
             Act::EndDevice(action) => self.end_device(action),
             Act::Zone(action) => self.edit_zone(action),
+            Act::LinkAccount(action) => self.link_account(action),
             Act::RevokeApp(id, confirmed) => self.revoke_app(id, confirmed),
             Act::Sure(what, r) => {
                 let (x, y) = self.mouse;
@@ -3708,6 +3720,7 @@ impl App {
                 self.zone_pending = None;
                 self.devices = None;
                 self.grants = None;
+                self.connections = None;
                 let _ = std::fs::remove_file(token_path());
                 crate::compose::forget_saved();
                 crate::recent::forget();
@@ -3916,8 +3929,9 @@ impl App {
         if self.leave_maker() {
             return;
         }
-        if matches!(self.popup, Some(Popup::Settings { page: me::Page::Apps, .. })) {
+        if matches!(self.popup, Some(Popup::Settings { page: me::Page::Apps | me::Page::Connections, .. })) {
             self.grants = None;
+            self.connections = None;
         }
         if let Some(Popup::Picker { .. }) = self.popup.take() {
             // The grids hold hundreds of glyphs and previews.

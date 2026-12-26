@@ -14,6 +14,7 @@ use cosmic_text::{Action, Attrs, Buffer, Edit, Editor, Family, Metrics, Motion, 
 use serde_json::{json, Value};
 
 pub mod apps;
+pub mod connections;
 mod privacy;
 mod status;
 pub mod zone;
@@ -30,6 +31,7 @@ pub enum Page {
     Privacy,
     Account,
     Apps,
+    Connections,
     About,
     /// The own profile in one server.
     Here(Id),
@@ -245,6 +247,10 @@ impl App {
         }
         if page == Page::Voice {
             self.find_devices();
+        }
+        self.connections = None;
+        if page == Page::Connections && !self.cfg.streamer && self.d.me.claimed != Some(false) {
+            self.fetch_connections();
         }
         self.grants = None;
         if page == Page::Apps && !self.cfg.streamer {
@@ -654,6 +660,7 @@ impl App {
                 }
             }
             Page::Apps => return self.apps_listing(),
+            Page::Connections => return self.connections_listing(),
             Page::Account => {
                 let id = self.d.me.id.to_string();
                 let web = self.net.http.web.clone();
@@ -680,6 +687,13 @@ impl App {
                     acts: vec![("Manage", Act::Settings(Page::Apps))],
                     ..Default::default()
                 });
+                if self.d.me.claimed != Some(false) {
+                    v.push(Line {
+                        text: "Linked accounts".into(),
+                        acts: vec![("Manage", Act::Settings(Page::Connections))],
+                        ..Default::default()
+                    });
+                }
                 v.push(Line {
                     text: "This device".into(),
                     acts: vec![("Sign out", Act::AskLogout)],
@@ -695,7 +709,9 @@ impl App {
 
     pub fn settings_view(&mut self, cv: &mut Canvas, page: Page, scroll: f32) -> f32 {
         let on = |p| {
-            p == page || p == Page::Profile && matches!(page, Page::Here(_)) || p == Page::Account && page == Page::Apps
+            p == page
+                || p == Page::Profile && matches!(page, Page::Here(_))
+                || p == Page::Account && matches!(page, Page::Apps | Page::Connections)
         };
         let tabs = PAGES.iter().map(|&(s, p)| (s, Act::Settings(p), on(p))).collect();
         let area = self.shell(cv, "Settings", tabs);

@@ -415,6 +415,8 @@ def pb(no, data):
 
 prefs = pb(20, b"".join(pb(2, s) for s in ["unicode:thumbsup", "unicode:heart", f"custom:{G0['id']}:{E[1]['id']}"])) + \
     pb(40, pb(1, pb(1, RELAY["id"]) + pb(2, G0["id"])) + pb(1, pb(1, DMS[0]["id"]) + pb(2, "@me")))
+LINKED_ACCOUNTS = [{"id": "test.example", "name": "test.example", "type": "domain", "verified": True, "visibility_flags": "1"},
+                   {"id": "did:sample", "name": "night.example", "type": "bsky", "verified": True, "visibility_flags": 2}]
 GRANTS = [{"application": {"id": "42", "name": "Orbit"}, "scopes": ["identify", "guilds", "email"], "authorized_at": "2026-03-19T13:00:00Z"},
           {"application": {"id": 43, "name": "Night watch"}, "scopes": ["connections", "bot"], "authorized_at": None}]
 SETTINGS = {"status": "online", "custom_status": None, "profile_privacy": 0, "friend_source_flags": 4, "default_guilds_restricted": False,
@@ -1028,6 +1030,18 @@ class H(BaseHTTPRequestHandler):
                 NOTES.pop(m[1], None)
             emit("USER_NOTE_UPDATE", {"id": m[1], "note": b["note"] or ""})
             return self.out(b"", 204)
+        if method == "GET" and path == "/users/@me/connections":
+            LOG.append([method, path, {"remaining": len(LINKED_ACCOUNTS)}])
+            return self.out(LINKED_ACCOUNTS)
+        if path.startswith("/users/@me/connections/"):
+            for account in LINKED_ACCOUNTS:
+                if path == "/users/@me/connections/{type}/{id}".format(**account):
+                    if method == "PATCH":
+                        account.update(b)
+                    elif method == "DELETE":
+                        LINKED_ACCOUNTS.remove(account)
+                    return self.out(b"", 204)
+            return self.out({}, 404)
         if method == "GET" and path == "/oauth2/@me/authorizations":
             LOG.append([method, path, {"remaining": len(GRANTS)}])
             return self.out(GRANTS)
