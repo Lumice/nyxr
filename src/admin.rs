@@ -651,6 +651,9 @@ impl App {
         let Some(Popup::Ask(a)) = &self.popup else { return };
         let mut r = a.req.clone();
         let q = a.q.trim();
+        if a.field == "filename" {
+            return self.rename_file(r.path.parse().unwrap_or(0), q.to_string());
+        }
         if a.field == "describe" {
             let (file, text) = (r.path.parse().unwrap_or(0), q.to_string());
             self.popup = None;

@@ -215,6 +215,8 @@ pub enum Act {
     FileMenu(u64),
     FileSpoiler(u64),
     FileAbout(u64),
+    FileRename(u64),
+    FileMove(u64, isize),
     /// Opens the list of places to forward a message to.
     Forward(Id),
     ForwardPick(crate::forward::Dest),
@@ -3617,6 +3619,8 @@ impl App {
             Act::FileMenu(id) => self.file_menu(id),
             Act::FileSpoiler(id) => self.file_spoiler(id),
             Act::FileAbout(id) => self.file_about(id),
+            Act::FileRename(id) => self.file_rename(id),
+            Act::FileMove(id, by) => self.file_move(id, by),
             Act::Forward(id) => self.start_forward(id),
             Act::ForwardPick(d) => self.forward_pick(d),
             Act::ForwardFocus(comment) => self.forward_focus(comment),
