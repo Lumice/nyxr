@@ -355,3 +355,17 @@ fn a_long_confirmation_leaves_its_date_visible_above_cancel() {
     assert_eq!(yes.r.bottom(), cancel.r.y);
     on_screen(&d);
 }
+
+#[test]
+fn the_microphone_label_fits_beside_its_percentage_in_print() {
+    let mut d = desk();
+    d.a.resize(800, 600, 1.5);
+    d.a.set_theme("print");
+    d.a.call_sound();
+    d.paint();
+    let mic = d.a.hits.iter().find(|h| matches!(h.act, Act::Volume(crate::talk::MIC))).unwrap();
+    let track = d.a.track(&mic.r);
+    let label = d.a.tw("Microphone volume", crate::view::Face::Ui);
+    let percent = d.a.tw("100%", crate::view::Face::Small);
+    assert!(label + percent + d.a.px(8.0) <= track.w);
+}

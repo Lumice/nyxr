@@ -3916,7 +3916,7 @@ impl App {
             w = w.max(self.tw(s, Face::Ui) + self.px(34.0));
         }
         if sliders > 0 {
-            w = w.max(self.px(220.0));
+            w = w.max(self.px(230.0));
         }
         // Confirmations often name both a source and a destination.
         let asks = items.len() == 2 && matches!(items[1].1, Act::Close);
