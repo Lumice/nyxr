@@ -954,6 +954,12 @@ pub struct KeyIn {
     pub alt: bool,
 }
 
+struct Visit {
+    chan: Id,
+    /// Top visible message and its offset from the top of the conversation.
+    reading: Option<(Id, i32)>,
+}
+
 pub struct App {
     pub net: Net,
     pub polls: crate::polls::Polls,
@@ -1099,7 +1105,7 @@ pub struct App {
     pub scale: f32,
     pub base: f32,
     /// Channels visited, and where in them we are, for back and forward.
-    trail: Vec<Id>,
+    trail: Vec<Visit>,
     at: usize,
     pub mouse: (i32, i32),
     pub focused: bool,
@@ -1376,6 +1382,12 @@ impl App {
         self.all();
     }
 
+    pub fn remember_reading(&mut self, top: Option<(Id, i32)>) {
+        if let Some(v) = self.trail.get_mut(self.at).filter(|v| v.chan == self.chan) {
+            v.reading = top;
+        }
+    }
+
     /// Goes back (-1) or forward (1) through the channels visited.
     pub fn travel(&mut self, by: isize) {
         if self.screen != Screen::Main {
@@ -1387,8 +1399,8 @@ impl App {
         let mut i = self.at;
         while let Some(n) = i.checked_add_signed(by).filter(|n| *n < self.trail.len()) {
             i = n;
-            let c = self.trail[i];
-            if c != self.chan && self.d.channels.contains_key(&c) {
+            let c = self.trail[i].chan;
+            if c != self.chan && self.d.sees(c) {
                 self.at = i;
                 return self.open(c);
             }
@@ -1733,14 +1745,16 @@ impl App {
         if id == self.chan {
             return self.act(Act::Bottom);
         }
-        if self.trail.get(self.at) != Some(&id) {
+        if self.trail.get(self.at).is_none_or(|v| v.chan != id) {
             self.trail.truncate(self.at + 1);
-            self.trail.push(id);
+            self.trail.push(Visit { chan: id, reading: None });
             if self.trail.len() > 50 {
                 self.trail.remove(0);
             }
             self.at = self.trail.len() - 1;
         }
+        let reading = self.trail[self.at].reading;
+        self.lay.jump = None;
         let old = self.chan;
         self.stash(old);
         self.typed_at = None;
@@ -1797,7 +1811,13 @@ impl App {
             log.mark = mark;
             log.told = false;
             log.scroll = 0.0;
-            if log.newer {
+            if let Some((msg, offset)) = reading {
+                if log.msgs.iter().any(|m| m.id == msg) {
+                    self.lay.jump = Some((msg, Some(offset)));
+                } else {
+                    self.load(At::Return(msg, offset));
+                }
+            } else if log.newer {
                 self.act(Act::Bottom);
             } else if !log.loaded {
                 self.load(At::Newest);
@@ -1830,7 +1850,7 @@ impl App {
         self.counted = None;
         let here = self.guild_of(self.chan);
         let mut subs = serde_json::Map::new();
-        for g in self.trail.iter().map(|c| self.guild_of(*c)).filter(|g| *g != 0) {
+        for g in self.trail.iter().map(|v| self.guild_of(v.chan)).filter(|g| *g != 0) {
             let off = json!({"active": false, "typing": false, "member_list_channels": {}});
             subs.insert(g.to_string(), if g == here { self.listen(g) } else { off });
         }
@@ -1871,7 +1891,7 @@ impl App {
         let request = self.nonce;
         let log = self.log();
         // Jumping somewhere else replaces whatever was on its way.
-        if channel == 0 || log.loading && !matches!(at, At::Around(_) | At::Unread(_)) {
+        if channel == 0 || log.loading && !matches!(at, At::Around(_) | At::Unread(_) | At::Return(..)) {
             return;
         }
         log.loading = true;
@@ -1882,7 +1902,7 @@ impl App {
             At::Newest => {}
             At::Before(id) => path += &format!("&before={id}"),
             At::After(id) => path += &format!("&after={id}"),
-            At::Around(id) | At::Unread(id) => path += &format!("&around={id}"),
+            At::Around(id) | At::Unread(id) | At::Return(id, _) => path += &format!("&around={id}"),
         }
         self.net.side(move |h| Some(Ev::Messages { request, channel, at, res: h.get(&path) }));
     }
@@ -1891,7 +1911,7 @@ impl App {
     pub fn jump(&mut self, id: Id) {
         self.flash = Some((id, Instant::now() + Duration::from_secs(3)));
         if self.log().msgs.iter().any(|m| m.id == id) {
-            self.lay.jump = Some(id);
+            self.lay.jump = Some((id, None));
         } else {
             self.load(At::Around(id));
         }
@@ -3029,7 +3049,7 @@ impl App {
                         }
                         log.msgs.append(&mut v);
                     }
-                    At::Around(id) | At::Unread(id) => {
+                    At::Around(id) | At::Unread(id) | At::Return(id, _) => {
                         log.more = true;
                         log.newer = v.last().is_some_and(|m| m.id < end);
                         log.grew.clear();
@@ -3037,7 +3057,8 @@ impl App {
                             let unread = matches!(at, At::Unread(_));
                             let near = v.iter().find(|m| if unread { m.id > id } else { m.id == id });
                             if let Some(m) = near {
-                                self.lay.jump = Some(m.id);
+                                let offset = if let At::Return(_, y) = at { Some(y) } else { None };
+                                self.lay.jump = Some((m.id, offset));
                                 if unread {
                                     self.flash = Some((m.id, Instant::now() + Duration::from_secs(3)));
                                 }
@@ -3583,7 +3604,7 @@ impl App {
             Act::Make(d) => self.make(d),
             Act::Switcher => {
                 self.under = None;
-                let items = crate::switcher::choices(&self.d, &self.trail, self.chan, "");
+                let items = crate::switcher::choices(&self.d, self.trail.iter().map(|v| v.chan), self.chan, "");
                 self.popup = Some(Popup::Switcher { q: String::new(), sel: 0, items });
             }
             Act::Command(cmd) => {
@@ -4585,7 +4606,7 @@ impl App {
             Some(Popup::Switcher { q, sel, items }) => {
                 *q += &line;
                 *sel = 0;
-                *items = crate::switcher::choices(&self.d, &self.trail, self.chan, q);
+                *items = crate::switcher::choices(&self.d, self.trail.iter().map(|v| v.chan), self.chan, q);
             }
             Some(Popup::Forward(f)) => f.paste(&t),
             Some(Popup::Picker { q, .. }) => {
@@ -4692,7 +4713,7 @@ impl App {
                 }
                 _ if edit_line(q, &e) => {
                     *sel = 0;
-                    *items = crate::switcher::choices(&self.d, &self.trail, self.chan, q);
+                    *items = crate::switcher::choices(&self.d, self.trail.iter().map(|v| v.chan), self.chan, q);
                 }
                 _ => {}
             },

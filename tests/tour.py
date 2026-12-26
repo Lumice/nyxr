@@ -79,6 +79,7 @@ EXPECT = {
     "leaving": [r'POST /auth/logout ', r'log session before: there, pictures there, goes on', r'log session unheard: gone, pictures gone, goes on',
                 r'log session after: gone, pictures gone, ends'],
     "shortcuts": [r'log composer closed: "back in chat"'],
+    "travel": [r'log restored: \d+ messages, scroll [1-9]\d+', r'log where forwarded: off-topic', r'GET /channels/\d+/messages .*"around"'],
     "palette": [r'log where previous: general', r'log where direct: Mira'],
     "moving": [r'log where next: off-topic', r'log where previous: general', r'log composer back: "half a thought"',
                r'log where unread: relay', r'log where server: (welcome|Mira)', r'log where returned: relay'],

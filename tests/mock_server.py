@@ -778,6 +778,7 @@ class H(BaseHTTPRequestHandler):
             if method == "GET":
                 v = [x for x in msgs if int(x["id"]) < int(q.get("before", 1 << 63))]
                 if "around" in q:
+                    LOG.append([method, path, q])
                     i = next((i for i, x in enumerate(msgs) if x["id"] == q["around"]), 0)
                     v = msgs[max(0, i - 25):i + 25]
                 if "after" in q:

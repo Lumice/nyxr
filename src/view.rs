@@ -98,7 +98,8 @@ pub struct Cache {
     lays: HashMap<Id, (u8, Lay, u64)>,
     heights: HashMap<Id, (u8, i32)>,
     width: i32,
-    pub jump: Option<Id>,
+    /// A message to centre, or place at a remembered height.
+    pub jump: Option<(Id, Option<i32>)>,
     /// Search results, laid out for this width, and pinned messages.
     found: (Vec<TextBlock>, i32),
     pinned: (Vec<TextBlock>, i32),
@@ -1557,14 +1558,15 @@ impl App {
                 log.scroll += self.height(&log, i, area.w) as f32;
             }
         }
-        if let Some(j) = self.lay.jump.take() {
-            if let Some(i) = log.msgs.iter().position(|m| m.id == j) {
-                let below: i32 = (i..log.msgs.len()).map(|k| self.height(&log, k, area.w)).sum();
-                log.scroll = (below - area.h / 2).max(0) as f32;
-            }
-        }
         // Messages being sent sit under the newest one.
         let foot = self.pending_height(chan);
+        if let Some((j, offset)) = self.lay.jump.take() {
+            if let Some(i) = log.msgs.iter().position(|m| m.id == j) {
+                let below: i32 = (i..log.msgs.len()).map(|k| self.height(&log, k, area.w)).sum();
+                let above = offset.map_or(area.h / 2, |y| area.h - pad - foot - y);
+                log.scroll = (below - above).max(0) as f32;
+            }
+        }
         // Walk up from the newest message. When the top of what is loaded
         // turns out to be on screen, the scroll position was too large.
         for _ in 0..2 {
@@ -1588,12 +1590,16 @@ impl App {
         let down = foot - self.motion.rise as i32;
         let mut y = area.bottom() - pad - down + log.scroll as i32;
         let mut top_seen = log.msgs.is_empty();
+        let mut reading = None;
         let mut bar = None;
         self.bar = self.bar.filter(|b| b.1 == log.scroll && log.msgs.iter().any(|m| m.id == b.0));
         for i in (0..log.msgs.len()).rev() {
             let h = self.height(&log, i, area.w);
             y -= h;
             if y < area.bottom() && y + h > area.y {
+                if !still {
+                    reading = Some((log.msgs[i].id, y - area.y));
+                }
                 self.layout(&log, i, area.w);
                 let r = Rect::new(area.x, y, area.w, h);
                 if self.message_view(cv, &log.msgs[i], r, &t) {
@@ -1604,6 +1610,9 @@ impl App {
                 break;
             }
             top_seen = i == 0;
+        }
+        if log.loaded && !log.loading {
+            self.remember_reading(reading);
         }
         // Last, because it sticks out over the message above.
         self.bar = None;

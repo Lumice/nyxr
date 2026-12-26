@@ -24,7 +24,7 @@ fn on_screen(d: &Desk) {
 #[test]
 fn the_selected_channel_is_visible_even_at_the_end() {
     let mut d = many_channels();
-    let items = crate::switcher::choices(&d.a.d, &[], d.a.chan, "");
+    let items = crate::switcher::choices(&d.a.d, [], d.a.chan, "");
     assert_eq!(items.len(), 12);
     for (sel, &item) in items.iter().enumerate() {
         let crate::switcher::Choice::Channel(id) = item else { panic!("expected channel") };

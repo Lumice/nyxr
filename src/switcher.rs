@@ -44,7 +44,7 @@ fn keywords(page: Page) -> &'static str {
 // keeps equal matches in a stable order even if the channel map changes.
 type Rank = (u8, Reverse<usize>, Reverse<Id>, Id);
 
-pub fn choices(d: &Data, trail: &[Id], here: Id, q: &str) -> Vec<Choice> {
+pub fn choices(d: &Data, trail: impl IntoIterator<Item = Id>, here: Id, q: &str) -> Vec<Choice> {
     let q = q.trim().to_lowercase();
     let prefix = q.chars().next();
     let q = q.trim_start_matches(['#', '@', '>']).trim();
@@ -67,7 +67,7 @@ pub fn choices(d: &Data, trail: &[Id], here: Id, q: &str) -> Vec<Choice> {
     if prefix != Some('>') {
         let mut usage = HashMap::new();
         // Reuse the bounded back/forward trail. No extra history on disk.
-        for (i, &id) in trail.iter().enumerate() {
+        for (i, id) in trail.into_iter().enumerate() {
             let count = usage.entry(id).or_insert((0, 0));
             count.0 += 1;
             count.1 = i + 1;
@@ -163,7 +163,7 @@ mod tests {
             ..Default::default()
         };
         d.channels.insert(4, chat);
-        let pick = |q| choices(&d, &[1, 2, 1, 2, 3], 3, q);
+        let pick = |q| choices(&d, [1, 2, 1, 2, 3], 3, q);
         use Choice::Channel as C;
         assert_eq!(pick("")[..2], [C(2), C(1)]);
         assert_eq!(pick("#garden")[..3], [C(1), C(3), C(2)]);
