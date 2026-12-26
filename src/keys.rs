@@ -208,6 +208,9 @@ fn reserved(c: Combo) -> Option<&'static str> {
         (K::Char, 'v') => Some("pasting"),
         (K::Char, 'x') => Some("cutting"),
         (K::Char, 'a') => Some("selecting everything"),
+        (K::Char, 'z') => Some(if c.shift { "redoing typing" } else { "undoing typing" }),
+        (K::Char, 'y') if !c.shift => Some("redoing typing"),
+        (K::Tab, _) => Some("moving between tabs and controls"),
         (K::Left | K::Right, _) => Some("moving by a word"),
         (K::Back | K::Del, _) => Some("deleting a word"),
         (K::Enter, _) => Some("saving"),
@@ -436,6 +439,8 @@ impl App {
             ("Edit your last message", "Up"),
             ("New line", "Shift+Enter"),
             ("Post a poll or forward messages", "Ctrl+Enter"),
+            ("Undo typing", "Ctrl+Z"),
+            ("Redo typing", "Ctrl+Shift+Z, Ctrl+Y"),
             ("Select all", "Ctrl+A"),
             ("Copy", "Ctrl+C"),
             ("Cut", "Ctrl+X"),
@@ -478,6 +483,10 @@ mod tests {
         for (i, c) in CMDS.iter().enumerate() {
             assert_eq!(c.0 as usize, i);
             assert_eq!(keys.of(c.0).map_or(String::new(), |k| k.saved()), c.3);
+            if let Some(key) = keys.of(c.0) {
+                assert_eq!(keys.cmd(key), Some(c.0));
+                assert_eq!(reserved(key), None);
+            }
         }
         assert_eq!(ctrl("/", false), Some(Cmd::Shortcuts));
         assert_eq!(ctrl("k", false), Some(Cmd::Find));
@@ -522,7 +531,10 @@ mod tests {
         assert_eq!(Keys::load(Some(&t)), keys);
         // Keys that edit text stay what they are, and junk changes nothing.
         let mut bad = toml::Table::new();
-        bad.insert("find".into(), "ctrl+v".into());
+        for key in ["ctrl+tab", "ctrl+shift+tab", "ctrl+z", "ctrl+shift+z", "ctrl+y", "ctrl+v"] {
+            bad.insert("find".into(), key.into());
+            assert_eq!(Keys::load(Some(&bad)), Keys::default());
+        }
         bad.insert("quit".into(), "q".into());
         assert_eq!(Keys::load(Some(&bad)), Keys::default());
         let all = if MAC { "Cmd+Shift+Option+PageUp" } else { "Ctrl+Shift+Alt+PageUp" };
