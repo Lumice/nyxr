@@ -2,7 +2,7 @@
 //! the clipboard ever see this input. The popup owns it until submission.
 use super::*;
 use crate::canvas::{Canvas, Rect};
-use crate::net::verify::{Method, Methods, Proof, Reply, Ticket};
+use crate::net::verify::{Method, Methods, Proof, Purpose, Reply, Ticket};
 use crate::view::Face;
 use std::time::Instant;
 use zeroize::{Zeroize, Zeroizing};
@@ -43,7 +43,7 @@ impl Methods {
 
 pub struct Confirm {
     title: String,
-    ids: Vec<String>,
+    purpose: Purpose,
     waiting: Option<Instant>,
     challenge: Option<Methods>,
     method: Option<Method>,
@@ -53,10 +53,10 @@ pub struct Confirm {
 }
 
 impl Confirm {
-    fn new(title: String, ids: Vec<String>) -> Self {
+    fn new(title: String, purpose: Purpose) -> Self {
         Self {
             title,
-            ids,
+            purpose,
             waiting: None,
             challenge: None,
             method: None,
@@ -141,6 +141,14 @@ impl Confirm {
 }
 
 impl App {
+    pub fn confirm_group_leave(&mut self, chan: Id, silent: bool) {
+        if self.d.channels.get(&chan).is_some_and(|c| c.kind == 3) {
+            let title = format!("Leave {}?", self.d.chan_name(chan));
+            let purpose = Purpose::LeaveGroup { chan, silent };
+            self.over(Popup::Verify(Box::new(Confirm::new(title, purpose))));
+        }
+    }
+
     pub fn verify_key(&mut self, e: KeyIn) {
         let Some(Popup::Verify(f)) = &mut self.popup else { return };
         match e.k {
@@ -165,14 +173,22 @@ impl App {
                 Action::One(i) => format!("Sign out {}?", list[i].name()),
                 _ => format!("Sign out all {} other devices?", ids.len()),
             };
-            return self.over(Popup::Verify(Box::new(Confirm::new(title, ids))));
+            return self.over(Popup::Verify(Box::new(Confirm::new(title, Purpose::Devices(ids)))));
         }
         let Some(Popup::Verify(f)) = &mut self.popup else { return };
         if f.waiting.is_some() {
             return;
         }
+        if let Purpose::LeaveGroup { chan, .. } = f.purpose {
+            if !self.d.channels.get(&chan).is_some_and(|c| c.kind == 3) {
+                return self.say("That group is no longer available.");
+            }
+        }
         let proof = match action {
-            Action::Continue if f.challenge.is_none() => Proof::Start(self.confirmed.take()),
+            Action::Continue if f.challenge.is_none() => Proof::Start(match f.purpose {
+                Purpose::Devices(_) => self.confirmed.take(),
+                Purpose::LeaveGroup { .. } => None,
+            }),
             Action::Choose(method) => {
                 if f.challenge.as_ref().is_some_and(|m| m.choices().any(|x| x == method)) {
                     f.choose(method);
@@ -196,7 +212,7 @@ impl App {
         let at = Instant::now();
         f.waiting = Some(at);
         f.message = "";
-        self.net.end_devices(at, f.ids.clone(), proof, self.headless);
+        self.net.confirm(at, f.purpose.clone(), proof, self.headless);
     }
 
     pub fn verified(&mut self, at: Instant, reply: Reply) {
@@ -206,7 +222,11 @@ impl App {
         }
         f.waiting = None;
         match reply {
-            Reply::SignedOut(pass) => {
+            Reply::Done(_) if matches!(f.purpose, Purpose::LeaveGroup { .. }) => {
+                self.act(Act::Close);
+                self.say("Left the group. Your messages are queued for deletion.");
+            }
+            Reply::Done(pass) => {
                 self.confirmed = pass;
                 self.open_settings(crate::me::Page::Account);
                 self.say("Signed out. This device is still signed in.");
@@ -239,7 +259,7 @@ impl App {
                 f.message = match f.method {
                     Some(Method::Password) => "Incorrect password. Try again.",
                     Some(_) => "Incorrect code. Try again.",
-                    None => "Refresh the device list and try again.",
+                    None => "Close and try again.",
                 }
             }
             Reply::Failed(message) => f.message = message,
@@ -262,6 +282,10 @@ impl App {
         let button = |start, end| Rect::new(start, row(8), end - start, height);
         let end = r.right() - p;
         let action = Act::EndDevice;
+        let label = match f.purpose {
+            Purpose::Devices(_) => "Sign out",
+            Purpose::LeaveGroup { .. } => "Delete & leave",
+        };
         let mut submit = None;
         if f.waiting.is_some() {
             self.txt(cv, "Waiting for Fluxer…", x, row(4), width, Face::Ui, c.muted);
@@ -282,7 +306,7 @@ impl App {
                 if f.editing() {
                     let dots = "•".repeat(f.input.chars().count());
                     self.field(cv, Rect::new(x, row(4), width, self.px(36.0)), &dots, "");
-                    submit = Some(("Sign out", action(Action::Submit)));
+                    submit = Some((label, action(Action::Submit)));
                     if method == Method::Email {
                         self.button(cv, button(x, x + self.px(94.0)), "Resend", action(Action::SendEmail), false);
                     }
@@ -295,9 +319,16 @@ impl App {
                 submit = Some(("Open Fluxer", Act::Url(self.net.http.web.clone())));
             }
         } else {
-            self.txt(cv, "You’ll need to sign in again there.", x, row(3), width, Face::Ui, c.text);
-            self.txt(cv, "This device will stay signed in.", x, row(5), width, Face::Ui, c.muted);
-            submit = Some(("Sign out", action(Action::Continue)));
+            let (first, second) = match f.purpose {
+                Purpose::Devices(_) => ("You’ll need to sign in again there.", "This device will stay signed in."),
+                Purpose::LeaveGroup { silent, .. } => (
+                    "Permanently delete all my messages in this group.",
+                    if silent { "Leave without a notice." } else { "Everyone will see that I left." },
+                ),
+            };
+            self.txt(cv, first, x, row(3), width, Face::Ui, c.text);
+            self.txt(cv, second, x, row(5), width, Face::Ui, c.muted);
+            submit = Some((label, action(Action::Continue)));
         }
         self.txt(cv, f.message, x, row(7), width, Face::Small, c.muted);
         let split = end - self.px(118.0);
@@ -318,7 +349,7 @@ impl App {
 impl App {
     /// Opens the field as if the server had asked for a password.
     pub fn ask_password(&mut self) {
-        let mut f = Confirm::new(String::new(), vec![]);
+        let mut f = Confirm::new(String::new(), Purpose::Devices(vec![]));
         f.choose(Method::Password);
         self.popup = Some(Popup::Verify(Box::new(f)));
     }
@@ -335,7 +366,7 @@ mod tests {
 
     #[test]
     fn switching_methods_and_submission_clear_the_field() {
-        let mut f = Confirm::new(String::new(), vec![]);
+        let mut f = Confirm::new(String::new(), Purpose::Devices(vec![]));
         f.choose(Method::Password);
         f.type_key(K::Char, "test-only", false);
         f.type_key(K::Char, "é", false);

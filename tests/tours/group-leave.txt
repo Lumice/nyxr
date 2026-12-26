@@ -9,7 +9,9 @@ wait 600
 press-right Open($chan)
 press Group(Leave($chan, false, false))
 press Group(Leave($chan, false, true))
-press Sure("Permanently delete
+press Group(ConfirmLeave($chan, false))
+hover EndDevice(Continue)
+shot leave-delete.png
 key esc
 where cancelled
 theme dusk

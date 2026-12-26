@@ -1,4 +1,4 @@
-//! Remote sign-out has its own request path. No redirects, retries, or server
+//! Account verification uses a dedicated request path. No redirects, retries, or server
 //! text in errors. Keep the confirmation header on this account and API only.
 use super::*;
 use serde::{Deserialize, Serialize};
@@ -35,8 +35,14 @@ pub struct Ticket {
     pub resend: i64,
 }
 
+#[derive(Clone)]
+pub enum Purpose {
+    Devices(Vec<String>),
+    LeaveGroup { chan: Id, silent: bool },
+}
+
 pub enum Reply {
-    SignedOut(Option<Pass>),
+    Done(Option<Pass>),
     Challenge(Methods, bool),
     Sent(Ticket),
     Expired,
@@ -60,7 +66,8 @@ pub enum Proof {
 }
 
 #[derive(Serialize)]
-struct Logout<'a> {
+struct Confirmation<'a> {
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
     session_id_hashes: &'a [String],
     #[serde(skip_serializing_if = "Option::is_none")]
     password: Option<&'a str>,
@@ -79,7 +86,7 @@ impl Proof {
         if matches!(self, Self::SendEmail) {
             return Some(Zeroizing::new(b"{}".to_vec()));
         }
-        let mut data = Logout {
+        let mut data = Confirmation {
             session_id_hashes: ids,
             password: None,
             mfa_method: None,
@@ -113,23 +120,30 @@ impl Proof {
 }
 
 impl Net {
-    pub fn end_devices(&self, at: Instant, ids: Vec<String>, proof: Proof, headless: bool) {
+    pub fn confirm(&self, at: Instant, purpose: Purpose, proof: Proof, headless: bool) {
         let session = self.http.session();
         self.side(move |h| {
-            let result = h.end_devices(session, &ids, proof, headless).unwrap_or(Reply::Failed(OFFLINE));
+            let offline = match purpose {
+                Purpose::Devices(_) => OFFLINE,
+                Purpose::LeaveGroup { .. } => "No reply. Check your groups before trying again.",
+            };
+            let result = h.confirm(session, &purpose, proof, headless).unwrap_or(Reply::Failed(offline));
             Some(Ev::Verified(at, result))
         });
     }
 }
 
 impl Http {
-    fn end_devices(&self, session: u64, ids: &[String], proof: Proof, headless: bool) -> Option<Reply> {
+    fn confirm(&self, session: u64, purpose: &Purpose, proof: Proof, headless: bool) -> Option<Reply> {
         if !(self.api.starts_with("https://") || headless && self.api.starts_with("http://127.0.0.1:")) {
             return Some(Reply::Failed("This action requires a secure connection."));
         }
-        if ids.is_empty() || ids.len() > 100 {
-            return Some(Reply::Failed("Refresh the device list and try again."));
-        }
+        let ids: &[String] = match purpose {
+            Purpose::Devices(ids) if (1..=100).contains(&ids.len()) => ids,
+            Purpose::Devices(_) => return Some(Reply::Failed("Refresh the device list and try again.")),
+            Purpose::LeaveGroup { chan: 0, .. } => return Some(Reply::Failed("Group unavailable.")),
+            Purpose::LeaveGroup { .. } => &[],
+        };
         let token = {
             let auth = self.auth.lock().ok()?;
             if auth.1 != session || auth.0.is_empty() {
@@ -138,17 +152,22 @@ impl Http {
             Zeroizing::new(auth.0.clone())
         };
         let email = matches!(proof, Proof::SendEmail);
-        let path = if email { "/users/@me/sudo/email-code" } else { "/auth/sessions/logout" };
-        let mut req = self
-            .agent
-            .post(format!("{}/v1{path}", self.api))
-            .config()
-            .max_redirects(0)
-            .timeout_global(Some(Duration::from_secs(10)))
-            .build()
-            .header(KNOW.0, KNOW.1)
-            .header("Authorization", token.as_str())
-            .header("Content-Type", "application/json");
+        let api = &self.api;
+        let mut req = match purpose {
+            _ if email => self.agent.post(format!("{api}/v1/users/@me/sudo/email-code")),
+            Purpose::Devices(_) => self.agent.post(format!("{api}/v1/auth/sessions/logout")),
+            Purpose::LeaveGroup { chan, silent } => {
+                let quiet = if *silent { "&silent=true" } else { "" };
+                self.agent.delete(format!("{api}/v1/channels/{chan}?delete_messages=true{quiet}")).force_send_body()
+            }
+        }
+        .config()
+        .max_redirects(0)
+        .timeout_global(Some(Duration::from_secs(10)))
+        .build()
+        .header(KNOW.0, KNOW.1)
+        .header("Authorization", token.as_str())
+        .header("Content-Type", "application/json");
         let body = proof.body(ids)?;
         let mut pass = match proof {
             Proof::Start(p) => p.filter(|p| p.valid(session, Instant::now())),
@@ -176,7 +195,7 @@ impl Http {
                     });
                 }
             }
-            return Some(Reply::SignedOut(pass));
+            return Some(Reply::Done(pass));
         }
         if status == 429 {
             return Some(Reply::Failed("Too many tries. Wait a while before trying again."));
@@ -209,6 +228,9 @@ impl Http {
                 Reply::Failed("Sign in again.")
             }
             _ if email => Reply::Failed("Could not send a code. Try again later."),
+            _ if matches!(purpose, Purpose::LeaveGroup { .. }) => {
+                Reply::Failed("Could not confirm leaving. Check your groups.")
+            }
             _ => Reply::Failed("Could not confirm sign-out. Refresh devices and try again."),
         })
     }
