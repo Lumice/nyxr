@@ -1245,3 +1245,31 @@ fn writing_continues_lists_and_quotes_except_in_code() {
     d.press_key(K::Enter, true);
     assert_eq!(d.a.ed_text, "1. a\n2. b");
 }
+
+#[test]
+fn writing_counts_wire_text_and_keeps_a_failed_conversion() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let a = &mut d.a;
+    a.d.max_message = 5;
+    a.set_editor("abc");
+    assert_eq!(a.message_count(), None);
+    a.set_editor("a\u{1f600}b");
+    assert_eq!(a.message_count(), Some(4));
+    a.set_editor("@silent abcdef");
+    assert_eq!(a.message_count(), Some(6));
+    a.send();
+    assert!(a.pending.is_empty());
+    assert_eq!(a.ed_text, "@silent abcdef");
+    a.d.max_file = 3;
+    a.attach_text();
+    assert_eq!(a.ed_text, "@silent abcdef");
+    a.d.max_file = 100;
+    a.attach_text();
+    assert_eq!(a.ed_text, "@silent ");
+    assert_eq!(a.files[0].name, "message.txt");
+    assert_eq!(a.files[0].data.len(), 6);
+    a.send();
+    assert_eq!(a.pending[0].body["flags"], 4096);
+    assert_eq!(a.pending[0].body["content"], "");
+}

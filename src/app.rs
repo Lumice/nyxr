@@ -214,6 +214,7 @@ pub enum Act {
     Save(String, String),
     FileMenu(u64),
     FileSpoiler(u64),
+    AttachText,
     FileAbout(u64),
     FileRename(u64),
     FileMove(u64, isize),
@@ -1637,6 +1638,9 @@ impl App {
         }
         let content = self.encode(&typed);
         if let Some(id) = self.editing {
+            if self.too_long(&content) {
+                return;
+            }
             if content.is_empty() {
                 self.act(Act::AskDelete(id));
                 return;
@@ -1676,6 +1680,9 @@ impl App {
         } else {
             json!({"content":content})
         };
+        if self.too_long(body["content"].as_str().unwrap_or_default()) {
+            return;
+        }
         if quiet.is_some() {
             body["flags"] = crate::compose::SUPPRESS_NOTIFICATIONS.into();
         }
@@ -3636,6 +3643,7 @@ impl App {
             Act::Save(url, name) => self.save_file(url, name),
             Act::FileMenu(id) => self.file_menu(id),
             Act::FileSpoiler(id) => self.file_spoiler(id),
+            Act::AttachText => self.attach_text(),
             Act::FileAbout(id) => self.file_about(id),
             Act::FileRename(id) => self.file_rename(id),
             Act::FileMove(id, by) => self.file_move(id, by),
@@ -4555,6 +4563,7 @@ impl App {
                         self.copy(&t);
                     }
                     let (offered, empty) = (self.comp.is_some(), self.ed_text.is_empty());
+                    let count = self.message_count();
                     self.edited();
                     // A change in height moves the conversation. Suggestions also reach above the editor.
                     let same = self.ed.with_buffer(|b| {
@@ -4562,7 +4571,7 @@ impl App {
                         lines <= 9 && lines * b.metrics().line_height as i32 == self.area_ed.h
                     });
                     // The microphone button is only there beside an empty line.
-                    let same = same && empty == self.ed_text.is_empty();
+                    let same = same && empty == self.ed_text.is_empty() && count == self.message_count();
                     if same && !self.area_ed.empty() && !offered && self.comp.is_none() {
                         self.dirty = self.dirty.union(&self.area_ed);
                     } else {

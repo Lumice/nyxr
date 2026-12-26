@@ -138,6 +138,9 @@ impl App {
                         self.say("Write a message after the person's name.");
                         return None;
                     }
+                    if self.too_long(text) {
+                        return None;
+                    }
                     self.clear_editor();
                     self.save_drafts();
                     self.direct_command(user, text.to_string());
