@@ -649,6 +649,18 @@ fn profile_tabs_fit_above_the_buttons_at_high_scale() {
 }
 
 #[test]
+fn settings_actions_match_the_top_buttons() {
+    let mut d = desk();
+    for scale in [1.0, 1.5] {
+        d.a.resize(800, 600, scale);
+        d.a.act(Act::Settings(me::Page::Keys));
+        d.paint();
+        let change = d.a.hits.iter().find(|h| matches!(h.act, Act::Rebind(_))).unwrap();
+        assert_eq!(change.r.h, d.a.px(30.0));
+    }
+}
+
+#[test]
 fn menu_keeps_deletion_below_copy_and_report() {
     let mut d = desk();
     let items = vec![
