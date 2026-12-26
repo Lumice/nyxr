@@ -185,6 +185,7 @@ pub enum Act {
     UnFav(Id),
     AskUnFav(Id),
     FavEmoji(Emoji),
+    SkinTone(usize),
     FavSticker(Id),
     Faces(Faces),
     Emoji(Emoji),
@@ -212,6 +213,7 @@ pub enum Act {
     AskLogout,
     Switcher,
     Command(crate::keys::Cmd),
+    Drafts,
     Close,
     Attach,
     Unattach(usize),
@@ -222,7 +224,10 @@ pub enum Act {
     Save(String, String),
     FileMenu(u64),
     FileSpoiler(u64),
+    AttachText,
     FileAbout(u64),
+    FileRename(u64),
+    FileMove(u64, isize),
     /// Opens the list of places to forward a message to.
     Forward(Id),
     ForwardPick(crate::forward::Dest),
@@ -566,6 +571,7 @@ pub struct Data {
     pub stages: HashMap<Id, crate::stage::Stage>,
     pub audience: Option<Box<crate::audience::List>>,
     pub prefs: Prefs,
+    pub recent_emoji: Vec<String>,
     pub accepted: Vec<crate::age::Gate>,
     pub prefs_raw: String,
     pub set: Settings,
@@ -1064,6 +1070,8 @@ pub struct App {
     pub pull_at: Option<Instant>,
     pub ed: Editor<'static>,
     pub ed_text: String,
+    pub ed_count: Option<u64>,
+    pub history: crate::compose::History,
     pub drafts: HashMap<Id, Draft>,
     pub drafts_read: bool,
     /// What the drafts file holds, so that it is only written when that changes.
@@ -1078,6 +1086,7 @@ pub struct App {
     /// Mentions picked in the composer: the visible "@name" and who it means.
     pub picked: Vec<(String, Id)>,
     pub comp: Option<Complete>,
+    awaiting_names: bool,
     pub reply: Option<crate::reply::Reply>,
     pub editing: Option<Id>,
     pub files: Vec<crate::attach::Waiting>,
@@ -1225,6 +1234,8 @@ impl App {
             popup: None,
             ed,
             ed_text: String::new(),
+            ed_count: None,
+            history: Default::default(),
             drafts: HashMap::new(),
             drafts_read: false,
             drafts_written: String::new(),
@@ -1234,6 +1245,7 @@ impl App {
             slow_at: Rect::default(),
             picked: Vec::new(),
             comp: None,
+            awaiting_names: false,
             reply: None,
             editing: None,
             files: Vec::new(),
@@ -1393,7 +1405,10 @@ impl App {
             b.set_metrics(Metrics::new(size, (size * 1.45).round()));
             b.set_wrap(Wrap::WordOrGlyph);
         });
-        self.set_editor(&text);
+        let (cursor, selection) = (self.ed.cursor(), self.ed.selection());
+        self.replace_editor(&text);
+        self.ed.set_selection(selection);
+        self.ed.set_cursor(cursor);
         self.theme_time = theme_mtime(&self.cfg.theme);
         self.all();
     }
@@ -1498,6 +1513,11 @@ impl App {
     }
 
     pub fn set_editor(&mut self, s: &str) {
+        self.history = Default::default();
+        self.replace_editor(s);
+    }
+
+    pub(crate) fn replace_editor(&mut self, s: &str) {
         let th = self.theme.clone();
         let a = Attrs::new().family(Family::Name(&th.fonts.ui));
         self.ed.with_buffer_mut(|b| b.set_text(s, &a, Shaping::Advanced, None));
@@ -1506,10 +1526,13 @@ impl App {
         self.ed.shape_as_needed(&mut self.fonts.fs, false);
         self.ed.with_buffer(|b| self.fonts.learn(b));
         self.ed_text = s.into();
+        self.ed_count = self.message_count();
+        self.awaiting_names = false;
         self.comp = None;
     }
 
     fn insert(&mut self, s: &str) {
+        self.checkpoint();
         self.ed.insert_string(s, None);
         self.edited();
         self.all();
@@ -1519,6 +1542,7 @@ impl App {
         self.ed.shape_as_needed(&mut self.fonts.fs, false);
         self.ed.with_buffer(|b| self.fonts.learn(b));
         self.ed_text = self.ed_string();
+        self.ed_count = self.message_count();
         self.complete();
         if !self.ed_text.trim().is_empty() && self.editing.is_none() && self.chan != 0 && !self.in_forum() {
             let now = Instant::now();
@@ -1537,6 +1561,10 @@ impl App {
 
     fn complete(&mut self) {
         self.comp = None;
+        self.awaiting_names = false;
+        if self.ed.selection() != Selection::None {
+            return;
+        }
         let c = self.ed.cursor();
         let line = self.ed.with_buffer(|b| b.lines.get(c.line).map(|l| l.text().to_string()).unwrap_or_default());
         let Some(before) = line.get(..c.index) else { return };
@@ -1571,7 +1599,9 @@ impl App {
                 }
             }
             for e in emojis::iter() {
-                if let Some(s) = e.shortcodes().find(|s| s.contains(&word)) {
+                if let Some(s) =
+                    e.shortcodes().filter(|s| s.contains(&word)).min_by_key(|s| crate::mention::rank(s, &word))
+                {
                     items.push((format!("{} {s}", e.as_str()), format!("{} ", e.as_str()), None));
                 }
             }
@@ -1581,32 +1611,34 @@ impl App {
                     items.push((format!("{e} {s}"), format!("{e} "), None));
                 }
             }
-            items.sort_by_key(|(n, ..)| {
+            items.sort_by_cached_key(|(n, ..)| {
                 let n = n.rsplit(' ').next().unwrap_or(n).to_lowercase();
-                (n != word, !n.starts_with(&word))
+                crate::mention::rank(&n, &word)
             });
+            for (label, insert, custom) in items.iter_mut().take(8) {
+                if custom.is_none() {
+                    let glyph = insert.trim_end();
+                    let toned = self.d.prefs.toned(glyph);
+                    if toned != glyph {
+                        *label = label.replacen(glyph, toned, 1);
+                        *insert = format!("{toned} ");
+                    }
+                }
+            }
         } else if before[start..].starts_with('#') {
             items = self.d.channel_mentions(self.chan, &word);
         } else {
-            let mut ids: Vec<Id> = match self.d.guild(guild) {
-                Some(g) => g.members.keys().copied().collect(),
-                None => self.d.channels.get(&self.chan).map_or(vec![], |c| c.recipients.iter().map(|u| u.id).collect()),
-            };
-            ids.sort_unstable();
-            for id in ids {
-                let n = self.d.user_name(id, guild);
-                let u = self.d.users.get(&id).map(|u| u.username.to_lowercase()).unwrap_or_default();
-                if n.to_lowercase().starts_with(&word) || u.starts_with(&word) {
-                    items.push((format!("@{n}"), format!("@{n} "), Some(Emoji { id, ..Default::default() })));
-                }
+            self.awaiting_names = true;
+            items = self.mentions(guild, &word);
+            if c.line == 0
+                && before[..start].trim().is_empty()
+                && word.len() >= 2
+                && "silent".starts_with(&word)
+                && self.editing.is_none()
+                && !self.in_forum()
+            {
+                items.insert(0, ("@silent    Send without notifications".into(), "@silent ".into(), None));
             }
-            if items.len() < 8 {
-                self.ask_for_names(guild, &word);
-            }
-            // A few places are kept for everyone, here and roles.
-            let more = self.d.group_mentions(self.chan, &word);
-            items.truncate(8 - more.len().min(4));
-            items.extend(more);
         }
         items.truncate(8);
         if !items.is_empty() {
@@ -1624,6 +1656,7 @@ impl App {
     }
 
     fn accept(&mut self, i: usize) {
+        self.awaiting_names = false;
         let Some(c) = self.comp.take() else { return };
         let Some((label, ins, e)) = c.items.into_iter().nth(i) else { return };
         if c.stickers {
@@ -1635,6 +1668,7 @@ impl App {
         if self.complete_reaction(&ins, e.as_ref()) {
             return;
         }
+        self.checkpoint();
         if let (true, Some(e)) = (label.starts_with(['@', '#']) && ins.starts_with(label.as_str()), e) {
             self.picked.retain(|p| p.0 != label);
             self.picked.push((label, e.id));
@@ -1644,7 +1678,9 @@ impl App {
         start.index = c.start;
         self.ed.delete_range(start, end);
         self.ed.set_cursor(start);
-        self.insert(&ins);
+        self.ed.insert_string(&ins, None);
+        self.edited();
+        self.all();
         // After the sticker command come the stickers themselves.
         self.comp.take_if(|c| !c.stickers);
     }
@@ -1687,6 +1723,9 @@ impl App {
         }
         let content = self.encode(&typed);
         if let Some(id) = self.editing {
+            if self.too_long(&content) {
+                return;
+            }
             if content.is_empty() {
                 self.act(Act::AskDelete(id));
                 return;
@@ -1710,16 +1749,28 @@ impl App {
             self.act(Act::CancelCtx);
             return self.queue(p);
         }
+        let quiet = crate::compose::silent_content(&content);
+        let content = quiet.unwrap_or(&content);
+        // Never post the arguments of a private command to this channel.
+        if quiet.is_some() && content.starts_with('/') {
+            return self.say("Remove @silent before using a slash command.");
+        }
         // Kept in the composer until the wait is over; the time left stands under it.
         if content.is_empty() && self.files.is_empty() || self.slow_left(self.chan) > 0 {
             return;
         }
         let mut body = if content.starts_with('/') {
-            let Some(body) = self.slash_body(&content) else { return };
+            let Some(body) = self.slash_body(content) else { return };
             body
         } else {
             json!({"content":content})
         };
+        if self.too_long(body["content"].as_str().unwrap_or_default()) {
+            return;
+        }
+        if quiet.is_some() {
+            body["flags"] = crate::compose::SUPPRESS_NOTIFICATIONS.into();
+        }
         if !self.files.is_empty() {
             body["attachments"] = crate::attach::listed(&self.files).into();
         }
@@ -2657,11 +2708,11 @@ impl App {
                         if self.search.as_ref().is_some_and(|s| s.focus && s.pick.unwrap_or(0) == 0) {
                             self.offer();
                         }
-                        let sel = self.comp.as_ref().map(|c| c.sel);
-                        if self.comp.is_some() || self.ed_text.contains('@') {
+                        if self.awaiting_names && guild == self.guild_of(self.chan) {
+                            let selected = self.comp.as_ref().filter(|c| c.sel > 0).map(|c| c.items[c.sel].clone());
                             self.complete();
-                            if let (Some(c), Some(s)) = (&mut self.comp, sel) {
-                                c.sel = s.min(c.items.len() - 1);
+                            if let (Some(c), Some(item)) = (&mut self.comp, selected) {
+                                c.sel = c.items.iter().position(|i| *i == item).unwrap_or(0);
                             }
                         }
                         self.all();
@@ -3018,6 +3069,7 @@ impl App {
         }
         self.polls.session = r.session_id;
         // After a lost connection nobody turns into a stranger.
+        self.d.recent_emoji = old.recent_emoji;
         self.d.accepted = old.accepted;
         self.d.users = old.users;
         for u in r.users.into_iter().chain([r.user]) {
@@ -3218,6 +3270,7 @@ impl App {
             return;
         }
         if mine && matches!(m.kind, 0 | 19) {
+            self.d.sent_emoji(&m.content);
             m.saved.get_or_insert(false);
             self.cool_from(chan, 0);
         }
@@ -3669,6 +3722,11 @@ impl App {
             Act::StatusEmoji => {
                 self.over(Popup::Picker { tab: Tab::Emoji, q: String::new(), react: None, scroll: 0.0 })
             }
+            Act::SkinTone(i) => {
+                if self.d.prefs.tone != i {
+                    self.change_prefs(move |p| prefs::set_tone(p, i));
+                }
+            }
             Act::Emoji(e) if self.choosing_status() => self.choose_status(e),
             Act::Emoji(e) if self.poll_emoji(&e) => {}
             Act::Emoji(e) => {
@@ -3733,10 +3791,11 @@ impl App {
                 self.set_theme(&theme);
             }
             Act::Make(d) => self.make(d),
-            Act::Switcher => {
+            a @ (Act::Drafts | Act::Switcher) => {
                 self.under = None;
-                let items = crate::switcher::choices(&self.d, self.trail.iter().map(|v| v.chan), self.chan, "");
-                self.popup = Some(Popup::Switcher { q: String::new(), sel: 0, items });
+                let q = if matches!(a, Act::Drafts) { "draft: " } else { "" };
+                let items = self.switch_items(q);
+                self.popup = Some(Popup::Switcher { q: q.into(), sel: 0, items });
             }
             Act::Command(cmd) => {
                 self.popup = None;
@@ -3775,7 +3834,10 @@ impl App {
             Act::Save(url, name) => self.save_file(url, name),
             Act::FileMenu(id) => self.file_menu(id),
             Act::FileSpoiler(id) => self.file_spoiler(id),
+            Act::AttachText => self.attach_text(),
             Act::FileAbout(id) => self.file_about(id),
+            Act::FileRename(id) => self.file_rename(id),
+            Act::FileMove(id, by) => self.file_move(id, by),
             Act::Forward(id) => self.start_forward(id),
             Act::ForwardPick(d) => self.forward_pick(d),
             Act::ForwardFocus(comment) => self.forward_focus(comment),
@@ -4005,6 +4067,7 @@ impl App {
                 }
                 let n = self.presses();
                 press_text(&mut self.ed, &mut self.fonts.fs, (x, y), n);
+                self.awaiting_names = false;
                 self.comp = None;
             }
         }
@@ -4650,7 +4713,11 @@ impl App {
         if let Some(c) = &mut self.comp {
             let n = c.items.len();
             match e.k {
-                K::Up => {
+                K::PgUp | K::PgDn => {
+                    c.sel = if e.k == K::PgUp { 0 } else { n - 1 };
+                    return self.all();
+                }
+                K::Up | K::Tab if e.k == K::Up || e.shift => {
                     c.sel = (c.sel + n - 1) % n;
                     return self.all();
                 }
@@ -4663,6 +4730,7 @@ impl App {
                     return self.accept(s);
                 }
                 K::Esc => {
+                    self.awaiting_names = false;
                     self.comp = None;
                     return self.all();
                 }
@@ -4692,6 +4760,7 @@ impl App {
             }
             (K::Esc, _) if self.watch_size(false) => {}
             (K::Esc, _) => {
+                self.awaiting_names = false;
                 if self.reply.is_some() || self.editing.is_some() {
                     self.act(Act::CancelCtx);
                 } else {
@@ -4715,9 +4784,12 @@ impl App {
             }
             _ if shut => {}
             (_, "v") => self.paste(),
-            _ => match edit_key(&mut self.ed, &mut self.fonts, &e, true) {
+            (_, "z") if !e.alt => self.undo_text(e.shift),
+            (_, "y") if !e.alt && !e.shift => self.undo_text(true),
+            _ => match self.composer_key(&e) {
                 Edited::No => {}
                 Edited::Moved => {
+                    self.awaiting_names = false;
                     self.comp = None;
                     self.all();
                 }
@@ -4727,6 +4799,7 @@ impl App {
                         self.copy(&t);
                     }
                     let (offered, empty) = (self.comp.is_some(), self.ed_text.is_empty());
+                    let count = self.ed_count;
                     self.edited();
                     // A change in height moves the conversation. Suggestions also reach above the editor.
                     let same = self.ed.with_buffer(|b| {
@@ -4734,7 +4807,7 @@ impl App {
                         lines <= 9 && lines * b.metrics().line_height as i32 == self.area_ed.h
                     });
                     // The microphone button is only there beside an empty line.
-                    let same = same && empty == self.ed_text.is_empty();
+                    let same = same && empty == self.ed_text.is_empty() && count.is_none() && self.ed_count.is_none();
                     if same && !self.area_ed.empty() && !offered && self.comp.is_none() {
                         self.dirty = self.dirty.union(&self.area_ed);
                     } else {
@@ -4769,10 +4842,14 @@ impl App {
                 *scroll = 0.0;
             }
             Some(Popup::Places(p)) => p.paste(&line),
-            Some(Popup::Switcher { q, sel, items }) => {
+            Some(Popup::Switcher { q, sel, .. }) => {
                 *q += &line;
                 *sel = 0;
-                *items = crate::switcher::choices(&self.d, self.trail.iter().map(|v| v.chan), self.chan, q);
+                let q = q.clone();
+                let found = self.switch_items(&q);
+                if let Some(Popup::Switcher { items, .. }) = &mut self.popup {
+                    *items = found;
+                }
             }
             Some(Popup::Forward(f)) => f.paste(&t),
             Some(Popup::Picker { q, .. }) => {
@@ -4882,7 +4959,11 @@ impl App {
                 }
                 _ if edit_line(q, &e) => {
                     *sel = 0;
-                    *items = crate::switcher::choices(&self.d, self.trail.iter().map(|v| v.chan), self.chan, q);
+                    let q = q.clone();
+                    let found = self.switch_items(&q);
+                    if let Some(Popup::Switcher { items, .. }) = &mut self.popup {
+                        *items = found;
+                    }
                 }
                 _ => {}
             },
@@ -4912,6 +4993,33 @@ impl App {
             self.search_at = Some(Instant::now() + Duration::from_millis(350));
         }
         self.all();
+    }
+
+    /// What Ctrl+K lists. "draft:" looks through unfinished messages instead.
+    pub fn switch_items(&self, q: &str) -> Vec<crate::switcher::Choice> {
+        match q.trim_start().strip_prefix("draft:") {
+            Some(q) => self.drafts_like(q).into_iter().map(crate::switcher::Choice::Channel).collect(),
+            None => crate::switcher::choices(&self.d, self.trail.iter().map(|v| v.chan), self.chan, q),
+        }
+    }
+
+    /// Channels with an unfinished message, most recently active first.
+    pub fn drafts_like(&self, q: &str) -> Vec<Id> {
+        let q = q.trim().trim_start_matches(['#', '@']).to_lowercase();
+        let mut v: Vec<(bool, std::cmp::Reverse<Id>, Id)> = self
+            .d
+            .channels
+            .values()
+            .filter(|c| (c.has_text() || c.is_forum()) && self.has_draft(c.id) && self.d.can_in(c.id, 10))
+            .filter_map(|c| {
+                let n = self.d.chan_name(c.id).to_lowercase();
+                let g = self.d.guild(c.guild_id).map(|g| g.name.to_lowercase()).unwrap_or_default();
+                let all = q.split_whitespace().all(|w| n.contains(w) || g.contains(w));
+                all.then_some((!n.starts_with(&q), std::cmp::Reverse(c.last_message_id), c.id))
+            })
+            .collect();
+        v.sort_unstable();
+        v.into_iter().map(|t| t.2).collect()
     }
 
     // ---- time ----
@@ -5154,8 +5262,10 @@ pub fn edit_key(ed: &mut Editor<'static>, fonts: &mut Fonts, e: &KeyIn, many: bo
         (K::Right, false) => Motion::Right,
         (K::Left, true) => Motion::LeftWord,
         (K::Right, true) => Motion::RightWord,
-        (K::Home, _) => Motion::Home,
-        (K::End, _) => Motion::End,
+        (K::Home, true) => Motion::BufferStart,
+        (K::End, true) => Motion::BufferEnd,
+        (K::Home, false) => Motion::Home,
+        (K::End, false) => Motion::End,
         (K::Down, _) => Motion::Down,
         (K::Up, _) => Motion::Up,
         (K::Enter, _) if many => {

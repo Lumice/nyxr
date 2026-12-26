@@ -1476,3 +1476,201 @@ fn the_notification_menu_explains_what_will_be_inherited() {
     let Some(Popup::Menu { items, .. }) = &d.a.popup else { panic!() };
     assert!(items.iter().any(|(_, a)| matches!(a, Act::Notify(TEA, 0, crate::notify::Change::Level(3)))));
 }
+
+#[test]
+fn writing_undo_groups_typing_and_restores_selection_and_mentions() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let a = &mut d.a;
+    let ctrl = |a: &mut App, text: &str, shift| {
+        a.key(KeyIn { k: K::Char, text: text.into(), ctrl: true, shift, alt: false });
+    };
+    for ch in ["c", "a", "f", "é"] {
+        a.typed(ch);
+    }
+    ctrl(a, "z", false);
+    assert_eq!(a.ed_text, "");
+    ctrl(a, "z", true);
+    assert_eq!(a.ed_text, "café");
+    ctrl(a, "a", false);
+    ctrl(a, "b", false);
+    a.pasted("https://example.org");
+    ctrl(a, "z", false);
+    assert_eq!(a.ed_text, "**café**");
+    assert_eq!(a.ed.copy_selection().as_deref(), Some("café"));
+    ctrl(a, "z", false);
+    assert_eq!(a.ed_text, "café");
+    a.typed("@hel");
+    ctrl(a, "y", false);
+    assert_eq!(a.ed_text, "@hel");
+    a.comp = Some(Complete {
+        start: 0,
+        items: vec![("@Helen".into(), "@Helen ".into(), Some(Emoji { id: MIRA, ..Default::default() }))],
+        sel: 0,
+        stickers: false,
+    });
+    a.accept(0);
+    ctrl(a, "z", false);
+    assert_eq!(a.ed_text, "@hel");
+    assert!(a.picked.is_empty());
+    ctrl(a, "y", false);
+    assert_eq!(a.encode(&a.ed_text), "<@2>");
+    a.sent_text();
+    ctrl(a, "z", false);
+    assert!(a.ed_text.is_empty());
+}
+
+#[test]
+fn writing_selects_to_either_end_of_a_multiline_draft() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let a = &mut d.a;
+    a.set_editor("first\nsecond");
+    for (k, shift) in [(K::Home, true), (K::Home, false), (K::End, true)] {
+        a.key(KeyIn { k, text: String::new(), ctrl: true, shift, alt: false });
+        assert_eq!(a.ed.copy_selection().as_deref(), shift.then_some("first\nsecond"));
+    }
+}
+
+#[test]
+fn writing_continues_lists_and_quotes_except_in_code() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    for (before, after) in [
+        ("  - a", "  - a\n  - "),
+        ("  - ", ""),
+        ("> 9. café", "> 9. café\n> 10. "),
+        ("> 10. ", "> "),
+        ("> ", ""),
+        ("> hello", "> hello\n> "),
+        ("* one\n* ", "* one\n"),
+        ("not - a", "not - a\n"),
+        ("```\n- a", "```\n- a\n"),
+    ] {
+        d.a.set_editor(before);
+        d.press_key(K::Enter, true);
+        assert_eq!(d.a.ed_text, after);
+        d.a.undo_text(false);
+        assert_eq!(d.a.ed_text, before);
+    }
+    d.a.set_editor("1. ab");
+    d.press_key(K::Left, false);
+    d.press_key(K::Enter, true);
+    assert_eq!(d.a.ed_text, "1. a\n2. b");
+}
+
+#[test]
+fn writing_counts_wire_text_and_keeps_a_failed_conversion() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let a = &mut d.a;
+    a.d.max_message = 5;
+    a.set_editor("abc");
+    assert_eq!(a.ed_count, None);
+    a.set_editor("a\u{1f600}b");
+    assert_eq!(a.ed_count, Some(4));
+    a.set_editor("/msg @friend private");
+    a.attach_text();
+    assert!(a.files.is_empty());
+    assert_eq!(a.ed_text, "/msg @friend private");
+    a.set_editor("@silent abcdef");
+    assert_eq!(a.ed_count, Some(6));
+    a.send();
+    assert!(a.pending.is_empty());
+    assert_eq!(a.ed_text, "@silent abcdef");
+    a.d.max_file = 3;
+    a.attach_text();
+    assert_eq!(a.ed_text, "@silent abcdef");
+    a.d.max_file = 100;
+    a.attach_text();
+    assert_eq!(a.ed_text, "@silent ");
+    assert_eq!(a.files[0].name, "message.txt");
+    assert_eq!(a.files[0].data.len(), 6);
+    a.send();
+    assert_eq!(a.pending[0].body["flags"], 4096);
+    assert_eq!(a.pending[0].body["content"], "");
+}
+
+#[test]
+fn writing_ranks_mentions_and_keeps_a_keyboard_choice_when_names_arrive() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let joined = |id: Id, name: &str| Ev::Members {
+        guild: TEA,
+        members: vec![from(json!({"user": {"id": id, "username": name}}))],
+        nonce: 0,
+    };
+    d.on(joined(3, "mary_ann"));
+    d.on(joined(4, "anny"));
+    d.on(joined(5, "joanna"));
+    d.on(joined(6, "ann"));
+    d.a.typed("@ann");
+    let list = d.a.comp.as_ref().unwrap();
+    let names: Vec<_> = list.items.iter().map(|i| i.0.as_str()).collect();
+    assert_eq!(names, ["@ann", "@anny", "@mary_ann", "@joanna"]);
+    d.press_key(K::Down, false);
+    d.press_key(K::Down, false);
+    d.on(joined(7, "anna"));
+    let list = d.a.comp.as_ref().unwrap();
+    assert_eq!(list.items[list.sel].0, "@mary_ann");
+    d.press_key(K::PgDn, false);
+    let list = d.a.comp.as_ref().unwrap();
+    assert_eq!(list.items[list.sel].0, "@joanna");
+    d.press_key(K::PgUp, false);
+    d.press_key(K::Tab, true);
+    d.press_key(K::Tab, false);
+    assert_eq!(d.a.ed_text, "@joanna ");
+    d.a.typed("@ann");
+    d.press_key(K::Esc, false);
+    d.on(joined(8, "annette"));
+    assert!(d.a.comp.is_none());
+}
+
+#[test]
+fn writing_ranks_exact_channels_and_stickers_before_partial_matches() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.d.channels.get_mut(&RANDOM).unwrap().name = "gen".into();
+    d.a.typed("#gen");
+    assert_eq!(d.a.comp.as_ref().unwrap().items[0].0, "#gen");
+    d.a.clear_editor();
+    d.a.d.guilds.iter_mut().find(|g| g.id == TEA).unwrap().stickers = from(json!([
+        {"id": 31, "name": "wave_back"}, {"id": 32, "name": "wave"}
+    ]));
+    d.a.d.prefs.stickers = vec![31];
+    d.a.typed("/sticker wave");
+    assert_eq!(d.a.comp.as_ref().unwrap().items[0].2.as_ref().unwrap().id, 32);
+}
+
+#[test]
+fn writing_recent_emoji_follow_the_account_and_exclude_code() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let wave = emojis::get_by_shortcode("wave").unwrap().as_str();
+    let clap = emojis::get_by_shortcode("clap").unwrap().as_str();
+    let mut sent = msg(1002, GENERAL, ME);
+    sent.content = format!("{wave}{clap}{wave} <:test:309>\n```\n<:code:900>\n```");
+    d.on(Ev::Create(Box::new(sent)));
+    assert_eq!(d.a.d.recent_emoji, ["309".into(), format!("unicode:{wave}"), format!("unicode:{clap}")]);
+    let mut other = ready();
+    other["user"]["id"] = "33".into();
+    d.on(Ev::Ready(Box::new(from(other))));
+    assert!(d.a.d.recent_emoji.is_empty());
+}
+
+#[test]
+fn writing_finds_the_open_draft_and_parked_files_by_channel() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.add_file("draft.txt".into(), crate::upload::Source::Memory(Arc::new(vec![1])));
+    d.open(RANDOM, 990..1001);
+    d.a.typed("unfinished");
+    assert_eq!(d.a.drafts_like("").len(), 2);
+    assert_eq!(d.a.drafts_like("#gen"), [GENERAL]);
+    assert_eq!(d.a.drafts_like("random Tea"), [RANDOM]);
+    d.a.clear_editor();
+    assert_eq!(d.a.drafts_like(""), [GENERAL]);
+    d.a.open(GENERAL);
+    d.a.act(Act::Unattach(0));
+    assert!(d.a.drafts_like("").is_empty());
+}

@@ -1418,6 +1418,8 @@ impl App {
             })
             .collect();
         let slow = self.d.channels.get(&self.chan).map_or(0, |c| c.rate_limit_per_user);
+        let footer = Rect::new(outer.x + small, area.bottom() - foot, outer.w - 2 * small, foot);
+        let mut end = self.count_view(cv, footer);
         self.slow_at = Rect::default();
         self.slow_shown = crate::compose::wait_text(self.slow_left(self.chan));
         if slow > 0 && !self.d.can_in(self.chan, crate::admin::HURRY) {
@@ -1425,9 +1427,9 @@ impl App {
                 "" => (format!("slow mode, one message every {}", span(slow)), c.faint),
                 left => (format!("slow mode, wait {left}"), c.accent),
             };
-            let w = self.tw(&s, Face::Small);
-            let x = outer.right() - w - self.px(4.0);
-            self.txt(cv, &s, x, area.bottom() - foot / 2, w + 1, Face::Small, col);
+            let w = self.tw(&s, Face::Small).min((end - footer.x).max(0));
+            self.txt(cv, &s, end - w, area.bottom() - foot / 2, w, Face::Small, col);
+            end -= w + inner;
             self.slow_at = Rect::new(outer.x, area.bottom() - foot, outer.w, foot);
         }
         // Everyone in the colour of their role.
@@ -1447,7 +1449,7 @@ impl App {
         }
         let mut x = outer.x + self.px(4.0);
         for (s, col) in line {
-            x += self.txt(cv, &s, x, area.bottom() - foot / 2, (outer.right() - x).max(0), Face::Small, col);
+            x += self.txt(cv, &s, x, area.bottom() - foot / 2, (end - x).max(0), Face::Small, col);
         }
         outer.y - self.px(8.0)
     }
@@ -3878,7 +3880,15 @@ impl App {
         let (r, rows) = self.result_panel(items.len(), sel, fh + 3 * p, rh);
         let w = r.w;
         self.panel(cv, r);
-        self.field(cv, Rect::new(r.x + p, r.y + p, w - 2 * p, fh), q, "Channels, people, settings or >commands");
+        let mut field = Rect::new(r.x + p, r.y + p, w - 2 * p, fh);
+        let drafts = q.trim_start().starts_with("draft:");
+        if drafts || self.has_draft(self.chan) || !self.drafts.is_empty() {
+            let bw = self.tw("Drafts", Face::Ui) + 2 * p;
+            let button = Rect::new(field.right() - bw, field.y, bw, fh);
+            self.button(cv, button, "Drafts", if drafts { Act::Switcher } else { Act::Drafts }, drafts);
+            field.w -= bw + p;
+        }
+        self.field(cv, field, q, "Channels, people, settings or >commands");
         let mut y = r.y + 2 * p + fh;
         if items.is_empty() {
             self.txt(cv, "No matches. Try a shorter name.", r.x + 2 * p, y + rh / 2, w, Face::Ui, c.muted);
@@ -4011,7 +4021,7 @@ impl App {
         let grid = Rect::new(r.x + p, y, w - 2 * p, r.bottom() - y - foot - self.px(4.0));
         let old = cv.push_clip(grid);
         let first = self.hits.len();
-        let (total, note) = match tab {
+        let (total, mut note) = match tab {
             Tab::Favs | Tab::Gifs => self.media_grid(cv, grid, tab, scroll),
             Tab::Emoji => self.emoji_grid(cv, grid, q, scroll),
             Tab::Stickers => self.sticker_grid(cv, grid, q, scroll),
@@ -4021,6 +4031,10 @@ impl App {
             h.r = h.r.intersect(&grid);
         }
         let mut room = grid.w;
+        if tab == Tab::Emoji {
+            let strip = Rect::new(grid.x, r.bottom() - foot - self.px(3.0), grid.w, foot);
+            room = self.tones(cv, strip, &mut note);
+        }
         if matches!(tab, Tab::Favs | Tab::Gifs) {
             // The same switch as in the settings, so it counts everywhere.
             let s = if self.cfg.animate { "Autoplay on" } else { "Autoplay off" };
@@ -4148,20 +4162,30 @@ impl App {
         let may = |g: Id| if self.choosing_status() { self.d.global_emoji } else { self.d.may_use_emoji(chan, g) };
         let mut sections: Vec<(String, Vec<Emoji>)> = Vec::new();
         let uni = |e: &'static emojis::Emoji| Emoji { id: 0, name: e.as_str().into(), animated: false };
-        let fav: Vec<Emoji> = self
-            .d
-            .prefs
-            .emoji
-            .iter()
-            .filter_map(|k| {
-                if let Some(n) = k.strip_prefix("unicode:") {
-                    return text::emoji_named(n).and_then(emojis::get).or_else(|| emojis::get(n)).map(uni);
+        let resolve = |k: &String| {
+            if let Some(n) = k.strip_prefix("unicode:") {
+                return emojis::get(n)
+                    .or_else(|| emojis::get_by_shortcode(n))
+                    .or_else(|| text::emoji_named(n).and_then(emojis::get))
+                    .map(uni);
+            }
+            let id = crate::prefs::last_id(k)?;
+            self.d.guilds.iter().filter(|g| may(g.id)).flat_map(|g| &g.emojis).find(|e| e.id == id).cloned()
+        };
+        let fav: Vec<_> = self.d.prefs.emoji.iter().filter_map(resolve).collect();
+        let mut used = Vec::new();
+        if q.is_empty() {
+            for e in self.d.recent_emoji.iter().chain(&self.d.prefs.often_written).filter_map(resolve) {
+                if !fav.contains(&e) && !used.contains(&e) {
+                    used.push(e);
+                    if used.len() == cols as usize * 2 {
+                        break;
+                    }
                 }
-                let id: Id = k.rsplit(':').next()?.parse().ok()?;
-                self.d.guilds.iter().filter(|g| may(g.id)).flat_map(|g| &g.emojis).find(|e| e.id == id).cloned()
-            })
-            .collect();
+            }
+        }
         sections.push(("Favourites".into(), fav));
+        sections.push(("Recently and often used".into(), used));
         let mut gs: Vec<&Guild> = self.d.guilds.iter().filter(|g| !g.emojis.is_empty() && may(g.id)).collect();
         gs.sort_by_key(|g| g.id != here);
         sections.extend(gs.iter().map(|g| (g.name.clone(), g.emojis.clone())));
@@ -4197,13 +4221,15 @@ impl App {
                     let on = self.d.prefs.emoji.iter().any(|k| e.is_key(k));
                     note = format!("{}  {}", crate::tips::called(&e), if on { UNFAV } else { FAV });
                 }
+                let mut picked = e.clone();
                 if e.id != 0 {
                     let req = self.emoji_req(&e, self.px(30.0));
                     self.pic(cv, r.inset(self.px(6.0)), &req, 0);
                 } else {
-                    self.centre(cv, &e.name, r, Face::Emoji, c.text);
+                    picked.name = self.d.prefs.toned(&e.name).into();
+                    self.centre(cv, &picked.name, r, Face::Emoji, c.text);
                 }
-                self.hits.push(Hit { r, act: Act::Emoji(e.clone()), alt: Some(Act::FavEmoji(e)) });
+                self.hits.push(Hit { r, act: Act::Emoji(picked), alt: Some(Act::FavEmoji(e)) });
             }
             y += rows * cell;
         }

@@ -12,6 +12,21 @@ const EXTERNAL_EMOJI: u8 = 18;
 /// A line of the list: what it shows, what it puts in, and who or what it is.
 pub type Item = (String, String, Option<Emoji>);
 
+/// Exact names first, then prefixes, starts of words and other matches.
+pub(crate) fn rank(name: &str, query: &str) -> u8 {
+    if name == query {
+        0
+    } else if name.starts_with(query) {
+        1
+    } else if name.split(|c: char| !c.is_alphanumeric()).any(|part| part.starts_with(query)) {
+        2
+    } else if name.contains(query) {
+        3
+    } else {
+        4
+    }
+}
+
 fn item(label: String, id: Id) -> Item {
     let put = format!("{label} ");
     // Without an ID there is nothing to remember: the words mean it by themselves.
@@ -47,7 +62,7 @@ impl Data {
                 .values()
                 .filter(|r| r.id != g.id && (may || r.mentionable) && r.name.to_lowercase().contains(word))
                 .collect();
-            roles.sort_by_key(|r| (!r.name.to_lowercase().starts_with(word), -r.position, r.id));
+            roles.sort_by_key(|r| (rank(&r.name.to_lowercase(), word), std::cmp::Reverse(r.position), r.id));
             out.extend(roles.into_iter().map(|r| item(format!("@{}", r.name), r.id)));
         }
         out
@@ -66,12 +81,60 @@ impl Data {
             .filter(|c| c.guild_id == guild && c.kind != 4 && c.name.to_lowercase().contains(word))
             .filter(|c| c.is_thread() || self.can_in(c.id, VIEW))
             .collect();
-        found.sort_by_key(|c| (!c.name.to_lowercase().starts_with(word), c.is_thread(), c.position, c.id));
+        found.sort_by_key(|c| (rank(&c.name.to_lowercase(), word), c.is_thread(), c.position, c.id));
         found.into_iter().take(8).map(|c| item(format!("#{}", c.name), c.id)).collect()
     }
 }
 
 impl App {
+    /// Use recent speakers to break ties. A nickname must not hide a username.
+    pub(crate) fn mentions(&mut self, guild: Id, word: &str) -> Vec<Item> {
+        let recent: Vec<_> = self
+            .logs
+            .get(&self.chan)
+            .into_iter()
+            .flat_map(|l| l.msgs.iter().rev())
+            .take(50)
+            .map(|m| m.author.id)
+            .collect();
+        let mut people = Vec::new();
+        let mut consider = |id| {
+            let name = self.d.user_name(id, guild);
+            let mut score = rank(&name.to_lowercase(), word);
+            if let Some(user) = self.d.users.get(&id).filter(|_| !word.is_empty()) {
+                score = score
+                    .min(rank(&user.username.to_lowercase(), word))
+                    .min(rank(&user.global_name.to_lowercase(), word));
+            }
+            if score < 4 {
+                let last = recent.iter().position(|&n| n == id).unwrap_or(usize::MAX);
+                people.push((score, last, id, name));
+            }
+        };
+        if let Some(g) = self.d.guild(guild) {
+            for id in g.members.keys() {
+                consider(*id);
+            }
+        } else if let Some(c) = self.d.channels.get(&self.chan) {
+            for u in &c.recipients {
+                consider(u.id);
+            }
+        }
+        if people.iter().filter(|p| p.0 <= 1).count() < 8 {
+            self.ask_for_names(guild, word);
+        }
+        let groups = self.d.group_mentions(self.chan, word);
+        people.sort_unstable_by_key(|p| (p.0, p.1, p.2));
+        let mut matches: Vec<_> = people
+            .into_iter()
+            .take(8 - groups.len().min(4))
+            .map(|(score, _, id, name)| (score, item(format!("@{name}"), id)))
+            .collect();
+        matches.extend(groups.into_iter().map(|g| (rank(&g.0[1..].to_lowercase(), word), g)));
+        matches.sort_by_key(|m| m.0);
+        matches.into_iter().take(8).map(|m| m.1).collect()
+    }
+
     /// What Fluxer is sent for a name that was picked from the list.
     pub fn mention_token(&self, label: &str, id: Id) -> String {
         let guild = self.guild_of(self.chan);

@@ -77,7 +77,7 @@ impl App {
                 items.push((format!("{name}    {description}"), format!("{name} "), None));
             }
         }
-        items.sort_by_key(|i| !i.0[1..].starts_with(&query));
+        items.sort_by_key(|i| crate::mention::rank(i.0[1..].split_whitespace().next().unwrap_or_default(), &query));
         items.truncate(8);
         (!items.is_empty()).then_some(Complete { start: before.len() - word.len(), items, sel: 0, stickers: false })
     }
@@ -136,6 +136,9 @@ impl App {
                 if name == "/msg" {
                     if text.is_empty() {
                         self.say("Write a message after the person's name.");
+                        return None;
+                    }
+                    if self.too_long(text) {
                         return None;
                     }
                     self.clear_editor();

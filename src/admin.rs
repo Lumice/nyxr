@@ -689,6 +689,9 @@ impl App {
             self.load(crate::net::At::Day(first_id(start), first_id(end)));
             return self.all();
         }
+        if a.field == "filename" {
+            return self.rename_file(r.path.parse().unwrap_or(0), q.to_string());
+        }
         if a.field == "describe" {
             let (file, text) = (r.path.parse().unwrap_or(0), q.to_string());
             self.popup = None;
