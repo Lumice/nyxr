@@ -704,6 +704,8 @@ class H(BaseHTTPRequestHandler):
                 if path.endswith(".sha256"):
                     data = (hashlib.sha256(data).hexdigest() + "  " + path.split("/")[-1][:-7] + "\n").encode()
                 return self.out(data, kind="application/octet-stream")
+            if path == "/files/listing.txt":
+                return self.out(b"First file line\n" + b"More text\n" * 50 + b"Last file line", kind="text/plain")
             if path.startswith("/files/sample."):
                 if path.endswith(".big.txt") or path.endswith(".hidden.txt"):
                     LOG.append("unexpected text attachment download")
@@ -926,6 +928,11 @@ class H(BaseHTTPRequestHandler):
             if text == "!role":
                 role = next(x for g in GUILDS if any(c["id"] == m[1] for c in g["channels"]) for x in g["members"] if x["user"] is ME)["roles"][0]
                 threading.Timer(.2, lambda: self.post(message(m[1], USERS[1], f"<@&{role}> the relay is down again, and this message is long enough that it takes more than one line in a window of this size", mention_roles=[role]))).start()
+            if text == "!both":
+                url = f"{BASE}/files/listing.txt"
+                a = dict(id="45678901234567", filename="listing.txt", url=url, proxy_url=url, size=530, content_type="text/plain")
+                body = "```py\n# Start of code\n" + "pass\n" * 20 + "# End of code\n```"
+                self.post(message(m[1], USERS[1], body, attachments=[a]))
             if text == "!text-files":
                 for name, data in TEXT_FILES.items():
                     url = f"{BASE}/files/{name}"

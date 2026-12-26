@@ -8,11 +8,16 @@ const CODE_LINES: i32 = 12;
 
 impl App {
     pub(crate) fn show_more(&mut self, id: Id) {
+        self.lay.expanded.insert(id);
+        self.resize_message(id);
+    }
+
+    /// Keep the start of the message in place as either its text or a file grows.
+    pub(crate) fn resize_message(&mut self, id: Id) {
         let Some(&(_, old)) = self.lay.heights.get(&id) else { return };
         let Some(mut log) = self.logs.remove(&self.chan) else { return };
         if let Some(i) = log.msgs.iter().position(|m| m.id == id) {
             self.stop_wheel();
-            self.lay.expanded.insert(id);
             self.lay.forget(id);
             let height = self.height(&log, i, self.area_msgs.w);
             log.scroll = (log.scroll + (height - old) as f32).max(0.0);
