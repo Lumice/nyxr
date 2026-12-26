@@ -25,7 +25,7 @@ wait 200
 shot keys-moved.png
 check keys-moved
 press Rebind(Find
-key ctrl+y
+key ctrl+p
 wait 200
 key esc
 wait 100
@@ -33,7 +33,7 @@ key ctrl+k
 type gen
 text
 key ctrl+back
-key ctrl+y
+key ctrl+p
 wait 100
 type off
 key enter

@@ -77,6 +77,15 @@ impl Data {
         }
     }
 
+    /// A DM may arrive without a mention count. Its unread icon still counts once.
+    pub fn attention(&self, c: &Channel) -> u32 {
+        let n = self.mentions(c.id);
+        if (n == 0 && !(c.is_dm() && self.unread(c.id))) || !self.badge_allows(c.id, n) || self.muted(c.id) {
+            return 0;
+        }
+        n.max(1)
+    }
+
     pub fn badge_allows(&self, id: Id, mentions: u32) -> bool {
         let Some(c) = self.channels.get(&id) else { return false };
         let set = |v: Option<i32>| v.filter(|l| (0..=2).contains(l));

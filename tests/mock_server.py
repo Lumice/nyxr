@@ -759,6 +759,14 @@ class H(BaseHTTPRequestHandler):
             import mock_devices
             with lock:
                 return mock_devices.answer(self, path, b, LOG)
+        if method == "DELETE" and q.get("delete_messages") == "true" and path.startswith("/channels/"):
+            # Never include verification input in the mock's request log.
+            if not b:
+                LOG.append(["GROUP_CONFIRM", path, q])
+                return self.out({"code": "SUDO_MODE_REQUIRED", "methods": {"totp": True}}, 403)
+            if b != {"mfa_method": "totp", "mfa_code": "153682"}:
+                return self.out({"code": "INVALID_SIGN_IN_CODE"}, 400)
+            b = {}
         if method != "GET":
             why = self.headers.get("X-Audit-Log-Reason")
             LOG.append([method, path, {**(b or {}), "!why": unquote(why)} if why else b])

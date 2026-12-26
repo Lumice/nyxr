@@ -37,7 +37,11 @@ impl Quick {
 
 impl App {
     pub fn can_write_card(&self, user: Id) -> bool {
-        !self.cfg.streamer && user != 0 && user != self.d.me.id && !self.d.blocked(user) && !self.net.http.dms_disabled
+        !self.cfg.streamer && self.can_message(user)
+    }
+
+    pub fn can_message(&self, user: Id) -> bool {
+        user != 0 && user != self.d.me.id && !self.d.blocked(user) && !self.d.dms_disabled
     }
 
     /// Two complete lines and an inset on either side.

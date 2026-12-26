@@ -23,6 +23,7 @@ pub enum Do {
     Invites(Id),
     /// Group, omit the notice, remove my messages.
     Leave(Id, bool, bool),
+    ConfirmLeave(Id, bool),
 }
 
 /// The friends to choose from.
@@ -54,6 +55,7 @@ pub enum Reply {
 impl App {
     pub fn group_act(&mut self, d: Do) {
         match d {
+            Do::Pick(_) | Do::Go | Do::Link(_) if self.d.dms_disabled => return,
             Do::Pick(chan) => self.over(Popup::Group(Pick { chan, ..Default::default() })),
             Do::Toggle(u) => {
                 let Some(Popup::Group(p)) = &mut self.popup else { return };
@@ -67,6 +69,7 @@ impl App {
             }
             Do::Go => return self.group_go(),
             Do::Leave(chan, quiet, erase) => self.group_leave(chan, quiet, erase),
+            Do::ConfirmLeave(chan, quiet) => self.confirm_group_leave(chan, quiet),
             Do::Link(chan) => {
                 if self.d.group_room(chan) == 0 || self.cfg.streamer {
                     return;
@@ -167,7 +170,7 @@ impl App {
         let path = format!("/channels/{chan}");
         let name = self.d.chan_name(chan);
         let mut v = Vec::new();
-        if self.d.group_room(chan) > 0 {
+        if !self.d.dms_disabled && self.d.group_room(chan) > 0 {
             v.push(("Add people".into(), Act::Group(Do::Pick(chan))));
             if !self.cfg.streamer {
                 v.push(("Copy one-day invite".into(), Act::Group(Do::Link(chan))));
@@ -192,17 +195,11 @@ impl App {
         if !self.d.channels.get(&chan).is_some_and(|c| c.kind == 3) {
             return;
         }
-        let query = match (quiet, erase) {
-            (false, false) => "",
-            (true, false) => "?silent=true",
-            (false, true) => "?delete_messages=true",
-            (true, true) => "?silent=true&delete_messages=true",
-        };
-        let leave = req("DELETE", format!("/channels/{chan}{query}"), Value::Null, "");
         let confirm = if erase {
-            sure("Permanently delete all my messages and leave".into(), leave)
+            Act::Group(Do::ConfirmLeave(chan, quiet))
         } else {
-            Act::Do(Box::new(leave))
+            let query = if quiet { "?silent=true" } else { "" };
+            Act::Do(Box::new(req("DELETE", format!("/channels/{chan}{query}"), Value::Null, "")))
         };
         let state = |on| if on { "on" } else { "off" };
         let items = vec![

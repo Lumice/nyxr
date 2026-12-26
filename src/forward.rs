@@ -1,7 +1,7 @@
 //! Forwarding a message to other channels and people. Fluxer copies what the
 //! message holds. An optional comment follows as a separate message.
 
-use crate::app::{Act, App, KeyIn, Popup, K};
+use crate::app::{Act, App, Data, KeyIn, Popup, K};
 use crate::canvas::{Canvas, Rect};
 use crate::model::Id;
 use crate::net::Ev;
@@ -46,6 +46,23 @@ impl Forward {
     }
 }
 
+impl Data {
+    fn forward_to(&self, dest: Dest) -> bool {
+        match dest {
+            Dest::Person(u) => {
+                !self.dms_disabled && u != 0 && u != self.me.id && self.friends.get(&u).is_some_and(|r| r.kind == 1)
+            }
+            Dest::Channel(id) => self.channels.get(&id).is_some_and(|c| {
+                c.has_text()
+                    && self.sees(id)
+                    && self.gate(id).is_none()
+                    && self.silenced(id).is_none()
+                    && (c.kind != 1 || matches!(c.recipients.as_slice(), [u] if u.id != 0 && !self.blocked(u.id)))
+            }),
+        }
+    }
+}
+
 impl App {
     pub fn start_forward(&mut self, msg: Id) {
         let f = Forward {
@@ -76,7 +93,8 @@ impl App {
         let q = q.trim().trim_start_matches(['#', '@']).to_lowercase();
         let matches = |name: &str, more: &str| q.split_whitespace().all(|w| name.contains(w) || more.contains(w));
         let mut found: Vec<(bool, Reverse<Id>, Dest)> = Vec::new();
-        for c in self.d.channels.values().filter(|c| c.has_text() && self.d.silenced(c.id).is_none()) {
+        let allowed = |d| self.d.forward_to(d);
+        for c in self.d.channels.values().filter(|c| allowed(Dest::Channel(c.id))) {
             let name = self.d.chan_name(c.id).to_lowercase();
             let guild = self.d.guild(c.guild_id).map(|g| g.name.to_lowercase()).unwrap_or_default();
             if matches(&name, &guild) {
@@ -85,7 +103,7 @@ impl App {
         }
         let talking =
             |u: Id| self.d.channels.values().any(|c| c.kind == 1 && c.recipients.first().is_some_and(|r| r.id == u));
-        for (u, _) in self.d.friends.iter().filter(|(u, r)| r.kind == 1 && !talking(**u)) {
+        for u in self.d.friends.keys().filter(|u| allowed(Dest::Person(**u)) && !talking(**u)) {
             let name = self.d.user_name(*u, 0).to_lowercase();
             if matches(&name, "") {
                 found.push((!name.starts_with(&q), Reverse(0), Dest::Person(*u)));
@@ -166,6 +184,9 @@ impl App {
         if f.picked.is_empty() {
             return;
         }
+        if let Some(d) = f.picked.iter().find(|d| !self.d.forward_to(**d)) {
+            return self.say(format!("Remove {} before forwarding. It is no longer available.", self.dest_name(*d)));
+        }
         if f.picked.iter().any(|d| matches!(d, Dest::Channel(c) if self.slow_left(*c) > 0)) {
             return self.say("Wait for slow mode to end before forwarding.");
         }
@@ -197,10 +218,7 @@ impl App {
             self.net.job(move |h| {
                 let channel = match d {
                     Dest::Channel(c) => Ok(c),
-                    Dest::Person(u) => h
-                        .call("POST", "/users/@me/channels", Some(json!({"recipient_id": u.to_string()})))
-                        .and_then(|b| serde_json::from_slice::<crate::model::Channel>(&b).map_err(|e| e.to_string()))
-                        .map(|c| c.id),
+                    Dest::Person(u) => h.open_direct(u).map(|c| c.id),
                 };
                 let sent = channel.and_then(|c| {
                     let path = format!("/channels/{c}/messages");
@@ -334,4 +352,25 @@ impl App {
             self.button(cv, button, &label, Act::ForwardSend, true);
         }
     }
+}
+
+#[test]
+fn forwarding_only_opens_new_direct_chats_when_allowed() {
+    let mut d = Data::default();
+    d.friends.insert(2, serde_json::from_value(json!({"id":2,"type":1})).unwrap());
+    assert!(d.forward_to(Dest::Person(2)));
+    d.dms_disabled = true;
+    assert!(!d.forward_to(Dest::Person(2)));
+    let dm = serde_json::from_value(json!({"id":4,"type":1,"recipients":[{"id":2}]})).unwrap();
+    d.channels.insert(4, dm);
+    assert!(!d.forward_to(Dest::Channel(4)));
+    d.channels.get_mut(&4).unwrap().kind = 3;
+    assert!(!d.forward_to(Dest::Channel(4)));
+    d.channels.get_mut(&4).unwrap().kind = 999;
+    assert!(d.forward_to(Dest::Channel(4)));
+    d.channels.get_mut(&4).unwrap().kind = 1;
+    d.dms_disabled = false;
+    assert!(d.forward_to(Dest::Channel(4)));
+    d.friends.get_mut(&2).unwrap().kind = 2;
+    assert!(!d.forward_to(Dest::Channel(4)));
 }

@@ -190,7 +190,7 @@ impl App {
                         _ => {}
                     }
                 }
-                if r.kind == FRIEND {
+                if r.kind == FRIEND && self.can_message(r.id) {
                     acts.insert(0, ("Message", Act::Message(r.id)));
                 }
                 let col = (r.kind == FRIEND && self.d.offline(r.id)).then_some(self.theme.colors.muted);

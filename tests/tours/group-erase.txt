@@ -1,0 +1,31 @@
+size 1100 740
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type Trip
+key enter
+wait 600
+press-right Open($chan)
+press Group(Leave($chan, false, false))
+press Group(Leave($chan, false, true))
+press Group(ConfirmLeave($chan, false))
+key esc
+where cancelled
+theme dusk
+press-right Open($chan)
+press Group(Leave($chan, false, false))
+press Group(Leave($chan, true, false))
+press Group(Leave($chan, true, true))
+press Group(ConfirmLeave($chan, true))
+hover EndDevice(Continue)
+shot leave-confirm-dusk.png
+press EndDevice(Continue)
+hover EndDevice(Submit)
+theme page
+type 153682
+check masked
+shot leave-verify-page.png
+press EndDevice(Submit)
+wait 600
+where left

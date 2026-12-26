@@ -552,6 +552,10 @@ impl App {
         self.button(cv, r, "", act, false);
         let c = self.theme.colors.clone();
         let col = if self.hot(&r) { c.bright } else { c.muted };
+        self.cross_mark(cv, r, col);
+    }
+
+    pub(crate) fn cross_mark(&mut self, cv: &mut Canvas, r: Rect, col: Color) {
         if !self.cfg.icons {
             return self.centre(cv, "x", r, Face::Ui, col);
         }

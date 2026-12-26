@@ -398,6 +398,9 @@ impl Data {
 
     /// Why nothing can be written in a channel, if that is so.
     pub fn silenced(&self, chan: Id) -> Option<String> {
+        if self.dms_disabled && self.channels.get(&chan).is_some_and(|c| matches!(c.kind, 1 | 3)) {
+            return Some("Direct messages are disabled here.".into());
+        }
         match self.quiet_until(chan) {
             0 if self.channels.get(&chan).is_some_and(|c| c.locked()) && !self.runs_threads(chan) => {
                 Some("This thread is locked.".into())
@@ -589,7 +592,7 @@ impl App {
         };
         let me = u == self.d.me.id;
         let mut v: Vec<(String, Act)> = vec![("View profile".into(), Act::FullProfile(u))];
-        if !me {
+        if self.can_message(u) {
             v.push(("Message".into(), Act::Message(u)));
         }
         let here = g == self.guild_of(self.chan);

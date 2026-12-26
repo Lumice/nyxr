@@ -853,7 +853,7 @@ impl App {
         let (gap, label, inner) = (self.px(10.0), self.px(20.0), self.px(8.0));
         let bio_h = 6 * lh + 2 * inner;
         let one = lh + 2 * inner;
-        let local = f.guild == 0 && !self.cfg.streamer && f.was.may_customize(self);
+        let local = f.guild == 0 && !self.cfg.streamer && f.was.may_customize(&self.net.http);
         let pics = (1 + i32::from(f.banner) + i32::from(local)) * self.px(34.0) + gap;
         let title = if f.guild == 0 { 0 } else { self.px(58.0) };
         let mut total = title + pics;

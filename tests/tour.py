@@ -284,6 +284,8 @@ EXPECT = {
     "folders": [r'PATCH /users/@me/settings .*"color": 5614216, "flags": 0, "guild_ids": .*"icon": "star", "id": 7, "name": "Work"'],
     "member-message": [r'POST /users/@me/channels .*"recipient_id": "1005"', r'log where conversation: Sasha',
                        r'log composer ready: "See you later"'],
+    "group-erase": [r'log where cancelled: Trip planning', r'GROUP_CONFIRM /channels/(\d+) \{"delete_messages": "true", "silent": "true"\}',
+                    r'GROUP_LEAVE /channels/\d+ \{"delete_messages": "true", "silent": "true"\}', r'log where left: unknown channel'],
     "group-leave": [r'log where cancelled: Trip planning', r'GROUP_LEAVE /channels/\d+ \{"silent": "true"\}', r'log where left: unknown channel'],
     "group-invites": [r'POST /channels/\d+/invites \{"max_age": 86400\}', r'copied "https://fluxer\.example/daypass"',
                       r'GET /channels/\d+/invites ', r'DELETE /invites/daypass '],
@@ -481,6 +483,11 @@ def run(tour, binary, out, verbose=False, server_args=()):
             if (len(pair) != 2 or pair[0] != body or pair[1].get("content") != "Look at this"
                     or pair[1]["nonce"] == body["nonce"] or any(b.get("flags") != 4096 for b in pair)):
                 bad.append(f"expected a silent forward followed by its comment in {path}")
+    if tour.stem in ("group-erase", "group-leave"):
+        left = [x[1] for x in log if x[0] == "GROUP_LEAVE"]
+        confirmed = [x[1] for x in log if x[0] == "GROUP_CONFIRM"]
+        if len(left) != 1 or confirmed != (left if tour.stem == "group-erase" else []):
+            bad.append("unexpected group leave or deletion request")
     if tour.stem == "reporting":
         for target in ("message", "user", "guild"):
             if sum(s.startswith(f"POST /reports/flows/{target}/submissions ") for s in sent) != 1:

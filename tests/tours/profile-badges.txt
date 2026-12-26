@@ -2,10 +2,9 @@ size 1160 810
 wait 300
 press Login
 wait 1100
-key ctrl+,
-hover Settings(ProfileBadges)
-shot profile-options.png
-press Settings(ProfileBadges)
+key ctrl+k
+type >profile badges
+key enter
 hover ShowBadge(0)
 shot badges-wired.png
 press ShowBadge(0)
@@ -20,6 +19,8 @@ wait 200
 check hidden
 shot badges-page.png
 press Settings(Profile)
+hover Settings(ProfileBadges)
+shot profile-options.png
 press Settings(ProfileBadges)
 hover ShowBadge(0)
 check reopened

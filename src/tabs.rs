@@ -290,12 +290,16 @@ impl App {
                     if self.hot(&button) {
                         self.glow(cv, button, rad, fg);
                     }
-                    self.centre(cv, "×", button, Face::Ui, fg);
+                    self.cross_mark(cv, button, fg);
                     self.on(button, close);
                 } else {
                     self.cross(cv, button, close);
                 }
                 end = button.x - gap;
+            }
+            if let Some(count) = self.d.channels.get(&id).map(|c| self.d.attention(c)).filter(|n| *n > 0) {
+                self.badge(cv, end, y + h / 2, count);
+                end -= self.px(34.0);
             }
             self.txt(cv, &text, x, y + h / 2, end - x, Face::Ui, fg);
         }

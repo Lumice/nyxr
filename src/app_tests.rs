@@ -457,6 +457,36 @@ fn returning_to_cached_messages_keeps_the_same_line_in_place() {
 }
 
 #[test]
+fn tab_close_marks_match_and_the_row_ends_without_a_rule() {
+    use crate::tabs::Action;
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.act(Act::Tab(Action::Add(RANDOM)));
+    let colors = &mut std::rc::Rc::make_mut(&mut d.a.theme).colors;
+    colors.selected = colors.raised;
+    colors.selected_text = colors.muted;
+    for icons in [true, false] {
+        d.a.cfg.icons = icons;
+        d.a.all();
+        d.paint();
+        let buttons: Vec<_> = d.a.hits.iter().filter(|h| matches!(h.act, Act::Tab(Action::Close(_)))).collect();
+        assert_eq!(buttons.len(), 2);
+        let row = |x: i32, y: i32, w: i32| {
+            let at = (y * d.a.size.0 + x) as usize;
+            &d.px[at..at + w as usize]
+        };
+        let (a, b) = (buttons[0].r, buttons[1].r);
+        for y in a.y..a.bottom() {
+            assert_eq!(row(a.x, y, a.w), row(b.x, y, b.w));
+        }
+        let r = d.a.area_msgs;
+        for y in r.y - 2..=r.y {
+            assert!(row(a.x, y, a.w).iter().all(|p| p & 0xffffff == d.a.theme.colors.bg & 0xffffff));
+        }
+    }
+}
+
+#[test]
 fn tabs_open_by_modifier_and_use_one_navigation_history() {
     use crate::tabs::Action;
     let mut d = desk();
@@ -480,6 +510,41 @@ fn tabs_open_by_modifier_and_use_one_navigation_history() {
     d.a.check_tabs();
     assert!(d.a.cfg.tabs.is_none());
     assert_eq!(d.a.cfg.last, 0);
+}
+
+#[test]
+fn server_navigation_and_recents_skip_hidden_channels_but_explicit_search_finds_them() {
+    use crate::switcher::Choice;
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.open(QUARTZ, 990..1001);
+    d.on(Ev::GuildSettings(Box::new(from(json!({
+        "guild_id": "10", "hide_muted_channels": true, "channel_overrides": {"100": {"muted": true}}
+    })))));
+    assert_eq!(d.a.first_channel(TEA), Some(RANDOM));
+    assert!(!d.a.switch_items("").contains(&Choice::Channel(GENERAL)));
+    assert_eq!(d.a.switch_items("#general"), [Choice::Channel(GENERAL)]);
+    d.a.act(Act::View(Place::Guild(TEA)));
+    assert_eq!(d.a.chan, RANDOM);
+    d.a.d.reads.insert(GENERAL, (999, 1));
+    assert_eq!(d.a.first_channel(TEA), Some(GENERAL));
+}
+
+#[test]
+fn cancelling_a_gate_keeps_the_current_history_position() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.open(RANDOM, 990..1001);
+    d.a.d.channels.get_mut(&GENERAL).unwrap().nsfw_override = Some(true);
+    d.a.travel(-1);
+    assert!(matches!(d.a.popup, Some(Popup::Gate(GENERAL, ..))));
+    d.a.act(Act::Close);
+    assert_eq!(d.a.trail[d.a.at].chan, RANDOM);
+    d.a.d.channels.get_mut(&GENERAL).unwrap().nsfw_override = None;
+    d.a.travel(-1);
+    assert_eq!(d.a.chan, GENERAL);
+    d.a.travel(1);
+    assert_eq!(d.a.chan, RANDOM);
 }
 
 #[test]
@@ -738,6 +803,39 @@ fn pins_leave_with_their_channel() {
 }
 
 #[test]
+fn disabled_dms_offer_neither_new_chats_nor_replies_to_existing_ones() {
+    let mut d = desk();
+    d.a.d.dms_disabled = true;
+    d.a.d.channels.insert(30, from(json!({"id":"30","type":1,"recipients":[{"id":"2"}]})));
+    d.a.d.channels.insert(31, from(json!({"id":"31","type":3})));
+    for chan in [30, 31] {
+        assert!(!d.a.can_reply_from_notice(chan));
+    }
+    assert!(!d.a.can_write_card(MIRA));
+    assert!(!d.a.person_items(MIRA).iter().any(|(_, a)| matches!(a, Act::Message(_))));
+    d.a.act(Act::Group(crate::group::Do::Pick(0)));
+    assert!(d.a.popup.is_none());
+    assert!(d.a.can_reply_from_notice(GENERAL));
+}
+
+#[test]
+fn forwarding_rechecks_a_destination_when_its_age_gate_changes() {
+    use crate::forward::Dest;
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.act(Act::Forward(1000));
+    d.a.act(Act::ForwardPick(Dest::Channel(RANDOM)));
+    d.a.d.channels.get_mut(&RANDOM).unwrap().nsfw_override = Some(true);
+    let nonce = d.a.nonce;
+    d.a.act(Act::ForwardSend);
+    assert_eq!(d.a.nonce, nonce);
+    assert!(matches!(d.a.popup, Some(Popup::Forward(_))));
+    d.a.act(Act::ForwardPick(Dest::Channel(RANDOM)));
+    d.paint();
+    assert!(!d.a.hits.iter().any(|h| matches!(h.act, Act::ForwardPick(Dest::Channel(RANDOM)))));
+}
+
+#[test]
 fn profile_messages_are_private_and_stop_when_blocked() {
     let mut d = desk();
     d.open(GENERAL, 990..1001);
@@ -779,6 +877,17 @@ fn streamer_mode_hides_and_pauses_a_profile_draft() {
     d.a.act(Act::Flip(me::Flip::Streamer));
     d.paint();
     assert!(d.px == before);
+}
+
+#[test]
+fn streamer_mode_still_offers_to_open_a_chat() {
+    let mut d = desk();
+    d.a.cfg.streamer = true;
+    assert!(d.a.person_items(MIRA).iter().any(|(_, a)| matches!(a, Act::Message(_))));
+    d.a.act(Act::Profile(MIRA));
+    d.paint();
+    assert!(d.a.hits.iter().any(|h| matches!(h.act, Act::Message(MIRA))));
+    assert!(!d.a.hits.iter().any(|h| matches!(h.act, Act::CardField)));
 }
 
 #[test]
@@ -862,6 +971,27 @@ fn someone_known_changes_nothing() {
     assert!(d.a.dirty.empty());
     d.on(who("Mirabel"));
     assert!(!d.a.dirty.empty());
+}
+
+#[test]
+fn unread_direct_chat_counts_match_the_rail_and_desktop_even_without_a_read_state() {
+    let mut d = desk();
+    let dm = from(json!({"id": "30", "type": 1, "last_message_id": "80", "recipients": [{"id":"2"}]}));
+    d.a.d.channels.insert(30, dm);
+    for (count, muted, badges, expected) in [(0, false, 0, 1), (3, false, 0, 3), (3, true, 0, 0), (3, false, 2, 0)] {
+        if count > 0 {
+            d.a.d.reads.insert(30, (70, count));
+        }
+        d.a.d.gset.insert(0, from(json!({"channel_overrides": {"30": {"muted": muted, "unread_badges": badges}}})));
+        assert_eq!(d.a.d.attention(&d.a.d.channels[&30]), expected);
+        assert_eq!(d.a.title().1, expected);
+        d.a.all();
+        d.paint();
+        assert_eq!(
+            d.a.hits.iter().any(|h| matches!(h.act, Act::Open(30)) && d.a.area_rail.contains(h.r.x, h.r.y)),
+            expected > 0
+        );
+    }
 }
 
 #[test]
@@ -1843,6 +1973,24 @@ fn the_notification_menu_explains_what_will_be_inherited() {
 }
 
 #[test]
+fn shortcuts_in_search_do_not_cut_or_undo_the_channel_draft() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.typed("keep this");
+    d.a.act(Act::Search);
+    d.a.typed("query");
+    for key in ["z", "a", "x"] {
+        d.a.key(KeyIn { k: K::Char, text: key.into(), ctrl: true, shift: false, alt: false });
+        assert_eq!(d.a.ed_string(), "keep this");
+    }
+    d.a.pasted(" here");
+    assert_eq!(d.a.search.as_ref().unwrap().q, "query here");
+    d.a.act(Act::CloseSearch);
+    d.a.undo_text(false);
+    assert_eq!(d.a.ed_string(), "");
+}
+
+#[test]
 fn writing_undo_groups_typing_and_restores_selection_and_mentions() {
     let mut d = desk();
     d.open(GENERAL, 990..1001);
@@ -2049,6 +2197,9 @@ fn a_delayed_message_cue_cannot_outlive_a_change_to_quiet_or_another_account() {
     d.on(Ev::MessageCue(n));
     d.a.d.set.status = "online".into();
     d.on(Ev::MessageCue(crate::notify::Notice { account: MIRA, ..n }));
+    d.a.d.channels.get_mut(&RANDOM).unwrap().nsfw_override = Some(true);
+    d.on(Ev::MessageCue(n));
+    d.a.d.channels.get_mut(&RANDOM).unwrap().nsfw_override = None;
     assert!(d.a.sounds.made.is_empty());
     d.on(Ev::MessageCue(n));
     assert_eq!(d.a.sounds.made, [crate::voice::Cue::Message]);
@@ -2063,6 +2214,10 @@ fn inline_reply_uses_the_notified_message_and_leaves_the_composer_alone() {
     d.on(Ev::ReplyNotice(crate::notify::Notice { account: MIRA, ..n }, "wrong account".into()));
     d.on(Ev::ReplyNotice(crate::notify::Notice { chan: 999, ..n }, "gone".into()));
     d.on(Ev::ReplyNotice(n, "   ".into()));
+    let limit = d.a.d.max_message;
+    d.a.d.max_message = 1;
+    d.on(Ev::ReplyNotice(n, "\u{1D11E}".into()));
+    d.a.d.max_message = limit;
     assert!(d.a.pending.is_empty());
     d.on(Ev::ReplyNotice(n, "/ban is just text".into()));
     assert_eq!(d.a.pending.len(), 1);

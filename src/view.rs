@@ -672,7 +672,7 @@ impl App {
         }
     }
 
-    fn badge(&mut self, cv: &mut Canvas, right: i32, cy: i32, n: u32) {
+    pub(crate) fn badge(&mut self, cv: &mut Canvas, right: i32, cy: i32, n: u32) {
         let c = self.theme.colors.clone();
         let s = if n > 99 { "99+".to_string() } else { n.to_string() };
         let bh = self.px(16.0);
@@ -726,7 +726,7 @@ impl App {
         let mut entries: Vec<Entry> =
             vec![(Place::Favs, "★".into(), None, 0, None), (Place::Dms, "@".into(), None, 0, None)];
         // Whoever wrote stands below the direct messages until that is read.
-        let waits = |id: &Id| (self.d.unread(*id) || self.d.mentions(*id) > 0) && !self.d.muted(*id);
+        let waits = |id: &Id| self.d.attention(&self.d.channels[id]) > 0;
         let waiting: Vec<Id> = self.d.dms().into_iter().filter(waits).take(WAITING).collect();
         entries.extend(waiting.iter().map(|id| (Place::Dms, self.d.chan_name(*id), None, *id, None)));
         for item in self.arranged() {
@@ -756,10 +756,11 @@ impl App {
         let mut pings: HashMap<Id, (u32, bool)> = HashMap::new();
         let shown = !area.intersect(&old).empty();
         for ch in self.d.channels.values().filter(|_| shown) {
-            let (n, new) = (self.d.mentions(ch.id), self.d.unread(ch.id));
-            if (n > 0 || new) && self.d.badge_allows(ch.id, n) && !self.d.muted(ch.id) && !waiting.contains(&ch.id) {
+            let n = self.d.attention(ch);
+            let new = self.d.unread(ch.id);
+            if (n > 0 || new && self.d.badge_allows(ch.id, 0) && !self.d.muted(ch.id)) && !waiting.contains(&ch.id) {
                 let e = pings.entry(ch.guild_id).or_default();
-                e.0 += n;
+                e.0 = e.0.saturating_add(n);
                 e.1 |= new;
             }
         }
@@ -893,7 +894,7 @@ impl App {
         }
         let bh = if self.hot(&r) { r.h / 2 } else { r.h / 3 };
         cv.fill(Rect::new(list.x, r.y + (r.h - bh) / 2, self.px(3.0), bh), self.theme.colors.text);
-        self.badge(cv, r.right() + self.px(5.0), r.bottom() - self.px(5.0), self.d.mentions(id).max(1));
+        self.badge(cv, r.right() + self.px(5.0), r.bottom() - self.px(5.0), self.d.attention(&ch));
         self.hits.push(Hit { r: r.intersect(&list), act: Act::Open(id), alt: Some(Act::ChanMenu(id)) });
     }
 
@@ -919,6 +920,9 @@ impl App {
             for (s, act) in
                 [(Sign::Friends, Act::Friends(circle)), (Sign::Group, Act::Group(crate::group::Do::Pick(0)))]
             {
+                if s == Sign::Group && self.d.dms_disabled {
+                    continue;
+                }
                 let (w, h) = (self.sign_w(s), self.px(28.0));
                 right -= w;
                 self.sign_button(cv, Rect::new(right, (hh - h) / 2, w, h), s, act);
@@ -3192,7 +3196,7 @@ impl App {
                         act: Act::Profile(id),
                         alt: Some(Act::PersonMenu(id)),
                     });
-                    if hot && id != self.d.me.id && !self.d.blocked(id) {
+                    if hot && self.can_message(id) {
                         let w = self.sign_w(Sign::Message).min(tw / 2);
                         let b = Rect::new(r.right() - w, r.y, w, rh);
                         let ink = if self.hot(&b) { c.bright } else { c.accent };
@@ -3828,7 +3832,7 @@ impl App {
         let mut acts: Vec<(&str, Act)> = Vec::new();
         if user == self.d.me.id {
             acts.push(("Edit profile", Act::Settings(crate::me::Page::Profile)));
-        } else {
+        } else if self.can_message(user) {
             if quick {
                 let pad = self.px(if s.full { 24.0 } else { 16.0 });
                 let field = Rect::new(r.x + pad, r.bottom() - foot + m, r.w - 2 * pad, write - m);

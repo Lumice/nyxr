@@ -94,6 +94,7 @@ impl App {
             && !self.cfg.streamer
             && self.d.set.status != "dnd"
             && self.d.sees(n.chan)
+            && self.d.gate(n.chan).is_none()
             && !self.d.muted(n.chan)
             && self.d.read_to(n.chan) < n.message
             && !(self.focused && self.chan == n.chan)
@@ -123,7 +124,7 @@ impl App {
         {
             return;
         }
-        if !self.can_reply_from_notice(n.chan) || text.chars().count() as u64 > self.d.max_message {
+        if !self.can_reply_from_notice(n.chan) || text.encode_utf16().count() as u64 > self.d.max_message {
             self.tell("Reply not sent", "Open the conversation to reply.");
             return;
         }

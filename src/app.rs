@@ -130,6 +130,7 @@ pub enum Act {
     Row,
     View(Place),
     Open(Id),
+    Travel(isize),
     Collapse(Id),
     Tab(crate::tabs::Action),
     /// Scroll the server or channel list to an unread row.
@@ -585,6 +586,7 @@ pub struct Data {
     pub max_file: u64,
     pub max_message: u64,
     pub max_group: usize,
+    pub dms_disabled: bool,
     /// Whether emoji work outside the server they belong to.
     pub global_emoji: bool,
     pub reads: HashMap<Id, (Id, u32)>,
@@ -1567,8 +1569,11 @@ impl App {
             i = n;
             let c = self.trail[i].chan;
             if c != self.chan && self.d.sees(c) {
-                self.at = i;
-                return self.open(c);
+                if !self.ask_entry(c, Act::Travel(by)) {
+                    self.at = i;
+                    self.open(c);
+                }
+                return;
             }
         }
     }
@@ -3284,6 +3289,7 @@ impl App {
             }
             old = Data::default();
         }
+        self.d.dms_disabled = self.net.http.dms_disabled;
         self.polls.session = r.session_id;
         // After a lost connection nobody turns into a stranger.
         self.d.recent_emoji = old.recent_emoji;
@@ -3735,7 +3741,11 @@ impl App {
                 let there = |c: &Channel, g: Id| c.guild_id == g && (g != 0 || c.is_dm());
                 if let Some(g) = to.filter(|g| !self.d.channels.get(&self.chan).is_some_and(|c| there(c, *g))) {
                     let been = self.cfg.been.get(&g).copied();
-                    let been = been.filter(|c| self.d.channels.get(c).is_some_and(|c| there(c, g)));
+                    let been = been.filter(|c| {
+                        self.d.channels.get(c).is_some_and(|c| there(c, g))
+                            && self.d.sees(*c)
+                            && (g == 0 || !self.d.hidden_by_mute(*c))
+                    });
                     let first = || if g == 0 { self.d.dms().first().copied() } else { self.first_channel(g) };
                     if let Some(c) = been.or_else(first) {
                         self.open(c);
@@ -3747,6 +3757,7 @@ impl App {
                 self.say("That channel is no longer available.");
             }
             Act::Open(c) => self.open(c),
+            Act::Travel(by) => self.travel(by),
             Act::Tab(action) => self.tab_action(action),
             Act::Reveal(rail, dy) => {
                 let scroll = if rail { &mut self.rail_scroll } else { &mut self.side_scroll };
@@ -4298,6 +4309,7 @@ impl App {
             }
             Act::CardField => self.card_click(),
             Act::CardSend => self.card_send(),
+            Act::Message(user) if !self.can_message(user) => self.say("Direct messaging is unavailable."),
             Act::Message(user) => {
                 (self.popup, self.under) = (None, None);
                 let dm = |c: &&Channel| c.kind == 1 && c.recipients.first().is_some_and(|u| u.id == user);
@@ -4346,8 +4358,11 @@ impl App {
     }
 
     pub fn first_channel(&self, g: Id) -> Option<Id> {
-        let all = crate::view::guild_rows(&self.d, g, &HashSet::new(), 0);
-        let first = |f: fn(&Channel) -> bool| all.iter().copied().find(|c| self.d.channels.get(c).is_some_and(f));
+        let call = self.voice.call.as_ref().map_or(0, |c| c.chan);
+        let all = self.d.sidebar_rows(g, &HashSet::new(), 0, call);
+        let first = |f: fn(&Channel) -> bool| {
+            all.iter().copied().find(|c| self.d.channels.get(c).is_some_and(f) && self.d.sees(*c))
+        };
         first(|c| c.has_text() && !c.is_voice()).or_else(|| first(|c| c.is_forum()))
     }
 
@@ -4999,7 +5014,7 @@ impl App {
                     self.offer();
                     return self.all();
                 }
-                K::Char if e.ctrl => {}
+                K::Char if ch == "v" => return self.paste(),
                 _ => return,
             }
         }
@@ -5499,8 +5514,7 @@ impl App {
             return ("nyxr".into(), 0);
         }
         let d = &self.d;
-        let pings = d.reads.iter().filter(|(c, r)| r.1 > 0 && d.badge_allows(**c, r.1) && !d.muted(**c));
-        let n = pings.fold(0u32, |sum, (_, r)| sum.saturating_add(r.1));
+        let n = d.channels.values().fold(0u32, |sum, c| sum.saturating_add(d.attention(c)));
         let base = if self.chan == 0 { "nyxr".into() } else { format!("{} - nyxr", self.d.chan_name(self.chan)) };
         if n > 0 {
             (format!("({n}) {base}"), if self.cfg.app_badge { n } else { 0 })
