@@ -1,0 +1,36 @@
+size 1060 310
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type welcome night
+key enter
+wait 800
+move -1 -1
+check initial
+shot edges-wired.png
+press Reveal(false,
+wait 250
+check below
+shot edges-up.png
+press Reveal(false, -
+wait 250
+where still
+theme dusk
+move 150 170
+wheel -3000
+wait 250
+check dark
+shot edges-dusk.png
+press Reveal(false, -
+wait 250
+theme page
+move 25 120
+wheel -3000
+wait 250
+check light
+shot edges-page.png
+press Reveal(true, -
+wait 250
+check rail
+where rail

@@ -132,6 +132,8 @@ pub enum Act {
     View(Place),
     Open(Id),
     Collapse(Id),
+    /// Scroll the server or channel list to an unread row.
+    Reveal(bool, i32),
     Url(String),
     Play(String),
     Film(String, String),
@@ -3409,6 +3411,10 @@ impl App {
                 self.say("That channel is no longer available.");
             }
             Act::Open(c) => self.open(c),
+            Act::Reveal(rail, dy) => {
+                let scroll = if rail { &mut self.rail_scroll } else { &mut self.side_scroll };
+                *scroll = (*scroll + dy as f32).max(0.0);
+            }
             Act::Collapse(c) => {
                 if !self.cfg.collapsed.remove(&c) {
                     self.cfg.collapsed.insert(c);
@@ -4266,6 +4272,10 @@ impl App {
             let g = *g;
             self.grab(Some(g));
             return;
+        }
+        // A floating unread button can cover a draggable channel or server.
+        if matches!(self.hit(x, y).map(|h| &h.act), Some(Act::Reveal(..))) {
+            return self.click(false);
         }
         if self.watch_down() || self.pick_up() || self.haul_pick() {
             return;
