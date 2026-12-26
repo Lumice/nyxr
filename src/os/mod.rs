@@ -86,15 +86,19 @@ pub fn cameras() -> Result<Vec<(String, String)>, String> {
     Err(NO_CAMERA.into())
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 mod loopback;
+#[cfg(target_os = "macos")]
+mod mac_sound;
+#[cfg(target_os = "macos")]
+pub use mac_sound::{can_share_sound, ScreenAudio};
 #[cfg(target_os = "linux")]
 mod screen_sound;
 #[cfg(target_os = "linux")]
 pub use screen_sound::screen_sound;
 
 /// Sends 20 ms at a time, 48 kHz interleaved stereo, excluding this process.
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn screen_sound(
     _: &std::sync::atomic::AtomicBool,
     _: impl FnMut(&[f32; 1920]) -> Result<(), String>,

@@ -5,6 +5,8 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 app=$(cd "$1" && pwd) out=$(cd "$2" && pwd)
 plutil -extract NSCameraUsageDescription raw -o - "$app/Contents/Info.plist" | grep -q camera
+plutil -extract NSMicrophoneUsageDescription raw -o - "$app/Contents/Info.plist" | grep -q 'voice messages'
+plutil -extract NSAudioCaptureUsageDescription raw -o - "$app/Contents/Info.plist" | grep -q 'other apps'
 tmp=$(mktemp -d)
 port=18473
 python3 "$here/mock_server.py" --port $port > "$tmp/server" &

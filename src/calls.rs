@@ -348,7 +348,11 @@ impl App {
         if !c.live || self.offline.is_some() {
             return self.say("Wait for the call to connect.");
         }
-        if !cfg!(any(windows, target_os = "linux")) && !self.headless {
+        if !cfg!(any(windows, target_os = "linux", target_os = "macos")) && !self.headless {
+            return self.share_screen(false, c.chan, c.no);
+        }
+        #[cfg(target_os = "macos")]
+        if !self.headless && !crate::os::can_share_sound() {
             return self.share_screen(false, c.chan, c.no);
         }
         #[cfg(windows)]
