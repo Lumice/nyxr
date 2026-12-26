@@ -6,7 +6,7 @@ const GROUPS: [(u8, &str); 6] = [
     (8, "Only friends"),
     (1, "Friends and their friends"),
     (2, "Friends and server members"),
-    (3, "Friends, their friends and server members"),
+    (3, "Friends, their friends, server members"),
     (4, "Everyone"),
 ];
 
