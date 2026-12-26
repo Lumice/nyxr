@@ -146,7 +146,7 @@ impl App {
     /// The roles this account may move, highest first.
     pub fn my_roles(&self, g: Id) -> Vec<Id> {
         let (Some(guild), rank) = (self.d.guild(g), self.d.rank(g, self.d.me.id)) else { return vec![] };
-        let mut v: Vec<&Role> = guild.roles.values().filter(|r| r.id != g && r.position < rank).collect();
+        let mut v: Vec<&Role> = guild.roles.values().filter(|r| r.id != g && r.rank() < rank).collect();
         v.sort_by_key(|r| (-r.position, r.id));
         v.iter().map(|r| r.id).collect()
     }

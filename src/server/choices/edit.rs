@@ -71,7 +71,7 @@ impl Overview {
             .any(|other| other.id != s.id && other.roles.iter().any(|r| r.id == id))
     }
 
-    fn next_sections(&self, delete: Id, g: &Guild, rank: i32) -> Result<Vec<Section>, &'static str> {
+    fn next_sections(&self, delete: Id, g: &Guild, rank: Rank) -> Result<Vec<Section>, &'static str> {
         let mut all = self.self_assignable_role_sections.clone();
         if delete != 0 {
             all.retain(|s| s.id != delete);
@@ -87,7 +87,7 @@ impl Overview {
                     return Err("Choose an unmanaged role outside the other sections.");
                 }
                 let opens = old.is_none_or(|o| s.widens(o) || !o.roles.iter().any(|x| x.id == item.id));
-                if opens && r.position >= rank {
+                if opens && r.rank() >= rank {
                     return Err("You can only offer roles below your own.");
                 }
             }
@@ -192,7 +192,7 @@ impl App {
                         return (!s.required_role_ids.contains(&r.id))
                             .then(|| (r.name.clone(), edit(Edit::Require(r.id))));
                     }
-                    if r.managed || r.position >= rank || o.elsewhere(s, r.id) || s.roles.iter().any(|a| a.id == r.id) {
+                    if r.managed || r.rank() >= rank || o.elsewhere(s, r.id) || s.roles.iter().any(|a| a.id == r.id) {
                         return None;
                     }
                     let label = if powerful(r) { format!("{} (moderation powers)", r.name) } else { r.name.clone() };
@@ -383,14 +383,14 @@ mod tests {
         let mut s = o.self_assignable_role_sections[0].clone();
         s.content = "new".into();
         o.draft = Some(s.clone());
-        let next = o.next_sections(0, &g, 4).unwrap();
+        let next = o.next_sections(0, &g, (4, std::cmp::Reverse(1))).unwrap();
         assert_eq!(next[1].wire(), o.self_assignable_role_sections[1].wire());
         assert_eq!(next[0].wire()["max_roles"], 1);
         assert_eq!(next[0].wire()["required_role_ids"], json!(["3"]));
         s.required_role_ids.clear();
         o.draft = Some(s);
-        assert!(o.next_sections(0, &g, 4).is_err());
-        assert!(o.next_sections(0, &g, 6).is_ok());
+        assert!(o.next_sections(0, &g, (4, std::cmp::Reverse(1))).is_err());
+        assert!(o.next_sections(0, &g, (6, std::cmp::Reverse(1))).is_ok());
         assert!(Section::default().wire().get("id").is_none());
     }
 }

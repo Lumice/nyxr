@@ -1121,7 +1121,7 @@ impl Data {
     /// Whether someone the server found can be moderated. Their roles come with the answer.
     fn above(&self, g: Id, m: &Found) -> bool {
         let Some(guild) = self.guild(g) else { return false };
-        let rank = m.role_ids.iter().filter_map(|r| guild.roles.get(r)).map(|r| r.position).max().unwrap_or(0);
+        let rank = guild.highest(&m.role_ids);
         let mine = self.rank(g, self.me.id);
         m.user_id != self.me.id && m.user_id != guild.owner && mine > rank && self.judges(g)
     }

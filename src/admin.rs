@@ -320,6 +320,21 @@ pub fn ask(title: String, q: &str, hint: &'static str, field: &'static str, req:
     Act::Ask(Box::new(Ask { title, q: q.into(), hint, field, req }))
 }
 
+/// At equal positions the older (smaller) role ID ranks higher.
+pub(crate) type Rank = (i32, std::cmp::Reverse<Id>);
+
+impl Role {
+    pub(crate) fn rank(&self) -> Rank {
+        (self.position, std::cmp::Reverse(self.id))
+    }
+}
+
+impl Guild {
+    pub(crate) fn highest(&self, roles: &[Id]) -> Rank {
+        roles.iter().filter_map(|r| self.roles.get(r)).map(Role::rank).max().unwrap_or((-1, std::cmp::Reverse(0)))
+    }
+}
+
 impl Data {
     /// What this account may do in a whole server, as bits.
     fn powers(&self, guild: Id) -> u64 {
@@ -389,13 +404,13 @@ impl Data {
     }
 
     /// The highest role position of someone. The owner is above every role.
-    pub fn rank(&self, guild: Id, user: Id) -> i32 {
-        let Some(g) = self.guild(guild) else { return -1 };
+    pub(crate) fn rank(&self, guild: Id, user: Id) -> Rank {
+        let Some(g) = self.guild(guild) else { return (-1, std::cmp::Reverse(0)) };
         if g.owner == user {
-            return i32::MAX;
+            return (i32::MAX, std::cmp::Reverse(0));
         }
         let roles = g.members.get(&user).map(|m| m.roles.as_slice()).unwrap_or_default();
-        roles.iter().filter_map(|r| g.roles.get(r)).map(|r| r.position).max().unwrap_or(0)
+        g.highest(roles)
     }
 
     pub fn outranks(&self, guild: Id, user: Id) -> bool {
@@ -837,7 +852,7 @@ impl App {
             Page::Role(id) => {
                 let Some(r) = guild.roles.get(&id) else { return ("This role is gone.".into(), vec![], vec![]) };
                 let edit = |b: Value| req("PATCH", format!("/guilds/{g}/roles/{id}"), b, "");
-                let mine = r.position < rank;
+                let mine = r.rank() < rank;
                 let toggle = |b: Value| mine.then(|| Act::Do(Box::new(edit(b))));
                 let mut v = Vec::new();
                 let mut top =
@@ -914,7 +929,7 @@ impl App {
                         text: r.name.clone(),
                         col: tint(r),
                         on: Some(on),
-                        main: (r.position < rank && !r.managed).then_some(act),
+                        main: (r.rank() < rank && !r.managed).then_some(act),
                         ..Default::default()
                     }
                 });
@@ -1375,6 +1390,17 @@ mod tests {
         d.guilds[0].members.clear();
         assert!(d.can(9, GUILD) && d.outranks(9, 3));
         assert!(!d.can(8, GUILD));
+    }
+
+    #[test]
+    fn equal_positions_are_broken_by_the_lowest_role_id() {
+        let mut d = data(&[20]);
+        d.guilds[0].roles.get_mut(&21).unwrap().position = 1;
+        d.guilds[0].members.get_mut(&3).unwrap().roles = vec![21];
+        assert!(d.outranks(9, 3));
+        assert!(d.guilds[0].roles[&21].rank() < d.rank(9, d.me.id));
+        d.guilds[0].members.get_mut(&3).unwrap().roles.push(20);
+        assert!(!d.outranks(9, 3));
     }
 
     #[test]
