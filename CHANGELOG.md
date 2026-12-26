@@ -58,6 +58,9 @@
 - Sort and filter the member list, and combine filters in the audit log.
 - Follow announcement channels. Hide muted channels. Mark a whole category as read.
 - Name emoji and stickers before you upload them.
+- Changing permissions, stickers or privacy keeps what somebody else, or you on another
+  device, changed a moment earlier.
+- The permission to see a channel's members can now be changed.
 - Search public servers by language and tags.
 
 **People**
