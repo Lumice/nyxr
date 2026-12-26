@@ -1163,3 +1163,58 @@ fn deleting_the_open_channel_closes_its_topic_and_pins() {
     assert_eq!(d.a.chan, 0);
     assert!(d.a.popup.is_none());
 }
+
+#[test]
+fn writing_undo_groups_typing_and_restores_selection_and_mentions() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let a = &mut d.a;
+    let ctrl = |a: &mut App, text: &str, shift| {
+        a.key(KeyIn { k: K::Char, text: text.into(), ctrl: true, shift, alt: false });
+    };
+    for ch in ["c", "a", "f", "é"] {
+        a.typed(ch);
+    }
+    ctrl(a, "z", false);
+    assert_eq!(a.ed_text, "");
+    ctrl(a, "z", true);
+    assert_eq!(a.ed_text, "café");
+    ctrl(a, "a", false);
+    ctrl(a, "b", false);
+    a.pasted("https://example.org");
+    ctrl(a, "z", false);
+    assert_eq!(a.ed_text, "**café**");
+    assert_eq!(a.ed.copy_selection().as_deref(), Some("café"));
+    ctrl(a, "z", false);
+    assert_eq!(a.ed_text, "café");
+    a.typed("@hel");
+    ctrl(a, "y", false);
+    assert_eq!(a.ed_text, "@hel");
+    a.comp = Some(Complete {
+        start: 0,
+        items: vec![("@Helen".into(), "@Helen ".into(), Some(Emoji { id: MIRA, ..Default::default() }))],
+        sel: 0,
+        stickers: false,
+    });
+    a.accept(0);
+    ctrl(a, "z", false);
+    assert_eq!(a.ed_text, "@hel");
+    assert!(a.picked.is_empty());
+    ctrl(a, "y", false);
+    assert_eq!(a.encode(&a.ed_text), "<@2>");
+    a.sent_text();
+    ctrl(a, "z", false);
+    assert!(a.ed_text.is_empty());
+}
+
+#[test]
+fn writing_selects_to_either_end_of_a_multiline_draft() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let a = &mut d.a;
+    a.set_editor("first\nsecond");
+    for (k, shift) in [(K::Home, true), (K::Home, false), (K::End, true)] {
+        a.key(KeyIn { k, text: String::new(), ctrl: true, shift, alt: false });
+        assert_eq!(a.ed.copy_selection().as_deref(), shift.then_some("first\nsecond"));
+    }
+}

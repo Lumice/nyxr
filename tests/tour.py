@@ -121,6 +121,8 @@ EXPECT = {
                   r'POST /search/messages .*"has": \["image"\].*"max_id": "\d{18,}"', r'WS 8 .*"query": "zzqq"'],
     "finding": [r'log down: 2\d\d messages, scroll 0, ', r'POST /search/messages .*"author_id": \["1001"\].*"content": "the"', r'"page": 2',
                 r'WS 14 .*"member_list_channels": \{"\d+": \[\[0, 99\], \[100, 199\]\]', r'WS 14 .*"member_list_channels": \{"\d+": \[\]\}'],
+    "composing": [r'log marked restored: Some\("short draft"\)', r'log composer redone: "\*\*short draft\*\*"',
+                  r'log composer unfinished: "@mir"', r'log composer picked: "@Mira "', r'log composer cleared: ""'],
     "writing": [r'POST /channels/\d+/messages .*hello \*\*there\*\* .*<@1001>', r'PATCH /channels/\d+/messages/\d+ .*to be edited now',
                 r'(PUT|DELETE) /channels/\d+/messages/\d+/reactions/', r'POST .*note\.txt', r'POST .*klipy\.com/gifs/', r'POST .*back again'],
     "uploads": [r'log composer waiting: .*files 2', r'POST /channels/\d+/attachments/abort .*job1',

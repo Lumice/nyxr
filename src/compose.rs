@@ -2,6 +2,9 @@
 //! files, also over a restart (Fluxer keeps the text so). A message that did not
 //! go out stays under the others until it is sent again or removed.
 
+mod history;
+pub use history::History;
+
 use crate::app::{Act, App};
 use crate::attach::Waiting;
 use crate::canvas::{Canvas, Rect};

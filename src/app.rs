@@ -1005,6 +1005,7 @@ pub struct App {
     pub pull_at: Option<Instant>,
     pub ed: Editor<'static>,
     pub ed_text: String,
+    pub history: crate::compose::History,
     pub drafts: HashMap<Id, Draft>,
     pub drafts_read: bool,
     /// What the drafts file holds, so that it is only written when that changes.
@@ -1162,6 +1163,7 @@ impl App {
             popup: None,
             ed,
             ed_text: String::new(),
+            history: Default::default(),
             drafts: HashMap::new(),
             drafts_read: false,
             drafts_written: String::new(),
@@ -1324,7 +1326,10 @@ impl App {
             b.set_metrics(Metrics::new(size, (size * 1.45).round()));
             b.set_wrap(Wrap::WordOrGlyph);
         });
-        self.set_editor(&text);
+        let (cursor, selection) = (self.ed.cursor(), self.ed.selection());
+        self.replace_editor(&text);
+        self.ed.set_selection(selection);
+        self.ed.set_cursor(cursor);
         self.theme_time = theme_mtime(&self.cfg.theme);
         self.all();
     }
@@ -1423,6 +1428,11 @@ impl App {
     }
 
     pub fn set_editor(&mut self, s: &str) {
+        self.history = Default::default();
+        self.replace_editor(s);
+    }
+
+    pub(crate) fn replace_editor(&mut self, s: &str) {
         let th = self.theme.clone();
         let a = Attrs::new().family(Family::Name(&th.fonts.ui));
         self.ed.with_buffer_mut(|b| b.set_text(s, &a, Shaping::Advanced, None));
@@ -1435,6 +1445,7 @@ impl App {
     }
 
     fn insert(&mut self, s: &str) {
+        self.checkpoint();
         self.ed.insert_string(s, None);
         self.edited();
         self.all();
@@ -1560,6 +1571,7 @@ impl App {
         if self.complete_reaction(&ins, e.as_ref()) {
             return;
         }
+        self.checkpoint();
         if let (true, Some(e)) = (label.starts_with(['@', '#']) && ins.starts_with(label.as_str()), e) {
             self.picked.retain(|p| p.0 != label);
             self.picked.push((label, e.id));
@@ -1569,7 +1581,9 @@ impl App {
         start.index = c.start;
         self.ed.delete_range(start, end);
         self.ed.set_cursor(start);
-        self.insert(&ins);
+        self.ed.insert_string(&ins, None);
+        self.edited();
+        self.all();
         // After the sticker command come the stickers themselves.
         self.comp.take_if(|c| !c.stickers);
     }
@@ -4505,7 +4519,9 @@ impl App {
             }
             _ if shut => {}
             (_, "v") => self.paste(),
-            _ => match edit_key(&mut self.ed, &mut self.fonts, &e, true) {
+            (_, "z") if !e.alt => self.undo_text(e.shift),
+            (_, "y") if !e.alt && !e.shift => self.undo_text(true),
+            _ => match self.composer_key(&e) {
                 Edited::No => {}
                 Edited::Moved => {
                     self.comp = None;
@@ -4959,8 +4975,10 @@ pub fn edit_key(ed: &mut Editor<'static>, fonts: &mut Fonts, e: &KeyIn, many: bo
         (K::Right, false) => Motion::Right,
         (K::Left, true) => Motion::LeftWord,
         (K::Right, true) => Motion::RightWord,
-        (K::Home, _) => Motion::Home,
-        (K::End, _) => Motion::End,
+        (K::Home, true) => Motion::BufferStart,
+        (K::End, true) => Motion::BufferEnd,
+        (K::Home, false) => Motion::Home,
+        (K::End, false) => Motion::End,
         (K::Down, _) => Motion::Down,
         (K::Up, _) => Motion::Up,
         (K::Enter, _) if many => {

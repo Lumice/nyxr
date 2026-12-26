@@ -79,6 +79,7 @@ impl App {
         } else {
             (format!("{open}{selected}{close}"), open.len())
         };
+        self.checkpoint();
         self.ed.set_selection(Selection::Normal(cursor(s, a)));
         self.ed.set_cursor(cursor(s, b));
         self.ed.insert_string(&replacement, None);

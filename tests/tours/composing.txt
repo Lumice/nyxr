@@ -1,0 +1,27 @@
+size 1100 740
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 900
+type short draft
+key ctrl+a
+key ctrl+b
+key ctrl+z
+marked restored
+key ctrl+shift+z
+text redone
+key ctrl+a
+type @mir
+key tab
+key ctrl+z
+text unfinished
+key ctrl+y
+text picked
+check history
+key enter
+wait 600
+key ctrl+z
+text cleared
