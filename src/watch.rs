@@ -4,7 +4,7 @@
 use crate::app::{Act, App, Hit};
 use crate::canvas::{with_alpha, Canvas, Rect};
 use crate::icons::Sign;
-use crate::model::VoiceState;
+use crate::model::Id;
 use crate::view::{Face, EDGE};
 use crate::voice::{self, Picture, Screen, State, SCREEN};
 use serde_json::{json, Value};
@@ -87,9 +87,9 @@ fn place(at: i32, room: i32, size: i32, mid: f32) -> (i32, f32) {
 }
 
 /// Fluxer's name for someone's screen.
-fn key(v: &VoiceState) -> String {
-    let guild = if v.guild_id == 0 { "dm".into() } else { v.guild_id.to_string() };
-    format!("{guild}:{}:{}", v.channel_id, v.connection_id)
+pub(crate) fn key(guild: Id, chan: Id, conn: &str) -> String {
+    let guild = if guild == 0 { "dm".into() } else { guild.to_string() };
+    format!("{guild}:{chan}:{conn}")
 }
 
 impl App {
@@ -100,7 +100,7 @@ impl App {
             .as_ref()
             .and_then(|w| w.shown().iter().find(|t| !t.camera))
             .and_then(|t| self.d.voices.get(&t.conn));
-        json!(on.map(key).into_iter().collect::<Vec<_>>())
+        json!(on.map(|v| key(v.guild_id, v.channel_id, &v.connection_id)).into_iter().collect::<Vec<_>>())
     }
 
     /// Shows the screen of someone in our call.
@@ -520,7 +520,7 @@ impl App {
         self.all();
     }
 
-    fn stream_controls(&self, user: u64) -> Vec<(String, Act)> {
+    fn stream_controls(&self, user: Id) -> Vec<(String, Act)> {
         let u = user | SCREEN;
         vec![("Stream volume".into(), Act::Volume(u)), (self.local_label(u).into(), Act::LocalMute(u))]
     }

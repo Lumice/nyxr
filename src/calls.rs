@@ -3,6 +3,7 @@
 //! in voice/.
 
 mod playback;
+mod viewers;
 
 use crate::admin::req;
 use crate::app::{Act, App, Data, Hit};
@@ -77,6 +78,7 @@ pub struct InCall {
     /// Includes the picker. Only the current request may turn self_stream on.
     share: Option<u64>,
     sending: bool,
+    viewers: Vec<Id>,
     /// Our screen as the others see it, and where the window shows it.
     own: Option<Arc<voice::Screen>>,
     own_at: Rect,
@@ -116,6 +118,7 @@ impl InCall {
         }
         self.own = None;
         self.sending = false;
+        self.viewers.clear();
         self.screen_sound = false;
     }
 
@@ -454,6 +457,7 @@ impl App {
                     moved: false,
                     share: None,
                     sending: false,
+                    viewers: vec![],
                     own: None,
                     own_at: Rect::default(),
                     screen_sound: false,
@@ -635,6 +639,7 @@ impl App {
                 }
                 if c.sending != on {
                     c.sending = on;
+                    self.viewers_changed();
                     self.tell_voice();
                     // The preview needs room, or gives it back.
                     self.all();
@@ -726,6 +731,7 @@ impl App {
             }
             self.all();
             self.compare(before);
+            self.viewers_changed();
             self.check_watch();
         }
         if !ours {
@@ -759,6 +765,7 @@ impl App {
         if !over {
             self.compare(before);
         }
+        self.viewers_changed();
         self.check_watch();
         let rings = !over && c.ringing.contains(&self.d.me.id);
         let here = self.voice.call.as_ref().is_some_and(|c| c.chan == id);
@@ -819,6 +826,14 @@ impl App {
         a.into_iter().chain(b).chain(c).min()
     }
     pub fn voice_tick(&mut self, now: Instant) {
+        if let Some(crate::app::Popup::Menu { items, .. }) = &self.popup {
+            if matches!(items.first(), Some((_, Act::Viewer(_))))
+                && !self.voice.call.as_ref().is_some_and(|c| c.sending)
+            {
+                self.popup = None;
+                self.all();
+            }
+        }
         if self.voice.call.as_ref().is_some_and(|c| c.camera.is_some()) && !self.may_share() {
             self.stop_camera();
             self.say("You can no longer use a camera here.");
@@ -1235,6 +1250,7 @@ impl App {
         let part = self.my_part().filter(|p| *p != crate::stage::Part::Speaks);
         let (word, stage) = part.map(|p| self.stage_bar(p)).unwrap_or_default();
         let state = match (live, broken) {
+            (true, _) if c.sending && !c.viewers.is_empty() => format!("{} watching", c.viewers.len()),
             (true, _) if c.sending => "sharing".into(),
             (true, _) if c.share.is_some() => "choosing".into(),
             (true, _) if part.is_some() => word.into(),
@@ -1285,10 +1301,22 @@ impl App {
         let top = Rect::new(r.x, r.y + self.px(2.0), r.w, self.px(30.0));
         let col = if self.hot(&top) { c.bright } else { c.text };
         self.txt(cv, name, r.x + pad, cy, r.w - 2 * pad - sw, Face::Name, col);
-        if sw > 0 {
-            self.txt(cv, state, r.right() - pad - sw + self.px(8.0), cy, sw, Face::Small, c.muted);
-        }
         self.hits.push(Hit { r: top, act: Act::Open(id), alt: Some(Act::ChanMenu(id)) });
+        if sw > 0 {
+            let at = Rect { x: r.right() - pad - sw, w: sw + pad, ..top };
+            let watching = self.voice.call.as_ref().is_some_and(|v| v.chan == id && v.sending && !v.viewers.is_empty());
+            let col = if watching {
+                self.on(at, Act::Viewers);
+                if self.hot(&at) {
+                    c.bright
+                } else {
+                    c.accent
+                }
+            } else {
+                c.muted
+            };
+            self.txt(cv, state, at.x + self.px(8.0), cy, sw, Face::Small, col);
+        }
         // What shows of the first icon is below the name.
         let mut x = r.x + self.px(8.0);
         let max_width = if self.cfg.icons { (r.w - self.px(16.)) / acts.len().max(1) as i32 } else { r.w };

@@ -18,6 +18,17 @@ focus 0
 check paused
 focus 1
 shot sharing.png
+type !watchme
+key enter
+wait 600
+press Viewers
+check viewers
+shot viewers.png
+theme page
+shot viewers-light.png
+theme wired
+press Viewer(1001)
+key esc
 press StopScreenSound
 check silent
 press Mute

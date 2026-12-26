@@ -330,6 +330,8 @@ pub enum Act {
     WatchVolume,
     LocalMute(Id),
     CallSound,
+    Viewers,
+    Viewer(Id),
     PickDevice(bool),
     /// How loud someone is, as a row to drag in.
     Volume(Id),
@@ -2808,6 +2810,7 @@ impl App {
                 }
                 self.d.heard_of(v);
             }
+            self.viewers_changed();
         }
         self.d.stages.retain(|c, _| self.d.channels.get(c).is_some_and(|c| c.guild_id != g.id));
         self.d.put_stages(g.stage_instances, g.stage_counts);
@@ -3296,6 +3299,7 @@ impl App {
                 self.popup = Some(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
             }
             Act::CallSound => self.call_sound(),
+            Act::Viewers => self.show_viewers(self.mouse),
             Act::PickDevice(mic) => self.pick_device(mic),
             Act::Device(d) => self.set_device(*d),
             Act::Bookmark(a) => self.bookmark_act(a),
@@ -3780,7 +3784,7 @@ impl App {
                     (s.tab, s.scroll) = (n, 0.0);
                 }
             }
-            Act::Profile(user) | Act::FullProfile(user) => {
+            Act::Profile(user) | Act::FullProfile(user) | Act::Viewer(user) => {
                 let guild = self.guild_of(self.chan);
                 self.under = None;
                 let old = match self.popup.take() {
