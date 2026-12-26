@@ -956,6 +956,15 @@ fn formatting_keeps_the_selection_and_paste_uses_its_label() {
     assert_eq!(a.ed_text, "```\na\nb\n```");
     key(a, "e", true);
     assert_eq!(a.ed_text, "a\nb");
+    // Selecting a fenced code block including its fences unwraps it rather than double-wrapping.
+    a.set_editor("```\na\nb\n```");
+    key(a, "a", false);
+    key(a, "e", true);
+    assert_eq!(a.ed_text, "a\nb");
+    a.set_editor("\n```a```\n");
+    key(a, "a", false);
+    key(a, "e", true);
+    assert_eq!(a.ed_text, "```\n\n```a```\n\n```");
     a.set_editor("**word**");
     key(a, "a", false);
     key(a, "b", false);

@@ -57,17 +57,22 @@ impl App {
         let s = text.as_str();
         let selected = &s[a..b];
         let (open, close) = if mark == "`" && selected.contains('\n') { ("```\n", "\n```") } else { (mark, mark) };
-        let matches = |left: &str, right: &str| {
+        let around = |left: &str, right: &str| {
             if open == close {
                 marked(left, right, mark)
             } else {
                 left.ends_with(open) && right.starts_with(close)
             }
         };
+        let inside = if open == close {
+            marked(selected, selected, mark)
+        } else {
+            selected.starts_with(open) && selected.ends_with(close)
+        };
         // The marks may be part of the selection or just outside it.
-        let (replacement, inset) = if selected.len() >= open.len() + close.len() && matches(selected, selected) {
+        let (replacement, inset) = if selected.len() >= open.len() + close.len() && inside {
             (selected[open.len()..selected.len() - close.len()].to_owned(), 0)
-        } else if matches(&s[..a], &s[b..]) {
+        } else if around(&s[..a], &s[b..]) {
             a -= open.len();
             b += close.len();
             (selected.to_owned(), 0)
