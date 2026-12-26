@@ -1895,6 +1895,9 @@ fn a_delayed_message_cue_cannot_outlive_a_change_to_quiet_or_another_account() {
     d.on(Ev::MessageCue(n));
     d.a.d.set.status = "online".into();
     d.on(Ev::MessageCue(crate::notify::Notice { account: MIRA, ..n }));
+    d.a.d.channels.get_mut(&RANDOM).unwrap().nsfw_override = Some(true);
+    d.on(Ev::MessageCue(n));
+    d.a.d.channels.get_mut(&RANDOM).unwrap().nsfw_override = None;
     assert!(d.a.sounds.made.is_empty());
     d.on(Ev::MessageCue(n));
     assert_eq!(d.a.sounds.made, [crate::voice::Cue::Message]);

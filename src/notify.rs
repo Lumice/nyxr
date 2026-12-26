@@ -94,6 +94,7 @@ impl App {
             && !self.cfg.streamer
             && self.d.set.status != "dnd"
             && self.d.sees(n.chan)
+            && self.d.gate(n.chan).is_none()
             && !self.d.muted(n.chan)
             && self.d.read_to(n.chan) < n.message
             && !(self.focused && self.chan == n.chan)
