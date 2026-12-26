@@ -1118,6 +1118,8 @@ pub struct App {
     /// The member list or search results.
     pub area_right: Rect,
     pub area_rail: Rect,
+    #[cfg(any(windows, target_os = "macos", test))]
+    pub ime: crate::os::ime::Composition,
     pub area_ed: Rect,
     theme_time: Option<std::time::SystemTime>,
     pub nonce: u64,
@@ -1265,6 +1267,8 @@ impl App {
             area_msgs: Rect::default(),
             area_side: Rect::default(),
             area_rail: Rect::default(),
+            #[cfg(any(windows, target_os = "macos", test))]
+            ime: Default::default(),
             area_ed: Rect::default(),
             theme_time: None,
             nonce: std::time::SystemTime::now()

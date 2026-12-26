@@ -18,9 +18,9 @@ mod coreaudio;
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(target_os = "macos")]
-pub mod mac_menu;
-#[cfg(target_os = "macos")]
 mod mac_h264;
+#[cfg(target_os = "macos")]
+pub mod mac_menu;
 #[cfg(target_os = "macos")]
 pub use mac_h264::H264;
 #[cfg(any(target_os = "macos", test))]
@@ -30,6 +30,9 @@ pub use {
     coreaudio::{devices, Sound},
     mac::*,
 };
+
+#[cfg(any(windows, target_os = "macos", test))]
+pub mod ime;
 
 #[cfg(windows)]
 mod clip;

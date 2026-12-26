@@ -132,6 +132,8 @@ impl Win {
             return;
         }
         self.app.paint(&mut Canvas { buf: &mut buf, w, clip });
+        #[cfg(any(windows, target_os = "macos"))]
+        self.app.ime.position(win);
         self.last = dirty.union(&if buf.age() == 0 { full } else { Rect::default() });
         win.pre_present_notify();
         let r = softbuffer::Rect {
@@ -280,7 +282,13 @@ impl ApplicationHandler<Ev> for Win {
             WindowEvent::HoveredFile(_) => a.file_drag(Drag::Over),
             WindowEvent::HoveredFileCancelled => a.file_drag(Drag::Left),
             WindowEvent::DroppedFile(path) => self.dropped.push(path),
-            WindowEvent::Focused(on) => a.focus(on),
+            WindowEvent::Focused(on) => {
+                #[cfg(any(windows, target_os = "macos"))]
+                if !on {
+                    a.compose_input(Ime::Disabled);
+                }
+                a.focus(on);
+            }
             WindowEvent::ModifiersChanged(m) => {
                 self.mods = m.state();
                 a.shift_to(self.mods.shift_key());
@@ -356,6 +364,9 @@ impl ApplicationHandler<Ev> for Win {
                     a.wheel(dy);
                 }
             }
+            #[cfg(any(windows, target_os = "macos"))]
+            WindowEvent::Ime(event) => a.compose_input(event),
+            #[cfg(not(any(windows, target_os = "macos")))]
             WindowEvent::Ime(Ime::Commit(s)) => a.typed(&s),
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. }
                 if matches!(event.physical_key, PhysicalKey::Code(k)
