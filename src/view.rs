@@ -22,6 +22,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+mod menu;
 mod topic;
 
 /// A folder's square in the server list, or the mark beside a server in an
@@ -3542,31 +3543,25 @@ impl App {
         let t = self.theme.clone();
         let c = &t.colors;
         let p = self.px(5.0);
-        // Lines only stand between groups that are there.
-        let line = |a: &(String, Act)| a.0.is_empty() && matches!(a.1, Act::Block);
-        let mut all: Vec<&(String, Act)> = Vec::new();
-        for a in items {
-            if !line(a) || all.last().is_some_and(|b| !line(b)) {
-                all.push(a);
-            }
-        }
-        while all.last().is_some_and(|a| line(a)) {
-            all.pop();
-        }
-        let items = all;
-        // A message with many files can have dozens of actions. Scroll before the lines touch.
-        let fit = (self.size.1 - 4 * p) / items.len().max(1) as i32;
-        let rh = if fit >= self.px(t.fonts.size + 3.0) { fit.min(self.px(30.0)) } else { self.px(22.0) };
+        let gap = crate::admin::gap();
+        let items = menu::rows(items, &gap);
+        // A volume needs room for both its label and its track. Only the other rows shrink.
+        let volume = self.px(50.0);
+        let sliders = items.iter().filter(|(_, a)| matches!(a, Act::Volume(_))).count() as i32;
+        let lines = items.iter().filter(|(_, a)| matches!(a, Act::Block)).count() as i32;
+        let thirds = (items.len() as i32 - sliders - lines) * 3 + lines;
+        let fit = (self.size.1 - 4 * p - sliders * volume) * 3 / thirds.max(3);
+        let rh = if fit >= self.px(t.fonts.size + 3.0) { fit.min(self.px(30.0)) } else { self.px(26.0) };
         let mut w = self.px(150.0);
         for (s, _) in &items {
             w = w.max(self.tw(s, Face::Ui) + self.px(34.0));
         }
         let tall = |a: &Act| match a {
-            Act::Volume(_) => rh * 5 / 3,
+            Act::Volume(_) => volume,
             Act::Block => rh / 3,
             _ => rh,
         };
-        if items.iter().any(|(_, a)| matches!(a, Act::Volume(_))) {
+        if sliders > 0 {
             w = w.max(self.px(220.0));
         }
         let w = w.min(self.px(360.0)).min(self.size.0 - 2 * p);
@@ -3602,9 +3597,7 @@ impl App {
             if hot {
                 cv.rrect(row, self.px(t.shape.radius as f32), c.selected);
             }
-            let danger = asks && i == 0
-                || matches!(a, Act::Delete(_) | Act::AskDelete(_) | Act::Sure(..) | Act::Report(_))
-                || matches!(a, Act::Judge(crate::judge::Do::Open(_, _, d)) if *d != crate::judge::Deed::Quiet);
+            let danger = asks && i == 0 || menu::danger(a) || matches!(a, Act::Report(_));
             let col = if hot {
                 c.selected_text
             } else if danger {

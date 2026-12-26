@@ -616,6 +616,42 @@ fn a_new_name_shows_on_older_messages() {
 }
 
 #[test]
+fn volume_label_clears_the_track_in_a_short_menu() {
+    let mut d = desk();
+    d.a.resize(800, 600, 1.5);
+    let mut items = vec![("Volume".into(), Act::Volume(MIRA))];
+    items.extend((0..14).map(|i| (format!("Item {i}"), Act::Reply(i))));
+    d.a.popup = Some(Popup::Menu { x: 10, y: 10, items });
+    d.paint();
+    let row = d.a.hits.iter().find(|h| matches!(h.act, Act::Volume(_))).unwrap().r;
+    assert!(d.a.track(&row).y >= row.y + d.a.px(30.0));
+    assert!(d.a.hits.iter().any(|h| matches!(h.act, Act::Reply(13))));
+}
+
+#[test]
+fn menu_keeps_deletion_below_copy_and_report() {
+    let mut d = desk();
+    let items = vec![
+        crate::admin::gap(),
+        ("Reply".into(), Act::Reply(1)),
+        crate::admin::gap(),
+        ("Delete".into(), Act::AskDelete(1)),
+        crate::admin::gap(),
+        ("Copy".into(), Act::CopyText("1".into())),
+        crate::report::Target::User(MIRA, TEA).item(),
+        crate::admin::gap(),
+    ];
+    d.a.popup = Some(Popup::Menu { x: 10, y: 10, items });
+    d.a.all();
+    d.paint();
+    let actions: Vec<_> = d.a.hits.iter().map(|h| &h.act).collect();
+    assert!(matches!(
+        actions.as_slice(),
+        [.., Act::Reply(_), Act::Block, Act::CopyText(_), Act::Block, Act::Report(_), Act::AskDelete(_)]
+    ));
+}
+
+#[test]
 fn a_long_menu_fits_a_small_window() {
     let mut d = desk();
     d.a.resize(380, 300, 1.0);
