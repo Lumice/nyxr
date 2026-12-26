@@ -141,7 +141,7 @@ impl App {
         map.insert((msg, id), State::Loading);
         let url = url.to_owned();
         self.net.side(move |h| {
-            let got = h.media_request(&url, None).ok().and_then(|mut response| {
+            let got = h.text_request(&url).ok().and_then(|mut response| {
                 let size = response.headers().get("content-length").and_then(|s| s.to_str().ok()?.parse().ok());
                 read(response.body_mut().as_reader(), size)
             });

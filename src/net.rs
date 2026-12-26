@@ -636,6 +636,19 @@ impl Http {
                 .timeout_per_read(Some(Duration::from_secs(10)))
                 .build();
         }
+        self.send_media(url, rq)
+    }
+
+    /// An inline text preview stays at the checked URL even if the server redirects.
+    pub fn text_request(&self, url: &str) -> Res<ureq::http::Response<ureq::Body>> {
+        self.send_media(url, self.agent.get(url).config().max_redirects(0).build())
+    }
+
+    fn send_media(
+        &self,
+        url: &str,
+        mut rq: ureq::RequestBuilder<ureq::typestate::WithoutBody>,
+    ) -> Res<ureq::http::Response<ureq::Body>> {
         // Some instances serve attachments from the API, which needs the token.
         // It must never go anywhere else.
         if url.starts_with(&format!("{}/", self.api)) {
