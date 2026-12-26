@@ -46,7 +46,7 @@ wait 700
 check removed
 press-right Open($chan)
 shot groups-menu.png
-press Sure("Leave
+press Group(Leave($chan, false, false))
 wait 200
 press Do(
 wait 700

@@ -146,6 +146,8 @@ def rest(method, path, q, b):
     if m := re.fullmatch(r"/discovery/guilds/(\d+)/join", path):
         new_guild(next(g for g in PUBLIC if g["id"] == m[1])["name"], gid=m[1])
         return b"", 204
+    if method == "DELETE" and any(path == f"/channels/{c['id']}" and c["type"] == 3 for c in S.DMS):
+        S.LOG.append(["GROUP_LEAVE", path, q])
     if r := groups(method, path, b):
         return r
     if path == "/users/@me/mentions":

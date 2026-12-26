@@ -19,6 +19,8 @@ pub enum Do {
     Toggle(Id),
     Go,
     Picture(Id),
+    /// Group, omit the notice, remove my messages.
+    Leave(Id, bool, bool),
 }
 
 /// The friends to choose from.
@@ -60,6 +62,7 @@ impl App {
                 }
             }
             Do::Go => return self.group_go(),
+            Do::Leave(chan, quiet, erase) => self.group_leave(chan, quiet, erase),
             Do::Picture(chan) => {
                 self.picture_for = chan;
                 return self.pick(false, |n, d| Ev::Groups(Reply::Picture(n, d)));
@@ -145,9 +148,35 @@ impl App {
             let r = req("PATCH", path.clone(), json!({"type": 3, "icon": null}), "");
             v.push(("Remove picture".into(), Act::Do(Box::new(r))));
         }
-        let leave = req("DELETE", path, Value::Null, "");
-        v.push(("Leave group".into(), sure(format!("Leave {name}"), leave)));
+        v.push(("Leave group".into(), Act::Group(Do::Leave(chan, false, false))));
         v
+    }
+
+    fn group_leave(&mut self, chan: Id, quiet: bool, erase: bool) {
+        if !self.d.channels.get(&chan).is_some_and(|c| c.kind == 3) {
+            return;
+        }
+        let query = match (quiet, erase) {
+            (false, false) => "",
+            (true, false) => "?silent=true",
+            (false, true) => "?delete_messages=true",
+            (true, true) => "?silent=true&delete_messages=true",
+        };
+        let leave = req("DELETE", format!("/channels/{chan}{query}"), Value::Null, "");
+        let confirm = if erase {
+            sure("Permanently delete all my messages and leave".into(), leave)
+        } else {
+            Act::Do(Box::new(leave))
+        };
+        let state = |on| if on { "on" } else { "off" };
+        let items = vec![
+            (format!("Leave silently ({})", state(quiet)), Act::Group(Do::Leave(chan, !quiet, erase))),
+            (format!("Delete my messages ({})", state(erase)), Act::Group(Do::Leave(chan, quiet, !erase))),
+            crate::admin::gap(),
+            (format!("Leave {}", self.d.chan_name(chan)), confirm),
+            ("Cancel".into(), Act::Close),
+        ];
+        self.over(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
     }
 
     fn group_listing(&self, p: &Pick) -> Listing {
