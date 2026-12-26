@@ -121,48 +121,49 @@ type Free = unsafe extern "C" fn(*mut *mut c_void);
 #[cfg(not(any(windows, target_os = "macos")))]
 /// The first fields of the library's own, which are all that is used here.
 #[repr(C)]
-struct Packet {
-    buf: *mut c_void,
-    pts: i64,
-    dts: i64,
-    data: *mut u8,
-    size: c_int,
+pub(crate) struct Packet {
+    pub(crate) buf: *mut c_void,
+    pub(crate) pts: i64,
+    pub(crate) dts: i64,
+    pub(crate) data: *mut u8,
+    pub(crate) size: c_int,
+    pub(crate) stream: c_int,
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
 #[repr(C)]
-struct Frame {
-    data: [*mut u8; 8],
-    line: [c_int; 8],
-    extended: *mut c_void,
-    w: c_int,
-    h: c_int,
-    samples: c_int,
-    format: c_int,
+pub(crate) struct Frame {
+    pub(crate) data: [*mut u8; 8],
+    pub(crate) line: [c_int; 8],
+    pub(crate) extended: *mut c_void,
+    pub(crate) w: c_int,
+    pub(crate) h: c_int,
+    pub(crate) samples: c_int,
+    pub(crate) format: c_int,
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
 #[derive(Clone, Copy)]
-struct Av {
-    version: u32,
-    find: unsafe extern "C" fn(*const c_char) -> *mut c_void,
-    new: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
-    open: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> c_int,
-    free: Free,
-    set: unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char, c_int) -> c_int,
-    packet: unsafe extern "C" fn() -> *mut Packet,
-    packet_room: unsafe extern "C" fn(*mut Packet, c_int) -> c_int,
-    packet_empty: unsafe extern "C" fn(*mut Packet),
-    packet_free: Free,
-    frame: unsafe extern "C" fn() -> *mut Frame,
-    frame_free: Free,
-    send: unsafe extern "C" fn(*mut c_void, *const Packet) -> c_int,
-    receive: unsafe extern "C" fn(*mut c_void, *mut Frame) -> c_int,
+pub(crate) struct Av {
+    pub(crate) version: u32,
+    pub(crate) find: unsafe extern "C" fn(*const c_char) -> *mut c_void,
+    pub(crate) new: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
+    pub(crate) open: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> c_int,
+    pub(crate) free: Free,
+    pub(crate) set: unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char, c_int) -> c_int,
+    pub(crate) packet: unsafe extern "C" fn() -> *mut Packet,
+    pub(crate) packet_room: unsafe extern "C" fn(*mut Packet, c_int) -> c_int,
+    pub(crate) packet_empty: unsafe extern "C" fn(*mut Packet),
+    pub(crate) packet_free: Free,
+    pub(crate) frame: unsafe extern "C" fn() -> *mut Frame,
+    pub(crate) frame_free: Free,
+    pub(crate) send: unsafe extern "C" fn(*mut c_void, *const Packet) -> c_int,
+    pub(crate) receive: unsafe extern "C" fn(*mut c_void, *mut Frame) -> c_int,
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
 impl Av {
-    fn load() -> Res<Av> {
+    pub(crate) fn load() -> Res<Av> {
         // The fields above are where these versions have them. A newer one has to be
         // looked at first.
         let mut why = String::new();
@@ -177,7 +178,7 @@ impl Av {
         Err(why)
     }
 
-    unsafe fn version(v: u32) -> Res<Av> {
+    pub(crate) unsafe fn version(v: u32) -> Res<Av> {
         let what = "libavcodec";
         let l = crate::os::library(&[&format!("libavcodec.so.{v}")], what)?;
         let u = crate::os::library(&[&format!("libavutil.so.{}", v - 2)], what)?;

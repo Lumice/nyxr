@@ -131,6 +131,8 @@ pub enum Act {
     Collapse(Id),
     Url(String),
     Play(String),
+    Film(String, String),
+    Movie(crate::film::Control),
     Audio(String, Option<(i32, i32)>),
     Record(crate::audio::Record),
     /// Says where a link leads before it opens, and then opens it, always or once.
@@ -382,6 +384,7 @@ pub enum Popup {
     Friends { circle: Circle, q: String, scroll: f32 },
     Menu { x: i32, y: i32, items: Vec<(String, Act)> },
     Zoom(Zoom),
+    Movie,
     Profile(Sheet),
     Settings { page: me::Page, scroll: f32 },
     Maker(Box<Maker>),
@@ -733,6 +736,7 @@ pub struct Config {
     /// Sounds about calls and about messages, and how loud both are, in percent.
     pub call_sounds: bool,
     pub message_sounds: bool,
+    pub movie_volume: i32,
     pub sound_volume: i32,
     /// How loud people are, in percent, where that isn't 100.
     pub volumes: HashMap<Id, i32>,
@@ -796,6 +800,7 @@ impl Config {
             talk_key: s("talk_key").unwrap_or_else(|| "ControlRight".into()),
             call_sounds: on("call_sounds"),
             message_sounds: on("message_sounds"),
+            movie_volume: loud("video_volume").min(100),
             sound_volume: loud("sound_volume"),
             volumes: (t.get("volumes").and_then(|v| v.as_table()).into_iter().flatten())
                 .filter_map(|(u, v)| Some((u.parse().ok()?, v.as_integer()?.clamp(0, 200) as i32)))
@@ -861,6 +866,7 @@ impl Config {
         t.insert("talk_key".into(), self.talk_key.clone().into());
         t.insert("call_sounds".into(), self.call_sounds.into());
         t.insert("message_sounds".into(), self.message_sounds.into());
+        t.insert("video_volume".into(), i64::from(self.movie_volume).into());
         t.insert("sound_volume".into(), i64::from(self.sound_volume).into());
         let on = [("people", self.people), ("animate", self.animate), ("notify", self.notify)];
         t.extend(on.into_iter().chain([("notify_text", self.preview)]).map(|(k, v)| (k.into(), v.into())));
@@ -1023,6 +1029,7 @@ pub struct App {
     pub large: Option<crate::canvas::Img>,
     pub pending: Vec<Pending>,
     pub voice: crate::calls::Voices,
+    pub film: Option<Box<crate::film::Film>>,
     pub player: Option<Box<crate::audio::Player>>,
     pub recorder: Option<Box<crate::audio::Recorder>>,
     pub max_recording: u64,
@@ -1171,6 +1178,7 @@ impl App {
             large: None,
             pending: Vec::new(),
             voice: Default::default(),
+            film: None,
             player: None,
             recorder: None,
             max_recording: 0,
@@ -2190,6 +2198,7 @@ impl App {
 
     pub fn on_ev(&mut self, ev: Ev) {
         match ev {
+            Ev::Film => self.film_event(),
             Ev::Checked(r) => self.checked(r),
             Ev::Discovered(h) => {
                 self.net = Net::start(*h, self.net.tx.clone());
@@ -3316,6 +3325,8 @@ impl App {
             Act::Url(u) => crate::open_url(&u),
             Act::Record(a) => self.record_click(a),
             Act::Audio(url, bar) => self.audio_click(url, bar),
+            Act::Movie(control) => self.control_film(control),
+            Act::Film(url, original) => self.start_film(url, original),
             Act::Play(u) => crate::play(&u),
             Act::Out(w) => self.over(Popup::Way(w)),
             Act::Go(w, always) => self.go(w, always),
@@ -3928,6 +3939,9 @@ impl App {
             if short.len() < a.filename.len() {
                 short.push_str("...");
             }
+            if a.media.content_type.starts_with("video/") {
+                items.push(("Open in another app".into(), self.original(&a.media.url, &a.media.proxy_url, true)));
+            }
             items.push((format!("Save {short}"), Act::Save(a.media.url.clone(), a.filename.clone())));
         }
         if !m.content.is_empty() {
@@ -4104,6 +4118,14 @@ impl App {
     pub fn down(&mut self) {
         self.keyboard_end();
         let (x, y) = self.mouse;
+        if let Some(Act::Movie(c @ (crate::film::Control::Seek(_) | crate::film::Control::Volume(_)))) =
+            self.hit(x, y).map(|h| h.act.clone())
+        {
+            if let Some(p) = &mut self.film {
+                p.drag = Some(c);
+            }
+            return self.control_film(c);
+        }
         if let Some(Hit { act: Act::Volume(u), r, .. }) = self.hit(x, y) {
             self.slide = Some((*u, self.track(r)));
             return self.slide_to(x);
@@ -4143,6 +4165,9 @@ impl App {
 
     /// The pointer moved with the left button down.
     pub fn pull(&mut self) {
+        if let Some(c) = self.film.as_ref().and_then(|p| p.drag) {
+            return self.control_film(c);
+        }
         if self.slide.is_some() {
             return self.slide_to(self.mouse.0);
         }
@@ -4190,6 +4215,12 @@ impl App {
     }
 
     pub fn up(&mut self) {
+        if let Some(c) = self.film.as_mut().and_then(|p| p.drag.take()) {
+            if matches!(c, crate::film::Control::Volume(_)) {
+                self.cfg.save();
+            }
+            return self.all();
+        }
         if let Some((u, _)) = self.slide.take() {
             if u == crate::talk::SOUNDS {
                 self.try_sounds();
@@ -4349,6 +4380,15 @@ impl App {
 
     /// Any other key.
     pub fn plain_key(&mut self, e: KeyIn) {
+        if matches!(self.popup, Some(Popup::Movie)) {
+            use crate::film::Control;
+            match (e.k, e.text.as_str()) {
+                (K::Left, _) => return self.control_film(Control::By(-5000)),
+                (K::Right, _) => return self.control_film(Control::By(5000)),
+                (K::Char, " ") => return self.control_film(Control::Toggle),
+                _ => {}
+            }
+        }
         if self.navigate(&e) {
             return;
         }

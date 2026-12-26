@@ -438,6 +438,9 @@ impl App {
         if let Some(p) = &mut self.player {
             p.area = Rect::default();
         }
+        if let Some(p) = &mut self.film {
+            p.area = Rect::default();
+        }
         self.check_audience();
         let whole = cv.clip == Rect::new(0, 0, self.size.0, self.size.1);
         let (day, hour, min, ..) = crate::local(crate::now());
@@ -485,6 +488,7 @@ impl App {
             self.tip_view(cv);
             self.hint_view(cv);
         }
+        self.film_seen();
         self.request_video();
         self.haul_view(cv);
         self.carry_view(cv);
@@ -1819,11 +1823,25 @@ impl App {
                     }
                 }
                 Pk::Pic(req, rad) => {
+                    if let Some(Act::Film(url, _)) = &p.act {
+                        if self.film_view(cv, pr, area, Some(url), alt.clone()) {
+                            continue;
+                        }
+                    }
                     if !self.pic(cv, pr, req, *rad) {
                         cv.rrect(pr, *rad, c.raised);
-                        if pr.w > self.px(80.0) {
+                        if pr.w > self.px(80.0) && !matches!(p.act, Some(Act::Film(..) | Act::Play(_))) {
                             self.centre(cv, "Preview unavailable", pr, Face::Small, c.muted);
                         }
+                    }
+                    if matches!(
+                        p.act,
+                        Some(Act::Film(..) | Act::Play(_) | Act::Out(crate::links::Way { play: true, .. }))
+                    ) {
+                        let b = self.px(40.0).min(pr.w).min(pr.h);
+                        let button = Rect::new(pr.x + (pr.w - b) / 2, pr.y + (pr.h - b) / 2, b, b);
+                        cv.rrect(button, b / 2, c.bg);
+                        self.sign(cv, Sign::PlayAudio, button, Face::Small, c.bright);
                     }
                 }
                 Pk::Avatar(u) => self.avatar(cv, pr, u, guild),
@@ -2056,7 +2074,7 @@ impl App {
     /// Puts a star on the picture that was just laid out, if there is one.
     fn star(&self, out: &mut Vec<Part>, from: usize, keep: impl FnOnce() -> Keep) {
         let big = |p: &&Part| {
-            matches!((&p.k, &p.act), (Pk::Pic(..), Some(Act::Zoom(_) | Act::Play(_))))
+            matches!((&p.k, &p.act), (Pk::Pic(..), Some(Act::Zoom(_) | Act::Film(..) | Act::Play(_))))
                 && p.r.w >= self.px(90.0)
                 && p.r.h >= self.px(44.0)
         };
@@ -2104,7 +2122,14 @@ impl App {
         let r = Rect::new(x, y, mw, mh);
         let req = ImgReq { url: sized(&m.proxy_url, mw as u32, anim), w: mw as u32, h: mh as u32, animate: anim };
         let act = if video {
-            self.original(open, &m.proxy_url, true)
+            if m.content_type.starts_with("video/")
+                && crate::web(&m.proxy_url)
+                && (open == m.url || open == m.proxy_url)
+            {
+                Act::Film(m.proxy_url.clone(), open.into())
+            } else {
+                self.original(open, &m.proxy_url, true)
+            }
         } else {
             let z = Zoom {
                 proxy: m.proxy_url.clone(),
@@ -2117,16 +2142,6 @@ impl App {
             Act::Zoom(Box::new(z))
         };
         out.push(Part { r, k: Pk::Pic(req, self.px(t.shape.radius as f32)), act: Some(act) });
-        if video {
-            let b = self.px(64.0).min(mw);
-            let p = Rect::new(x + (mw - b) / 2, y + (mh - self.px(28.0)) / 2, b, self.px(28.0));
-            out.push(Part {
-                r: p,
-                k: Pk::Box(t.colors.border, t.colors.bg, self.px(t.shape.radius as f32)),
-                act: None,
-            });
-            out.push(Part { r: p, k: Pk::Centre("play".into(), Face::Ui, t.colors.bright), act: None });
-        }
         y + mh + self.px(6.0)
     }
 
@@ -3092,6 +3107,7 @@ impl App {
             Popup::Gate(id, scope, _) => self.gate_view(cv, *id, *scope),
             Popup::Topic { scroll } => self.topic_view(cv, scroll),
             Popup::Zoom(z) => self.zoom_view(cv, z),
+            Popup::Movie => self.movie_large(cv),
             Popup::Ask(a) => self.ask_view(cv, a),
             Popup::Note(f) => self.note_view(cv, f),
             Popup::Way(w) => self.way_view(cv, w),

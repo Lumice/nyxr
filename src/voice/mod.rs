@@ -14,7 +14,7 @@ mod lib;
 mod line;
 mod share;
 mod sound;
-mod video;
+pub(crate) mod video;
 mod wire;
 
 pub use cues::{Cue, Cues, TAIL};

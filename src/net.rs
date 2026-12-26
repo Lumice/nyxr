@@ -20,6 +20,7 @@ pub type Tx = Arc<dyn Fn(Ev) + Send + Sync>;
 type Res<T> = Result<T, String>;
 
 pub enum Ev {
+    Film,
     LargeFile(String, crate::upload::Source),
     ReportFlow(Instant, Result<Value, String>),
     Reported(Instant, Result<(), (String, String)>),
@@ -583,7 +584,22 @@ impl Http {
     }
 
     pub fn media(&self, url: &str) -> Res<ureq::Body> {
+        Ok(self.media_request(url, None)?.into_body())
+    }
+
+    pub fn media_request(&self, url: &str, range: Option<(usize, usize)>) -> Res<ureq::http::Response<ureq::Body>> {
         let mut rq = self.agent.get(url);
+        if let Some((lo, hi)) = range {
+            rq = rq
+                .header("Range", format!("bytes={lo}-{hi}"))
+                .header("Accept-Encoding", "identity")
+                .config()
+                .timeout_global(None)
+                .timeout_recv_response(Some(Duration::from_secs(10)))
+                // Pausing a movie can leave this response open for minutes.
+                .timeout_per_read(Some(Duration::from_secs(10)))
+                .build();
+        }
         // Some instances serve attachments from the API, which needs the token.
         // It must never go anywhere else.
         if url.starts_with(&format!("{}/", self.api)) {
@@ -593,7 +609,7 @@ impl Http {
         if !r.status().is_success() {
             return Err(format!("HTTP {}", r.status()));
         }
-        Ok(r.into_body())
+        Ok(r)
     }
 }
 

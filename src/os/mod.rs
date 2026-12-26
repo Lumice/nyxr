@@ -211,3 +211,17 @@ mod tests {
             .collect()
     }
 }
+
+#[cfg_attr(target_os = "macos", path = "mac_movie.rs")]
+#[cfg_attr(windows, path = "win_movie.rs")]
+mod movie;
+#[cfg(any(windows, target_os = "macos", test))]
+mod movie_pixels;
+pub use movie::Movie;
+/// Timestamps in milliseconds. Samples are stereo at 48 kHz.
+#[derive(Debug)]
+pub enum Sample {
+    Video(i64, f32),
+    Sound(i64),
+    End,
+}

@@ -20,6 +20,7 @@ mod devices;
 #[cfg(target_os = "linux")]
 mod dnd;
 mod echo;
+mod film;
 mod find;
 mod folders;
 mod format;
@@ -147,7 +148,7 @@ pub fn open_url(u: &str) {
     }
 }
 
-/// Videos play in mpv when it is there, so no video code lives in here.
+/// Open externally on request or when the built-in player cannot decode a file.
 pub fn play(u: &str) {
     if web(u) && !os::mpv(u) {
         os::open_url(u);

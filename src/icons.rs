@@ -40,6 +40,9 @@ pub enum Sign {
     Stop,
     Record,
     PlayAudio,
+    Pause,
+    Sound,
+    Silent,
     StopAudio,
     Camera,
     CameraOff,
@@ -353,6 +356,18 @@ impl Sign {
             Sign::ScreenSound => ("sound", "Stop sharing sound", None, SPEAKER),
             Sign::StopSharing => ("stop", "Stop sharing", None, END_SHARE),
             Sign::Record => ("mic", "Record a voice message", None, MIC),
+            Sign::Pause => ("pause", "Pause", None, &[Bold((8., 5.), (8., 19.), 4.), Bold((16., 5.), (16., 19.), 4.)]),
+            Sign::Sound => ("mute", "Mute video", None, SPEAKER),
+            Sign::Silent => (
+                "sound",
+                "Unmute video",
+                None,
+                &[
+                    Line(&[(3., 9.), (7., 9.), (12., 4.), (12., 20.), (7., 15.), (3., 15.), (3., 9.)]),
+                    Line(&[(16., 9.), (22., 15.)]),
+                    Line(&[(22., 9.), (16., 15.)]),
+                ],
+            ),
             Sign::PlayAudio => ("play", "Play audio", None, &[Full(&[(6., 3.), (21., 12.), (6., 21.), (6., 3.)])]),
             Sign::StopAudio => {
                 ("stop", "Stop audio", None, &[Full(&[(5., 5.), (19., 5.), (19., 19.), (5., 19.), (5., 5.)])])
@@ -573,7 +588,7 @@ impl App {
 mod tests {
     use super::*;
 
-    const ALL: [Sign; 55] = [
+    const ALL: [Sign; 58] = [
         Sign::Favourites,
         Sign::Messages,
         Sign::Add,
@@ -602,6 +617,9 @@ mod tests {
         Sign::Stop,
         Sign::Record,
         Sign::PlayAudio,
+        Sign::Pause,
+        Sign::Sound,
+        Sign::Silent,
         Sign::StopAudio,
         Sign::Camera,
         Sign::CameraOff,

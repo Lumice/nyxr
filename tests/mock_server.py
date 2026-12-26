@@ -687,6 +687,21 @@ class H(BaseHTTPRequestHandler):
                 if path.endswith(".sha256"):
                     data = (hashlib.sha256(data).hexdigest() + "  " + path.split("/")[-1][:-7] + "\n").encode()
                 return self.out(data, kind="application/octet-stream")
+            if path == "/files/test.mp4" and "format" not in q:
+                from pathlib import Path
+                data = Path(__file__).with_name("film.mp4").read_bytes()
+                request = self.headers.get("Range", "")
+                LOG.append(["GET", path, {"range": request}])
+                if not request:
+                    return self.out(data, kind="video/mp4")
+                lo, hi = map(int, request.removeprefix("bytes=").split("-"))
+                hi = min(hi, len(data) - 1, lo + 16383)
+                self.send_response(206)
+                self.send_header("Content-Type", "video/mp4")
+                self.send_header("Content-Range", f"bytes {lo}-{hi}/{len(data)}")
+                self.send_header("Content-Length", str(hi + 1 - lo))
+                self.end_headers()
+                return self.wfile.write(data[lo:hi + 1])
             if path == "/files/voice-message.ogg":
                 import mock_audio
                 LOG.append(["GET", path, {}])
@@ -844,6 +859,9 @@ class H(BaseHTTPRequestHandler):
             if text == "!role":
                 role = next(x for g in GUILDS if any(c["id"] == m[1] for c in g["channels"]) for x in g["members"] if x["user"] is ME)["roles"][0]
                 threading.Timer(.2, lambda: self.post(message(m[1], USERS[1], f"<@&{role}> the relay is down again, and this message is long enough that it takes more than one line in a window of this size", mention_roles=[role]))).start()
+            if text == "!movie":
+                clip = dict(pic("test.mp4", 640, 360, "video/mp4"), id=snow(), filename="test.mp4", size=37865)
+                self.post(message(m[1], USERS[1], "Test card", attachments=[clip]))
             if text == "!audio":
                 import mock_audio
                 for item in mock_audio.messages(BASE, snow, message, m[1], USERS):
