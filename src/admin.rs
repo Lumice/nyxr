@@ -804,7 +804,12 @@ impl App {
                 let rows = roles.iter().filter(|r| r.id != g).map(|r| {
                     let on = has.contains(&r.id);
                     let path = format!("/guilds/{g}/members/{u}/roles/{}", r.id);
-                    let act = Act::Do(Box::new(req(if on { "DELETE" } else { "PUT" }, path, Value::Null, "")));
+                    let act = if on {
+                        let what = format!("Remove {} from {}?", r.name, self.d.user_name(u, g));
+                        sure(what, req("DELETE", path, Value::Null, ""))
+                    } else {
+                        Act::Do(Box::new(req("PUT", path, Value::Null, "")))
+                    };
                     Line {
                         text: r.name.clone(),
                         col: tint(r),

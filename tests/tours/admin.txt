@@ -11,6 +11,7 @@ wait 100
 shot person.png
 press Admin(*Person
 wait 200
+press Sure("Remove Operators
 press Do(*DELETE
 wait 400
 press Do(*PUT*8001
