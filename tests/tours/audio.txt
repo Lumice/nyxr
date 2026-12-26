@@ -17,6 +17,14 @@ wait 500
 audio halfway
 check halfway
 shot player.png
+press Audio(*voice.wav*None
+press AudioSpeed
+wait 200
+check paused
+shot paused.png
+press Audio(*voice.wav*None
+wait 500
+audio resumed
 theme page
 wait 300
 shot player-light.png

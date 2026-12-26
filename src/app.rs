@@ -135,6 +135,7 @@ pub enum Act {
     Film(String, String),
     Movie(crate::film::Control),
     Audio(String, Option<(i32, i32)>),
+    AudioSpeed,
     Record(crate::audio::Record),
     /// Says where a link leads before it opens, and then opens it, always or once.
     Out(crate::links::Way),
@@ -1036,6 +1037,7 @@ pub struct App {
     pub voice: crate::calls::Voices,
     pub film: Option<Box<crate::film::Film>>,
     pub player: Option<Box<crate::audio::Player>>,
+    pub listening: crate::audio::Listening,
     pub recorder: Option<Box<crate::audio::Recorder>>,
     pub max_recording: u64,
     pub talk: crate::talk::Talk,
@@ -1185,6 +1187,7 @@ impl App {
             voice: Default::default(),
             film: None,
             player: None,
+            listening: Default::default(),
             recorder: None,
             max_recording: 0,
             talk: Default::default(),
@@ -2238,6 +2241,7 @@ impl App {
             Ev::LoggedOut => {
                 self.net.disconnected();
                 self.posting.clear();
+                self.listening = Default::default();
                 self.offline = None;
                 self.typing.clear();
                 self.status_at = None;
@@ -2892,6 +2896,7 @@ impl App {
                 self.drafts_written.clear();
                 self.pending.clear();
                 self.posting.clear();
+                self.listening = Default::default();
                 self.polls = Default::default();
                 (self.popup, self.under) = (None, None);
                 (self.edits, self.devices) = (None, None);
@@ -3335,6 +3340,7 @@ impl App {
             Act::Url(u) | Act::Play(u) if self.headless => println!("opened {u}"),
             Act::Url(u) => crate::open_url(&u),
             Act::Record(a) => self.record_click(a),
+            Act::AudioSpeed => self.audio_speed(),
             Act::Audio(url, bar) => self.audio_click(url, bar),
             Act::Movie(control) => self.control_film(control),
             Act::Film(url, original) => self.start_film(url, original),
@@ -3650,6 +3656,7 @@ impl App {
                 self.stop_audio();
                 self.screen = Screen::Leaving;
                 self.posting.clear();
+                self.listening = Default::default();
                 self.net.sign_out();
                 self.all();
             }
