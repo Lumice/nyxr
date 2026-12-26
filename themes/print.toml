@@ -1,0 +1,51 @@
+# Print — Large black type, white stock and thick rules. High contrast.
+[colors]
+bg = "#ffffff"
+sidebar = "#ffffff"
+rail = "#ffffff"
+raised = "#ffffff"
+input = "#ffffff"
+hover = "#0066aa20"
+selected = "#000000"
+selected_text = "#ffffff"
+border = "#121212"
+bright = "#000000"
+text = "#000000"
+muted = "#272727"
+faint = "#444444"
+accent = "#00337b"
+on_accent = "#ffffff"
+link = "#002674"
+mention = "#641100"
+mention_bg = "#ffcb004d"
+code_bg = "#f2f2f2"
+code_text = "#000000"
+code_keyword = "#00337b"
+code_string = "#00402b"
+code_number = "#721200"
+code_comment = "#333333"
+danger = "#810000"
+on_danger = "#ffffff"
+online = "#005130"
+idle = "#673900"
+avatar_text = "#ffffff"
+avatars = ["#000000", "#00337b", "#00402b", "#710011", "#3b3900", "#272727"]
+
+[fonts]
+ui = "Atkinson Hyperlegible Next, Atkinson Hyperlegible, Verdana, DejaVu Sans, Noto Sans"
+names = "Verdana, DejaVu Sans, Noto Sans"
+code = "Cascadia Mono, Menlo, DejaVu Sans Mono"
+size = 17.0
+name_size = 17.0
+
+[shape]
+radius = 0
+avatar_radius = 0
+border = 2
+rule = "single"
+message_gap = 20
+author_prefix = ""
+author_suffix = ""
+lowercase_categories = false
+bold_names = true
+contrast = 7.0

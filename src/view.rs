@@ -48,8 +48,6 @@ pub(crate) const EDGE: f32 = 16.0;
 pub(crate) const TEXT: f32 = 64.0;
 /// How tall the line between days is.
 const DAY_LINE: f32 = 28.0;
-/// The room above a message that shows who wrote it.
-const HEAD_GAP: f32 = 12.0;
 
 const HEAD: u8 = 1;
 const DAY: u8 = 2;
@@ -1756,7 +1754,7 @@ impl App {
         let f = self.lay.lays.get(&id).map_or(0, |l| l.0);
         let line = if f & (DAY | NEW) != 0 { self.px(DAY_LINE) } else { 0 };
         // The same room above the picture as below it.
-        let h = line + if f & HEAD != 0 { self.px(HEAD_GAP) - self.px(4.0) } else { 0 };
+        let h = line + if f & HEAD != 0 { self.px(self.theme.shape.message_gap as f32) - self.px(4.0) } else { 0 };
         Rect::new(r.x, r.y + h, r.w, r.h - h)
     }
 
@@ -2437,7 +2435,7 @@ impl App {
         }
         let mut least = self.px(4.0);
         if f & HEAD != 0 {
-            y += self.px(HEAD_GAP);
+            y += self.px(self.theme.shape.message_gap as f32);
         }
         let when = crate::clock(unix_secs(m.id));
         if m.webhook_id == 0 && self.d.blocked(m.author.id) && !self.revealed.contains(&m.id) {

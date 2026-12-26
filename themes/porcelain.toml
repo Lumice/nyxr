@@ -1,0 +1,51 @@
+# Porcelain — Cobalt brushwork and a vermilion seal on white glaze.
+[colors]
+bg = "#f5faff"
+sidebar = "#e0edfb"
+rail = "#cbdef4"
+raised = "#ffffff"
+input = "#eaf4ff"
+hover = "#174baa17"
+selected = "#143e91"
+selected_text = "#ffffff"
+border = "#749bd2"
+bright = "#09265c"
+text = "#142e58"
+muted = "#36547c"
+faint = "#51678a"
+accent = "#123f9e"
+on_accent = "#ffffff"
+link = "#003fa4"
+mention = "#892214"
+mention_bg = "#af290e1c"
+code_bg = "#e3effc"
+code_text = "#0a2b57"
+code_keyword = "#5c2e94"
+code_string = "#00564d"
+code_number = "#8a3900"
+code_comment = "#485e7f"
+danger = "#a02117"
+on_danger = "#ffffff"
+online = "#006751"
+idle = "#854000"
+avatar_text = "#ffffff"
+avatars = ["#144391", "#8c3119", "#155a75", "#2d4d69", "#3d348c", "#006554"]
+
+[fonts]
+ui = "Source Sans 3, Segoe UI, Noto Sans, Liberation Sans"
+names = "Baskerville, Georgia, Noto Serif, DejaVu Serif"
+code = "IBM Plex Mono, Menlo, Consolas, DejaVu Sans Mono"
+size = 15.0
+name_size = 16.0
+
+[shape]
+radius = 5
+avatar_radius = 50
+border = 1
+rule = "double"
+message_gap = 16
+author_prefix = ""
+author_suffix = ""
+lowercase_categories = false
+bold_names = true
+contrast = 4.5

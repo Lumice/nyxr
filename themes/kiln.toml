@@ -1,0 +1,51 @@
+# Kiln — Low blue light. Fired clay, soot and amber.
+[colors]
+bg = "#211208"
+sidebar = "#190c04"
+rail = "#100802"
+raised = "#311c0d"
+input = "#291507"
+hover = "#ffb9471b"
+selected = "#783707"
+selected_text = "#fff1bd"
+border = "#71411f"
+bright = "#ffe4a0"
+text = "#f6cb8b"
+muted = "#cea16b"
+faint = "#b48c62"
+accent = "#ffb244"
+on_accent = "#190c04"
+link = "#ffc664"
+mention = "#ffe491"
+mention_bg = "#ff6a0029"
+code_bg = "#140a04"
+code_text = "#f8ca80"
+code_keyword = "#ff9853"
+code_string = "#d8d779"
+code_number = "#ffdb68"
+code_comment = "#c4945a"
+danger = "#ff9470"
+on_danger = "#210c04"
+online = "#c1d26d"
+idle = "#ffa942"
+avatar_text = "#1f1006"
+avatars = ["#f5bc71", "#de9865", "#cccc73", "#f99f61", "#ebc983", "#e68e6a"]
+
+[fonts]
+ui = "Charter, Georgia, Noto Serif, Liberation Serif"
+names = "Alegreya Sans, Calibri, Liberation Sans, Noto Sans"
+code = "Inconsolata, Consolas, Menlo, Liberation Mono"
+size = 15.0
+name_size = 15.5
+
+[shape]
+radius = 7
+avatar_radius = 24
+border = 1
+rule = "none"
+message_gap = 14
+author_prefix = ""
+author_suffix = ":"
+lowercase_categories = false
+bold_names = true
+contrast = 4.5

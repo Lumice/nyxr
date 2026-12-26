@@ -1,0 +1,51 @@
+# Gelato — Peach and cherry with rounded lettering from a seaside cafe.
+[colors]
+bg = "#fff0e5"
+sidebar = "#ffddce"
+rail = "#f8cbb8"
+raised = "#fff9f3"
+input = "#fffaf7"
+hover = "#b729541a"
+selected = "#93153c"
+selected_text = "#fff6ee"
+border = "#e59784"
+bright = "#53122b"
+text = "#502235"
+muted = "#703445"
+faint = "#86505a"
+accent = "#99123b"
+on_accent = "#fff8ee"
+link = "#00505a"
+mention = "#00444c"
+mention_bg = "#008e8f20"
+code_bg = "#ffe1d5"
+code_text = "#461228"
+code_keyword = "#892458"
+code_string = "#005158"
+code_number = "#8a3200"
+code_comment = "#7b4554"
+danger = "#991523"
+on_danger = "#ffffff"
+online = "#006450"
+idle = "#854000"
+avatar_text = "#471029"
+avatars = ["#ff9c8b", "#8fe5da", "#ffd079", "#f5b6d2", "#ffd9bc", "#9ecded"]
+
+[fonts]
+ui = "Nunito, Avenir Next, Trebuchet MS, Noto Sans"
+names = "Quicksand, Nunito, Trebuchet MS, DejaVu Sans"
+code = "DM Mono, Menlo, Consolas, Noto Sans Mono"
+size = 15.5
+name_size = 16.0
+
+[shape]
+radius = 16
+avatar_radius = 50
+border = 0
+rule = "none"
+message_gap = 18
+author_prefix = ""
+author_suffix = ""
+lowercase_categories = true
+bold_names = true
+contrast = 4.5
