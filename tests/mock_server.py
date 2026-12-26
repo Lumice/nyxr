@@ -719,7 +719,8 @@ class H(BaseHTTPRequestHandler):
                 return self.out({"message": "no"}, 404)
             s = int(q.get("size", 0))
             w, h = int(q.get("w0", s or 128)), int(q.get("h0", s or 128))
-            if "width" in q:
+            # A media proxy may send the original GIF even when asked to shrink it.
+            if "width" in q and not (opt.speed and path.startswith("/files/speed-large-")):
                 h = max(1, h * int(q["width"]) // w); w = int(q["width"])
             return self.out(picture(path, w, h, q.get("animated") == "true"), kind="image/webp")
         path = path[7:]

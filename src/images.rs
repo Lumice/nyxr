@@ -4,7 +4,7 @@
 //! Anyone can send a file, so what decoding it takes is worked out before it starts.
 
 use crate::canvas::{Img, Rect};
-use crate::net::Http;
+use crate::net::{Http, Tx};
 use image::{
     codecs, imageops, AnimationDecoder, DynamicImage, Frames, GenericImageView, ImageDecoder, ImageFormat, Rgba,
 };
@@ -16,6 +16,10 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
+
+mod playback;
+pub use playback::Ready;
+use playback::{Request, Worker};
 
 #[derive(Clone, Hash)]
 pub struct ImgReq {
@@ -293,7 +297,8 @@ pub(crate) fn premul(im: &impl GenericImageView<Pixel = Rgba<u8>>) -> Img {
 
 pub struct Anim {
     file: Source,
-    frames: Option<Frames<'static>>,
+    /// The decoder holds a weak reference only while this picture is visible.
+    visible: Option<Arc<()>>,
     /// The bytes that stay while it runs, and those that a step needs on top.
     canvas: usize,
     step: usize,
@@ -325,34 +330,7 @@ fn delay(f: &image::Frame) -> Duration {
 impl Anim {
     fn new(m: Moving, w: u32, h: u32) -> Anim {
         let next = Instant::now() + m.wait;
-        Anim { file: m.file, frames: None, canvas: m.canvas, step: m.step, cur: m.first, next, w, h }
-    }
-
-    /// Decodes the following frame, starting over at the end.
-    pub fn step(&mut self, now: Instant) {
-        if self.frames.is_none() {
-            // The worker already showed frame one for its full delay.
-            self.frames = frames(&self.file);
-            if let Some(all) = &mut self.frames {
-                let _ = all.by_ref().take(9).find_map(Result::ok);
-            }
-        }
-        for _ in 0..2 {
-            if let Some(Ok(f)) = self.frames.as_mut().and_then(|f| f.next()) {
-                // Being a little late must not add up.
-                let due = if (self.next..self.next + LATE).contains(&now) { self.next } else { now };
-                self.next = due + delay(&f);
-                self.cur = fit(f.buffer(), self.w, self.h);
-                return;
-            }
-            self.frames = frames(&self.file);
-        }
-        self.next = now + Duration::from_secs(3600);
-    }
-
-    /// Frees the decoder while nothing is looking at the animation.
-    pub fn rest(&mut self) {
-        self.frames = None;
+        Anim { file: m.file, visible: None, canvas: m.canvas, step: m.step, cur: m.first, next, w, h }
     }
 
     fn held(&self) -> usize {
@@ -361,7 +339,7 @@ impl Anim {
     }
 
     fn running(&self) -> usize {
-        self.frames.as_ref().map_or(0, |_| self.canvas)
+        self.visible.as_ref().map_or(0, |_| self.canvas)
     }
 }
 
@@ -383,6 +361,7 @@ struct Entry {
 #[derive(Default)]
 pub struct Store {
     map: HashMap<u64, Entry>,
+    worker: Option<Box<Worker>>,
     pub frame: u64,
 }
 
@@ -474,7 +453,7 @@ impl Store {
 
     fn running(&self) -> impl Iterator<Item = &Anim> {
         self.map.values().filter_map(|e| match &e.pic {
-            Pic::Anim(a) if a.frames.is_some() => Some(&**a),
+            Pic::Anim(a) if a.visible.is_some() => Some(&**a),
             _ => None,
         })
     }
@@ -482,37 +461,75 @@ impl Store {
     /// Stops all animations but these, which are on the screen. One that was scrolled
     /// away would still take room and time from them.
     pub fn only(&mut self, shown: &[(u64, Rect)]) {
+        let mut removed = false;
         for (k, e) in &mut self.map {
             if let Pic::Anim(a) = &mut e.pic {
-                if a.frames.is_some() && !shown.iter().any(|s| s.0 == *k) {
-                    a.rest();
+                if a.visible.is_some() && !shown.iter().any(|s| s.0 == *k) {
+                    a.visible = None;
+                    removed = true;
                 }
             }
+        }
+        if removed {
+            self.release();
         }
     }
 
-    /// Shows the next frame of an animation, unless too many run already.
-    pub fn step(&mut self, key: u64, now: Instant) {
-        let Some(own) = self.anim(key).map(|a| a.canvas - a.running()) else { return };
-        let full = |s: &Store| s.running().map(|a| a.canvas).sum::<usize>() + own > RUNNING;
-        if full(self) {
-            let frame = self.frame;
-            for e in self.map.values_mut().filter(|e| e.used < frame) {
-                if let Pic::Anim(a) = &mut e.pic {
-                    a.rest();
-                }
-            }
+    fn release(&mut self) {
+        let Some(worker) = &self.worker else { return };
+        if !worker.busy() && self.running().next().is_none() {
+            // Dropping the sender ends the thread. No idle timer.
+            self.worker = None;
+        } else {
+            worker.prune();
         }
-        let (full, n) = (full(self), self.running().count() as u32 + u32::from(own != 0));
-        let Some(a) = self.anim(key) else { return };
-        if full {
+    }
+
+    /// The oldest deadline first. While decoding, the answer wakes the window.
+    pub fn next_frame(&mut self, shown: &[(u64, Rect)]) -> Option<(Instant, u64)> {
+        if self.worker.as_ref().is_some_and(|w| w.busy()) {
+            return None;
+        }
+        shown.iter().filter_map(|&(k, _)| Some((self.anim(k)?.next, k))).min()
+    }
+
+    fn request(&mut self, key: u64, now: Instant) -> Option<Request> {
+        let own = self.anim(key).map(|a| a.canvas - a.running())?;
+        let (used, n) = self.running().fold((0, 0), |(bytes, n), a| (bytes + a.canvas, n + 1));
+        let a = self.anim(key)?;
+        if used + own > RUNNING {
             a.next = now + Duration::from_secs(5);
+            return None;
+        }
+        Some(Request::new(key, a, now, n + u32::from(own != 0)))
+    }
+
+    pub fn step(&mut self, key: u64, now: Instant, tx: &Tx) {
+        if self.worker.as_ref().is_some_and(|w| w.busy()) {
             return;
         }
-        let began = Instant::now();
-        a.step(now);
-        // All of them together leave half of the time to the rest of the window.
-        a.next = a.next.max(now + began.elapsed() * 2 * n);
+        let Some(job) = self.request(key, now) else { return };
+        let worker = self.worker.get_or_insert_with(|| Box::new(Worker::start(tx.clone())));
+        if !worker.request(job) {
+            // A full queue or a thread that couldn't start must never block the window.
+            if let Some(a) = self.anim(key) {
+                a.visible = None;
+                a.next = now + Duration::from_millis(100);
+            }
+            self.release();
+        }
+    }
+
+    pub fn ready(&mut self, r: Ready) -> Option<u64> {
+        if !self.worker.as_mut()?.accept(&r) {
+            return None;
+        }
+        let key = r.key;
+        if self.anim(key).is_some_and(|a| r.show(a)) {
+            return Some(key);
+        }
+        self.release();
+        None
     }
 
     pub fn evict(&mut self) {
@@ -543,6 +560,7 @@ impl Store {
     }
 
     pub fn clear(&mut self) {
+        self.only(&[]);
         self.map.retain(|_, e| matches!(e.pic, Pic::Loading));
     }
 }
@@ -642,35 +660,87 @@ mod tests {
         chunk(b"RIFF", &body)
     }
 
+    // Run the same decoder here to count its allocations on this test thread.
+    fn advance(d: &mut playback::Decoders, s: &mut Store, key: u64, now: Instant) {
+        if let Some(job) = s.request(key, now) {
+            assert!(d.step(job).show(s.anim(key).unwrap()));
+        }
+    }
+
+    #[test]
+    fn one_worker_waits_for_the_window_and_discards_hidden_frames() {
+        let (send, receive) = std::sync::mpsc::channel();
+        let tx: Tx = Arc::new(move |e| send.send((std::thread::current().id(), e)).unwrap());
+        let mut s = Store::default();
+        let r = req(8, 4, true);
+        let key = s.get(&r).0;
+        s.insert(key, open(&gif(3), &r));
+        let shown = [(key, Rect::default())];
+        let first = s.anim(key).unwrap().cur.px[0];
+        let mut worker = None;
+        for i in 0..2 {
+            let (due, _) = s.next_frame(&shown).unwrap();
+            s.step(key, due, &tx);
+            s.step(key, due, &tx);
+            assert!(s.next_frame(&shown).is_none());
+            let (thread, crate::net::Ev::Frame(frame)) = receive.recv_timeout(Duration::from_secs(5)).unwrap() else {
+                panic!("expected a frame");
+            };
+            assert_ne!(thread, std::thread::current().id());
+            assert_eq!(thread, *worker.get_or_insert(thread));
+            assert!(s.next_frame(&shown).is_none());
+            if i == 0 {
+                assert_eq!(s.ready(frame), Some(key));
+                assert_ne!(s.anim(key).unwrap().cur.px[0], first);
+            } else {
+                let last = s.anim(key).unwrap().cur.px[0];
+                s.only(&[]);
+                assert!(s.ready(frame).is_none());
+                assert_eq!(s.anim(key).unwrap().cur.px[0], last);
+            }
+        }
+        assert!(s.worker.is_none());
+        drop(tx);
+        assert!(matches!(
+            receive.recv_timeout(Duration::from_secs(5)),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+        ));
+    }
+
     #[test]
     fn animation_loops_with_one_frame_in_memory() {
         let Some(Decoded::Anim(m)) = open(&gif(3), &req(4, 2, true)) else { panic!("it moves") };
         let mut a = Anim::new(m, 4, 2);
         let first = a.cur.px[0];
         let due = a.next;
-        a.step(due + Duration::from_millis(8));
+        let mut d = playback::Decoders::default();
+        let r = Request::new(0, &mut a, due + Duration::from_millis(8), 1);
+        assert!(d.step(r).show(&mut a));
         assert_ne!(a.cur.px[0], first);
         assert_eq!(a.next, due + Duration::from_millis(50));
-        a.step(a.next);
+        let at = a.next;
+        assert!(d.step(Request::new(0, &mut a, at, 1)).show(&mut a));
         assert_ne!(a.cur.px[0], first);
-        a.step(a.next);
+        let at = a.next;
+        assert!(d.step(Request::new(0, &mut a, at, 1)).show(&mut a));
         assert_eq!((a.cur.px[0], a.cur.w, a.cur.h), (first, 4, 2));
     }
 
     #[test]
     fn only_what_is_shown_keeps_running() {
         let (mut s, now) = (Store::default(), Instant::now());
+        let mut decoders = playback::Decoders::default();
         let keys = ["a", "b"].map(|u| {
             let r = ImgReq { url: u.into(), ..req(4, 2, true) };
             let key = s.get(&r).0;
             s.insert(key, open(&gif(3), &r));
-            s.step(key, now);
+            advance(&mut decoders, &mut s, key, now);
             key
         });
         assert_eq!(s.running().count(), 2);
         s.only(&[(keys[1], Rect::default())]);
         assert_eq!(s.running().count(), 1);
-        assert!(s.anim(keys[1]).unwrap().frames.is_some());
+        assert!(s.anim(keys[1]).unwrap().visible.is_some());
     }
 
     #[test]
@@ -703,7 +773,7 @@ mod tests {
         a.imgs.insert(key, open(&gif(3), &r));
         a.anims.push((key, Rect::new(0, 0, 8, 4)));
         let due = Instant::now() - Duration::from_secs(1);
-        a.imgs.step(key, due);
+        advance(&mut playback::Decoders::default(), &mut a.imgs, key, due);
         a.imgs.anim(key).unwrap().next = due;
         assert_eq!(a.next_wake(), Some(due));
         a.video_hidden(true);
@@ -747,7 +817,13 @@ mod tests {
         let Some(Decoded::Anim(m)) = d else { panic!("it moves") };
         let mut a = Anim::new(m, 30, 30);
         let now = Instant::now();
-        let seen: Vec<u32> = std::iter::repeat_with(|| (a.step(now), a.cur.px[0]).1).take(6).collect();
+        let mut d = playback::Decoders::default();
+        let seen: Vec<u32> = std::iter::repeat_with(|| {
+            assert!(d.step(Request::new(0, &mut a, now, 1)).show(&mut a));
+            a.cur.px[0]
+        })
+        .take(6)
+        .collect();
         assert_eq!(seen[..3], seen[3..]);
         assert_ne!(seen[0], seen[1]);
         assert!(a.held() < 1 << 20);
@@ -818,9 +894,10 @@ mod tests {
                     k
                 })
                 .collect();
+            let mut decoders = playback::Decoders::default();
             for i in 1..3 {
                 for k in &keys {
-                    s.step(*k, Instant::now() + Duration::from_secs(i * 10));
+                    advance(&mut decoders, &mut s, *k, Instant::now() + Duration::from_secs(i * 10));
                     s.evict();
                 }
             }

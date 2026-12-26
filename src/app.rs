@@ -2794,6 +2794,13 @@ impl App {
                 self.place = Place::Dms;
                 self.open(id);
             }
+            Ev::Frame(r) => {
+                if let Some(key) = self.imgs.ready(r) {
+                    for &(_, area) in self.anims.iter().filter(|a| a.0 == key) {
+                        self.dirty = self.dirty.union(&area);
+                    }
+                }
+            }
             Ev::Image(key, img) => {
                 let area = self.imgs.insert(key, img);
                 self.dirty = self.dirty.union(&area);
@@ -4825,10 +4832,8 @@ impl App {
             v = Some(v.map_or(self.dot_at, |v| v.min(self.dot_at)));
         }
         if self.focused && !self.voice.hidden {
-            for (k, _) in &self.anims {
-                if let Some(a) = self.imgs.anim(*k) {
-                    v = Some(v.map_or(a.next, |v| v.min(a.next)));
-                }
+            if let Some((at, _)) = self.imgs.next_frame(&self.anims) {
+                v = Some(v.map_or(at, |v| v.min(at)));
             }
         }
         v
@@ -4925,17 +4930,8 @@ impl App {
             self.all();
         }
         if self.focused && !self.voice.hidden {
-            let mut done: Vec<u64> = Vec::new();
-            for (k, r) in std::mem::take(&mut self.anims) {
-                let Some(a) = self.imgs.anim(k) else { continue };
-                if !done.contains(&k) && a.next <= now {
-                    self.imgs.step(k, now);
-                    done.push(k);
-                }
-                if done.contains(&k) {
-                    self.dirty = self.dirty.union(&r);
-                }
-                self.anims.push((k, r));
+            if let Some((_, key)) = self.imgs.next_frame(&self.anims).filter(|(at, _)| *at <= now) {
+                self.imgs.step(key, now, &self.net.tx);
             }
         }
     }

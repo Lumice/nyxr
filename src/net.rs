@@ -256,6 +256,7 @@ pub enum Ev {
     Direct(Box<Channel>),
     CommandDm(Id, Box<Channel>, String),
     Image(u64, Option<Decoded>),
+    Frame(images::Ready),
     Clipboard(Clip),
     /// Fluxer didn't take a new order, and how it was before.
     Misplaced(crate::haul::Old, String),
