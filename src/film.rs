@@ -1,13 +1,11 @@
 //! One movie in the chat. The worker owns the reader, decoder and speakers.
 //! Only the most recent picture crosses to the window.
 use crate::app::{Act, App, Hit, Popup};
-use crate::canvas::with_alpha;
+use crate::canvas::{with_alpha, Canvas, Rect};
 use crate::icons::Sign;
-use crate::view::Face;
-
-use crate::canvas::{Canvas, Rect};
 use crate::net::{spawn, Ev, Tx};
 use crate::os::{Movie, Sample};
+use crate::view::Face;
 use crate::voice::{Picture, Ports, Speakers};
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex};
@@ -20,11 +18,6 @@ pub enum Control {
     Mute,
     Seek(Rect),
     Volume(Rect),
-}
-impl State {
-    fn jump(&mut self, ms: i64) {
-        self.seek = Some(ms.clamp(0, (self.duration - 80).max(0)));
-    }
 }
 mod source;
 pub use source::Source;
@@ -43,6 +36,12 @@ struct State {
     ms: i64,
     duration: i64,
 }
+impl State {
+    fn jump(&mut self, ms: i64) {
+        self.seek = Some(ms.clamp(0, (self.duration - 80).max(0)));
+    }
+}
+
 #[derive(Default)]
 struct Shared {
     state: Mutex<State>,
@@ -95,11 +94,11 @@ fn run(mut movie: Movie, ports: Ports, shared: &Shared, tx: &Tx) -> Result<(), (
     let mut out = None;
     let (mut pic, mut samples) = (Picture::default(), vec![]);
     let mut shown = false;
-    let mut target = Some(0);
+    let mut preview = true;
     shared.state.lock().unwrap().duration = movie.duration;
     'decode: loop {
         let mut s = shared.state.lock().unwrap();
-        while s.paused && !s.stop && s.seek.is_none() && target.is_none() {
+        while s.paused && !s.stop && s.seek.is_none() && !preview {
             out = None;
             s = shared.wake.wait(s).unwrap();
         }
@@ -110,12 +109,17 @@ fn run(mut movie: Movie, ports: Ports, shared: &Shared, tx: &Tx) -> Result<(), (
             drop(s);
             movie.seek(ms)?;
             clock.seek(ms);
-            target = Some(ms);
+            preview = true;
             out = None;
         } else {
             drop(s)
         }
         let sample = movie.next(&mut pic, &mut samples)?;
+        if let Sample::Video(ms, _) | Sample::Sound(ms) = sample {
+            if !(-86_400_000..=86_400_000).contains(&ms) {
+                return Err(());
+            }
+        }
         let until = match sample {
             Sample::Sound(ms) => {
                 clock.append(ms, &samples);
@@ -134,8 +138,15 @@ fn run(mut movie: Movie, ports: Ports, shared: &Shared, tx: &Tx) -> Result<(), (
         }
         while clock.ms + 5 < until {
             let s = shared.state.lock().unwrap();
-            if s.stop || s.seek.is_some() || s.paused && target.is_none() {
+            if s.stop || s.seek.is_some() || s.paused && !preview {
                 continue 'decode;
+            }
+            // Seeking while paused only asks for a still picture.
+            if s.paused {
+                let take = clock.samples.len().min(((until - clock.ms) * 96) as usize);
+                clock.samples.drain(..take);
+                clock.ms = until;
+                break;
             }
             let gain = if s.mute { 0. } else { s.volume as f32 / 100. };
             drop(s);
@@ -155,7 +166,7 @@ fn run(mut movie: Movie, ports: Ports, shared: &Shared, tx: &Tx) -> Result<(), (
             s.aspect = aspect;
             s.ms = clock.ms;
             shown = true;
-            target = None;
+            preview = false;
             if !std::mem::replace(&mut s.fresh, true) {
                 drop(s);
                 tx(Ev::Film);
@@ -366,6 +377,21 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn seek_discards_old_samples_and_trims_the_first_block() {
+        let mut clock = Clock::default();
+        clock.append(0, &[1.; 960]);
+        clock.seek(520);
+        assert!(clock.samples.is_empty());
+        clock.append(515, &[0.5; 960]);
+        assert_eq!(clock.samples.len(), 480);
+        assert!(clock.samples.iter().all(|v| *v == 0.5));
+        let mut s = State { duration: 10_000, ..State::default() };
+        s.jump(-5000);
+        assert_eq!(s.seek, Some(0));
+        s.jump(15000);
+        assert_eq!(s.seek, Some(9920));
+    }
     #[test]
     fn clock_follows_samples_and_skips_late_frames() {
         let mut clock = Clock::default();

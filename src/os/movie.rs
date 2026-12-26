@@ -307,7 +307,9 @@ impl Movie {
                     }
                 }
                 let mut packet = self.packet;
-                let k = if self.draining == 0 && (a.read)(self.format, packet) >= 0 {
+                let status = if self.draining == 0 { (a.read)(self.format, packet) } else { EOF };
+                check(status >= 0 || status == EOF)?;
+                let k = if status >= 0 {
                     check((0..=8 << 20).contains(&(*packet).size))?;
                     let Some(k) = self.tracks.iter().position(|t| t.index == (*packet).stream) else {
                         (a.av.packet_empty)(packet);

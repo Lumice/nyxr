@@ -575,7 +575,8 @@ impl Http {
                 .config()
                 .timeout_global(None)
                 .timeout_recv_response(Some(Duration::from_secs(10)))
-                .timeout_recv_body(Some(Duration::from_secs(30)))
+                // Pausing a movie can leave this response open for minutes.
+                .timeout_per_read(Some(Duration::from_secs(10)))
                 .build();
         }
         // Some instances serve attachments from the API, which needs the token.

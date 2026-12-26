@@ -25,6 +25,7 @@ EXPECT = {
                r'PATCH /users/@me/settings .*"custom_status": null', r'PATCH /users/@me/settings .*"status": "idle", "status_resets_at": null, "status_resets_to": null'],
     "recording": [r'log audio preview: [01] / [1-9]', r'log audio discarded: idle', r'GET /files/voice-message.ogg',
                   r'log audio own: [01] / [1-9]', r'log audio finished: idle'],
+    "external": [r"opened .*/files/test.mp4"],
     "movie": [r"GET /files/test.mp4 .*bytes=0-", r"GET /files/test.mp4 .*bytes=16384-"],
     "audio": [r'GET /files/voice.wav', r'GET /files/test.wav', r'log audio halfway: [345] / 6',
               r'log audio switched: [01] / 6', r'log audio gone: idle', r'opened .*/files/other.flac'],
@@ -261,11 +262,28 @@ def select_shard(tours, index, total):
     return buckets[index - 1]
 
 
+def movie_libraries():
+    # A Linux runner can have only the older system FFmpeg.
+    import ctypes
+    for v in (63, 62, 61):
+        try:
+            for lib, version in (("avformat", v), ("avcodec", v), ("avutil", v - 2), ("swresample", v - 56)):
+                ctypes.CDLL(f"lib{lib}.so.{version}")
+            return True
+        except OSError:
+            pass
+    return False
+
+
 def run(tour, binary, out, verbose=False, server_args=()):
     t0 = time.monotonic()
     port, bad = free_port(), []
     base = f"http://127.0.0.1:{port}"
     with tempfile.TemporaryDirectory() as d:
+        if tour.stem == "movie" and sys.platform == "linux" and not movie_libraries():
+            steps = tour.read_text().split("press Film(")[0]
+            tour = pathlib.Path(d, "external.txt")
+            tour.write_text(steps + "press Film(\nwait 1500\ncheck fallback\n")
         conf = pathlib.Path(d, "nyxr")
         conf.mkdir()
         (conf / "config.toml").write_text(f'instance = "{base}"\n')
