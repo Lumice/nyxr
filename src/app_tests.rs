@@ -1273,3 +1273,54 @@ fn writing_counts_wire_text_and_keeps_a_failed_conversion() {
     assert_eq!(a.pending[0].body["flags"], 4096);
     assert_eq!(a.pending[0].body["content"], "");
 }
+
+#[test]
+fn writing_ranks_mentions_and_keeps_a_keyboard_choice_when_names_arrive() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let joined = |id: Id, name: &str| Ev::Members {
+        guild: TEA,
+        members: vec![from(json!({"user": {"id": id, "username": name}}))],
+        nonce: 0,
+    };
+    d.on(joined(3, "mary_ann"));
+    d.on(joined(4, "anny"));
+    d.on(joined(5, "joanna"));
+    d.on(joined(6, "ann"));
+    d.a.typed("@ann");
+    let list = d.a.comp.as_ref().unwrap();
+    let names: Vec<_> = list.items.iter().map(|i| i.0.as_str()).collect();
+    assert_eq!(names, ["@ann", "@anny", "@mary_ann", "@joanna"]);
+    d.press_key(K::Down, false);
+    d.press_key(K::Down, false);
+    d.on(joined(7, "anna"));
+    let list = d.a.comp.as_ref().unwrap();
+    assert_eq!(list.items[list.sel].0, "@mary_ann");
+    d.press_key(K::PgDn, false);
+    let list = d.a.comp.as_ref().unwrap();
+    assert_eq!(list.items[list.sel].0, "@joanna");
+    d.press_key(K::PgUp, false);
+    d.press_key(K::Tab, true);
+    d.press_key(K::Tab, false);
+    assert_eq!(d.a.ed_text, "@joanna ");
+    d.a.typed("@ann");
+    d.press_key(K::Esc, false);
+    d.on(joined(8, "annette"));
+    assert!(d.a.comp.is_none());
+}
+
+#[test]
+fn writing_ranks_exact_channels_and_stickers_before_partial_matches() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.d.channels.get_mut(&RANDOM).unwrap().name = "gen".into();
+    d.a.typed("#gen");
+    assert_eq!(d.a.comp.as_ref().unwrap().items[0].0, "#gen");
+    d.a.clear_editor();
+    d.a.d.guilds.iter_mut().find(|g| g.id == TEA).unwrap().stickers = from(json!([
+        {"id": 31, "name": "wave_back"}, {"id": 32, "name": "wave"}
+    ]));
+    d.a.d.prefs.stickers = vec![31];
+    d.a.typed("/sticker wave");
+    assert_eq!(d.a.comp.as_ref().unwrap().items[0].2.as_ref().unwrap().id, 32);
+}

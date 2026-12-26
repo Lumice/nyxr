@@ -1023,6 +1023,7 @@ pub struct App {
     /// Mentions picked in the composer: the visible "@name" and who it means.
     pub picked: Vec<(String, Id)>,
     pub comp: Option<Complete>,
+    awaiting_names: bool,
     pub reply: Option<crate::reply::Reply>,
     pub editing: Option<Id>,
     pub files: Vec<crate::attach::Waiting>,
@@ -1176,6 +1177,7 @@ impl App {
             slow_at: Rect::default(),
             picked: Vec::new(),
             comp: None,
+            awaiting_names: false,
             reply: None,
             editing: None,
             files: Vec::new(),
@@ -1444,6 +1446,7 @@ impl App {
         self.ed.shape_as_needed(&mut self.fonts.fs, false);
         self.ed.with_buffer(|b| self.fonts.learn(b));
         self.ed_text = s.into();
+        self.awaiting_names = false;
         self.comp = None;
     }
 
@@ -1476,6 +1479,10 @@ impl App {
 
     fn complete(&mut self) {
         self.comp = None;
+        self.awaiting_names = false;
+        if self.ed.selection() != Selection::None {
+            return;
+        }
         let c = self.ed.cursor();
         let line = self.ed.with_buffer(|b| b.lines.get(c.line).map(|l| l.text().to_string()).unwrap_or_default());
         let Some(before) = line.get(..c.index) else { return };
@@ -1510,7 +1517,9 @@ impl App {
                 }
             }
             for e in emojis::iter() {
-                if let Some(s) = e.shortcodes().find(|s| s.contains(&word)) {
+                if let Some(s) =
+                    e.shortcodes().filter(|s| s.contains(&word)).min_by_key(|s| crate::mention::rank(s, &word))
+                {
                     items.push((format!("{} {s}", e.as_str()), format!("{} ", e.as_str()), None));
                 }
             }
@@ -1520,35 +1529,18 @@ impl App {
                     items.push((format!("{e} {s}"), format!("{e} "), None));
                 }
             }
-            items.sort_by_key(|(n, ..)| {
+            items.sort_by_cached_key(|(n, ..)| {
                 let n = n.rsplit(' ').next().unwrap_or(n).to_lowercase();
-                (n != word, !n.starts_with(&word))
+                crate::mention::rank(&n, &word)
             });
         } else if before[start..].starts_with('#') {
             items = self.d.channel_mentions(self.chan, &word);
         } else {
-            let mut ids: Vec<Id> = match self.d.guild(guild) {
-                Some(g) => g.members.keys().copied().collect(),
-                None => self.d.channels.get(&self.chan).map_or(vec![], |c| c.recipients.iter().map(|u| u.id).collect()),
-            };
-            ids.sort_unstable();
-            for id in ids {
-                let n = self.d.user_name(id, guild);
-                let u = self.d.users.get(&id).map(|u| u.username.to_lowercase()).unwrap_or_default();
-                if n.to_lowercase().starts_with(&word) || u.starts_with(&word) {
-                    items.push((format!("@{n}"), format!("@{n} "), Some(Emoji { id, ..Default::default() })));
-                }
-            }
-            if items.len() < 8 {
-                self.ask_for_names(guild, &word);
-            }
-            // A few places are kept for everyone, here and roles.
-            let more = self.d.group_mentions(self.chan, &word);
-            items.truncate(8 - more.len().min(4));
-            items.extend(more);
+            self.awaiting_names = true;
+            items = self.mentions(guild, &word);
             if c.line == 0
                 && before[..start].trim().is_empty()
-                && !word.is_empty()
+                && word.len() >= 2
                 && "silent".starts_with(&word)
                 && self.editing.is_none()
                 && !self.in_forum()
@@ -1572,6 +1564,7 @@ impl App {
     }
 
     fn accept(&mut self, i: usize) {
+        self.awaiting_names = false;
         let Some(c) = self.comp.take() else { return };
         let Some((label, ins, e)) = c.items.into_iter().nth(i) else { return };
         if c.stickers {
@@ -2609,11 +2602,11 @@ impl App {
                         if self.search.as_ref().is_some_and(|s| s.focus && s.pick.unwrap_or(0) == 0) {
                             self.offer();
                         }
-                        let sel = self.comp.as_ref().map(|c| c.sel);
-                        if self.comp.is_some() || self.ed_text.contains('@') {
+                        if self.awaiting_names && guild == self.guild_of(self.chan) {
+                            let selected = self.comp.as_ref().filter(|c| c.sel > 0).map(|c| c.items[c.sel].clone());
                             self.complete();
-                            if let (Some(c), Some(s)) = (&mut self.comp, sel) {
-                                c.sel = s.min(c.items.len() - 1);
+                            if let (Some(c), Some(item)) = (&mut self.comp, selected) {
+                                c.sel = c.items.iter().position(|i| *i == item).unwrap_or(0);
                             }
                         }
                         self.all();
@@ -3862,6 +3855,7 @@ impl App {
                 }
                 let n = self.presses();
                 press_text(&mut self.ed, &mut self.fonts.fs, (x, y), n);
+                self.awaiting_names = false;
                 self.comp = None;
             }
         }
@@ -4479,7 +4473,11 @@ impl App {
         if let Some(c) = &mut self.comp {
             let n = c.items.len();
             match e.k {
-                K::Up => {
+                K::PgUp | K::PgDn => {
+                    c.sel = if e.k == K::PgUp { 0 } else { n - 1 };
+                    return self.all();
+                }
+                K::Up | K::Tab if e.k == K::Up || e.shift => {
                     c.sel = (c.sel + n - 1) % n;
                     return self.all();
                 }
@@ -4492,6 +4490,7 @@ impl App {
                     return self.accept(s);
                 }
                 K::Esc => {
+                    self.awaiting_names = false;
                     self.comp = None;
                     return self.all();
                 }
@@ -4554,6 +4553,7 @@ impl App {
             _ => match self.composer_key(&e) {
                 Edited::No => {}
                 Edited::Moved => {
+                    self.awaiting_names = false;
                     self.comp = None;
                     self.all();
                 }

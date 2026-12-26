@@ -45,15 +45,16 @@ impl App {
             if self.may_send_sticker(g.id) {
                 for s in g.stickers.iter().filter(|s| s.matches(&query)) {
                     let fav = self.d.prefs.stickers.contains(&s.image.id);
-                    choices.push((!fav, g.id != here, &s.image, &g.name));
+                    let rank = crate::mention::rank(&s.image.name.to_lowercase(), &query);
+                    choices.push(((rank, !fav, g.id != here), &s.image, &g.name));
                 }
             }
         }
-        choices.sort_by_key(|s| (s.0, s.1));
+        choices.sort_by_key(|s| s.0);
         let items: Vec<_> = choices
             .into_iter()
             .take(8)
-            .map(|(_, _, s, guild)| (format!("{}  ·  {guild}", s.name), String::new(), Some(s.clone())))
+            .map(|(_, s, guild)| (format!("{}  ·  {guild}", s.name), String::new(), Some(s.clone())))
             .collect();
         (!items.is_empty()).then_some(Complete { start: 0, items, sel: 0, stickers: true })
     }
