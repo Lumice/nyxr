@@ -110,7 +110,7 @@ mod tests {
                 let mut out = [0.; STEP * 2];
                 pos = tempo.next(&mut track, pos, speed, &mut out).unwrap();
                 count += 1;
-                for pair in out.chunks_exact(2) {
+                for pair in out.as_chunks::<2>().0 {
                     assert_eq!(pair[0], -pair[1]);
                     if last <= 0. && pair[0] > 0. {
                         cycles += 1;
