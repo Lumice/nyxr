@@ -299,17 +299,25 @@ impl App {
         self.on(r, act);
     }
 
+    fn still_picture(&self, req: &ImgReq) -> Option<ImgReq> {
+        (req.animate && !self.cfg.animate).then(|| ImgReq {
+            url: req.url.replace("animated=true", "animated=false"),
+            animate: false,
+            w: req.w,
+            h: req.h,
+        })
+    }
+
     pub fn pic(&mut self, cv: &mut Canvas, r: Rect, req: &ImgReq, rad: i32) -> bool {
+        self.pic_or_preview(cv, r, req, rad, None)
+    }
+
+    fn pic_or_preview(&mut self, cv: &mut Canvas, r: Rect, req: &ImgReq, rad: i32, preview: Option<u64>) -> bool {
         if !cv.visible(&r) {
             return true;
         }
         let bg = self.theme.colors.raised;
-        // Moving pictures cost the most memory, so they can be stopped.
-        let still = (req.animate && !self.cfg.animate).then(|| ImgReq {
-            url: req.url.replace("animated=true", "animated=false"),
-            animate: false,
-            ..req.clone()
-        });
+        let still = self.still_picture(req);
         let req = still.as_ref().unwrap_or(req);
         let (key, pic, fetch) = self.imgs.at(req, r.intersect(&cv.clip));
         let ok = match pic {
@@ -323,7 +331,11 @@ impl App {
                 true
             }
             Pic::Loading => {
-                cv.rrect(r, rad, with_alpha(bg, 160));
+                if let Some(i) = preview.and_then(|key| self.imgs.preview(key, r.intersect(&cv.clip))) {
+                    cv.image(r, i, rad);
+                } else {
+                    cv.rrect(r, rad, with_alpha(bg, 160));
+                }
                 true
             }
             Pic::Failed(_) => false,
@@ -2150,6 +2162,7 @@ impl App {
                 w: m.width,
                 h: m.height,
                 anim,
+                preview: Some(self.still_picture(&req).as_ref().unwrap_or(&req).key()),
                 ..Default::default()
             };
             Act::Zoom(Box::new(z))
@@ -3724,7 +3737,7 @@ impl App {
                 Some(i) => cv.image(r, i, 0),
                 None => self.centre(cv, "Loading", r, Face::Ui, c.muted),
             }
-        } else if !self.pic(cv, r, &req, 0) {
+        } else if !self.pic_or_preview(cv, r, &req, 0, z.preview) {
             self.centre(cv, "This picture could not be loaded.", r, Face::Ui, c.muted);
         }
         // Up close, a sharper one replaces the blurred one once it is there.

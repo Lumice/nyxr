@@ -51,6 +51,8 @@ pub struct Zoom {
     pub w: u32,
     pub h: u32,
     pub anim: bool,
+    /// The picture already shown in chat.
+    pub preview: Option<u64>,
     /// How much larger than fitting the window. 0 and 1 both mean fitted.
     pub k: f32,
     /// How far its middle has been moved from the middle of the window.

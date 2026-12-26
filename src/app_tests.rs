@@ -215,6 +215,37 @@ fn hover_leaves_nothing_behind() {
 }
 
 #[test]
+fn the_picture_stays_on_screen_while_its_large_copy_loads() {
+    use crate::images::{Decoded, ImgReq};
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let url = "http://127.0.0.1:1/picture";
+    d.a.log().msgs.last_mut().unwrap().attachments.push(from(json!({
+        "id":"72", "url":url, "proxy_url":url, "width":840, "height":420,
+        "filename":"post.png", "content_type":"image/png"
+    })));
+    d.paint();
+    let (at, open) =
+        d.a.hits
+            .iter()
+            .find_map(|h| match &h.act {
+                Act::Zoom(_) => Some((h.r, h.act.clone())),
+                _ => None,
+            })
+            .unwrap();
+    let req = ImgReq { url: crate::view::sized(url, 420, false), w: 420, h: 210, animate: false };
+    let img = crate::canvas::Img { w: 420, h: 210, px: vec![0xff12_3456; 420 * 210] };
+    d.on(Ev::Image(req.key(), Some(Decoded::Still(img))));
+    assert_eq!(d.a.dirty, at);
+    d.paint();
+    let same = d.a.hits.iter().any(|h| matches!(h.act, Act::Zoom(_)) && h.r == at);
+    assert!(same, "loading a picture changed its place");
+    d.a.act(open);
+    d.paint();
+    assert_eq!(d.px[370 * 1100 + 550], 0x123456);
+}
+
+#[test]
 fn repainting_chat_does_not_restart_the_unread_markers() {
     let mut d = desk();
     d.open(GENERAL, 951..1001);

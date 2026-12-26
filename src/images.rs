@@ -449,6 +449,22 @@ impl Store {
         (key, &e.pic, fresh)
     }
 
+    /// Use the smaller picture until the large one arrives.
+    pub fn preview(&mut self, key: u64, area: Rect) -> Option<&Img> {
+        let e = self.map.get_mut(&key)?;
+        if e.used != self.frame {
+            return None;
+        }
+        match &e.pic {
+            Pic::Still(i) => Some(i),
+            Pic::Anim(a) => Some(&a.cur),
+            _ => {
+                e.area = e.area.union(&area);
+                None
+            }
+        }
+    }
+
     pub fn anim(&mut self, key: u64) -> Option<&mut Anim> {
         match &mut self.map.get_mut(&key)?.pic {
             Pic::Anim(a) => Some(a),
