@@ -58,7 +58,17 @@ pub struct List {
 fn load(h: &crate::net::Http, change: Option<(String, bool)>) -> Result<List, String> {
     // The full hidden list replaces the old one. Keep keys that aren't in the
     // preview, including other badges hidden from another client.
-    let mut saved = h.get::<Saved>("/users/@me")?;
+    #[derive(Deserialize)]
+    struct Owner {
+        #[serde(flatten)]
+        account: Account,
+        #[serde(flatten)]
+        saved: Saved,
+    }
+    let Owner { account, mut saved } = h.get("/users/@me")?;
+    if !account.may_customize(h) {
+        return Err("Badges are unavailable for this account.".into());
+    }
     if let Some((key, hide)) = change {
         let bytes = h.call("PATCH", "/users/@me", Some(saved.patch(key, hide)?))?;
         saved = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
@@ -70,7 +80,7 @@ fn load(h: &crate::net::Http, change: Option<(String, bool)>) -> Result<List, St
 
 impl App {
     pub fn profile_badges(&mut self, index: Option<usize>) {
-        if self.cfg.streamer || !self.edits.as_ref().is_some_and(|f| f.guild == 0 && f.was.may_customize(self)) {
+        if self.cfg.streamer {
             return;
         }
         let change = if let Some(i) = index {

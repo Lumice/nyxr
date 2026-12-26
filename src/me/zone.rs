@@ -13,9 +13,9 @@ pub struct Zone {
 }
 
 impl Account {
-    pub(super) fn may_customize(&self, app: &App) -> bool {
+    pub(super) fn may_customize(&self, http: &crate::net::Http) -> bool {
         !self.account_limited
-            && (app.net.http.enforced
+            && (http.enforced
                 || !matches!(self.account_tier.as_str(), "unclaimed" | "unverified")
                     && self.user.claimed != Some(false))
     }
@@ -96,7 +96,9 @@ impl App {
             return;
         }
         if let Action::Open = action {
-            let Some(f) = self.edits.as_ref().filter(|f| f.guild == 0 && f.was.may_customize(self)) else { return };
+            let Some(f) = self.edits.as_ref().filter(|f| f.guild == 0 && f.was.may_customize(&self.net.http)) else {
+                return;
+            };
             let now = f.was.zone.clone();
             let follow = self.cfg.follow_zone.strip_prefix(&self.zone_key()).is_some_and(|s| now.still_following(s));
             return self.over(Popup::Zone(Panel {

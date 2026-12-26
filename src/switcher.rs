@@ -28,9 +28,9 @@ impl Choice {
 
 fn keywords(page: Page) -> &'static str {
     match page {
-        Page::Profile | Page::Here(_) | Page::ProfileBadges => {
-            "avatar picture banner bio name pronouns badges time zone local"
-        },
+        Page::Profile => "avatar picture banner bio name pronouns time zone local",
+        Page::Here(_) => "nickname here server profile",
+        Page::ProfileBadges => "earned hidden badges",
         Page::Status => "away busy invisible online custom",
         Page::Look => "theme colours colors appearance zoom size font text icons tabs animation motion emoji reactions",
         Page::Chat => {
@@ -41,9 +41,9 @@ fn keywords(page: Page) -> &'static str {
         Page::Voice => "audio microphone mic speakers input output push to talk noise echo",
         Page::Keys => "keyboard shortcuts keybinds hotkeys",
         Page::Privacy => "streamer mode friend requests direct messages groups blocked people",
-        Page::Account | Page::Apps | Page::Connections => {
-            "devices sessions sign out logout authorized apps access linked accounts connections"
-        },
+        Page::Account => "devices sessions sign out logout",
+        Page::Apps => "authorized apps access",
+        Page::Connections => "connections linked accounts",
         Page::About => "version updates",
     }
 }
@@ -155,6 +155,17 @@ pub fn choices(d: &Data, trail: impl IntoIterator<Item = Id>, here: Id, q: &str)
         for (name, page) in PAGES {
             tool(name, keywords(page), Choice::Settings(name, page));
         }
+        if q != "settings" {
+            let mut page = |name, p| tool(name, keywords(p), Choice::Settings(name, p));
+            page("Authorized apps", Page::Apps);
+            if d.me.claimed != Some(false) {
+                page("Linked accounts", Page::Connections);
+                page("Profile badges", Page::ProfileBadges);
+            }
+            if let Some(g) = d.channels.get(&here).map(|c| c.guild_id).filter(|g| *g != 0) {
+                page("Server profile", Page::Here(g));
+            }
+        }
     }
     best.into_iter().map(|(_, choice)| choice).collect()
 }
@@ -189,5 +200,13 @@ mod tests {
         assert_eq!(pick("settings noise"), [Choice::Settings("Voice", Page::Voice)]);
         assert_eq!(pick("settings").len(), PAGES.len());
         assert!(pick(">quit").is_empty());
+        for (name, page) in PAGES.into_iter().chain([
+            ("Authorized apps", Page::Apps),
+            ("Linked accounts", Page::Connections),
+            ("Profile badges", Page::ProfileBadges),
+            ("Server profile", Page::Here(9)),
+        ]) {
+            assert_eq!(choices(&d, [], 3, &format!(">{name}"))[0], Choice::Settings(name, page));
+        }
     }
 }
