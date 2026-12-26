@@ -604,8 +604,8 @@ impl Data {
         if let Some(m) = self.guild(guild).and_then(|g| g.members.get(&u)).filter(|m| !m.nick.is_empty()) {
             return m.nick.clone();
         }
-        if let Some(n) = self.friends.get(&u).map(|r| &r.nickname).filter(|n| guild == 0 && !n.is_empty()) {
-            return n.clone();
+        if let Some(n) = self.friend_nick(u).filter(|_| guild == 0) {
+            return n.into();
         }
         self.users.get(&u).map_or_else(|| "unknown user".into(), |u| u.display().to_string())
     }
@@ -615,10 +615,15 @@ impl Data {
         if c.kind == 999 {
             return "Personal notes".into();
         }
+        if c.kind == 1 {
+            if let Some(u) = c.recipients.first() {
+                return self.direct_name(self.users.get(&u.id).unwrap_or(u)).into();
+            }
+        }
         if !c.name.is_empty() {
             return c.name.clone();
         }
-        let v: Vec<String> = c.recipients.iter().map(|u| self.user_name(u.id, 0)).collect();
+        let v: Vec<_> = c.recipients.iter().map(|u| self.direct_name(self.users.get(&u.id).unwrap_or(u))).collect();
         if v.is_empty() {
             "Empty group".into()
         } else {
@@ -3711,6 +3716,7 @@ impl App {
                 }
                 if let Some(u) = self.d.channels.get(&id).filter(|c| c.kind == 1).and_then(|c| c.recipients.first()) {
                     items.insert(0, ("View profile".into(), Act::FullProfile(u.id)));
+                    items.extend(self.bond_items(u.id).into_iter().filter(|(s, _)| s == "Friend nickname"));
                     items.push(("Copy user ID".into(), Act::CopyText(u.id.to_string())));
                 }
                 if self.d.channels.get(&id).is_some_and(|c| c.is_voice()) {

@@ -49,6 +49,26 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn friend_aliases_do_not_rename_servers_or_named_groups() {
+        let mut d = Data::default();
+        let user = crate::model::User { id: 8, username: "Theo".into(), ..Default::default() };
+        d.users.insert(8, user.clone());
+        d.friends.insert(8, serde_json::from_value(json!({"id":8, "type":1, "nickname":"Teddy"})).unwrap());
+        for (id, kind, name) in [(1, 1, "Theo"), (2, 3, ""), (3, 3, "Workshop")] {
+            d.channels.insert(
+                id,
+                Channel { id, kind, name: name.into(), recipients: vec![user.clone()], ..Default::default() },
+            );
+        }
+        assert_eq!(d.chan_name(1), "Teddy");
+        assert_eq!(d.chan_name(2), "Teddy");
+        assert_eq!(d.chan_name(3), "Workshop");
+        assert_eq!(d.user_name(8, 42), "Theo");
+        d.friends.get_mut(&8).unwrap().nickname.clear();
+        assert_eq!(d.chan_name(1), "Theo");
+    }
+
+    #[test]
     fn pins_follow_the_account_order_even_after_a_new_message() {
         let mut d = Data::default();
         for (id, kind) in [(1, 1), (2, 3), (3, 1), (4, 1), (5, 0), (6, 999)] {

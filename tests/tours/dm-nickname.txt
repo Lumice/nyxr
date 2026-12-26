@@ -1,0 +1,25 @@
+size 1100 740
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type Teddy
+key enter
+wait 700
+press-right Open($chan)
+press Ask(*nickname
+key ctrl+back
+type Moss
+key enter
+wait 600
+where changed
+check nickname
+shot nick.png
+theme page
+shot nick-page.png
+press-right Open($chan)
+press Ask(*nickname
+key ctrl+back
+key enter
+wait 500
+where cleared

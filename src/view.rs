@@ -395,7 +395,7 @@ impl App {
                 return;
             }
         }
-        let name = u.display().to_string();
+        let name = if guild == 0 { self.d.direct_name(u) } else { u.display() }.to_string();
         self.icon(cv, r, url, &name, u.id, rad);
     }
 
@@ -3537,7 +3537,7 @@ impl App {
             } else {
                 rows.extend(friends.into_iter().map(|u| {
                     let act = Act::FullProfile(u.id);
-                    (Pk::Avatar(Box::new(u.clone())), u.display().to_string(), self.handle_of(u), act)
+                    (Pk::Avatar(Box::new(u.clone())), self.d.direct_name(u).to_string(), self.handle_of(u), act)
                 }));
             }
             for (icon, name, sub, act) in rows {
@@ -3588,7 +3588,7 @@ impl App {
                 }
             };
             let gs = servers.iter().filter_map(|g| self.d.guild(g.id)).map(|g| g.name.clone()).collect::<Vec<_>>();
-            let fs = friends.iter().map(|u| u.display().to_string()).collect::<Vec<_>>();
+            let fs = friends.iter().map(|u| self.d.direct_name(u).to_string()).collect::<Vec<_>>();
             for (title, v) in [("Servers in common", gs), ("Friends in common", fs)] {
                 if v.is_empty() {
                     continue;
