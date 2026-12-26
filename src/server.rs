@@ -9,6 +9,7 @@ use crate::net::Ev;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+mod advanced;
 mod choices;
 pub(crate) use choices::Edit;
 mod info;
@@ -21,6 +22,14 @@ pub const CREATE_EXPRESSIONS: u8 = 43;
 pub struct Overview {
     #[serde(deserialize_with = "nul")]
     self_assignable_role_sections: Vec<choices::Section>,
+    #[serde(deserialize_with = "oid")]
+    content_warning_level: u64,
+    #[serde(deserialize_with = "nul")]
+    content_warning_text: String,
+    #[serde(deserialize_with = "nul")]
+    message_history_cutoff: String,
+    #[serde(deserialize_with = "oid")]
+    mfa_level: u64,
     #[serde(skip)]
     draft: Option<choices::Section>,
     #[serde(skip)]
@@ -171,8 +180,8 @@ impl App {
         }
         v.push(head("Explicit media"));
         for (n, name) in FILTERS.iter().enumerate() {
-            let on = usize::from(o.explicit_content_filter) == n;
-            v.push(switch(name, on, Some(edit(json!({"explicit_content_filter": n})))));
+            let on = if found { n == 2 } else { usize::from(o.explicit_content_filter) == n };
+            v.push(switch(name, on, (!found).then(|| edit(json!({"explicit_content_filter": n})))));
         }
         if o.features.iter().any(|f| f == "VANITY_URL") {
             v.push(head("The server's own invite link"));
@@ -196,7 +205,7 @@ impl App {
             }
             v.push(Line { text, acts, ..Default::default() });
         }
-        let mut top = vec![];
+        let mut top = vec![("Advanced", Act::Admin(g, Page::Advanced))];
         if o.sections_allowed(&self.d, g) {
             top.push(("Role sections", Act::Admin(g, Page::Sections)));
         }

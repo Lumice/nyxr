@@ -217,6 +217,10 @@ EXPECT = {
     "role-sections": [r'PUT /guilds/\d+/self-assignable-roles .*"content": "Team news".*"id": "3000".*"max_roles": 1.*"required_role_ids": \["8000"\].*"description": "Events on the air"',
                       r'PUT /guilds/\d+/self-assignable-roles .*"content": "On duty"', r'PATCH /guilds/\d+ .*"features": \["VANITY_URL", "CHANNEL_THREADS", "SELF_ASSIGNABLE_ROLES"\]'],
     "choose-roles": [r'PUT /guilds/\d+/members/@me/roles/8011 ', r'DELETE /guilds/\d+/members/@me/roles/8011 '],
+    "advanced-server": [r'PATCH /guilds/\d+ .*"features": .*"INVITES_DISABLED", "MEMBER_DMS_DISABLED"',
+                        r'PATCH /guilds/\d+ .*"content_warning_level": 1', r'PATCH /guilds/\d+ .*"content_warning_text": "Flashing lights"',
+                        r'PATCH /guilds/\d+ .*"message_history_cutoff": "20', r'PATCH /guilds/\d+ .*"message_history_cutoff": null',
+                        r'PATCH /guilds/\d+ .*"TEXT_CHANNEL_FLEXIBLE_NAMES".*"HIDE_OWNER_CROWN".*"CLONE_EMOJI_ENABLED".*"CLONE_STICKER_ENABLED"'],
     "server": [r'PATCH /users/@me/settings .*"bot_restricted_guilds": \["\d+"\]', r'log where rules: welcome',
                r'PATCH /guilds/\d+ \{"system_channel_id": "\d+"\}', r'PATCH /guilds/\d+ \{"system_channel_flags": 1\}', r'PATCH /guilds/\d+ \{"default_message_notifications": 1\}',
                r'PATCH /guilds/\d+ \{"verification_level": 3\}', r'PATCH /guilds/\d+ \{"explicit_content_filter": 2\}', r'PATCH /guilds/\d+/vanity-url \{"code": "night-relay"\}',
@@ -411,6 +415,8 @@ def run(tour, binary, out, verbose=False, server_args=()):
         bad.append("expected one confirmed follow and no request on cancel")
     if tour.stem == "role-sections" and sum("/self-assignable-roles " in s for s in sent) != 3:
         bad.append("expected one edit, one new section and one deletion")
+    if tour.stem == "advanced-server" and any('"nsfw":' in s for s in sent if s.startswith('PATCH /guilds/')):
+        bad.append("a cancelled age restriction was submitted")
     if tour.stem == "order" and sum(bool(re.match(r"DELETE /channels/\d+/permissions/", s)) for s in sent) != 1:
         bad.append("expected one confirmed reset and no request on cancel")
     if tour.stem == "commands" and any('"content": "/msg' in s or "/bans/" in s for s in sent):
