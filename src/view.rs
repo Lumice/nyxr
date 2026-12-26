@@ -3794,7 +3794,7 @@ impl App {
         let grid = Rect::new(r.x + p, y, w - 2 * p, r.bottom() - y - foot - self.px(4.0));
         let old = cv.push_clip(grid);
         let first = self.hits.len();
-        let (total, note) = match tab {
+        let (total, mut note) = match tab {
             Tab::Favs | Tab::Gifs => self.media_grid(cv, grid, tab, scroll),
             Tab::Emoji => self.emoji_grid(cv, grid, q, scroll),
             Tab::Stickers => self.sticker_grid(cv, grid, q, scroll),
@@ -3804,6 +3804,10 @@ impl App {
             h.r = h.r.intersect(&grid);
         }
         let mut room = grid.w;
+        if tab == Tab::Emoji {
+            let strip = Rect::new(grid.x, r.bottom() - foot - self.px(3.0), grid.w, foot);
+            room = self.tones(cv, strip, &mut note);
+        }
         if matches!(tab, Tab::Favs | Tab::Gifs) {
             // The same switch as in the settings, so it counts everywhere.
             let s = if self.cfg.animate { "Autoplay on" } else { "Autoplay off" };
@@ -3980,13 +3984,15 @@ impl App {
                     let on = self.d.prefs.emoji.iter().any(|k| e.is_key(k));
                     note = format!("{}  {}", crate::tips::called(&e), if on { UNFAV } else { FAV });
                 }
+                let mut picked = e.clone();
                 if e.id != 0 {
                     let req = self.emoji_req(&e, self.px(30.0));
                     self.pic(cv, r.inset(self.px(6.0)), &req, 0);
                 } else {
-                    self.centre(cv, &e.name, r, Face::Emoji, c.text);
+                    picked.name = self.d.prefs.toned(&e.name).into();
+                    self.centre(cv, &picked.name, r, Face::Emoji, c.text);
                 }
-                self.hits.push(Hit { r, act: Act::Emoji(e.clone()), alt: Some(Act::FavEmoji(e)) });
+                self.hits.push(Hit { r, act: Act::Emoji(picked), alt: Some(Act::FavEmoji(e)) });
             }
             y += rows * cell;
         }

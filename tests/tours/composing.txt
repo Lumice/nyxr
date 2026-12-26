@@ -90,3 +90,19 @@ press AttachText
 text converted
 key enter
 wait 700
+key ctrl+e
+wait 500
+press SkinTone(3)
+wait 800
+move -1 -1
+check tone
+shot composing-tone-page.png
+theme wired
+shot composing-tone-wired.png
+theme dusk
+shot composing-tone-dusk.png
+key esc
+type :wave
+key tab
+key enter
+wait 500

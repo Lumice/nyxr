@@ -180,6 +180,7 @@ pub enum Act {
     UnFav(Id),
     AskUnFav(Id),
     FavEmoji(Emoji),
+    SkinTone(usize),
     FavSticker(Id),
     Faces(Faces),
     Emoji(Emoji),
@@ -1533,6 +1534,16 @@ impl App {
                 let n = n.rsplit(' ').next().unwrap_or(n).to_lowercase();
                 crate::mention::rank(&n, &word)
             });
+            for (label, insert, custom) in items.iter_mut().take(8) {
+                if custom.is_none() {
+                    let glyph = insert.trim_end();
+                    let toned = self.d.prefs.toned(glyph);
+                    if toned != glyph {
+                        *label = label.replacen(glyph, toned, 1);
+                        *insert = format!("{toned} ");
+                    }
+                }
+            }
         } else if before[start..].starts_with('#') {
             items = self.d.channel_mentions(self.chan, &word);
         } else {
@@ -3545,6 +3556,11 @@ impl App {
             Act::StatusTime(id) => self.status_time(id),
             Act::StatusEmoji => {
                 self.over(Popup::Picker { tab: Tab::Emoji, q: String::new(), react: None, scroll: 0.0 })
+            }
+            Act::SkinTone(i) => {
+                if self.d.prefs.tone != i {
+                    self.change_prefs(move |p| prefs::set_tone(p, i));
+                }
             }
             Act::Emoji(e) if self.choosing_status() => self.choose_status(e),
             Act::Emoji(e) if self.poll_emoji(&e) => {}
