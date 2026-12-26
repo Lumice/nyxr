@@ -370,9 +370,10 @@ fn own_traits(ready: &str) -> Vec<String> {
     serde_json::from_str::<Only>(ready).map(|o| o.user.traits).unwrap_or_default()
 }
 
-/// Without these, Fluxer says that threads don't exist, and leaves the poll
-/// permissions of roles as they were.
-const KNOW: (&str, &str) = ("X-Fluxer-Features", "channel_threads,polls,stage_channels");
+/// Without these, Fluxer says that threads don't exist, and leaves some
+/// role and channel permissions as they were.
+const KNOW: (&str, &str) =
+    ("X-Fluxer-Features", "channel_threads,polls,stage_channels,view_channel_members_permission");
 
 impl Http {
     fn empty() -> Self {

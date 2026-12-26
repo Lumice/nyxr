@@ -743,7 +743,7 @@ class H(BaseHTTPRequestHandler):
                 h = max(1, h * int(q["width"]) // w); w = int(q["width"])
             return self.out(picture(path, w, h, q.get("animated") == "true"), kind="image/webp")
         path = path[7:]
-        if self.headers.get("X-Fluxer-Features") != "channel_threads,polls,stage_channels":
+        if self.headers.get("X-Fluxer-Features") != "channel_threads,polls,stage_channels,view_channel_members_permission":
             LOG.append("NO THREADS HEADER " + path)
         if path in ("/auth/sessions/logout", "/users/@me/sudo/email-code") or opt.devices and path == "/auth/sessions":
             import mock_devices
