@@ -1553,29 +1553,37 @@ impl App {
         }
         let pad = self.px(8.0);
         let old = cv.push_clip(area);
-        for id in std::mem::take(&mut log.grew) {
-            if let Some(i) = log.msgs.iter().position(|m| m.id == id) {
-                log.scroll += self.height(&log, i, area.w) as f32;
-            }
-        }
+        // Messages being sent sit under the newest one.
+        let foot = self.pending_height(chan);
+        let anchor = log.anchor.take().filter(|a| a.2 == log.scroll && log.scroll > 0.0);
         if let Some(j) = self.lay.jump.take() {
             if let Some(i) = log.msgs.iter().position(|m| m.id == j) {
                 let below: i32 = (i..log.msgs.len()).map(|k| self.height(&log, k, area.w)).sum();
                 log.scroll = (below - area.h / 2).max(0) as f32;
             }
+        } else if let Some((i, offset)) =
+            anchor.and_then(|(id, offset, _)| log.msgs.binary_search_by_key(&id, |m| m.id).ok().map(|i| (i, offset)))
+        {
+            // Content below the reader may have grown, shrunk or gone away.
+            let below: i32 = (i..log.msgs.len()).map(|k| self.height(&log, k, area.w)).sum();
+            log.scroll = (below + offset + pad + foot - area.h).max(0) as f32 + log.scroll.fract();
+        } else {
+            for id in std::mem::take(&mut log.grew) {
+                if let Ok(i) = log.msgs.binary_search_by_key(&id, |m| m.id) {
+                    log.scroll += self.height(&log, i, area.w) as f32;
+                }
+            }
         }
-        // Messages being sent sit under the newest one.
-        let foot = self.pending_height(chan);
-        // Walk up from the newest message. When the top of what is loaded
-        // turns out to be on screen, the scroll position was too large.
-        for _ in 0..2 {
+        log.grew.clear();
+        // Clamp at the top of the loaded history.
+        if log.scroll > 0.0 {
             let mut y = area.bottom() - pad - foot + log.scroll as i32;
             for i in (0..log.msgs.len()).rev() {
                 y -= self.height(&log, i, area.w);
-                if y < area.y - area.h {
+                if y <= area.y + pad {
                     break;
                 }
-                if i == 0 && y > area.y + pad && log.scroll > 0.0 {
+                if i == 0 {
                     log.scroll = (log.scroll - (y - area.y - pad) as f32).max(0.0);
                 }
             }
@@ -1595,6 +1603,9 @@ impl App {
             let h = self.height(&log, i, area.w);
             y -= h;
             if y < area.bottom() && y + h > area.y {
+                if log.scroll > 0.0 && self.motion.rise == 0.0 {
+                    log.anchor = Some((log.msgs[i].id, y - area.y, log.scroll));
+                }
                 self.layout(&log, i, area.w);
                 let r = Rect::new(area.x, y, area.w, h);
                 if self.message_view(cv, &log.msgs[i], r, &t) {

@@ -447,6 +447,8 @@ pub struct Log {
     pub loaded: bool,
     pub error: Option<At>,
     pub scroll: f32,
+    /// A visible message, its distance from the top and the scroll at that point.
+    pub anchor: Option<(Id, i32, f32)>,
     /// Arrived while scrolled up; their height is added to `scroll` next frame.
     pub grew: Vec<Id>,
     /// Where the "new" line goes: the last message read before opening.
@@ -1738,6 +1740,7 @@ impl App {
             }
             self.at = self.trail.len() - 1;
         }
+        self.stop_wheel();
         let old = self.chan;
         self.stash(old);
         self.typed_at = None;
@@ -1792,7 +1795,6 @@ impl App {
             log.used = frame;
             log.mark = mark;
             log.told = false;
-            log.scroll = 0.0;
             if log.newer {
                 self.act(Act::Bottom);
             } else if !log.loaded {
@@ -3142,7 +3144,7 @@ impl App {
                 // Whoever answers has seen what was new.
                 log.mark = id;
             }
-            let away = log.scroll > 0.0 && !mine && self.chan == chan;
+            let away = log.scroll > 0.0 && !mine && (self.chan == chan || log.msgs.len() <= 150);
             // Nothing moves for someone reading further up, but the end of the
             // channel isn't kept without limit.
             log.newer |= away && log.msgs.len() >= MOST;
@@ -3155,6 +3157,7 @@ impl App {
                     log.grew.push(id);
                 } else {
                     log.scroll = 0.0;
+                    log.grew.clear();
                     // An older page on its way belongs before the oldest of these.
                     if log.msgs.len() > 150 && !log.loading {
                         for old in log.msgs.drain(..log.msgs.len() - 80) {
@@ -3802,6 +3805,7 @@ impl App {
             Act::Bottom => {
                 let log = self.log();
                 log.scroll = 0.0;
+                log.grew.clear();
                 self.heal();
                 let log = self.log();
                 if log.newer {

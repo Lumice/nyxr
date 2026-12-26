@@ -215,6 +215,43 @@ fn hover_leaves_nothing_behind() {
 }
 
 #[test]
+fn returning_to_cached_messages_keeps_the_same_line_in_place() {
+    let mut d = desk();
+    d.open(GENERAL, 901..1001);
+    d.a.log().scroll = 320.0;
+    d.paint();
+    let (at, id, _) = d.a.texts[d.a.texts.len() / 2];
+    let line = format!("words {id}");
+    assert_eq!(d.a.find_text(&line), Some(at));
+
+    d.open(RANDOM, 1951..2001);
+    d.paint();
+    d.said(1001, GENERAL, MIRA);
+    d.a.motion.test = true;
+    d.a.mouse = (500, 300);
+    d.a.notch(240.0);
+    d.a.travel(-1);
+    assert!(!d.a.log().loading);
+    d.paint();
+    d.a.motion_step(Instant::now() + Duration::from_millis(32));
+    d.paint();
+    assert_eq!(d.a.find_text(&line), Some(at));
+
+    // A late preview below us changes a message's height.
+    d.on(Ev::Update(Box::new(from(json!({
+        "id":"1000", "channel_id":"100", "embeds":[{"type":"link", "title":"New preview"}]
+    })))));
+    d.paint();
+    assert_eq!(d.a.find_text(&line), Some(at));
+    d.on(Ev::Delete { channel: GENERAL, ids: vec![1000] });
+    d.paint();
+    assert_eq!(d.a.find_text(&line), Some(at));
+    d.a.open(GENERAL);
+    d.paint();
+    assert_eq!(d.a.log().scroll, 0.0);
+}
+
+#[test]
 fn someone_reading_further_up_stays_there() {
     let mut d = desk();
     d.open(GENERAL, 951..1001);
