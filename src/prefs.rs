@@ -20,6 +20,7 @@ pub struct Prefs {
     pub emoji: Vec<String>,
     pub tone: usize,
     pub frequent: Vec<String>,
+    pub often_written: Vec<String>,
     pub stickers: Vec<Id>,
 }
 
@@ -95,8 +96,7 @@ fn put_bytes(out: &mut Vec<u8>, no: u64, data: &[u8]) {
 
 /// Fluxer keeps separate use counts for reactions. Older accounts may have
 /// only the general emoji counts. Break ties with the date of the last use.
-fn frequent(picker: &[FieldRef<'_>]) -> Vec<String> {
-    let source = if picker.iter().any(|f| f.no == 4) { 4 } else { 1 };
+fn frequent(picker: &[FieldRef<'_>], source: u64) -> Vec<String> {
     let mut ranked: Vec<_> = picker
         .iter()
         .filter(|f| f.no == source)
@@ -126,7 +126,9 @@ impl Prefs {
                 EMOJI_PICKER => {
                     let picker = fields(f.data)?;
                     p.emoji.extend(picker.iter().filter(|f| f.no == 2).map(|f| text(f.data)));
-                    p.frequent = frequent(&picker);
+                    p.often_written = frequent(&picker, 1);
+                    p.frequent =
+                        if picker.iter().any(|f| f.no == 4) { frequent(&picker, 4) } else { p.often_written.clone() };
                 }
                 STICKER_PICKER => p
                     .stickers
@@ -396,7 +398,9 @@ mod tests {
         }
         let mut bytes = Vec::new();
         put_bytes(&mut bytes, EMOJI_PICKER, &picker);
-        assert_eq!(Prefs::parse(&base64(&bytes)).unwrap().frequent, ["tada", "heart"]);
+        let p = Prefs::parse(&base64(&bytes)).unwrap();
+        assert_eq!(p.frequent, ["tada", "heart"]);
+        assert_eq!(p.often_written, ["wave"]);
     }
 
     #[test]

@@ -44,3 +44,45 @@ impl App {
         x - area.x - self.px(6.0)
     }
 }
+
+impl crate::app::Data {
+    /// Keep a small, per-account list of emoji in confirmed messages. Never retain message text.
+    pub(crate) fn sent_emoji(&mut self, text: &str) {
+        use crate::text::{parse, split_emoji, Kind, Span};
+        if text.is_ascii() && !text.contains("<:") && !text.contains("<a:") {
+            return;
+        }
+        let mut remember = |key: String| {
+            self.recent_emoji.retain(|k| k != &key);
+            self.recent_emoji.insert(0, key);
+            self.recent_emoji.truncate(12);
+        };
+        for run in parse(text).into_iter().filter(|b| b.kind != Kind::Code).flat_map(|b| b.runs) {
+            match run.span {
+                Some(Span::Emoji(e)) => remember(e.id.to_string()),
+                None if !run.text.is_ascii() => {
+                    for (mut rest, _) in split_emoji(&run.text).into_iter().filter(|p| p.1) {
+                        // Several emoji can be next to one another. Prefer the longest sequence.
+                        while !rest.is_empty() {
+                            let ends = rest.char_indices().skip(1).map(|p| p.0).chain([rest.len()]);
+                            let mut found = None;
+                            for end in ends.take(16) {
+                                if let Some(e) = emojis::get(&rest[..end]) {
+                                    found = Some((end, e));
+                                }
+                            }
+                            if let Some((end, e)) = found {
+                                let base = e.with_skin_tone(emojis::SkinTone::Default).unwrap_or(e);
+                                remember(format!("unicode:{}", base.as_str()));
+                                rest = &rest[end..];
+                            } else {
+                                rest = &rest[rest.chars().next().unwrap().len_utf8()..];
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}

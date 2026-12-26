@@ -3935,20 +3935,30 @@ impl App {
         let may = |g: Id| if self.choosing_status() { self.d.global_emoji } else { self.d.may_use_emoji(chan, g) };
         let mut sections: Vec<(String, Vec<Emoji>)> = Vec::new();
         let uni = |e: &'static emojis::Emoji| Emoji { id: 0, name: e.as_str().into(), animated: false };
-        let fav: Vec<Emoji> = self
-            .d
-            .prefs
-            .emoji
-            .iter()
-            .filter_map(|k| {
-                if let Some(n) = k.strip_prefix("unicode:") {
-                    return text::emoji_named(n).and_then(emojis::get).or_else(|| emojis::get(n)).map(uni);
+        let resolve = |k: &String| {
+            if let Some(n) = k.strip_prefix("unicode:") {
+                return emojis::get(n)
+                    .or_else(|| emojis::get_by_shortcode(n))
+                    .or_else(|| text::emoji_named(n).and_then(emojis::get))
+                    .map(uni);
+            }
+            let id = crate::prefs::last_id(k)?;
+            self.d.guilds.iter().filter(|g| may(g.id)).flat_map(|g| &g.emojis).find(|e| e.id == id).cloned()
+        };
+        let fav: Vec<_> = self.d.prefs.emoji.iter().filter_map(resolve).collect();
+        let mut used = Vec::new();
+        if q.is_empty() {
+            for e in self.d.recent_emoji.iter().chain(&self.d.prefs.often_written).filter_map(resolve) {
+                if !fav.contains(&e) && !used.contains(&e) {
+                    used.push(e);
+                    if used.len() == cols as usize * 2 {
+                        break;
+                    }
                 }
-                let id: Id = k.rsplit(':').next()?.parse().ok()?;
-                self.d.guilds.iter().filter(|g| may(g.id)).flat_map(|g| &g.emojis).find(|e| e.id == id).cloned()
-            })
-            .collect();
+            }
+        }
         sections.push(("Favourites".into(), fav));
+        sections.push(("Recently and often used".into(), used));
         let mut gs: Vec<&Guild> = self.d.guilds.iter().filter(|g| !g.emojis.is_empty() && may(g.id)).collect();
         gs.sort_by_key(|g| g.id != here);
         sections.extend(gs.iter().map(|g| (g.name.clone(), g.emojis.clone())));

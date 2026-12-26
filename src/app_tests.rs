@@ -1324,3 +1324,19 @@ fn writing_ranks_exact_channels_and_stickers_before_partial_matches() {
     d.a.typed("/sticker wave");
     assert_eq!(d.a.comp.as_ref().unwrap().items[0].2.as_ref().unwrap().id, 32);
 }
+
+#[test]
+fn writing_recent_emoji_follow_the_account_and_exclude_code() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let wave = emojis::get_by_shortcode("wave").unwrap().as_str();
+    let clap = emojis::get_by_shortcode("clap").unwrap().as_str();
+    let mut sent = msg(1002, GENERAL, ME);
+    sent.content = format!("{wave}{clap}{wave} <:test:309>\n```\n<:code:900>\n```");
+    d.on(Ev::Create(Box::new(sent)));
+    assert_eq!(d.a.d.recent_emoji, ["309".into(), format!("unicode:{wave}"), format!("unicode:{clap}")]);
+    let mut other = ready();
+    other["user"]["id"] = "33".into();
+    d.on(Ev::Ready(Box::new(from(other))));
+    assert!(d.a.d.recent_emoji.is_empty());
+}

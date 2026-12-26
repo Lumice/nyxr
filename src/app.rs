@@ -542,6 +542,7 @@ pub struct Data {
     pub stages: HashMap<Id, crate::stage::Stage>,
     pub audience: Option<Box<crate::audience::List>>,
     pub prefs: Prefs,
+    pub recent_emoji: Vec<String>,
     pub accepted: Vec<crate::age::Gate>,
     pub prefs_raw: String,
     pub set: Settings,
@@ -2951,6 +2952,7 @@ impl App {
         }
         self.polls.session = r.session_id;
         // After a lost connection nobody turns into a stranger.
+        self.d.recent_emoji = old.recent_emoji;
         self.d.accepted = old.accepted;
         self.d.users = old.users;
         for u in r.users.into_iter().chain([r.user]) {
@@ -3129,6 +3131,7 @@ impl App {
             return;
         }
         if mine && matches!(m.kind, 0 | 19) {
+            self.d.sent_emoji(&m.content);
             m.saved.get_or_insert(false);
             self.cool_from(chan, 0);
         }
