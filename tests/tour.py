@@ -35,7 +35,7 @@ EXPECT = {
     "external": [r"opened .*/files/test.mp4"],
     "movie": [r"GET /files/test.mp4 .*bytes=0-", r"GET /files/test.mp4 .*bytes=16384-"],
     "audio": [r'GET /files/voice.wav', r'GET /files/test.wav', r'log audio halfway: [345] / 6',
-              r'log audio switched: [01] / 6', r'log audio gone: idle', r'opened .*/files/other.flac'],
+              r'log audio resumed: [345] / 6', r'log audio switched: [01] / 6', r'log audio gone: idle', r'opened .*/files/other.flac'],
     "keyboard": [r'log target login: Some\(\(Login', r'log target code: Some\(\(CopyText', r'copied "WXYZ-1234"',
                  r'log target start: Some\(\(View\(Favs', r'log target direct: Some\(\(View\(Dms', r'log where direct: .+',
                  r'log target older: .*MsgMenu', r'log target menu: Some\(\(Reply', r'log target forward: Some\(\(Forward',
@@ -129,6 +129,9 @@ EXPECT = {
                 r'WS 14 .*"member_list_channels": \{"\d+": \[\[0, 99\], \[100, 199\]\]', r'WS 14 .*"member_list_channels": \{"\d+": \[\]\}'],
     "writing": [r'POST /channels/\d+/messages .*hello \*\*there\*\* .*<@1001>', r'PATCH /channels/\d+/messages/\d+ .*to be edited now',
                 r'(PUT|DELETE) /channels/\d+/messages/\d+/reactions/', r'POST .*note\.txt', r'POST .*klipy\.com/gifs/', r'POST .*back again'],
+    "forum-upload": [r'POST /channels/\d+/attachments/abort .*job1', r'POST /channels/\d+/attachments/complete .*job2',
+                     r'POST /channels/\d+/threads .*"message": .*"upload_filename": "key0".*"upload_filename": "key1"',
+                     r'log composer retry: "Maps" .*files 2', r'log where posted: Atlas'],
     "uploads": [r'log composer waiting: .*files 2', r'POST /channels/\d+/attachments/abort .*job1',
                 r'PUT /store/2/0/11 .*1048576', r'POST /channels/\d+/attachments/complete .*job2',
                 r'POST /channels/\d+/messages .*"upload_filename": "key0".*"upload_filename": "key1"'],
@@ -153,7 +156,8 @@ EXPECT = {
               r'PUT /channels/\d+/permissions/\d+ .*"allow": "2048", "deny": "0"', r'DELETE /channels/\d+/permissions/\d+ '],
     "forums": [r'GET /channels/\d+/threads/search .*"name": "ridge"', r'POST /channels/\d+/threads .*"Hut roof".*note\.txt', r'PATCH /channels/\d+ .*"applied_tags": \["9000", "9001"\]',
                r'POST /channels/\d+/tags .*"solar"', r'PUT /channels/\d+/tags/9000 .*"moderated": true', r'POST /guilds/\d+/channels .*"trades", "type": 15'],
-    "threads": [r'WS 14 .*"thread_member_lists": \["\d+"\]', r'WS 14 .*"thread_member_lists": \[\]', r'POST /channels/\d+/messages/\d+/threads .*"Weather log"', r'PATCH /channels/\d+ .*"name": "Weather log 2"',
+    "threads": [r'PATCH /channels/\d+ .*"auto_archive_duration": 1440', r'PATCH /channels/\d+ .*"rate_limit_per_user": 15',
+                r'WS 14 .*"thread_member_lists": \["\d+"\]', r'WS 14 .*"thread_member_lists": \[\]', r'POST /channels/\d+/messages/\d+/threads .*"Weather log"', r'PATCH /channels/\d+ .*"name": "Weather log 2"',
                 r'PATCH /channels/\d+/thread-members/@me/settings .*"flags": 2', r'DELETE /channels/\d+/thread-members/@me ', r'PUT /channels/\d+/thread-members/@me ', r'DELETE /channels/\d+ ',
                 r'PATCH /channels/\d+ .*"archived": true', r'PATCH /channels/\d+ .*"archived": false', r'PATCH /channels/\d+ .*"locked": true', r'POST /channels/\d+/threads .*"type": 12'],
     "themes": [r'log theme my theme: ".*radius = 0.*, uses my theme', r'log theme moss: ".*accent = ..#8fa35f.*, uses moss', r'log theme gone: "none", uses wired',
@@ -303,7 +307,7 @@ def run(tour, binary, out, verbose=False, server_args=()):
         if tour.stem in ("drafts", "files"):
             sample_files(pathlib.Path(out or d))
         args = {"returning": ["--lose"], "first": ["--first"], "network": ["--faults"]}.get(tour.stem, [])
-        if tour.stem == "uploads":
+        if tour.stem in ("uploads", "forum-upload"):
             args = ["--uploads"]
             where = pathlib.Path(out or d)
             (where / "small.bin").write_bytes(b"note")

@@ -1178,7 +1178,7 @@ class H(BaseHTTPRequestHandler):
             if meta["archived"] and b.get("archived") is not False:
                 return {"message": "This thread is archived"}, 400
             for k, v in b.items():
-                (meta if k in ("archived", "locked") else t)[k] = v
+                (meta if k in ("archived", "locked", "auto_archive_duration") else t)[k] = v
             meta["archive_timestamp"] = iso()
             emit("THREAD_UPDATE", t)
             return (seen(t),)

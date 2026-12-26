@@ -173,6 +173,8 @@ pub struct Channel {
     /// 0 latest activity, 1 newest post.
     #[serde(deserialize_with = "nul")]
     pub default_sort_order: u32,
+    #[serde(deserialize_with = "oid")]
+    pub default_forum_layout: u64,
     #[serde(deserialize_with = "nul")]
     pub default_tag_setting: String,
 }
@@ -180,6 +182,8 @@ pub struct Channel {
 #[derive(Deserialize, Clone, Default)]
 #[serde(default)]
 pub struct ThreadMeta {
+    #[serde(deserialize_with = "oid")]
+    pub auto_archive_duration: u64,
     pub archived: bool,
     pub locked: bool,
     #[serde(deserialize_with = "nul")]

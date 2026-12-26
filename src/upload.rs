@@ -189,14 +189,23 @@ impl Transfer<'_> {
     }
 }
 
+pub enum Destination {
+    Chat(Id),
+    Forum(Id),
+}
+
 pub fn send(
     h: &Http,
-    channel: Id,
+    to: Destination,
     mut body: Value,
     files: &[(String, Source)],
     cancel: &Cancel,
     tell: &dyn Fn(u8),
 ) -> Result<Vec<u8>, String> {
+    let (channel, endpoint, message) = match to {
+        Destination::Chat(id) => (id, "messages", &mut body),
+        Destination::Forum(id) => (id, "threads", &mut body["message"]),
+    };
     let path = format!("/channels/{channel}/attachments");
     let mut request = Vec::new();
     let mut total = 0;
@@ -241,14 +250,14 @@ pub fn send(
         return Err(e);
     }
     for (i, plan) in plans.into_iter().enumerate() {
-        let meta = &mut body["attachments"][i];
+        let meta = &mut message["attachments"][i];
         meta["upload_filename"] = plan.upload_filename.into();
         meta["file_size"] = plan.file_size.into();
         meta["content_type"] = plan.content_type.into();
     }
     // Once the message request has started it cannot be recalled here.
     cancel.0.compare_exchange(0, 2, Ordering::AcqRel, Ordering::Acquire).map_err(|_| "Upload cancelled.")?;
-    h.call("POST", &format!("/channels/{channel}/messages"), Some(body))
+    h.call("POST", &format!("/channels/{channel}/{endpoint}"), Some(body))
 }
 
 #[cfg(test)]

@@ -3,6 +3,8 @@
 //!
 //! Anyone can send a file, so what decoding it takes is worked out before it starts.
 
+mod browse;
+
 use crate::canvas::{Img, Rect};
 use crate::net::Http;
 use image::{

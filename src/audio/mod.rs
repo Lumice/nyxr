@@ -2,6 +2,7 @@
 //! Dropping the handle stops both, even if the request hasn't returned yet.
 mod decode;
 mod record;
+mod tempo;
 
 pub use record::{Record, Recorder};
 
@@ -67,10 +68,18 @@ impl Clip {
 
 #[derive(Default)]
 struct Control {
+    speed: AtomicUsize,
     stop: AtomicBool,
     seek: AtomicUsize,
     pos: AtomicUsize,
     len: AtomicUsize,
+}
+
+/// Only the last paused file is remembered. The worker and its bytes are released.
+#[derive(Default)]
+pub struct Listening {
+    speed: usize,
+    paused: Option<(String, usize, usize)>,
 }
 
 pub struct Player {
@@ -121,18 +130,18 @@ fn play(bytes: &[u8], ports: &Ports, ctl: &Control) -> Result<(), String> {
     let mut out = Speakers::open(ports)?;
     let mut pos = 0;
     let mut tail = 0;
+    let mut tempo = tempo::Tempo::default();
     while !ctl.stop.load(Relaxed) {
         let seek = ctl.seek.swap(BEGIN, Relaxed);
         if seek != BEGIN {
             pos = len * seek / 10000;
             tail = 0;
+            tempo.reset();
         }
         let mut mix = [0.0; STEP * 2];
         if pos < len {
-            let n = (len - pos).min(STEP);
-            track.fill(pos, &mut mix[..2 * n])?;
+            pos = tempo.next(&mut track, pos, ctl.speed.load(Relaxed), &mut mix)?;
             mix.iter_mut().for_each(|s| *s = voice::soft(*s));
-            pos += n;
         } else if tail < voice::TAIL {
             tail += 1;
         } else {
@@ -160,6 +169,18 @@ impl App {
         self.recorder = None;
     }
 
+    pub fn audio_speed(&mut self) {
+        self.listening.speed = (self.listening.speed + 1) % tempo::LABELS.len();
+        if let Some(p) = self.player.as_ref().filter(|p| !p.url.is_empty()) {
+            p.ctl.speed.store(self.listening.speed, Relaxed);
+        }
+        self.all();
+    }
+
+    fn paused_audio(&self, url: &str) -> Option<(usize, usize)> {
+        self.listening.paused.as_ref().filter(|p| p.0 == url).map(|p| (p.1, p.2))
+    }
+
     pub fn audio_click(&mut self, url: String, bar: Option<(i32, i32)>) {
         self.film = None;
         let take = self.recorder.as_ref().and_then(|r| r.preview());
@@ -167,11 +188,16 @@ impl App {
             return self.say("Stop recording before playing audio.");
         }
         let take = take.filter(|_| url.is_empty());
-        let seek = bar.map_or(0, |(x, w)| ((self.mouse.0 - x).clamp(0, w) * 10000 / w) as usize);
+        let resume = self.paused_audio(&url).map_or(0, |(pos, len)| pos * 10000 / len.max(1));
+        let seek = bar.map_or(resume, |(x, w)| ((self.mouse.0 - x).clamp(0, w) * 10000 / w) as usize);
         if let Some(p) = self.player.as_ref().filter(|p| p.url == url) {
             if bar.is_some() {
                 p.ctl.seek.store(seek, Relaxed);
             } else {
+                let (pos, len) = (p.ctl.pos.load(Relaxed), p.ctl.len.load(Relaxed));
+                if !url.is_empty() && pos > 0 && pos < len {
+                    self.listening.paused = Some((url, pos, len));
+                }
                 self.player = None;
             }
         } else {
@@ -180,6 +206,9 @@ impl App {
             let ports = self.choice(0).ports;
             let http = self.net.http.clone();
             let ctl = Arc::new(Control::default());
+            if !url.is_empty() {
+                ctl.speed.store(self.listening.speed, Relaxed);
+            }
             ctl.seek.store(seek, Relaxed);
             self.player = Some(Box::new(Player {
                 url: url.clone(),
@@ -217,6 +246,9 @@ impl App {
                 (p.pos, p.len) = (pos, len);
             }
             result => {
+                if matches!(result, Ok(Ok(()))) && self.listening.paused.as_ref().is_some_and(|s| s.0 == p.url) {
+                    self.listening.paused = None;
+                }
                 self.player = None;
                 if let Err(e) = result.unwrap_or_else(|_| Err("Try playing it again.".into())) {
                     self.say(format!("Couldn't play the audio. {e}"));
@@ -234,9 +266,15 @@ impl App {
         cv.boxed(r, rad, self.px(1.0), c.border, c.raised);
         let play = Rect::new(r.x + pad, r.y + (r.h - side) / 2, side, side);
         let inline = clip.inline;
+        let paused = self.paused_audio(&clip.url).unwrap_or_default();
         let active = self.player.as_mut().filter(|p| inline && p.url == clip.url);
-        let (pos, len) = active.as_ref().map_or((0, 0), |p| (p.pos, p.len));
-        let sign = if active.is_some() { Sign::StopAudio } else { Sign::PlayAudio };
+        let (pos, len) = active.as_ref().map_or(paused, |p| (p.pos, p.len));
+        let loading = active.is_some() && len == 0;
+        let sign = match (active.is_some(), clip.url.is_empty() || loading) {
+            (false, _) => Sign::PlayAudio,
+            (true, true) => Sign::StopAudio,
+            (true, false) => Sign::Pause,
+        };
         if let Some(p) = active {
             p.area = p.area.union(&r.intersect(&area));
         }
@@ -247,14 +285,26 @@ impl App {
         self.hits.push(Hit { r: play.intersect(&area), act, alt: alt.clone() });
         let left = play.right() + pad;
         let seconds = if len > 0 { duration(len) } else { clip.duration };
-        let stamp = if len > 0 && r.w > self.px(230.0) {
+        let stamp = if loading {
+            "Loading".into()
+        } else if len > 0 && r.w > self.px(260.0) {
             format!("{} / {}", clock(pos as u64 / 48000), clock(seconds))
         } else if seconds == 0 {
             String::new()
         } else {
             clock(seconds)
         };
-        let end = r.right() - pad;
+        let mut end = r.right() - pad;
+        if inline && !clip.url.is_empty() && r.w >= self.px(204.) {
+            let w = self.tw("0.75x", Face::Small) + pad;
+            let rate = Rect::new(end - w, r.y + pad, w, r.h - 2 * pad);
+            if self.hot(&rate) {
+                cv.rrect(rate, rad, c.hover);
+            }
+            self.centre(cv, tempo::LABELS[self.listening.speed], rate, Face::Small, c.accent);
+            self.hits.push(Hit { r: rate.intersect(&area), act: Act::AudioSpeed, alt: alt.clone() });
+            end = rate.x - pad;
+        }
         let time = self.tw(&stamp, Face::Small);
         let y = r.y + self.px(14.0);
         self.txt(cv, &stamp, end - time, y, time, Face::Small, c.muted);

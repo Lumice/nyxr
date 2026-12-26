@@ -44,6 +44,21 @@ wait 500
 shot started.png
 check started
 press-right Open($chan
+press Threads(*ArchiveAfter
+press Do(*"auto_archive_duration": Number(1440)
+wait 500
+check one day
+shot after.png
+press Threads(*Slow
+theme page
+wait 200
+press Do(*"rate_limit_per_user": Number(15)
+wait 500
+check slow
+shot slow.png
+key esc
+theme wired
+press-right Open($chan
 wait 100
 shot menu.png
 press Ask(*Rename

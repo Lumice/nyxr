@@ -200,7 +200,7 @@ fn moving(url: &str) -> bool {
     url.contains("/a_")
 }
 
-fn is_anim(m: &Media) -> bool {
+pub(crate) fn is_anim(m: &Media) -> bool {
     m.flags & 32 != 0 || m.content_type == "image/gif"
 }
 
@@ -211,7 +211,7 @@ pub fn fit(w: u32, h: u32, mw: i32, mh: i32, scale: f32) -> (i32, i32) {
 }
 
 /// A length of time in the largest unit that fits it.
-fn span(secs: u32) -> String {
+pub(crate) fn span(secs: u32) -> String {
     let (n, unit) = match secs {
         0..=59 => (secs, "second"),
         60..=3599 => (secs / 60, "minute"),
@@ -490,6 +490,7 @@ impl App {
             }
             Screen::Main => {
                 self.main_view(cv);
+                self.movie_over(cv);
                 self.watch_over(cv);
             }
         }
@@ -2156,13 +2157,8 @@ impl App {
             }
         } else {
             let z = Zoom {
-                proxy: m.proxy_url.clone(),
-                open: open.into(),
-                w: m.width,
-                h: m.height,
-                anim,
                 preview: Some(self.still_picture(&req).as_ref().unwrap_or(&req).key()),
-                ..Default::default()
+                ..Zoom::picture(m, open, gif)
             };
             Act::Zoom(Box::new(z))
         };
@@ -2352,6 +2348,9 @@ impl App {
             {
                 let from = out.len();
                 y = self.media(out, &a.media, x, y + self.px(2.0), w, &a.media.url, false, vid);
+                if let Some(Act::Zoom(z)) = &mut out[from].act {
+                    z.attachment = a.id;
+                }
                 self.star(out, from, || match at {
                     Some((chan, msg)) => Keep::file(chan, msg, a.id, &a.media.url),
                     None => Keep::url(&a.media.url),
@@ -3798,6 +3797,7 @@ impl App {
             }
         }
         self.on(r, Act::Grab);
+        self.picture_head(cv, z);
         // The controls stay readable on top of a large picture.
         let shown = (r.w as f32 / self.scale / z.w.max(1) as f32 * 100.0).round();
         let mut acts = vec![
@@ -3806,7 +3806,7 @@ impl App {
             ("+".into(), self.px(32.0), Act::ZoomBy(1)),
         ];
         // A picture not yet sent has no original to open.
-        if !local {
+        if !local && !self.hide_downloads(self.chan) {
             let save = Act::Save(z.open.clone(), crate::save::name_in(&z.open));
             for (s, act) in [("Save", save), ("Open original", self.original(&z.open, &z.proxy, false))] {
                 acts.push((s.into(), self.tw(s, Face::Ui) + self.px(24.0), act));

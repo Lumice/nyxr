@@ -46,6 +46,7 @@ pub enum Tab {
 /// A picture opened large.
 #[derive(Clone, Debug, Default)]
 pub struct Zoom {
+    pub attachment: Id,
     pub proxy: String,
     pub open: String,
     pub w: u32,
@@ -136,6 +137,7 @@ pub enum Act {
     Film(String, String),
     Movie(crate::film::Control),
     Audio(String, Option<(i32, i32)>),
+    AudioSpeed,
     Record(crate::audio::Record),
     /// Says where a link leads before it opens, and then opens it, always or once.
     Out(crate::links::Way),
@@ -173,6 +175,7 @@ pub enum Act {
     ToNew(Id),
     /// Zooms the open picture by this many steps. 0 fits it to the window.
     ZoomBy(i32),
+    StepPicture(i32),
     /// The open picture itself, which can be dragged.
     Grab,
     Picker(Tab, Option<Id>),
@@ -296,9 +299,11 @@ pub enum Act {
     /// Shows posts with this tag, or puts it on the new one.
     Tag(Id, bool),
     SortPosts,
+    PostLayout,
     MorePosts,
     /// Starts a post, or puts it aside.
     WritePost(bool),
+    CancelPost,
     PostTitle,
     Friends(Circle),
     OlderLog(Id),
@@ -1019,6 +1024,7 @@ pub struct App {
     pub search: Option<Search>,
     /// The open forum, kept while one of its posts is open.
     pub forum: Option<Forum>,
+    pub posting: HashMap<Id, threads::Sending>,
     /// Selected message text, from where the drag began to where it is.
     pub sel: Option<(Spot, Spot)>,
     /// The text on screen, for finding what the pointer is on.
@@ -1066,6 +1072,7 @@ pub struct App {
     pub voice: crate::calls::Voices,
     pub film: Option<Box<crate::film::Film>>,
     pub player: Option<Box<crate::audio::Player>>,
+    pub listening: crate::audio::Listening,
     pub recorder: Option<Box<crate::audio::Recorder>>,
     pub max_recording: u64,
     pub talk: crate::talk::Talk,
@@ -1215,6 +1222,7 @@ impl App {
             voice: Default::default(),
             film: None,
             player: None,
+            listening: Default::default(),
             recorder: None,
             max_recording: 0,
             talk: Default::default(),
@@ -1273,6 +1281,7 @@ impl App {
             grants: None,
             search: None,
             forum: None,
+            posting: HashMap::new(),
             sel: None,
             texts: Vec::new(),
             under: None,
@@ -1777,7 +1786,7 @@ impl App {
         let old = self.chan;
         self.stash(old);
         self.typed_at = None;
-        self.stop_audio();
+        self.leave_media();
         self.chan = id;
         if self.search.as_ref().is_some_and(|s| s.focus) {
             self.offer();
@@ -2267,6 +2276,8 @@ impl App {
             }
             Ev::LoggedOut => {
                 self.net.disconnected();
+                self.posting.clear();
+                self.listening = Default::default();
                 self.offline = None;
                 self.typing.clear();
                 self.status_at = None;
@@ -2485,6 +2496,7 @@ impl App {
                     self.all();
                 }
             }
+            Ev::PostProgress(forum, pct) => self.post_progress(forum, pct),
             Ev::Posted(forum, res) => self.posted(forum, res),
             Ev::ChannelDel(id) => {
                 let gone = self.d.channels.remove(&id);
@@ -2925,6 +2937,8 @@ impl App {
                 self.drafts_read = false;
                 self.drafts_written.clear();
                 self.pending.clear();
+                self.posting.clear();
+                self.listening = Default::default();
                 self.polls = Default::default();
                 (self.popup, self.under) = (None, None);
                 (self.edits, self.devices) = (None, None);
@@ -3373,6 +3387,7 @@ impl App {
             Act::Url(u) | Act::Play(u) if self.headless => println!("opened {u}"),
             Act::Url(u) => crate::open_url(&u),
             Act::Record(a) => self.record_click(a),
+            Act::AudioSpeed => self.audio_speed(),
             Act::Audio(url, bar) => self.audio_click(url, bar),
             Act::Movie(control) => self.control_film(control),
             Act::Film(url, original) => self.start_film(url, original),
@@ -3695,10 +3710,13 @@ impl App {
                 (self.popup, self.under) = (None, None);
                 self.stop_audio();
                 self.screen = Screen::Leaving;
+                self.posting.clear();
+                self.listening = Default::default();
                 self.net.sign_out();
                 self.all();
             }
             Act::Jump(id) => self.jump(id),
+            Act::StepPicture(n) => self.step_picture(n),
             Act::ZoomBy(n) => {
                 let mid = (self.size.0 / 2, self.size.1 / 2);
                 self.zoom_by(if n == 0 { 0.0 } else { 1.5f32.powi(n) }, mid);
@@ -3803,6 +3821,7 @@ impl App {
             Act::MoreThreads => self.more_threads(),
             Act::Tag(t, new) => self.toggle_tag(t, new),
             Act::SortPosts => self.sort_posts(),
+            Act::PostLayout => self.post_layout(),
             Act::MorePosts => self.fetch_posts(true),
             Act::WritePost(on) => {
                 if let Some(s) = &mut self.search {
@@ -3812,6 +3831,7 @@ impl App {
             }
             Act::Friends(c) => self.open_friends(c),
             Act::OlderLog(g) => self.fetch_log(g, true),
+            Act::CancelPost => self.cancel_post(),
             Act::PostTitle => self.write_post(true),
             Act::ProfileTab(n) => {
                 if let Some(Popup::Profile(s)) = &mut self.popup {
@@ -3998,6 +4018,11 @@ impl App {
         }
         let forwarded = m.message_snapshots.iter().flat_map(|s| &s.attachments);
         for a in m.attachments.iter().chain(forwarded).filter(|a| !a.media.url.is_empty()) {
+            if self.hide_downloads(chan)
+                && (a.media.content_type.starts_with("image/") || a.media.content_type.starts_with("video/"))
+            {
+                continue;
+            }
             let mut short: String = a.filename.chars().take(28).collect();
             if short.len() < a.filename.len() {
                 short.push_str("...");
@@ -4449,7 +4474,10 @@ impl App {
             match (e.k, e.text.as_str()) {
                 (K::Left, _) => return self.control_film(Control::By(-5000)),
                 (K::Right, _) => return self.control_film(Control::By(5000)),
-                (K::Char, " ") => return self.control_film(Control::Toggle),
+                (K::Char, " " | "k" | "K") => return self.control_film(Control::Toggle),
+                (K::Char, "m" | "M") => return self.control_film(Control::Mute),
+                (K::Char, "f" | "F") => return self.control_film(Control::Large),
+                (K::Home, _) => return self.control_film(Control::By(-86_400_000)),
                 _ => {}
             }
         }
@@ -4702,11 +4730,14 @@ impl App {
         }
         let mut search = false;
         if self.zooming() {
+            let fitted = matches!(&self.popup, Some(Popup::Zoom(z)) if z.k <= 1.0);
             let step = self.px(80.0) as f32;
             let (dx, dy) = match (e.k, e.text.as_str()) {
                 (_, "+" | "=") => return self.act(Act::ZoomBy(1)),
                 (_, "-" | "_") => return self.act(Act::ZoomBy(-1)),
                 (_, "0") => return self.act(Act::ZoomBy(0)),
+                (K::Left, _) if fitted => return self.step_picture(-1),
+                (K::Right, _) if fitted => return self.step_picture(1),
                 (K::Left, _) => (step, 0.0),
                 (K::Right, _) => (-step, 0.0),
                 (K::Up, _) => (0.0, step),
