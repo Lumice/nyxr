@@ -61,7 +61,8 @@ pub fn run(path: &str) {
             "first" => {
                 a.resize(n[0], n[1], 1.0);
                 paint(&mut a, &mut buf);
-                println!("first paint: {:.2} ms", started.elapsed().as_secs_f64() * 1000.0);
+                let cpu = crate::os::cpu();
+                println!("first paint: {:.2} ms ({cpu:.3} ms CPU)", started.elapsed().as_secs_f64() * 1000.0);
             }
             "size" => a.resize(n[0], n[1], n.get(2).map_or(1.0, |s| *s as f32 / 100.0)),
             "wait" => wait = n[0] as u64,
