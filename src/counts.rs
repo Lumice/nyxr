@@ -1,6 +1,6 @@
 //! How many people a server has, under its name.
 
-use crate::app::{App, Place};
+use crate::app::{App, Place, Screen};
 use crate::canvas::Rect;
 use crate::model::{id, Id};
 use serde::Deserialize;
@@ -33,7 +33,7 @@ impl App {
     /// The server on screen, and when to ask about it.
     fn count_due(&self) -> Option<(Id, Option<Instant>)> {
         let Place::Guild(g) = self.place else { return None };
-        if !self.focused || self.voice.hidden || self.offline.is_some() {
+        if self.screen != Screen::Main || !self.focused || self.voice.hidden || self.offline.is_some() {
             return None;
         }
         Some((g, self.counted.filter(|c| c.0 == g).map(|c| c.1 + EVERY)))
@@ -76,6 +76,9 @@ mod tests {
         let mut a = App::new(net, crate::app::Config::load(), 1.);
         a.offline = None;
         a.focused = true;
+        a.place = Place::Guild(7);
+        assert!(a.count_wake().is_none());
+        a.screen = crate::app::Screen::Main;
         a.place = Place::Dms;
         assert!(a.count_wake().is_none());
         a.place = Place::Guild(7);

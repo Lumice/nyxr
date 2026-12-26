@@ -108,10 +108,45 @@ fn switching_accounts_after_revocation_leaves_no_outgoing_messages() {
     d.open(GENERAL, 990..1001);
     d.a.post(json!({"content":"mine"}), vec![], "mine".into());
     d.a.set_editor("another");
+    d.a.edits = Some(d.a.form_for(from(json!({"user": {"id": "1", "global_name": "Account A"}}))));
+    d.a.devices = Some(Ok(vec![]));
+    d.a.favs.push(from(json!({"id": "77", "kind": "gif"})));
+    d.a.fav_next = Some("cursor".into());
+    d.a.invites.insert("code".into(), crate::join::Info::Loading);
+    d.a.revealed.insert(999);
+    d.a.cool.insert(GENERAL, Instant::now() + Duration::from_secs(30));
+    d.a.counted = Some((TEA, Instant::now()));
+    d.a.status_at = Some(Instant::now() + Duration::from_secs(60));
+    d.a.drafts_written = "{\"user\":1}".into();
+    d.a.popup = Some(Popup::Inbox(Default::default()));
+    d.a.under = Some(Box::new(Popup::Topic { scroll: 0.0 }));
+
+    d.on(Ev::LoggedOut);
+    assert!(d.a.popup.is_none() && d.a.under.is_none() && d.a.status_at.is_none());
+
+    // Even if a popup survived into READY, a different account starts clean.
+    d.a.popup = Some(Popup::Inbox(Default::default()));
     let mut next = ready();
     next["user"]["id"] = json!("2");
+    next["guilds"] = json!([{"id": "30", "properties": {"name": "Other"}, "channels": [{"id": "300", "name": "hi"}]}]);
     d.on(Ev::Ready(Box::new(from(next))));
     assert!(d.a.pending.is_empty() && d.a.ed_string().is_empty());
+    assert!(d.a.popup.is_none() && d.a.under.is_none());
+    assert!(d.a.edits.is_none() && d.a.devices.is_none());
+    assert!(d.a.favs.is_empty() && d.a.fav_next.is_none());
+    assert_eq!((d.a.chan, d.a.cfg.last, d.a.place), (0, 0, Place::Dms));
+    assert!(d.a.cfg.been.is_empty() && d.a.trail.is_empty());
+    assert!(d.a.cool.is_empty() && d.a.invites.is_empty() && d.a.revealed.is_empty());
+    assert!(d.a.counted.is_none() && d.a.drafts_written.is_empty());
+}
+
+#[test]
+fn logout_forgets_saved_draft_cache_and_status_timer() {
+    let mut d = desk();
+    d.a.drafts_written = "{\"user\":1}".into();
+    d.a.status_at = Some(Instant::now() + Duration::from_secs(60));
+    d.a.act(Act::Logout);
+    assert!(d.a.drafts_written.is_empty() && d.a.status_at.is_none());
 }
 
 #[test]

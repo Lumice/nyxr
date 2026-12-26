@@ -29,7 +29,7 @@ impl GuildSticker {
 }
 
 impl App {
-    fn may_send_sticker(&self, guild: Id) -> bool {
+    pub(crate) fn may_send_sticker(&self, guild: Id) -> bool {
         let here = self.guild_of(self.chan);
         guild == here || self.d.global_emoji && (here == 0 || self.d.can_in(self.chan, EXTERNAL_STICKERS))
     }

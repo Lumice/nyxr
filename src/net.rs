@@ -296,7 +296,7 @@ pub struct Http {
     pub hosts: Vec<String>,
     /// The instance's rules on how much an account may do.
     pub limits: Value,
-    token: Mutex<String>,
+    auth: Mutex<(String, u64)>,
     expired: Option<Tx>,
     /// Who may style their profile per server: see `here::gate`.
     pub per_server: Option<Vec<Vec<String>>>,
@@ -355,7 +355,7 @@ impl Http {
             limits: Value::Null,
             presigned: false,
             dms_disabled: false,
-            token: Mutex::default(),
+            auth: Mutex::default(),
             expired: None,
             per_server: None,
         }
@@ -390,22 +390,43 @@ impl Http {
             limits: v["limits"].clone(),
             dms_disabled: v["community"]["direct_messages_disabled"] == true,
             presigned: v["features"]["presigned_attachment_uploads"] == true,
-            token: Mutex::new(String::new()),
+            auth: Mutex::default(),
             expired: None,
             agent,
         })
     }
 
     pub fn set_token(&self, t: &str) {
-        *self.token.lock().unwrap() = t.into();
+        let mut auth = self.auth.lock().unwrap();
+        if !auth.0.is_empty() && auth.0 != t {
+            auth.1 += 1;
+        }
+        auth.0 = t.into();
+    }
+
+    fn token(&self) -> String {
+        self.auth.lock().unwrap().0.clone()
+    }
+
+    fn session(&self) -> u64 {
+        self.auth.lock().unwrap().1
+    }
+
+    fn take_token(&self) -> String {
+        let mut auth = self.auth.lock().unwrap();
+        if !auth.0.is_empty() {
+            auth.1 += 1;
+        }
+        std::mem::take(&mut auth.0)
     }
 
     /// Several requests may find out together that a session ended.
     fn rejected(&self, token: &str) {
-        let mut current = self.token.lock().unwrap();
-        if *current == token {
-            current.clear();
-            drop(current);
+        let mut auth = self.auth.lock().unwrap();
+        if auth.0 == token {
+            auth.0.clear();
+            auth.1 += 1;
+            drop(auth);
             if let Some(tell) = &self.expired {
                 tell(Ev::LoggedOut);
             }
@@ -419,9 +440,9 @@ impl Http {
     /// `why` goes into the audit log of the server.
     fn run_for(&self, method: &str, path: &str, body: Body<'_>, code: &mut String, why: &str) -> Res<Vec<u8>> {
         let url = format!("{}/v1{path}", self.api);
-        let token = self.token.lock().unwrap().clone();
+        let token = self.token();
         for attempt in 0..3 {
-            if attempt != 0 && *self.token.lock().unwrap() != token {
+            if attempt != 0 && self.auth.lock().unwrap().0 != token {
                 return Err("The session ended.".into());
             }
             let (know, what) = KNOW;
@@ -537,7 +558,7 @@ impl Http {
         let rq = rq.timeout_recv_response(Some(Duration::from_secs(60)));
         let mut rq = rq.timeout_recv_body(Some(Duration::from_secs(3600))).build();
         if url.starts_with(&format!("{}/", self.api)) {
-            rq = rq.header("Authorization", self.token.lock().unwrap().clone());
+            rq = rq.header("Authorization", self.token());
         }
         let mut r = rq.call().map_err(|e| e.to_string())?;
         if !r.status().is_success() {
@@ -566,7 +587,7 @@ impl Http {
         // Some instances serve attachments from the API, which needs the token.
         // It must never go anywhere else.
         if url.starts_with(&format!("{}/", self.api)) {
-            rq = rq.header("Authorization", self.token.lock().unwrap().clone());
+            rq = rq.header("Authorization", self.token());
         }
         let r = rq.call().map_err(|e| e.to_string())?;
         if !r.status().is_success() {
@@ -691,13 +712,18 @@ impl Net {
         Net { http, api, post, img, cmd: None, tx }
     }
 
+    fn scoped(&self, f: impl FnOnce(&Http) -> Option<Ev> + Send + 'static) -> Job {
+        let s = self.http.session();
+        Box::new(move |h| (h.session() == s).then(|| f(h)).flatten().filter(|_| h.session() == s))
+    }
+
     pub fn job(&self, f: impl FnOnce(&Http) -> Option<Ev> + Send + 'static) {
-        let _ = self.api.send(Box::new(f));
+        let _ = self.api.send(self.scoped(f));
     }
     /// Messages keep their order, but wait for nothing else. Fluxer may hold
     /// up another request, such as a reaction, for half a minute.
     pub fn post(&self, f: impl FnOnce(&Http) -> Option<Ev> + Send + 'static) {
-        let _ = self.post.send(Box::new(f));
+        let _ = self.post.send(self.scoped(f));
     }
     /// A request whose result only matters when it fails.
     pub fn fire(&self, method: &'static str, path: String, body: Option<Value>) {
@@ -705,9 +731,9 @@ impl Net {
     }
     /// Slow work that must not hold up the ordered API queue.
     pub fn side(&self, f: impl FnOnce(&Http) -> Option<Ev> + Send + 'static) {
-        let (h, t) = (self.http.clone(), self.tx.clone());
+        let (h, t, job) = (self.http.clone(), self.tx.clone(), self.scoped(f));
         spawn("side", move || {
-            if let Some(e) = f(&h) {
+            if let Some(e) = job(&h) {
                 t(e);
             }
         });
@@ -740,7 +766,7 @@ impl Net {
     /// Leaves the gateway and ends the session.
     pub fn sign_out(&mut self) {
         self.cmd = None;
-        let token = std::mem::take(&mut *self.http.token.lock().unwrap());
+        let token = self.http.take_token();
         self.side(move |h| {
             images::forget();
             let done = h.sign_out(token);
@@ -827,7 +853,11 @@ fn gateway(url: String, token: String, rx: mpsc::Receiver<Value>, wake: Wake, tx
     let mut delay = 1;
     while !wake.drain() {
         let began = Instant::now();
-        match run_gateway(&url, &token, &rx, &wake, &tx, &mut ses) {
+        let end = run_gateway(&url, &token, &rx, &wake, &tx, &mut ses);
+        if wake.drain() {
+            return;
+        }
+        match end {
             End::Left => return,
             End::Fatal => {
                 tx(Ev::LoggedOut);
@@ -849,7 +879,7 @@ fn gateway(url: String, token: String, rx: mpsc::Receiver<Value>, wake: Wake, tx
             }
         }
         ses.lost.get_or_insert_with(SystemTime::now);
-        std::thread::sleep(Duration::from_secs(delay));
+        poll(&mut [wake.watch()], Duration::from_secs(delay));
         delay = (delay * 2).min(60);
     }
 }
@@ -899,6 +929,9 @@ fn run_gateway(url: &str, token: &str, rx: &mpsc::Receiver<Value>, wake: &Wake, 
         Ok(w) => w,
         Err(_) => return End::Retry("connection failed".into()),
     };
+    if wake.drain() {
+        return End::Left;
+    }
     let Some(fd) = nonblocking(&ws) else { return End::Retry("unsupported stream".into()) };
     let mut every = Duration::from_secs(15);
     let mut hello_due = true;
@@ -1421,5 +1454,83 @@ mod tests {
         assert_eq!(secs(0), 120);
         // 40 MB must survive a line that needs half an hour for it.
         assert!(secs(40 << 20) > 1800);
+    }
+
+    #[test]
+    fn a_stopped_gateway_sends_no_late_events() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("ws://{}", l.local_addr().unwrap());
+        let (got_tx, got_rx) = mpsc::channel();
+        let (go_tx, go_rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let (tcp, _) = l.accept().unwrap();
+            let _ = got_tx.send(());
+            let _ = go_rx.recv();
+            drop(tcp);
+        });
+        let http = Http { gateway: url, ..Http::empty() };
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let mut net = Net::start(http, Arc::new(move |e| drop(tx.lock().unwrap().send(e))));
+        net.connect("account_a".into());
+        got_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        net.disconnected();
+        let _ = go_tx.send(());
+        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "late event after disconnect");
+    }
+
+    #[test]
+    fn queued_requests_from_an_old_session_never_use_the_new_token() {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let api = format!("http://{}", l.local_addr().unwrap());
+        let (seen_tx, seen_rx) = mpsc::channel();
+        let (go_tx, go_rx) = mpsc::channel();
+        let (hit_tx, hit_rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            for mut s in l.incoming().flatten() {
+                let mut buf = [0u8; 4096];
+                let n = s.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+                let line = req.lines().next().unwrap_or_default().to_string();
+                let auth = req
+                    .lines()
+                    .find(|l| l.to_ascii_lowercase().starts_with("authorization:"))
+                    .map(|l| l.split_once(':').unwrap().1.trim().to_string())
+                    .unwrap_or_default();
+                let _ = hit_tx.send((line.clone(), auth));
+                if line.contains("/slow") {
+                    let _ = seen_tx.send(());
+                    let _ = go_rx.recv();
+                }
+                let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}");
+                if line.contains("/after") {
+                    break;
+                }
+            }
+        });
+        let (mut net, rx, _) = fake(api);
+        net.http.set_token("account_a");
+        net.job(|h| {
+            let _ = h.call("GET", "/slow", None);
+            Some(Ev::Failed("stale_slow".into()))
+        });
+        net.job(|h| {
+            let _ = h.call("POST", "/secret", None);
+            Some(Ev::Failed("stale_secret".into()))
+        });
+        seen_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        net.disconnected();
+        net.http.set_token("account_b");
+        net.job(|h| {
+            let _ = h.call("GET", "/after", None);
+            Some(Ev::Failed("fresh_after".into()))
+        });
+        let _ = go_tx.send(());
+        let ev = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(matches!(ev, Ev::Failed(ref s) if s == "fresh_after"), "got stale event");
+        let hits: Vec<_> = hit_rx.try_iter().collect();
+        assert!(!hits.iter().any(|(line, _)| line.contains("/secret")), "old job ran: {hits:?}");
+        assert!(hits.iter().any(|(line, auth)| line.contains("/after") && auth == "account_b"));
     }
 }

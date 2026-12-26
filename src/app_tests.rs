@@ -566,6 +566,20 @@ fn an_answer_to_a_deleted_message_becomes_a_message() {
 }
 
 #[test]
+fn deleting_the_message_being_edited_restores_the_draft() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1000);
+    d.said(1000, GENERAL, ME);
+    d.a.set_editor("unsent draft");
+    d.a.begin_edit(1000, "old words", vec![]);
+    assert_eq!(d.a.editing, Some(1000));
+    d.on(Ev::Delete { channel: GENERAL, ids: vec![1000] });
+    assert!(d.a.editing.is_none());
+    assert_eq!(d.a.ed_string(), "unsent draft");
+    assert!(d.a.toast.is_some());
+}
+
+#[test]
 fn an_old_read_mark_changes_nothing() {
     let mut d = desk();
     let mut m = msg(1001, GENERAL, MIRA);
@@ -956,6 +970,15 @@ fn formatting_keeps_the_selection_and_paste_uses_its_label() {
     assert_eq!(a.ed_text, "```\na\nb\n```");
     key(a, "e", true);
     assert_eq!(a.ed_text, "a\nb");
+    // Selecting a fenced code block including its fences unwraps it rather than double-wrapping.
+    a.set_editor("```\na\nb\n```");
+    key(a, "a", false);
+    key(a, "e", true);
+    assert_eq!(a.ed_text, "a\nb");
+    a.set_editor("\n```a```\n");
+    key(a, "a", false);
+    key(a, "e", true);
+    assert_eq!(a.ed_text, "```\n\n```a```\n\n```");
     a.set_editor("**word**");
     key(a, "a", false);
     key(a, "b", false);
@@ -1096,4 +1119,47 @@ fn a_forbidden_member_list_does_not_claim_to_load() {
     assert!(!see(&mut d, 1 << 10 | 1 << 54));
     assert!(!see(&mut d, 1 << 3));
     assert!(!d.a.people_hidden(&Channel::default()));
+}
+
+#[test]
+fn sticker_and_emoji_pickers_hide_external_expressions_without_permission() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.d.global_emoji = false;
+    for g in &mut d.a.d.guilds {
+        g.stickers = from(json!([{"id": g.id, "name": format!("s{}", g.id)}]));
+        g.emojis = from(json!([{"id": g.id * 10, "name": format!("e{}", g.id)}]));
+    }
+    d.a.d.prefs.emoji = vec![format!("custom:{ROCKS}:{}", ROCKS * 10)];
+
+    d.a.act(Act::Picker(Tab::Stickers, None));
+    d.paint();
+    assert!(d.a.hits.iter().any(|h| matches!(h.act, Act::Sticker(TEA))));
+    assert!(!d.a.hits.iter().any(|h| matches!(h.act, Act::Sticker(ROCKS))));
+    d.a.act(Act::Sticker(ROCKS));
+    assert!(d.a.pending.is_empty());
+
+    d.a.act(Act::Picker(Tab::Emoji, None));
+    d.paint();
+    assert!(d.a.hits.iter().any(|h| matches!(&h.act, Act::Emoji(e) if e.id == TEA * 10)));
+    assert!(!d.a.hits.iter().any(|h| matches!(&h.act, Act::Emoji(e) if e.id == ROCKS * 10)));
+}
+
+#[test]
+fn deleting_the_open_channel_closes_its_topic_and_pins() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.set_editor("draft");
+    d.a.act(Act::Topic);
+    assert!(matches!(d.a.popup, Some(Popup::Topic { .. })));
+    d.on(Ev::ChannelDel(GENERAL));
+    assert_eq!(d.a.chan, 0);
+    assert!(d.a.popup.is_none() && d.a.ed_string().is_empty());
+
+    d.open(QUARTZ, 990..1001);
+    d.a.act(Act::Pins);
+    assert!(matches!(d.a.popup, Some(Popup::Pins(_))));
+    d.on(Ev::GuildDel(ROCKS));
+    assert_eq!(d.a.chan, 0);
+    assert!(d.a.popup.is_none());
 }

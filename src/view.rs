@@ -3906,6 +3906,11 @@ impl App {
         let mut note = String::new();
 
         // Favourites are stored as unicode:<name> or custom:<guild>:<id>.
+        let chan = match self.popup {
+            Some(Popup::Polls(crate::polls::Panel::Form(c))) => c,
+            _ => self.chan,
+        };
+        let may = |g: Id| if self.choosing_status() { self.d.global_emoji } else { self.d.may_use_emoji(chan, g) };
         let mut sections: Vec<(String, Vec<Emoji>)> = Vec::new();
         let uni = |e: &'static emojis::Emoji| Emoji { id: 0, name: e.as_str().into(), animated: false };
         let fav: Vec<Emoji> = self
@@ -3918,11 +3923,11 @@ impl App {
                     return text::emoji_named(n).and_then(emojis::get).or_else(|| emojis::get(n)).map(uni);
                 }
                 let id: Id = k.rsplit(':').next()?.parse().ok()?;
-                self.d.guilds.iter().flat_map(|g| &g.emojis).find(|e| e.id == id).cloned()
+                self.d.guilds.iter().filter(|g| may(g.id)).flat_map(|g| &g.emojis).find(|e| e.id == id).cloned()
             })
             .collect();
         sections.push(("Favourites".into(), fav));
-        let mut gs: Vec<&Guild> = self.d.guilds.iter().filter(|g| !g.emojis.is_empty()).collect();
+        let mut gs: Vec<&Guild> = self.d.guilds.iter().filter(|g| !g.emojis.is_empty() && may(g.id)).collect();
         gs.sort_by_key(|g| g.id != here);
         sections.extend(gs.iter().map(|g| (g.name.clone(), g.emojis.clone())));
         if q.is_empty() {
@@ -3980,6 +3985,9 @@ impl App {
         let fav = &self.d.prefs.stickers;
         let mut v: Vec<(bool, bool, Emoji)> = Vec::new();
         for g in &self.d.guilds {
+            if !self.may_send_sticker(g.id) {
+                continue;
+            }
             let hit = g.stickers.iter().filter(|s| s.matches(&q)).map(|s| &s.image);
             v.extend(hit.map(|s| (!fav.contains(&s.id), g.id != here, s.clone())));
         }
