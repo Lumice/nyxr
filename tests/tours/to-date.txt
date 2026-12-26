@@ -1,0 +1,34 @@
+size 1200 800
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 1000
+press-right ChanMenu($chan)
+wait 400
+press Ask(*Jump to date
+wait 500
+type 2026-02-31
+key enter
+wait 300
+check invalid
+shot date-invalid.png
+key esc
+theme dusk
+press-right ChanMenu($chan)
+wait 400
+press Ask(*Jump to date
+wait 500
+type today
+shot date-ready.png
+key enter
+wait 1200
+check today
+shot date-jump.png
+press Bottom
+wait 1000
+theme page
+check latest
+shot date-latest.png

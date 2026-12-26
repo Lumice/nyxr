@@ -86,7 +86,7 @@ fn filter(word: &str) -> Option<(bool, &'static Filter, String)> {
 }
 
 /// When a day begins and ends here, for a date or "today".
-fn day(s: &str) -> Option<(i64, i64)> {
+pub(crate) fn day(s: &str) -> Option<(i64, i64)> {
     let today = crate::local(crate::now()).0;
     let n = match s {
         "today" => today,

@@ -73,6 +73,7 @@ pub enum Sign {
     React,
     Delete,
     Reply,
+    CopyCode,
     More,
 }
 
@@ -400,6 +401,15 @@ impl Sign {
             Sign::React => (":)", "React", None, SMILE),
             Sign::Delete => ("delete", "Delete without asking", None, BIN),
             Sign::Reply => ("reply", "Reply", None, REPLY),
+            Sign::CopyCode => (
+                "copy",
+                "Copy code",
+                None,
+                &[
+                    Line(&[(8., 8.), (20., 8.), (20., 21.), (8., 21.), (8., 8.)]),
+                    Line(&[(5., 16.), (3., 16.), (3., 3.), (15., 3.), (15., 5.)]),
+                ],
+            ),
             Sign::More => ("more", "More", None, DOTS),
         }
     }
@@ -452,9 +462,15 @@ fn draw(strokes: &[S], size: i32) -> Vec<u8> {
     out
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum Caption {
+    Icon(Sign),
+    Time(i64),
+}
+
 /// What the pointer rests on, until its name shows and after.
 pub struct Hint {
-    sign: Sign,
+    sign: Caption,
     r: Rect,
     /// When to show it. None once shown.
     pub at: Option<Instant>,
@@ -496,7 +512,7 @@ impl App {
         if !self.cfg.icons {
             return self.centre(cv, word, r, face, col);
         }
-        self.signs.push((r, s));
+        self.signs.push((r, Caption::Icon(s)));
         let n = self.icon_size();
         let (x, y) = (r.x + (r.w - n) / 2, r.y + (r.h - n) / 2);
         if cv.visible(&Rect::new(x, y, n, n)) {
@@ -570,13 +586,23 @@ impl App {
     pub fn hint_view(&mut self, cv: &mut Canvas) {
         let Some(h) = self.hint.as_ref().filter(|h| h.at.is_none()) else { return };
         // The button may have moved or changed under a resting pointer.
-        let (r, sign) = (h.r, h.sign);
-        let Some(&(_, sign)) = self.signs.iter().rev().find(|s| s.0 == r).filter(|s| s.1 == sign || s.0 == r) else {
+        let r = h.r;
+        let Some(&(_, sign)) = self.signs.iter().rev().find(|s| s.0 == r) else {
             return;
         };
         let t = self.theme.clone();
         let c = &t.colors;
-        let (_, name, cmd, _) = sign.row();
+        let date;
+        let (name, cmd) = match sign {
+            Caption::Icon(icon) => {
+                let (_, name, cmd, _) = icon.row();
+                (name, cmd)
+            }
+            Caption::Time(secs) => {
+                date = crate::text::stamp::detail(secs);
+                (date.as_str(), None)
+            }
+        };
         let key = cmd.and_then(|c| self.cfg.keys.of(c)).map_or(String::new(), |k| k.to_string());
         let (p, gap) = (self.px(9.0), self.px(5.0));
         let kw = if key.is_empty() { 0 } else { self.tw(&key, Face::Small) + p };
@@ -596,7 +622,7 @@ impl App {
 mod tests {
     use super::*;
 
-    const ALL: [Sign; 62] = [
+    const ALL: [Sign; 63] = [
         Sign::Favourites,
         Sign::Messages,
         Sign::Add,
@@ -658,6 +684,7 @@ mod tests {
         Sign::React,
         Sign::Delete,
         Sign::Reply,
+        Sign::CopyCode,
         Sign::More,
     ];
 

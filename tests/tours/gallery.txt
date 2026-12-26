@@ -1,0 +1,28 @@
+size 1200 860
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 900
+type !gallery
+key enter
+wait 1400
+hover Out(*hike/guide
+check card
+shot gallery-wired.png
+move -1 -1
+theme page
+wait 600
+shot gallery-page.png
+press Zoom(*ridge2
+wait 900
+check picture
+shot gallery-open.png
+key esc
+theme dusk
+size 560 960
+wait 1200
+check narrow
+shot gallery-dusk.png

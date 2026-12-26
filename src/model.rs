@@ -392,6 +392,8 @@ pub struct Attachment {
 #[derive(Deserialize, Clone, Default)]
 #[serde(default)]
 pub struct Named {
+    #[serde(deserialize_with = "nul")]
+    pub url: String,
     #[serde(alias = "text", deserialize_with = "nul")]
     pub name: String,
     #[serde(deserialize_with = "nul")]
@@ -401,14 +403,18 @@ pub struct Named {
 #[derive(Deserialize, Clone, Default)]
 #[serde(default)]
 pub struct Field {
+    #[serde(deserialize_with = "nul")]
     pub name: String,
+    #[serde(deserialize_with = "nul")]
     pub value: String,
+    #[serde(deserialize_with = "nul")]
+    pub inline: bool,
 }
 
 #[derive(Deserialize, Clone, Default)]
 #[serde(default)]
 pub struct Embed {
-    #[serde(rename = "type")]
+    #[serde(rename = "type", deserialize_with = "nul")]
     pub kind: String,
     #[serde(deserialize_with = "nul")]
     pub title: String,
@@ -416,6 +422,7 @@ pub struct Embed {
     pub description: String,
     #[serde(deserialize_with = "nul")]
     pub url: String,
+    #[serde(deserialize_with = "optional_u32")]
     pub color: Option<u32>,
     #[serde(deserialize_with = "nul")]
     pub timestamp: String,
@@ -440,7 +447,7 @@ pub struct Reaction {
 #[derive(Deserialize, Clone, Default)]
 #[serde(default)]
 pub struct Snapshot {
-    #[serde(deserialize_with = "nul")]
+    #[serde(deserialize_with = "message_flags")]
     pub flags: u32,
     #[serde(deserialize_with = "nul")]
     pub content: String,
@@ -490,6 +497,7 @@ pub struct Message {
     /// The thread started from it. Kept with the channels, not here.
     #[serde(deserialize_with = "nul")]
     pub thread: Option<Box<Channel>>,
+    #[serde(deserialize_with = "nul")]
     pub message_snapshots: Vec<Snapshot>,
     pub call: Option<Call>,
     #[serde(deserialize_with = "nul")]
@@ -497,17 +505,38 @@ pub struct Message {
     pub poll: Option<Box<crate::polls::Poll>>,
 }
 
-fn patch_flags<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
+fn optional_u32<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
     Ok(Option::<Snow>::deserialize(d)?.and_then(|s| s.0.try_into().ok()))
 }
 
 fn message_flags<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
-    Ok(patch_flags(d)?.unwrap_or_default())
+    Ok(optional_u32(d)?.unwrap_or_default())
 }
 
 pub const SUPPRESS_EMBEDS: u32 = 1 << 2;
 
 impl Message {
+    pub fn source_deleted(&self) -> bool {
+        const COPY: u32 = 1 << 1;
+        const DELETED: u32 = 1 << 3;
+        self.flags & (COPY | DELETED) == (COPY | DELETED)
+    }
+
+    pub fn displayed(&self) -> &str {
+        if self.source_deleted() {
+            "[Original message deleted]"
+        } else {
+            &self.content
+        }
+    }
+
+    pub fn editable(&self) -> bool {
+        matches!(self.kind, 0 | 19)
+            && self.poll.is_none()
+            && self.message_snapshots.is_empty()
+            && !self.source_deleted()
+    }
+
     pub fn previews_hidden(&self) -> bool {
         self.flags & SUPPRESS_EMBEDS != 0
     }
@@ -563,7 +592,7 @@ pub struct MessagePatch {
     pub attachments: Option<Vec<Attachment>>,
     pub mentions: Option<Vec<User>>,
     pub pinned: Option<bool>,
-    #[serde(deserialize_with = "patch_flags")]
+    #[serde(deserialize_with = "optional_u32")]
     pub flags: Option<u32>,
     pub call: Option<Call>,
     pub thread: Option<Box<Channel>>,

@@ -152,6 +152,7 @@ pub enum Act {
     AskDelete(Id),
     Delete(Id),
     CopyText(String),
+    CopyCode(Rc<str>),
     /// Saves something or removes it, from a menu and from the star on it.
     Keep(Box<Keep>),
     Star(Box<Keep>),
@@ -1114,7 +1115,7 @@ pub struct App {
     pub search_at: Option<Instant>,
     pub tip: Option<crate::tips::Tip>,
     /// Where icons are, their drawings by size, and the one whose name shows.
-    pub signs: Vec<(Rect, crate::icons::Sign)>,
+    pub signs: Vec<(Rect, crate::icons::Caption)>,
     pub drawn: HashMap<(crate::icons::Sign, i32), Vec<u8>>,
     pub hint: Option<crate::icons::Hint>,
     pub motion: crate::motion::Motion,
@@ -1935,7 +1936,7 @@ impl App {
         let request = self.nonce;
         let log = self.log();
         // Jumping somewhere else replaces whatever was on its way.
-        if channel == 0 || log.loading && !matches!(at, At::Around(_) | At::Unread(_) | At::Return(..)) {
+        if channel == 0 || log.loading && !matches!(at, At::Around(_) | At::Unread(_) | At::Return(..) | At::Day(..)) {
             return;
         }
         log.loading = true;
@@ -1947,6 +1948,7 @@ impl App {
             At::Before(id) => path += &format!("&before={id}"),
             At::After(id) => path += &format!("&after={id}"),
             At::Around(id) | At::Unread(id) | At::Return(id, _) => path += &format!("&around={id}"),
+            At::Day(start, _) => path += &format!("&after={}", start.saturating_sub(1)),
         }
         self.net.side(move |h| Some(Ev::Messages { request, channel, at, res: h.get(&path) }));
     }
@@ -3059,6 +3061,14 @@ impl App {
                     log.error = Some(at);
                     return self.all();
                 }
+                if let At::Day(start, end) = at {
+                    if channel != self.chan {
+                        return;
+                    }
+                    if !v.first().is_some_and(|m| (start..end).contains(&m.id)) {
+                        return self.say("No messages on that date.");
+                    }
+                }
                 let mut log = std::mem::take(log);
                 self.take_threads(channel, v.iter_mut());
                 let full = v.len() >= PAGE;
@@ -3066,7 +3076,7 @@ impl App {
                 for m in &v {
                     self.learn(m);
                 }
-                self.links_seen(v.iter().map(|m| m.content.as_str()));
+                self.links_seen(v.iter().map(Message::displayed));
                 let end = self.d.channels.get(&channel).map_or(0, |c| c.last_message_id);
                 let back = log.newer;
                 match at {
@@ -3103,6 +3113,15 @@ impl App {
                             log.grew.extend(v.iter().map(|m| m.id));
                         }
                         log.msgs.append(&mut v);
+                    }
+                    At::Day(..) => {
+                        let first = v[0].id;
+                        self.lay.jump = Some((first, None));
+                        self.flash = Some((first, Instant::now() + Duration::from_secs(3)));
+                        log.grew.clear();
+                        log.more = true;
+                        log.newer = full || v.last().is_some_and(|m| m.id < end);
+                        log.msgs = v;
                     }
                     At::Around(id) | At::Unread(id) | At::Return(id, _) => {
                         log.more = true;
@@ -3156,7 +3175,7 @@ impl App {
             people_in(&m).skip(1).for_each(|u| self.ask.want(guild, u));
         }
         self.take_threads(m.channel_id, std::iter::once(&mut m));
-        self.links_seen(std::iter::once(m.content.as_str()));
+        self.links_seen(std::iter::once(m.displayed()));
         let (id, chan) = (m.id, m.channel_id);
         let mine = m.author.id == self.d.me.id;
         self.typing.retain(|t| (t.0, t.1) != (chan, m.author.id));
@@ -3280,7 +3299,7 @@ impl App {
         } else if system::is(m.kind) {
             system::line(m, &self.d, m.guild_id).into_iter().map(|r| r.text).collect()
         } else {
-            text::plain(&m.content, &|s| self.d.mention(s, m.guild_id).0)
+            text::plain(m.displayed(), &|s| self.d.mention(s, m.guild_id).0)
         };
         if !self.cfg.preview {
             body = "Sent a message".into();
@@ -3497,6 +3516,10 @@ impl App {
                 self.net.fire("DELETE", format!("/channels/{}/messages/{id}", self.chan), None);
             }
             Act::CopyText(t) => self.copy(&t),
+            Act::CopyCode(code) => {
+                self.copy(&code);
+                self.say("Code copied.");
+            }
             Act::Keep(k) => self.keep(*k, true),
             Act::Star(k) => match self.stars.find(&k) {
                 Some(id @ 1..) => self.act(Act::AskUnFav(id)),
@@ -3542,6 +3565,9 @@ impl App {
                     if self.has_cameras() {
                         items.insert(0, ("Watch cameras".into(), Act::Cameras));
                     }
+                }
+                if id == self.chan && self.d.channels.get(&id).is_some_and(Channel::has_text) {
+                    items.push(Ask::jump_to_date());
                 }
                 items.extend(self.stage_menu(id));
                 items.extend(self.thread_items(id));
@@ -4015,15 +4041,15 @@ impl App {
         let guild = self.guild_of(chan);
         let Some(m) = self.log().msgs.iter().find(|m| m.id == id).cloned() else { return };
         let mut items = Vec::new();
-        let open = self.d.silenced(chan).is_none();
-        if open && !matches!(m.kind, 18 | 21) {
+        let open = !self.system_dm(chan) && self.d.silenced(chan).is_none();
+        if open && !matches!(m.kind, 18 | 21 | 99) {
             items.push(("Reply".into(), Act::Reply(id)));
         }
-        if matches!(m.kind, 0 | 19) {
+        if matches!(m.kind, 0 | 19) && !self.system_dm(chan) && m.poll.is_none() && !m.source_deleted() {
             items.push(("Forward".into(), Act::Forward(id)));
         }
         items.extend(self.start_items(&m));
-        if self.d.can_react(chan) {
+        if self.may_react(&m) {
             items.push(("Add reaction".into(), Act::Picker(Tab::Emoji, Some(id))));
         }
         items.push(crate::admin::gap());
@@ -4055,7 +4081,7 @@ impl App {
                 fav(&a.filename, Keep::file(chan, id, a.id, &a.media.url));
             }
         }
-        for (n, e) in m.embeds.iter().enumerate().filter(|_| !m.previews_hidden()) {
+        for (n, e) in m.embeds.iter().enumerate().filter(|_| !m.previews_hidden() && !m.source_deleted()) {
             if e.image.is_some() || e.video.is_some() || e.thumbnail.is_some() {
                 fav(if e.kind == "gifv" { "this GIF" } else { "this preview" }, Keep::embed(chan, id, n, e));
             }
@@ -4076,23 +4102,39 @@ impl App {
             }
             items.push((format!("Save {short}"), Act::Save(a.media.url.clone(), a.filename.clone())));
         }
-        if !m.content.is_empty() {
-            items.push(("Copy text".into(), Act::CopyText(m.content.clone())));
+        let source = std::iter::once(m.displayed())
+            .chain(m.message_snapshots.iter().map(|s| s.content.as_str()))
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
+        if system::is(m.kind) && m.kind != crate::polls::RESULT {
+            let text = system::line(&m, &self.d, guild).into_iter().map(|r| r.text).collect();
+            items.push(("Copy text".into(), Act::CopyText(text)));
+        } else if !source.is_empty() {
+            let text =
+                text::readable(&self.veil(&source), self.revealed.contains(&id), &|s| self.d.mention(s, guild).0);
+            let different = text != source;
+            items.push(("Copy text".into(), Act::CopyText(text)));
+            if different {
+                items.push(("Copy Markdown".into(), Act::CopyText(source)));
+            }
         }
         let g = if guild == 0 { "@me".into() } else { guild.to_string() };
         items.push(("Mark as unread".into(), Act::MarkUnread(id)));
+        items.push(Ask::jump_to_date());
         items.push(("Copy link".into(), Act::CopyText(format!("{web}/channels/{g}/{chan}/{id}"))));
         items.push(("Copy message ID".into(), Act::CopyText(id.to_string())));
         items.push(crate::admin::gap());
         items.extend(self.message_items(&m));
         items.extend(self.poll_items(&m));
         if m.author.id == me {
-            // A poll can't be edited.
-            if matches!(m.kind, 0 | 19) && open && m.poll.is_none() {
+            if open && m.editable() {
                 items.push(("Edit".into(), Act::Edit(id)));
             }
-            items.push(("Delete".into(), Act::AskDelete(id)));
-        } else {
+            if self.may_delete(&m) {
+                items.push(("Delete".into(), Act::AskDelete(id)));
+            }
+        } else if matches!(m.kind, 0 | 19) && !m.source_deleted() && !self.system_dm(chan) {
             let person = if m.webhook_id == 0 { m.author.id } else { 0 };
             items.push(crate::report::Target::Message(chan, id, person).item());
         }
@@ -4601,12 +4643,7 @@ impl App {
             (K::Enter, _) if !e.shift && !shut => self.send(),
             (K::Up, _) if self.ed_text.is_empty() && self.editing.is_none() => {
                 let me = self.d.me.id;
-                let last = self
-                    .log()
-                    .msgs
-                    .iter()
-                    .rev()
-                    .find(|m| m.author.id == me && matches!(m.kind, 0 | 19) && m.poll.is_none());
+                let last = self.log().msgs.iter().rev().find(|m| m.author.id == me && m.editable());
                 if let Some(id) = last.map(|m| m.id).filter(|_| !shut) {
                     self.act(Act::Edit(id));
                 }

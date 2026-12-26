@@ -139,6 +139,18 @@ pub struct Ask {
 }
 
 impl Ask {
+    pub fn jump_to_date() -> (String, Act) {
+        let title = "Jump to date";
+        let action = ask(
+            title.into(),
+            "",
+            "YYYY-MM-DD, today or yesterday",
+            "jump_date",
+            req("", String::new(), Value::Null, ""),
+        );
+        (title.into(), action)
+    }
+
     /// For the description of a file that waits to be sent. Nothing is
     /// asked of Fluxer: `path` holds which file it is.
     pub fn describe(title: String, q: String, file: u64) -> Ask {
@@ -503,23 +515,33 @@ impl App {
         v
     }
 
-    /// What can be done to someone else's message.
+    pub fn system_dm(&self, chan: Id) -> bool {
+        self.d.channels.get(&chan).is_some_and(|c| c.kind == 1 && c.recipients.iter().any(|u| u.id == 0))
+    }
+
     pub fn may_delete(&self, m: &Message) -> bool {
-        m.author.id == self.d.me.id || self.guild_of(m.channel_id) != 0 && self.d.can_in(m.channel_id, MESSAGES)
+        matches!(m.kind, 0 | 6 | 7 | 12 | 18 | 19 | 27..=31 | 46)
+            && !self.system_dm(m.channel_id)
+            && (m.author.id == self.d.me.id
+                || self.guild_of(m.channel_id) != 0 && self.d.can_in(m.channel_id, MESSAGES))
+    }
+
+    pub fn may_react(&self, m: &Message) -> bool {
+        !matches!(m.kind, 21 | 99)
+            && !self.system_dm(m.channel_id)
+            && !self.d.blocked(m.author.id)
+            && self.d.can_react(m.channel_id)
     }
 
     pub fn message_items(&self, m: &Message) -> Vec<(String, Act)> {
         let mut v = Vec::new();
-        let system_dm =
-            self.d.channels.get(&m.channel_id).is_some_and(|c| c.kind == 1 && c.recipients.iter().any(|u| u.id == 0));
-        if matches!(m.kind, 0 | 19) && !system_dm && self.may_delete(m) && (m.previews_hidden() || !m.embeds.is_empty())
-        {
+        if matches!(m.kind, 0 | 19) && self.may_delete(m) && (m.previews_hidden() || !m.embeds.is_empty()) {
             let label = if m.previews_hidden() { "Show link previews" } else { "Hide link previews" };
             let path = format!("/channels/{}/messages/{}", m.channel_id, m.id);
             let body = json!({"flags": m.flags ^ SUPPRESS_EMBEDS});
             v.push((label.into(), Act::Do(Box::new(req("PATCH", path, body, "")))));
         }
-        if self.d.can_in(m.channel_id, PINS) {
+        if !self.system_dm(m.channel_id) && self.d.can_in(m.channel_id, PINS) {
             let path = format!("/channels/{}/pins/{}", m.channel_id, m.id);
             v.push(if m.pinned {
                 ("Unpin".into(), Act::Do(Box::new(req("DELETE", path, Value::Null, "Unpinned."))))
@@ -651,6 +673,22 @@ impl App {
         let Some(Popup::Ask(a)) = &self.popup else { return };
         let mut r = a.req.clone();
         let q = a.q.trim();
+        if a.field == "jump_date" {
+            const FORMAT: &str = "Write a date as 2026-12-31, today or yesterday.";
+            const EMPTY: &str = "No messages on that date.";
+            let Some((start, end)) = crate::find::day(&q.to_lowercase()) else {
+                return self.say(FORMAT);
+            };
+            if start > crate::now() || first_id(end) == 0 {
+                return self.say(EMPTY);
+            }
+            if self.toast.as_ref().is_some_and(|(s, _)| matches!(s.as_str(), FORMAT | EMPTY)) {
+                self.toast = None;
+            }
+            self.popup = None;
+            self.load(crate::net::At::Day(first_id(start), first_id(end)));
+            return self.all();
+        }
         if a.field == "describe" {
             let (file, text) = (r.path.parse().unwrap_or(0), q.to_string());
             self.popup = None;
@@ -1173,7 +1211,8 @@ impl App {
         self.field(cv, Rect::new(r.x + p, r.y + self.px(44.0), w - 2 * p, self.px(38.0)), &a.q, a.hint);
         let bw = self.px(90.0);
         let y = r.y + self.px(96.0);
-        self.button(cv, Rect::new(r.right() - p - bw, y, bw, self.px(32.0)), "Save", Act::Answer, true);
+        let label = if a.field == "jump_date" { "Jump" } else { "Save" };
+        self.button(cv, Rect::new(r.right() - p - bw, y, bw, self.px(32.0)), label, Act::Answer, true);
         self.button(
             cv,
             Rect::new(r.right() - p - 2 * bw - self.px(8.0), y, bw, self.px(32.0)),

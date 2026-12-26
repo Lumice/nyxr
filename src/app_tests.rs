@@ -104,6 +104,26 @@ impl Desk {
 }
 
 #[test]
+fn stamp_hints_and_only_visible_relative_times_wake() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let mut m = msg(1001, GENERAL, ME);
+    m.content = format!("Countdown <t:{}:R> and <t:1700000003:T>", crate::now() + 30);
+    m.edited_timestamp = Some("2026-01-01T00:00:00Z".into());
+    d.on(Ev::Create(Box::new(m)));
+    d.paint();
+    assert!(d.a.minute.unwrap() <= Instant::now() + Duration::from_secs(1));
+    for secs in [1700000003, 1767225600] {
+        let (r, _) = d.a.signs.iter().find(|s| matches!(s.1, crate::icons::Caption::Time(t) if t == secs)).unwrap();
+        d.a.pointer(r.x + r.w / 2, r.y + r.h / 2);
+        assert!(d.a.hint.is_some());
+    }
+    d.open(RANDOM, 990..1001);
+    d.paint();
+    assert!(d.a.minute.is_none());
+}
+
+#[test]
 fn subscriptions_come_back_after_a_dead_line() {
     let mut d = desk();
     d.open(GENERAL, 990..1001);
@@ -402,6 +422,57 @@ fn a_deleted_newest_message_is_looked_for_once() {
     d.a.load(At::After(1000));
     d.page(At::After(1000), 0..0);
     assert!(!d.a.log().newer);
+}
+
+#[test]
+fn message_actions_follow_type_and_deleted_announcement_flags() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let mut m = msg(1001, GENERAL, ME);
+    m.kind = 3;
+    assert!(!d.a.may_delete(&m));
+    m.kind = 21;
+    assert!(!d.a.may_react(&m));
+    m.kind = 0;
+    assert!(d.a.may_delete(&m) && m.editable());
+    m.message_snapshots.push(Snapshot::default());
+    assert!(!m.editable());
+    m.message_snapshots.clear();
+    m.flags = 8;
+    assert_eq!(m.displayed(), "words 1001");
+    m.flags = 10;
+    d.on(Ev::Create(Box::new(m)));
+    d.paint();
+    assert!(d.a.find_text("Original message deleted").is_some());
+    assert!(d.a.find_text("words 1001").is_none());
+    d.a.act(Act::MsgMenu(1001));
+    let Some(Popup::Menu { items, .. }) = &d.a.popup else { panic!() };
+    assert!(!items.iter().any(|(_, act)| matches!(act, Act::Forward(_))));
+    assert!(items.iter().any(|(_, act)| matches!(act, Act::CopyText(t) if t == "[Original message deleted]")));
+}
+
+#[test]
+fn jump_to_date_keeps_the_old_page_if_the_day_was_empty() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.act(Ask::jump_to_date().1);
+    let Some(Popup::Ask(a)) = &mut d.a.popup else { panic!() };
+    a.q = "2026-02-31".into();
+    d.a.answer();
+    assert!(d.a.toast.is_some());
+    let Some(Popup::Ask(a)) = &mut d.a.popup else { panic!() };
+    a.q = "today".into();
+    d.a.answer();
+    assert!(d.a.toast.is_none() && d.a.popup.is_none());
+    let at = At::Day(300, 400);
+    d.a.load(at);
+    d.page(at, 400..425);
+    assert_eq!(d.ids(), (990..1001).collect::<Vec<_>>());
+    d.a.load(at);
+    d.page(at, 315..365);
+    assert_eq!(d.a.lay.jump, Some((315, None)));
+    assert!(d.a.log().newer && d.a.log().more);
+    assert_eq!(d.ids(), (315..365).collect::<Vec<_>>());
 }
 
 #[test]

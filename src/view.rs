@@ -8,7 +8,7 @@ use crate::canvas::{with_alpha, Canvas, Color, Rect};
 use crate::folders::{Do, Item, What};
 use crate::friends::Circle;
 use crate::haul::Load;
-use crate::icons::Sign;
+use crate::icons::{Caption, Sign};
 use crate::images::{ImgReq, Pic};
 use crate::keep::Keep;
 use crate::mark::Mark;
@@ -22,7 +22,9 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+mod blocks;
 pub mod display;
+mod embeds;
 mod topic;
 
 /// A folder's square in the server list, or the mark beside a server in an
@@ -67,6 +69,8 @@ pub(crate) enum Pk {
     /// A server's picture, its name and ID.
     Icon(Option<String>, String, Id),
     Label(String, Face, Color),
+    Clock(String, i64),
+    CopyCode,
     Centre(String, Face, Color),
     /// The star on a picture, which shows while the pointer is there.
     Star(Box<Keep>),
@@ -103,11 +107,14 @@ pub struct Cache {
     found: (Vec<TextBlock>, i32),
     pinned: (Vec<TextBlock>, i32),
     day: i64,
+    /// Only messages containing relative times need another layout on a timer.
+    changes: HashMap<Id, i64>,
 }
 
 impl Cache {
     pub fn clear(&mut self) {
         self.lays.clear();
+        self.changes.clear();
         self.heights.clear();
         self.forget_found();
     }
@@ -125,6 +132,7 @@ impl Cache {
     }
     pub fn forget(&mut self, id: Id) {
         self.lays.remove(&id);
+        self.changes.remove(&id);
         self.heights.remove(&id);
     }
 }
@@ -455,7 +463,16 @@ impl App {
         }
         self.check_audience();
         let whole = cv.clip == Rect::new(0, 0, self.size.0, self.size.1);
-        let (day, hour, min, ..) = crate::local(crate::now());
+        let now = crate::now();
+        let (day, hour, min, ..) = crate::local(now);
+        self.lay.changes.retain(|id, next| {
+            if *next <= now {
+                self.lay.lays.remove(id);
+                self.lay.heights.remove(id);
+                return false;
+            }
+            self.lay.lays.contains_key(id)
+        });
         if self.lay.turn(day) {
             self.midnight = None;
             if !whole {
@@ -1551,6 +1568,20 @@ impl App {
             }
         }
         let l = self.lay_message(m, f, width);
+        let times = l.parts.iter().filter_map(|p| match &p.k {
+            Pk::Text(b, _) => Some(&b.spans),
+            _ => None,
+        });
+        if let Some(next) = times
+            .flatten()
+            .filter_map(|s| match s {
+                Span::Time(_, next) if *next > 0 => Some(*next),
+                _ => None,
+            })
+            .min()
+        {
+            self.lay.changes.insert(m.id, next);
+        }
         self.lay.heights.insert(m.id, (f, l.h));
         self.lay.lays.insert(m.id, (f, l, frame));
     }
@@ -1770,6 +1801,11 @@ impl App {
         }
         let r = whole;
         self.poll_seen(m);
+        if let Some(&next) = self.lay.changes.get(&m.id) {
+            let at = std::time::UNIX_EPOCH + Duration::from_secs(next as u64);
+            let wake = Instant::now() + at.duration_since(std::time::SystemTime::now()).unwrap_or_default();
+            self.minute = Some(self.minute.map_or(wake, |t| t.min(wake)));
+        }
         let Some((f, lay, used)) = self.lay.lays.remove(&m.id) else { return false };
         let guild = self.guild_of(m.channel_id);
         let area = self.area_msgs;
@@ -1803,11 +1839,14 @@ impl App {
             if self.shift && self.may_delete(m) {
                 acts.push((Sign::Delete, Act::Delete(m.id)));
             }
-            let react = self.d.can_react(m.channel_id);
+            let react = self.may_react(m);
             if react {
                 acts.push((Sign::React, Act::Picker(Tab::Emoji, Some(m.id))));
             }
-            if self.d.silenced(m.channel_id).is_none() && !matches!(m.kind, 18 | 21) {
+            if !self.system_dm(m.channel_id)
+                && self.d.silenced(m.channel_id).is_none()
+                && !matches!(m.kind, 18 | 21 | 99)
+            {
                 acts.push((Sign::Reply, Act::Reply(m.id)));
             }
             acts.push((Sign::More, Act::MsgMenu(m.id)));
@@ -1884,6 +1923,14 @@ impl App {
                     let rad = self.px(self.theme.shape.radius as f32);
                     self.icon(cv, pr, url.clone(), name, *id, rad)
                 }
+                Pk::CopyCode => {
+                    let col = if self.hot(&pr) { c.bright } else { c.muted };
+                    self.sign(cv, Sign::CopyCode, pr, Face::Small, col);
+                }
+                Pk::Clock(label, secs) => {
+                    self.txt(cv, label, pr.x, pr.y + pr.h / 2, pr.w, Face::MsgSmall, c.muted);
+                    self.signs.push((pr.intersect(&area), Caption::Time(*secs)));
+                }
                 Pk::Label(s, face, col) => {
                     self.txt(cv, s, pr.x, pr.y + pr.h / 2, pr.w, *face, *col);
                     if matches!(p.act, Some(Act::Profile(_))) && self.hot(&pr.intersect(&area)) {
@@ -1945,7 +1992,7 @@ impl App {
         let guild_threads = self.d.guild(self.guild_of(self.chan)).is_some_and(|g| g.threads);
         let rects = text::span_rects(b, r.x, r.y);
         for (i, sr) in &rects {
-            let act = match &b.spans[*i] {
+            let act = match b.spans[*i].visible(shown) {
                 Span::External(u) => Some(Act::Out(crate::links::Way { url: u.clone(), play: false })),
                 Span::Link(u) => Some(self.leads(!b.veiled.contains(i), u)),
                 Span::Jump(u) => Some(Act::Url(u.clone())),
@@ -1957,7 +2004,13 @@ impl App {
                 Span::Spoiler if !shown => Some(Act::Spoiler(msg)),
                 _ => None,
             };
-            match &b.spans[*i] {
+            match b.spans[*i].visible(shown) {
+                Span::Time(secs, _) | Span::Edited(secs) => {
+                    self.signs.push((sr.intersect(&area), Caption::Time(*secs)));
+                    if matches!(b.spans[*i].visible(shown), Span::Time(..)) {
+                        cv.fill(*sr, c.code_bg);
+                    }
+                }
                 Span::Code => cv.fill(*sr, c.code_bg),
                 Span::User(_) | Span::Role(_) | Span::Everyone | Span::Channel(_) | Span::Jump(_) => {
                     cv.fill(*sr, c.mention_bg)
@@ -1981,12 +2034,12 @@ impl App {
             cv.fill(Rect::new(r.x + s.x, r.y + s.y, s.w, s.h), with_alpha(c.accent, 90));
         }
         let hidden = |meta: usize| {
-            meta > 0 && matches!(b.spans[meta - 1], Span::Emoji(_))
-                || meta > 0 && !shown && b.spans[meta - 1] == Span::Spoiler
+            meta > 0 && matches!(b.spans[meta - 1].visible(shown), Span::Emoji(_))
+                || meta > 0 && !shown && b.spans[meta - 1].visible(shown) == &Span::Spoiler
         };
         self.fonts.draw(cv, &b.buf, r.x, r.y, col, &|meta| !hidden(meta));
         for (i, sr) in rects {
-            if let Span::Emoji(e) = &b.spans[i] {
+            if let Span::Emoji(e) = b.spans[i].visible(shown) {
                 let s = (sr.w - self.px(2.0)).min(sr.h).max(8);
                 let pr = Rect::new(sr.x + (sr.w - s) / 2, sr.y + (sr.h - s) / 2, s, s);
                 let req = self.emoji_req(e, s);
@@ -2039,6 +2092,9 @@ impl App {
         };
         let d = &self.d;
         self.fonts.layout(runs, &look, w, &|s| {
+            if matches!(s, Span::Edited(_)) {
+                return (String::new(), Some(c.muted));
+            }
             let (name, col) = d.mention(s, guild);
             (name, col.map(|r| t.readable(r)))
         })
@@ -2054,14 +2110,13 @@ impl App {
         mut y: i32,
         w: i32,
         guild: Id,
-        tail: Option<&str>,
+        tail: Option<Run>,
     ) -> i32 {
         let t = self.theme.clone();
         let c = &t.colors;
         let mut blocks = text::parse(&self.veil(src));
         let big = tail.is_none() && text::only_emoji(&blocks);
-        if let Some(s) = tail {
-            let run = Run { text: format!(" {s}"), st: 0, span: None };
+        if let Some(run) = tail {
             match blocks.last_mut() {
                 Some(b) if b.kind == Kind::Para => b.runs.push(run),
                 _ => blocks.push(text::Block { kind: Kind::Small, runs: vec![run] }),
@@ -2073,25 +2128,53 @@ impl App {
             let (size, col, dx) = match b.kind {
                 Kind::Head(1) => (base * 1.6, c.bright, 0),
                 Kind::Head(2) => (base * 1.35, c.bright, 0),
-                Kind::Head(_) => (base * 1.15, c.bright, 0),
+                Kind::Head(3) => (base * 1.15, c.bright, 0),
+                Kind::Head(_) => (base, c.bright, 0),
                 Kind::Small => (base * 0.82, c.muted, 0),
                 Kind::Quote => (base, c.muted, self.px(12.0)),
+                Kind::Alert(_) => (base, c.text, self.px(12.0)),
+                Kind::Item(depth) => {
+                    y = self.list_item(out, &b.runs, depth, Rect::new(x, y, w, 0), guild);
+                    continue;
+                }
+                Kind::Table(head) => {
+                    y = self.table_row(out, &b.runs, head, Rect::new(x, y, w, 0), guild);
+                    continue;
+                }
                 Kind::Code => (base * 0.94, c.code_text, self.px(10.0)),
                 Kind::Para => (base, c.text, 0),
             };
-            let tb = self.rich(&b.runs, size, col, w - 2 * dx, guild, big);
+            let copy = if b.kind == Kind::Code
+                && !b.runs.iter().any(|r| matches!(r.span, Some(Span::Hidden(_) | Span::Spoiler)))
+            {
+                self.sign_w(Sign::CopyCode).min((w - 2 * dx) / 2).max(0)
+            } else {
+                0
+            };
+            let tb = self.rich(&b.runs, size, col, w - 2 * dx - copy, guild, big);
             let (tw, th) = (tb.w, tb.h);
             match b.kind {
                 Kind::Code => {
                     let p = self.px(8.0);
-                    let r = Rect::new(x, y + gap / 2, w.min((tw + 2 * dx).max(self.px(120.0))), th + 2 * p);
+                    let r = Rect::new(x, y + gap / 2, w.min((tw + 2 * dx + copy).max(self.px(120.0))), th + 2 * p);
                     out.push(Part { r, k: Pk::Box(c.border, c.code_bg, self.px(t.shape.radius as f32)), act: None });
                     out.push(Part { r: Rect::new(x + dx, r.y + p, tw, th), k: Pk::Text(tb, col), act: None });
+                    if copy > 0 {
+                        let code: String = b.runs.iter().map(|r| r.text.as_str()).collect();
+                        let button =
+                            Rect::new(r.right() - copy - gap, r.y + gap, copy, self.px(28.0).min(r.h - 2 * gap));
+                        out.push(Part {
+                            r: button,
+                            k: Pk::CopyCode,
+                            act: Some(Act::CopyCode(text::clean(&code).as_ref().into())),
+                        });
+                    }
                     y = r.bottom() + gap;
                 }
-                Kind::Quote => {
+                Kind::Quote | Kind::Alert(_) => {
                     let bar = Rect::new(x, y, self.px(3.0), th);
-                    out.push(Part { r: bar, k: Pk::Box(c.accent, c.accent, 0), act: None });
+                    let tint = if b.kind == Kind::Alert(true) { c.danger } else { c.accent };
+                    out.push(Part { r: bar, k: Pk::Box(tint, tint, 0), act: None });
                     out.push(Part { r: Rect::new(x + dx, y, tw, th), k: Pk::Text(tb, col), act: None });
                     y += th;
                 }
@@ -2174,15 +2257,19 @@ impl App {
         y + mh + self.px(6.0)
     }
 
-    fn embed(&mut self, out: &mut Vec<Part>, e: &Embed, x: i32, y: i32, w: i32, guild: Id) -> i32 {
+    fn embed(&mut self, out: &mut Vec<Part>, e: &Embed, group: &embeds::Gallery, at: Rect, guild: Id) -> i32 {
+        let (x, y, w) = (at.x, at.y, at.w);
         let t = self.theme.clone();
         let c = &t.colors;
         // Fluxer could not read a picture that has no size, so there is
         // nothing to show for it.
-        let usable = |m: &Option<Media>| m.clone().filter(|m| !m.proxy_url.is_empty() && m.width > 0 && m.height > 0);
+        let usable = |m: &Option<Media>| m.as_ref().filter(|m| embeds::usable(m)).cloned();
         let bare = e.title.is_empty() && e.description.is_empty();
         // Fluxer passes films on, so that the other site doesn't learn who watches.
         let film = usable(&e.video).filter(|m| m.content_type.starts_with("video/")).map(|m| m.proxy_url);
+        if group.active() && e.kind == "image" && bare {
+            return self.gallery(out, group, x, y, w.min(self.px(480.0)));
+        }
         if e.kind == "gifv" || (e.kind == "image" && bare) {
             // The still or animated thumbnail is far cheaper than its video.
             if let Some(m) = usable(&e.thumbnail).or_else(|| usable(&e.image)) {
@@ -2208,7 +2295,11 @@ impl App {
         let (video, image, thumb) = (usable(&e.video), usable(&e.image), usable(&e.thumbnail));
         // A lone thumbnail sits beside the text, except on articles.
         let small = thumb.clone().filter(|_| {
-            video.is_none() && image.is_none() && !matches!(e.kind.as_str(), "article" | "image" | "video")
+            !group.active()
+                && iw >= self.px(200.0)
+                && video.is_none()
+                && image.is_none()
+                && !matches!(e.kind.as_str(), "article" | "image" | "video")
         });
         let mut low = 0;
         if let Some(m) = &small {
@@ -2224,10 +2315,12 @@ impl App {
             iw -= tw + p;
         }
         if let Some(n) = e.provider.as_ref().filter(|n| !n.name.is_empty()) {
+            let width = self.tw(&n.name, Face::MsgSmall).min(iw);
+            let act = crate::web(&n.url).then(|| self.leads(false, &n.url));
             out.push(Part {
-                r: Rect::new(ix, iy, iw, lh),
-                k: Pk::Label(n.name.clone(), Face::MsgSmall, c.muted),
-                act: None,
+                r: Rect::new(ix, iy, width, lh),
+                k: Pk::Label(n.name.clone(), Face::MsgSmall, if act.is_some() { c.link } else { c.muted }),
+                act,
             });
             iy += lh;
         }
@@ -2243,7 +2336,8 @@ impl App {
                 out.push(Part { r: Rect::new(ix, iy, lh, lh), k: Pk::Pic(req, lh * self.round() / 100), act: None });
                 nx += lh + gap;
             }
-            let runs = [Run { text: n.name.clone(), st: text::BOLD, span: None }];
+            let span = crate::web(&n.url).then(|| Span::Link(n.url.clone()));
+            let runs = [Run { text: n.name.clone(), st: text::BOLD, span }];
             let tb = self.rich(&runs, t.fonts.size, c.text, iw - (nx - ix), guild, false);
             let (tw, th) = (tb.w, tb.h);
             out.push(Part { r: Rect::new(nx, iy, tw, th), k: Pk::Text(tb, c.text), act: None });
@@ -2266,11 +2360,11 @@ impl App {
             }
             iy = self.markup(out, &d, ix, iy, iw, guild, None) + gap;
         }
-        for f in e.fields.iter().take(25) {
-            iy = self.markup(out, &format!("**{}**", f.name), ix, iy, iw, guild, None);
-            iy = self.markup(out, &f.value, ix, iy, iw, guild, None) + gap;
-        }
-        if small.is_none() {
+        let fields = &e.fields[..e.fields.len().min(25)];
+        iy = self.embed_fields(out, fields, Rect::new(ix, iy, iw, 0), guild);
+        if group.active() {
+            iy = self.gallery(out, group, ix, iy, iw);
+        } else if small.is_none() {
             let is_video = video.is_some() || e.kind == "video";
             if let Some(m) = image.or(thumb) {
                 let open = film.as_ref().unwrap_or(if e.url.is_empty() { &m.url } else { &e.url });
@@ -2285,8 +2379,17 @@ impl App {
             foot += &format!("{} at {}", crate::day_name(s), self.cfg.display.clock(s));
         }
         if !foot.is_empty() {
-            out.push(Part { r: Rect::new(ix, iy, iw, lh), k: Pk::Label(foot, Face::MsgSmall, c.muted), act: None });
-            iy += lh;
+            let mut nx = ix;
+            if let Some(icon) = e.footer.as_ref().map(|n| &n.proxy_icon_url).filter(|s| !s.is_empty()) {
+                let req = ImgReq { url: sized(icon, lh as u32, false), w: lh as u32, h: lh as u32, animate: false };
+                out.push(Part { r: Rect::new(nx, iy, lh, lh), k: Pk::Pic(req, lh * self.round() / 100), act: None });
+                nx += lh + gap;
+            }
+            let runs = [Run { text: foot, st: 0, span: None }];
+            let tb = self.rich(&runs, t.fonts.size * 0.82, c.muted, iw - (nx - ix), guild, false);
+            let r = Rect::new(nx, iy, tb.w, tb.h);
+            iy += tb.h.max(lh);
+            out.push(Part { r, k: Pk::Text(tb, c.muted), act: None });
         }
         iy = iy.max(low);
         let h = iy - y + self.px(8.0);
@@ -2310,7 +2413,7 @@ impl App {
         mut y: i32,
         w: i32,
         guild: Id,
-        tail: Option<&str>,
+        tail: Option<Run>,
         // The channel and message, unless it was forwarded from elsewhere.
         at: Option<(Id, Id)>,
     ) -> i32 {
@@ -2319,14 +2422,14 @@ impl App {
         // A message that is only the link of its own GIF or picture shows
         // just the picture.
         // Standalone embeds can be the entire message, for example a bot announcement.
-        let previews = self.cfg.display.previews || s.content.is_empty();
+        let previews = s.flags & SUPPRESS_EMBEDS == 0 && (self.cfg.display.previews || s.content.is_empty());
         let only = previews
             && s.embeds.len() == 1
             && matches!(s.embeds[0].kind.as_str(), "gifv" | "image")
             && !s.content.trim().contains(char::is_whitespace)
             && s.content.trim().starts_with("http");
-        if !only && (!s.content.is_empty() || tail.is_some()) {
-            y = self.markup(out, &s.content, x, y, w, guild, tail) + self.px(2.0);
+        if !only && !s.content.is_empty() || tail.is_some() {
+            y = self.markup(out, if only { "" } else { &s.content }, x, y, w, guild, tail) + self.px(2.0);
         }
         for a in &s.attachments {
             let k = &a.media.content_type;
@@ -2386,8 +2489,12 @@ impl App {
             }
         }
         for (n, e) in s.embeds.iter().enumerate().filter(|_| previews) {
+            let Some(group) = embeds::Gallery::group(&s.embeds, n, at) else { continue };
             let from = out.len();
-            y = self.embed(out, e, x, y + self.px(2.0), w, guild);
+            y = self.embed(out, e, &group, Rect::new(x, y + self.px(2.0), w, 0), guild);
+            if group.active() {
+                continue;
+            }
             let media = [&e.image, &e.video, &e.thumbnail].into_iter().flatten().next();
             let url = if e.kind == "gifv" { &e.url } else { media.map_or(&e.url, |m| &m.url) };
             self.star(out, from, || match at {
@@ -2426,7 +2533,8 @@ impl App {
             let col = self.d.guild(guild).and_then(|g| g.color_of(r.author.id));
             (self.d.user_name(r.author.id, guild), col)
         };
-        let said = crate::polls::brief(r).unwrap_or_else(|| text::plain(&r.content, &|s| self.d.mention(s, guild).0));
+        let said =
+            crate::polls::brief(r).unwrap_or_else(|| text::plain(r.displayed(), &|s| self.d.mention(s, guild).0));
         let mut s: String = self.veil(&said).split_whitespace().collect::<Vec<_>>().join(" ");
         if s.is_empty() {
             let kinds = r.attachments.iter().map(|a| a.media.content_type.split('/').next().unwrap_or(""));
@@ -2626,7 +2734,7 @@ impl App {
             }
             if nx + gap + sw <= x + w {
                 let r = Rect::new(nx + gap, y, sw + 1, h);
-                out.push(Part { r, k: Pk::Label(when, Face::MsgSmall, c.muted), act: None });
+                out.push(Part { r, k: Pk::Clock(when, unix_secs(m.id)), act: None });
                 nx = r.right();
             }
             // Let short headers share the first line. Keep media and long names full width.
@@ -2644,11 +2752,15 @@ impl App {
                 y += h;
             }
         }
-        let tail = m.edited_timestamp.is_some().then_some("(edited)");
+        let tail = m.edited_timestamp.as_deref().map(|s| Run {
+            text: " (edited)".into(),
+            st: 0,
+            span: iso_secs(s).map(Span::Edited),
+        });
         let own = Snapshot {
             flags: m.flags,
-            content: m.content.clone(),
-            embeds: if m.previews_hidden() { Vec::new() } else { m.embeds.clone() },
+            content: m.displayed().into(),
+            embeds: if m.source_deleted() || m.previews_hidden() { Vec::new() } else { m.embeds.clone() },
             attachments: m.attachments.clone(),
             stickers: m.stickers.clone(),
         };
@@ -3069,7 +3181,7 @@ impl App {
         let size = t.fonts.size * self.scale * self.cfg.size(Sz::Text);
         for m in &s.hits[self.lay.found.0.len().min(s.hits.len())..] {
             let said =
-                crate::polls::brief(m).unwrap_or_else(|| text::plain(&m.content, &|s| self.d.mention(s, guild).0));
+                crate::polls::brief(m).unwrap_or_else(|| text::plain(m.displayed(), &|s| self.d.mention(s, guild).0));
             let mut body = self.veil(&said).into_owned();
             if body.trim().is_empty() {
                 body = match (m.attachments.first(), m.embeds.first()) {
@@ -3395,7 +3507,8 @@ impl App {
             head(&mut out, &mut y, &format!("Local time {there}"));
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
             let left = 60_000 - now.as_millis() as u64 % 60_000;
-            self.minute = Some(Instant::now() + Duration::from_millis(left));
+            let wake = Instant::now() + Duration::from_millis(left);
+            self.minute = Some(self.minute.map_or(wake, |t| t.min(wake)));
         }
         head(&mut out, &mut y, &format!("On Fluxer since {}", crate::date(unix_secs(user))));
         if let Some(j) = pr.guild_member.as_ref().and_then(|m| iso_secs(&m.joined_at)) {

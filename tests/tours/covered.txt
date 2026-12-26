@@ -1,0 +1,24 @@
+size 1100 740
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 1000
+type Keep quiet ||<@1003> <:nod:5004> [the answer](https://example.org) @here||
+key enter
+wait 900
+shot covered.png
+theme page
+wait 300
+check hidden
+shot covered-page.png
+press Spoiler($mine)
+wait 600
+move -1 -1
+check shown
+shot uncovered-page.png
+theme dusk
+wait 300
+shot uncovered-dusk.png

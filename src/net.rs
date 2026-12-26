@@ -282,6 +282,8 @@ pub enum At {
     /// Centred on the read boundary, targeting the message just after it.
     Unread(Id),
     Return(Id, i32),
+    /// From the first possible ID on this local day up to the next midnight.
+    Day(Id, Id),
 }
 
 pub enum Clip {
