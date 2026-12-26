@@ -1,0 +1,53 @@
+size 1160 800
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 900
+type channel draft
+press Profile(1002)
+wait 600
+press CardField
+type !fail
+key enter
+wait 500
+toast failed
+hover CardSend
+key ctrl+a
+type meet at noon
+shot profile-writing.png
+press FullProfile(1002)
+theme dusk
+shot profile-full.png
+press CardSend
+key enter
+wait 600
+check sent
+toast retried
+where stayed
+text original
+theme page
+shot profile-sent.png
+press Message(1002)
+wait 600
+where opened
+type follow up
+key enter
+wait 500
+key ctrl+k
+type gen
+key enter
+wait 600
+press Profile(1005)
+wait 500
+paste first note
+key shift+enter
+type second line
+key enter
+wait 600
+where another
+press Message(1005)
+wait 600
+where new

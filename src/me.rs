@@ -876,7 +876,7 @@ impl App {
         let name = Some((user.display().to_string(), f.guild));
         let profile = Profile { user, user_profile, guild_member_profile: there, ..Default::default() };
         let data = Some(Ok(Box::new(profile)));
-        let sheet = Sheet { user: self.d.me.id, at: (0, 0), full: false, tab: 0, scroll: 0.0, data };
+        let sheet = Sheet { user: self.d.me.id, at: (0, 0), full: false, tab: 0, scroll: 0.0, data, quick: None };
         self.preview_card(cv, r, &sheet, name);
     }
 

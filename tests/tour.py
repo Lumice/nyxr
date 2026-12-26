@@ -57,6 +57,9 @@ EXPECT = {
     "handy": [r'log over lower: the second of two', r'log over upper half: the second of two', r'log over left it: (?!the second)', r'DELETE /channels/\d+/messages/\d+ ',
               r'log faces at first: \d+ emoji \["unicode:thumbsup", "unicode:heart", "custom:\d+:\d+"\] stickers \[\]', r'log faces one more: .*"unicode:grinning"\]',
               r'log faces as before: .*"custom:\d+:\d+"\] ', r'log faces sticker: .*stickers \[\d+\]', r'log faces round: 50 ', r'log faces square: 0 '],
+    "profile-message": [r'log toast failed: Not sent to Teddy', r'log toast retried: $', r'log where stayed: general', r'log composer original: "channel draft"',
+                        r'log where opened: Teddy', r'POST /users/@me/channels .*"recipient_id": "1005"',
+                        r'log where another: general', r'log where new: Sasha', r'POST /channels/\d+/messages .*"content": "first note\\nsecond line"'],
     "chat-pins": [r'PUT /users/@me/channels/\d+/pin ', r'DELETE /users/@me/channels/\d+/pin ',
                   r'DELETE /channels/\d+ ', r'log where closed: unknown channel', r'log where reopened: Teddy',
                   r'log composer draft: "See you soon"'],
@@ -419,6 +422,11 @@ def run(tour, binary, out, verbose=False, server_args=()):
         bad.append("the recent search did not run again")
     if tour.stem == "recording" and sum("voice-message.ogg" in s and s.startswith("POST ") for s in sent) != 1:
         bad.append("expected exactly one voice message")
+    if tour.stem == "profile-message":
+        posts = [(path, body["content"]) for method, path, body in log if method == "POST" and path.endswith("/messages")]
+        if ([text for _, text in posts] != ["!fail", "meet at noon", "follow up", "first note\nsecond line"]
+                or not posts[0][0] == posts[1][0] == posts[2][0] != posts[3][0]):
+            bad.append("a profile message was lost, repeated or sent to the wrong chat")
     if tour.stem == "forward":
         posts = [(x[1], x[2]) for x in log if isinstance(x, list) and x[0] == "POST" and x[1].endswith("/messages")]
         forwards = [(path, body) for path, body in posts if "message_reference" in body]

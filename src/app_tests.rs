@@ -624,6 +624,28 @@ fn pins_leave_with_their_channel() {
 }
 
 #[test]
+fn profile_messages_are_private_and_stop_when_blocked() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.set_editor("in the channel");
+    d.a.act(Act::Profile(MIRA));
+    d.paint();
+    d.a.typed("in private");
+    d.paint();
+    assert!(d.a.hits.iter().any(|h| matches!(h.act, Act::CardSend)));
+    d.on(Ev::Bond(MIRA, Some(from(json!({"id": MIRA, "type": 2})))));
+    d.paint();
+    assert!(!d.a.hits.iter().any(|h| matches!(h.act, Act::CardField | Act::CardSend)));
+    let before = d.a.nonce;
+    d.a.card_send();
+    assert_eq!(d.a.nonce, before);
+    d.a.act(Act::Close);
+    assert_eq!(d.a.chan, GENERAL);
+    assert_eq!(d.a.ed_string(), "in the channel");
+    assert!(!d.a.can_write_card(ME));
+}
+
+#[test]
 fn the_clock_of_a_profile_goes_on() {
     let mut d = desk();
     d.a.act(Act::FullProfile(MIRA));

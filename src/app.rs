@@ -254,6 +254,8 @@ pub enum Act {
     ProfileTab(u8),
     /// Opens or creates the direct message with someone.
     Message(Id),
+    CardField,
+    CardSend,
     Size(Sz, i32),
     /// Shows or hides who is in this channel.
     People,
@@ -465,6 +467,7 @@ pub struct Sheet {
     pub tab: u8,
     pub scroll: f32,
     pub data: Option<Result<Box<Profile>, String>>,
+    pub quick: Option<Box<crate::direct::card::Quick>>,
 }
 
 /// How long the loaded history gets by messages that arrive while someone
@@ -2931,6 +2934,7 @@ impl App {
                     self.all();
                 }
             }
+            Ev::CardReply(r) => self.card_reply(r),
             Ev::Profile { user, guild, res } => {
                 if let Ok(p) = &res {
                     self.d.users.insert(user, p.user.clone());
@@ -4091,12 +4095,13 @@ impl App {
             Act::Profile(user) | Act::FullProfile(user) | Act::Viewer(user) => {
                 let guild = self.guild_of(self.chan);
                 self.under = None;
-                let old = match self.popup.take() {
-                    Some(Popup::Profile(s)) if s.user == user => s.data,
-                    _ => None,
+                let (old, quick) = match self.popup.take() {
+                    Some(Popup::Profile(s)) if s.user == user => (s.data, s.quick),
+                    _ => (None, None),
                 };
                 let known = old.is_some();
-                self.popup = Some(Popup::Profile(Sheet { user, at: self.mouse, full, tab: 0, scroll: 0.0, data: old }));
+                self.popup =
+                    Some(Popup::Profile(Sheet { user, at: self.mouse, full, tab: 0, scroll: 0.0, data: old, quick }));
                 if known {
                     return self.all();
                 }
@@ -4106,6 +4111,8 @@ impl App {
                 }
                 self.net.side(move |h| Some(Ev::Profile { user, guild, res: h.get(&path).map(Box::new) }));
             }
+            Act::CardField => self.card_click(),
+            Act::CardSend => self.card_send(),
             Act::Message(user) => {
                 (self.popup, self.under) = (None, None);
                 let dm = |c: &&Channel| c.kind == 1 && c.recipients.first().is_some_and(|u| u.id == user);
@@ -4917,6 +4924,7 @@ impl App {
         match &mut self.popup {
             Some(Popup::Ask(a)) => a.q += &line,
             Some(Popup::Note(f)) => f.paste(&t),
+            Some(Popup::Profile(Sheet { quick: Some(q), .. })) => q.paste(&t),
             Some(Popup::Case(_)) => return self.case_paste(&line),
             Some(Popup::Admin(a)) if a.page.searches() => {
                 a.q += &line;
@@ -4995,6 +5003,9 @@ impl App {
         }
         if matches!(self.popup, Some(Popup::Note(_))) {
             return self.note_key(&e);
+        }
+        if matches!(self.popup, Some(Popup::Profile(_))) {
+            return self.card_key(&e);
         }
         if self.form().is_some() {
             return self.form_key(e);

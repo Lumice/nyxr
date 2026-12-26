@@ -129,7 +129,7 @@ fn write_private(text: &str) -> std::io::Result<()> {
 
 /// Both POST and PATCH return the saved message. A broken response proves
 /// nothing about delivery. Keep the nonce in case the person tries again.
-fn receipt(data: Vec<u8>) -> Result<Box<Message>, String> {
+pub(crate) fn receipt(data: Vec<u8>) -> Result<Box<Message>, String> {
     serde_json::from_slice::<Box<Message>>(&data)
         .ok()
         .filter(|m| m.id != 0 && m.channel_id != 0 && m.author.id != 0)

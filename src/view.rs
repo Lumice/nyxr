@@ -3662,7 +3662,9 @@ impl App {
         let w = self.px(if s.full { 620.0 } else { 330.0 }).min(sw - if s.full { 4 * m } else { 0 });
         let (out, y) = self.profile_parts(s, w, None);
         let y = y + self.px(8.0);
-        let foot = self.px(if s.full { 56.0 } else { 52.0 });
+        let buttons = self.px(if s.full { 56.0 } else { 52.0 });
+        let quick = self.can_write_card(user);
+        let foot = buttons + if quick { self.px(60.0) } else { 0 };
         let (at, full) = (s.at, s.full);
         // A page has a steady height, so switching tabs doesn't move it.
         let steady = self.px(720.0).min(sh - 4 * m);
@@ -3716,7 +3718,11 @@ impl App {
         if user == self.d.me.id {
             acts.push(("Edit profile", Act::Settings(crate::me::Page::Profile)));
         } else {
-            acts.push(("Message", Act::Message(user)));
+            if quick {
+                let field = Rect::new(r.x + 2 * m, r.bottom() - foot + m, r.w - 4 * m, foot - buttons - m);
+                self.card_field(cv, s, field);
+            }
+            acts.push(("Open chat", Act::Message(user)));
         }
         if !s.full {
             acts.push(("Full profile", Act::FullProfile(user)));
@@ -3733,6 +3739,11 @@ impl App {
             }));
         }
         if s.full && user != self.d.me.id {
+            if !self.cfg.streamer
+                && !self.hits.iter().any(|h| matches!(h.act, Act::EditNote(_)) && h.r.h >= self.px(16.0))
+            {
+                acts.push(("Private note", Act::EditNote(user)));
+            }
             acts.push(("More", Act::PersonMenu(user)));
         }
         if y > r.h - foot {
@@ -3742,7 +3753,7 @@ impl App {
         }
         let gap = self.px(4.0);
         let k = self.px(32.0);
-        let mut b = Rect::new(r.x + self.px(if s.full { 24.0 } else { 16.0 }), r.bottom() - foot + m, 0, k);
+        let mut b = Rect::new(r.x + self.px(if s.full { 24.0 } else { 16.0 }), r.bottom() - buttons + m, 0, k);
         let end = r.right() - 2 * m - if s.full { k + gap } else { 0 };
         let labels: i32 = acts.iter().map(|(label, _)| self.tw(label, Face::Ui)).sum();
         let mut pad = ((end - b.x + gap - labels) / acts.len() as i32 - gap).min(self.px(20.0));
