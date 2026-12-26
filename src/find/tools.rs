@@ -93,6 +93,8 @@ impl App {
         let Some(s) = &mut self.search else { return };
         match action {
             Tool::Filters => {
+                s.offers.clear();
+                s.pick = None;
                 let mut menu = Vec::new();
                 let parts = words(&s.q);
                 for (name, token) in QUICK {
