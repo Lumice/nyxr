@@ -674,11 +674,16 @@ impl App {
         let mut r = a.req.clone();
         let q = a.q.trim();
         if a.field == "jump_date" {
+            const FORMAT: &str = "Write a date as 2026-12-31, today or yesterday.";
+            const EMPTY: &str = "No messages on that date.";
             let Some((start, end)) = crate::find::day(&q.to_lowercase()) else {
-                return self.say("Write a date as 2026-12-31, today or yesterday.");
+                return self.say(FORMAT);
             };
             if start > crate::now() || first_id(end) == 0 {
-                return self.say("No messages on that date.");
+                return self.say(EMPTY);
+            }
+            if self.toast.as_ref().is_some_and(|(s, _)| matches!(s.as_str(), FORMAT | EMPTY)) {
+                self.toast = None;
             }
             self.popup = None;
             self.load(crate::net::At::Day(first_id(start), first_id(end)));

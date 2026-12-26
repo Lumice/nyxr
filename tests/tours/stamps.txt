@@ -31,7 +31,6 @@ shot times-page.png
 move -1 -1
 theme dusk
 key up
-key end
 type .
 key enter
 wait 900

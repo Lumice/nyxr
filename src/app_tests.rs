@@ -331,6 +331,15 @@ fn message_actions_follow_type_and_deleted_announcement_flags() {
 fn jump_to_date_keeps_the_old_page_if_the_day_was_empty() {
     let mut d = desk();
     d.open(GENERAL, 990..1001);
+    d.a.act(Ask::jump_to_date().1);
+    let Some(Popup::Ask(a)) = &mut d.a.popup else { panic!() };
+    a.q = "2026-02-31".into();
+    d.a.answer();
+    assert!(d.a.toast.is_some());
+    let Some(Popup::Ask(a)) = &mut d.a.popup else { panic!() };
+    a.q = "today".into();
+    d.a.answer();
+    assert!(d.a.toast.is_none() && d.a.popup.is_none());
     let at = At::Day(300, 400);
     d.a.load(at);
     d.page(at, 400..425);
