@@ -721,21 +721,20 @@ impl App {
             self.txt(cv, hint, view.x, y + label / 2, fw, Face::Small, c.muted);
             y += self.px(24.0);
         }
-        for (name, which, has) in [
-            ("Picture", "avatar", !f.was.user.avatar.is_empty()),
-            ("Banner", "banner", !f.was.profile.banner.is_empty()),
-        ]
-        .into_iter()
-        .take(1 + usize::from(f.banner))
+        let avatar = !f.was.user.avatar.is_empty();
+        let banner = f.banner && !f.was.profile.banner.is_empty();
+        let bw = self.px(84.0).min(fw / 3);
+        let change = view.x + fw - if avatar || banner { 2 * bw } else { bw };
+        for (name, which, has) in
+            [("Picture", "avatar", avatar), ("Banner", "banner", banner)].into_iter().take(1 + usize::from(f.banner))
         {
             let h = self.px(30.0);
             self.txt(cv, name, view.x, y + h / 2, fw / 3, Face::Ui, c.text);
-            let (cw, rw) = (self.px(84.0), self.px(84.0));
-            let b = Rect::new(view.x + fw - cw - if has { rw } else { 0 }, y, cw, h);
+            let b = Rect::new(change, y, bw, h);
             self.button_in(cv, view, b, "Change", Act::Picture(which));
             if has {
                 let act = Act::NoPicture(which, false);
-                self.button_in(cv, view, Rect::new(b.right(), y, rw, h), "Remove", act);
+                self.button_in(cv, view, Rect::new(b.right(), y, bw, h), "Remove", act);
             }
             y += self.px(34.0);
         }

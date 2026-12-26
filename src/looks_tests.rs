@@ -212,3 +212,20 @@ fn empty_picker_explains_the_blank_grid() {
         assert!(middle.iter().any(|row| row[440..660].iter().any(|&p| p != row[400])));
     }
 }
+
+#[test]
+fn profile_picture_actions_line_up_even_when_only_one_can_be_removed() {
+    let mut d = desk();
+    d.a.popup = Some(Popup::Settings { page: me::Page::Profile, scroll: 0.0 });
+    let mut account = Account::default();
+    account.user.avatar = "picture".into();
+    d.a.edits = Some(d.a.form_for(account));
+    for (width, scale) in [(1180, 1.0), (800, 1.5), (420, 2.0)] {
+        d.a.resize(width, 740, scale);
+        d.paint();
+        on_screen(&d);
+        let changes: Vec<_> = d.a.hits.iter().filter(|h| matches!(h.act, Act::Picture(_))).collect();
+        assert_eq!(changes.len(), 2);
+        assert_eq!(changes[0].r.x, changes[1].r.x);
+    }
+}
