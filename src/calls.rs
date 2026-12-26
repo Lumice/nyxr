@@ -337,12 +337,15 @@ impl App {
     }
 
     pub fn choose_share(&mut self) {
-        let Some(c) = &self.voice.call else { return };
-        if !cfg!(any(windows, target_os = "linux")) && !self.headless {
-            return self.share_screen(false, c.chan, c.no);
-        }
         if !self.may_share() {
             return self.say("You can't share a screen here.");
+        }
+        let Some(c) = &self.voice.call else { return };
+        if !c.live || self.offline.is_some() {
+            return self.say("Wait for the call to connect.");
+        }
+        if !cfg!(any(windows, target_os = "linux")) && !self.headless {
+            return self.share_screen(false, c.chan, c.no);
         }
         #[cfg(windows)]
         if !self.headless && !crate::os::can_share_sound() {
@@ -1421,6 +1424,19 @@ mod tests {
         assert_eq!(a.voice.talking, [99, a.d.me.id]);
         a.voice_news(no, News::Again);
         assert!(a.voice.talking.is_empty());
+    }
+
+    #[test]
+    fn share_menu_waits_for_the_call_to_connect() {
+        let (net, _, _) = crate::net::fake("http://127.0.0.1:1".into());
+        let mut a = App::new(net, crate::app::Config::load(), 1.);
+        a.headless = true;
+        a.offline = None;
+        a.d.channels.insert(1, Channel { id: 1, guild_id: 3, kind: 2, ..Default::default() });
+        a.join(1);
+        a.choose_share();
+        assert!(a.popup.is_none());
+        assert_eq!(a.toast.as_ref().map(|t| t.0.as_str()), Some("Wait for the call to connect."));
     }
 
     #[test]
