@@ -8,6 +8,7 @@ impl App {
     pub(crate) fn message_count(&self) -> Option<u64> {
         let near = self.d.max_message.saturating_mul(4) / 5;
         let s = &self.ed_text;
+        // Even a two-character mention grows by less than sixteen times on the wire.
         if (s.len() as u64) < near / 16
             || s.is_empty()
             || (s.len() as u64) < near && self.picked.is_empty() && !s.contains(':')
@@ -33,8 +34,17 @@ impl App {
         true
     }
 
+    fn can_convert(&self) -> bool {
+        // A private command's arguments must never become a channel attachment.
+        let text = self.ed_text.trim_start();
+        let body = super::silent_content(text).unwrap_or(text);
+        self.editing.is_none()
+            && (self.in_forum() || !body.starts_with('/'))
+            && self.ed_count.is_some_and(|used| used > self.d.max_message)
+    }
+
     pub(crate) fn attach_text(&mut self) {
-        if self.editing.is_some() || self.ed_text.trim().is_empty() {
+        if !self.can_convert() {
             return;
         }
         if let Some(why) = self.no_files() {
@@ -56,7 +66,7 @@ impl App {
 
     /// The right edge left for slow mode and the names of people typing.
     pub(crate) fn count_view(&mut self, cv: &mut Canvas, area: Rect) -> i32 {
-        let Some(used) = self.message_count() else { return area.right() };
+        let Some(used) = self.ed_count else { return area.right() };
         let limit = self.d.max_message;
         let c = self.theme.colors.clone();
         let over = used > limit;
@@ -65,7 +75,7 @@ impl App {
         let w = self.tw(&text, Face::Small).min(area.w);
         let x = area.right() - w;
         self.txt(cv, &text, x, area.y + area.h / 2, w, Face::Small, if over { c.danger } else { c.muted });
-        if over && self.editing.is_none() && self.d.can_attach(self.chan) {
+        if self.can_convert() && self.d.can_attach(self.chan) {
             let name = "Attach text";
             let w = self.tw(name, Face::Small).min((x - gap - area.x).max(0));
             let r = Rect::new(x - gap - w, area.y, w, area.h);

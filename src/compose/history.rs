@@ -113,8 +113,8 @@ impl App {
         let h = &mut self.history;
         push(if redo { &mut h.back } else { &mut h.forward }, current);
         h.run = None;
-        self.replace_editor(&step.text);
         self.picked = step.picked;
+        self.replace_editor(&step.text);
         self.ed.set_selection(step.selection);
         self.ed.set_cursor(step.cursor);
         self.all();

@@ -162,8 +162,8 @@ impl App {
     /// so that a sent message can't come back.
     pub fn unstash(&mut self, chan: Id) {
         let d = self.drafts.remove(&chan).unwrap_or_default();
-        self.set_editor(&d.text);
         (self.picked, self.reply, self.editing) = (d.picked, d.reply, d.editing);
+        self.set_editor(&d.text);
         (self.files, self.aside) = (d.files, d.aside);
     }
 
@@ -183,8 +183,8 @@ impl App {
             return;
         }
         let a = self.aside.take().unwrap_or_default();
-        self.set_editor(&a.text);
         (self.picked, self.reply) = (a.picked, a.reply);
+        self.set_editor(&a.text);
     }
 
     /// Reads the drafts of an earlier run, once, and only this account's.
@@ -425,8 +425,8 @@ impl App {
             (_, true) => p.text,
             _ => format!("{}\n{now}", p.text),
         };
-        self.set_editor(&text);
         self.picked.extend(p.picked);
+        self.set_editor(&text);
         self.reply = p.reply.or(self.reply);
         let after = std::mem::take(&mut self.files);
         for (name, data) in Arc::unwrap_or_clone(p.files) {

@@ -1010,6 +1010,7 @@ pub struct App {
     pub pull_at: Option<Instant>,
     pub ed: Editor<'static>,
     pub ed_text: String,
+    pub ed_count: Option<u64>,
     pub history: crate::compose::History,
     pub drafts: HashMap<Id, Draft>,
     pub drafts_read: bool,
@@ -1169,6 +1170,7 @@ impl App {
             popup: None,
             ed,
             ed_text: String::new(),
+            ed_count: None,
             history: Default::default(),
             drafts: HashMap::new(),
             drafts_read: false,
@@ -1448,6 +1450,7 @@ impl App {
         self.ed.shape_as_needed(&mut self.fonts.fs, false);
         self.ed.with_buffer(|b| self.fonts.learn(b));
         self.ed_text = s.into();
+        self.ed_count = self.message_count();
         self.awaiting_names = false;
         self.comp = None;
     }
@@ -1463,6 +1466,7 @@ impl App {
         self.ed.shape_as_needed(&mut self.fonts.fs, false);
         self.ed.with_buffer(|b| self.fonts.learn(b));
         self.ed_text = self.ed_string();
+        self.ed_count = self.message_count();
         self.complete();
         if !self.ed_text.trim().is_empty() && self.editing.is_none() && self.chan != 0 && !self.in_forum() {
             let now = Instant::now();
@@ -4544,6 +4548,7 @@ impl App {
             }
             (K::Esc, _) if self.watch_size(false) => {}
             (K::Esc, _) => {
+                self.awaiting_names = false;
                 if self.reply.is_some() || self.editing.is_some() {
                     self.act(Act::CancelCtx);
                 } else {
@@ -4582,7 +4587,7 @@ impl App {
                         self.copy(&t);
                     }
                     let (offered, empty) = (self.comp.is_some(), self.ed_text.is_empty());
-                    let count = self.message_count();
+                    let count = self.ed_count;
                     self.edited();
                     // A change in height moves the conversation. Suggestions also reach above the editor.
                     let same = self.ed.with_buffer(|b| {
@@ -4590,7 +4595,7 @@ impl App {
                         lines <= 9 && lines * b.metrics().line_height as i32 == self.area_ed.h
                     });
                     // The microphone button is only there beside an empty line.
-                    let same = same && empty == self.ed_text.is_empty() && count == self.message_count();
+                    let same = same && empty == self.ed_text.is_empty() && count.is_none() && self.ed_count.is_none();
                     if same && !self.area_ed.empty() && !offered && self.comp.is_none() {
                         self.dirty = self.dirty.union(&self.area_ed);
                     } else {

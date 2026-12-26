@@ -1253,11 +1253,15 @@ fn writing_counts_wire_text_and_keeps_a_failed_conversion() {
     let a = &mut d.a;
     a.d.max_message = 5;
     a.set_editor("abc");
-    assert_eq!(a.message_count(), None);
+    assert_eq!(a.ed_count, None);
     a.set_editor("a\u{1f600}b");
-    assert_eq!(a.message_count(), Some(4));
+    assert_eq!(a.ed_count, Some(4));
+    a.set_editor("/msg @friend private");
+    a.attach_text();
+    assert!(a.files.is_empty());
+    assert_eq!(a.ed_text, "/msg @friend private");
     a.set_editor("@silent abcdef");
-    assert_eq!(a.message_count(), Some(6));
+    assert_eq!(a.ed_count, Some(6));
     a.send();
     assert!(a.pending.is_empty());
     assert_eq!(a.ed_text, "@silent abcdef");
