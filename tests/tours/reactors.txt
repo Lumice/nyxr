@@ -1,0 +1,22 @@
+size 1100 740
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 1100
+type +:nod:
+key enter
+wait 500
+hover React(*nod
+wait 700
+check added
+shot added.png
+theme page
+hover React(*nod
+wait 500
+shot light.png
+press React(*nod
+wait 700
+check removed

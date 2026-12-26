@@ -6,11 +6,11 @@ import struct
 import wave
 
 
-def file():
+def file(seconds=6):
     buf = io.BytesIO()
     with wave.open(buf, "wb") as w:
         w.setparams((1, 2, 8000, 0, "NONE", ""))
-        w.writeframes(b"".join(struct.pack("<h", int(3000 * math.sin(i * 0.3))) for i in range(48000)))
+        w.writeframes(b"".join(struct.pack("<h", int(3000 * math.sin(i * 0.3))) for i in range(8000)) * seconds)
     return buf.getvalue()
 
 

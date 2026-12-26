@@ -1,6 +1,7 @@
 //! A single player for the chat. The worker owns the download and the device.
 //! Dropping the handle stops both, even if the request hasn't returned yet.
 mod decode;
+mod positions;
 mod record;
 mod tempo;
 
@@ -75,11 +76,11 @@ struct Control {
     len: AtomicUsize,
 }
 
-/// Only the last paused file is remembered. The worker and its bytes are released.
+/// Session settings and positions, independent of the decoder and file bytes.
 #[derive(Default)]
 pub struct Listening {
     speed: usize,
-    paused: Option<(String, usize, usize)>,
+    positions: positions::Positions,
 }
 
 pub struct Player {
@@ -164,8 +165,8 @@ fn clock(seconds: u64) -> String {
 
 impl App {
     pub fn stop_audio(&mut self) {
-        self.film = None;
-        self.player = None;
+        self.stop_film();
+        self.stop_sound(false);
         self.recorder = None;
     }
 
@@ -178,11 +179,11 @@ impl App {
     }
 
     fn paused_audio(&self, url: &str) -> Option<(usize, usize)> {
-        self.listening.paused.as_ref().filter(|p| p.0 == url).map(|p| (p.1, p.2))
+        self.listening.position(url).map(|(pos, len)| ((pos * 48) as usize, (len * 48) as usize))
     }
 
     pub fn audio_click(&mut self, url: String, bar: Option<(i32, i32)>) {
-        self.film = None;
+        self.stop_film();
         let take = self.recorder.as_ref().and_then(|r| r.preview());
         if self.recorder.is_some() && take.is_none() {
             return self.say("Stop recording before playing audio.");
@@ -194,14 +195,10 @@ impl App {
             if bar.is_some() {
                 p.ctl.seek.store(seek, Relaxed);
             } else {
-                let (pos, len) = (p.ctl.pos.load(Relaxed), p.ctl.len.load(Relaxed));
-                if !url.is_empty() && pos > 0 && pos < len {
-                    self.listening.paused = Some((url, pos, len));
-                }
-                self.player = None;
+                self.stop_sound(true);
             }
         } else {
-            self.player = None;
+            self.stop_sound(false);
             let (tx, done) = mpsc::channel();
             let ports = self.choice(0).ports;
             let http = self.net.http.clone();
@@ -246,8 +243,8 @@ impl App {
                 (p.pos, p.len) = (pos, len);
             }
             result => {
-                if matches!(result, Ok(Ok(()))) && self.listening.paused.as_ref().is_some_and(|s| s.0 == p.url) {
-                    self.listening.paused = None;
+                if matches!(result, Ok(Ok(()))) {
+                    self.listening.finished(&p.url);
                 }
                 self.player = None;
                 if let Err(e) = result.unwrap_or_else(|_| Err("Try playing it again.".into())) {

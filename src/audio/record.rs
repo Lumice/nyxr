@@ -148,8 +148,7 @@ impl App {
                 {
                     return;
                 }
-                self.film = None;
-                self.player = None;
+                self.stop_audio();
                 let choice = self.choice(0);
                 let seconds = self.max_recording.min(1200);
                 let limit = if self.d.max_file == 0 { u64::MAX } else { self.d.max_file };

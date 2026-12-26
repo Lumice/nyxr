@@ -21,6 +21,8 @@ pub enum Control {
     Seek(Rect),
     Volume(Rect),
 }
+mod float;
+pub use float::Placement;
 mod source;
 pub use source::Source;
 
@@ -54,6 +56,8 @@ pub struct Film {
     original: String,
     channel: crate::model::Id,
     floating: bool,
+    grab: Option<float::Grab>,
+    pub bottom: i32,
     shared: Arc<Shared>,
     pub area: Rect,
     pub drag: Option<Control>,
@@ -201,11 +205,14 @@ impl App {
         self.stop_audio();
         let shared = Arc::new(Shared::default());
         shared.state.lock().unwrap().volume = self.cfg.movie_volume;
+        let resume = self.listening.position(&url);
         let ports = self.choice(0).ports;
         let (http, tx) = (self.net.http.clone(), self.net.tx.clone());
         self.film = Some(Box::new(Film {
             drag: None,
             floating: false,
+            grab: None,
+            bottom: self.size.1,
             channel: self.chan,
             url: url.clone(),
             original,
@@ -213,9 +220,14 @@ impl App {
             area: Rect::default(),
         }));
         spawn("film", move || {
-            let result = Source::fetch(http, url, shared.clone())
-                .and_then(Movie::open)
-                .and_then(|movie| run(movie, ports, &shared, &tx));
+            let result = Source::fetch(http, url, shared.clone()).and_then(Movie::open).and_then(|movie| {
+                if let Some((ms, len)) = resume.filter(|(_, len)| *len == movie.duration as u64) {
+                    let mut s = shared.state.lock().unwrap();
+                    s.duration = len as i64;
+                    s.jump(ms as i64);
+                }
+                run(movie, ports, &shared, &tx)
+            });
             shared.state.lock().unwrap().done = Some(result.is_ok());
             tx(Ev::Film);
             crate::give_back_memory();
@@ -229,6 +241,7 @@ impl App {
         self.dirty = self.dirty.union(&p.area);
         if let Some(ok) = done {
             let p = self.film.take().unwrap();
+            self.listening.finished(&p.url);
             if matches!(self.popup, Some(Popup::Movie)) {
                 self.act(Act::Close);
             }
@@ -236,6 +249,16 @@ impl App {
                 self.act(self.original(&p.original, &p.url, true));
             }
             self.all();
+        }
+    }
+
+    pub fn stop_film(&mut self) {
+        if let Some(p) = self.film.take() {
+            let s = p.shared.state.lock().unwrap();
+            let ms = s.seek.unwrap_or(s.ms);
+            if ms > 0 && s.duration > 0 {
+                self.listening.remember(&p.url, ms as u64, s.duration as u64, false);
+            }
         }
     }
 
@@ -258,7 +281,7 @@ impl App {
 
     pub fn control_film(&mut self, control: Control) {
         if matches!(control, Control::Stop) {
-            self.film = None;
+            self.stop_film();
             if matches!(self.popup, Some(Popup::Movie)) {
                 self.act(Act::Close);
             }
@@ -328,17 +351,14 @@ impl App {
         if matches!(self.popup, Some(Popup::Movie)) {
             return;
         }
-        let (w, h) = self.size;
-        let pad = self.px(12.);
-        let width = self.px(336.).min(w - 2 * pad).min(h * 8 / 9).max(1);
-        let height = width * 9 / 16;
-        let mut r = Rect::new(w - width - pad, (h - height - self.px(96.)).max(pad), width, height);
-        if !r.intersect(&self.cover).empty() {
-            r.x = pad;
+        let r = self.floating_rect();
+        if r.empty() {
+            return;
         }
         cv.fill(r.inset(-self.px(1.)), self.theme.colors.border);
         self.on(r, Act::Block);
         self.film_view(cv, r, r, None, None);
+        self.movie_grip(cv, r);
         let side = self.px(28.);
         let stop = Rect::new(r.right() - side, r.y, side, side);
         cv.fill(stop, self.theme.colors.bg);

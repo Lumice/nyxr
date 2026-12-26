@@ -69,6 +69,16 @@ pub fn copy(s: &str) {
     }
 }
 
+pub fn copy_picture(png: Vec<u8>) -> Result<(), &'static str> {
+    let data = objc2_foundation::NSData::with_bytes(&png);
+    let board = NSPasteboard::generalPasteboard();
+    board.clearContents();
+    board
+        .setData_forType(Some(&data), &NSString::from_str("public.png"))
+        .then_some(())
+        .ok_or("Couldn't copy the picture. Try again.")
+}
+
 pub fn paste(tx: &Tx) {
     // Files copied in Finder come before their names as text.
     let files = copied_files();

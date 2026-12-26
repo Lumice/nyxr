@@ -41,6 +41,22 @@ press Movie(Float
 wait 300
 check floating
 shot floating-page.png
+hold 870 536
+pull 165 130
+release
+wait 200
+floating-video moved
+hold 344 104
+pull 432 104
+release
+wait 200
+floating-video wider
+shot moved.png
+size 470 500
+wait 200
+floating-video narrow
+size 1100 740
+wait 200
 key ctrl+k
 type relay
 key enter
@@ -50,6 +66,7 @@ move 10 10
 wheel -3000
 wait 400
 check floated away
+floating-video away
 shot floating-dusk.png
 press Movie(Large
 key k

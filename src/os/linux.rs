@@ -8,6 +8,7 @@ use std::ffi::c_void;
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 
 pub const NAME: &str = "Linux";
 
@@ -50,37 +51,106 @@ pub fn mpv(u: &str) -> bool {
     mpv_from(&[], u)
 }
 
-pub fn copy(s: &str) {
-    #[cfg(target_os = "linux")]
-    if crate::dnd::copy(s) {
-        return;
+#[derive(Clone)]
+pub enum Selection {
+    Text(Arc<str>),
+    Png(Arc<Vec<u8>>),
+}
+
+impl Selection {
+    pub fn bytes(&self) -> &[u8] {
+        match self {
+            Self::Text(s) => s.as_bytes(),
+            Self::Png(b) => b,
+        }
     }
-    if let Some(mut c) = hand_over(s) {
-        let _ = c.wait();
+
+    fn mime(&self) -> &'static str {
+        match self {
+            Self::Text(_) => "text/plain;charset=utf-8",
+            Self::Png(_) => "image/png",
+        }
     }
 }
 
-/// Leaves text with `wl-copy`, which keeps it when we are gone.
-pub fn hand_over(s: &str) -> Option<std::process::Child> {
-    let mut c =
-        Command::new("wl-copy").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok()?;
-    let _ = c.stdin.take()?.write_all(s.as_bytes());
+pub fn copy(s: &str) {
+    let _ = share(Selection::Text(s.into()));
+}
+
+pub fn copy_picture(png: Vec<u8>) -> Result<(), &'static str> {
+    share(Selection::Png(Arc::new(png)))
+}
+
+fn share(data: Selection) -> Result<(), &'static str> {
+    #[cfg(target_os = "linux")]
+    if crate::dnd::copy(&data) {
+        return Ok(());
+    }
+    let (child, why) = if std::env::var_os("DISPLAY").is_some() {
+        let mut cmd = Command::new("xclip");
+        let target = match data {
+            Selection::Text(_) => "UTF8_STRING",
+            _ => data.mime(),
+        };
+        cmd.args(["-selection", "clipboard", "-in", "-target", target]);
+        (supply(cmd, &data), "Install xclip to copy on X11.")
+    } else {
+        (hand_over(&data), "Install wl-clipboard to copy here.")
+    };
+    let mut child = child.ok_or(why)?;
+    if child.wait().is_ok_and(|s| s.success()) {
+        Ok(())
+    } else {
+        Err("Couldn't copy. Try again.")
+    }
+}
+
+fn supply(mut cmd: Command, data: &Selection) -> Option<std::process::Child> {
+    let mut c = cmd.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok()?;
+    c.stdin.take()?.write_all(data.bytes()).ok()?;
     Some(c)
+}
+
+/// Leaves the selection with wl-copy when the Wayland window closes.
+pub fn hand_over(data: &Selection) -> Option<std::process::Child> {
+    let mut cmd = Command::new("wl-copy");
+    cmd.args(["--type", data.mime()]);
+    supply(cmd, data)
 }
 
 pub fn paste(tx: &Tx) {
     #[cfg(target_os = "linux")]
     match crate::dnd::held() {
-        Some(crate::dnd::Held::Ours(t)) => return tx(Ev::Clipboard(Clip::Text(t.to_string()))),
+        Some(crate::dnd::Held::Ours(Selection::Text(t))) => return tx(Ev::Clipboard(Clip::Text(t.to_string()))),
+        Some(crate::dnd::Held::Ours(Selection::Png(b))) => {
+            return tx(Ev::Clipboard(Clip::File { name: "image.png".into(), data: (*b).clone() }))
+        }
         Some(crate::dnd::Held::Theirs(types)) => return paste_from(tx, &types, crate::dnd::read),
         None => {}
     }
-    let run = |args: &[&str]| Command::new("wl-paste").args(args).stderr(Stdio::null()).output().map(|o| o.stdout);
-    let Ok(types) = run(&["-l"]) else {
-        return tx(Ev::Failed("Pasting needs wl-clipboard installed.".into()));
+    let x = std::env::var_os("DISPLAY").is_some();
+    let run = |mime: Option<&str>| {
+        let mut cmd = if x {
+            let mut c = Command::new("xclip");
+            c.args(["-selection", "clipboard", "-out", "-target", mime.unwrap_or("TARGETS")]);
+            c
+        } else {
+            let mut c = Command::new("wl-paste");
+            if let Some(t) = mime {
+                c.args(["-n", "-t", t]);
+            } else {
+                c.arg("-l");
+            }
+            c
+        };
+        cmd.stderr(Stdio::null()).output().map(|o| o.stdout)
+    };
+    let Ok(types) = run(None) else {
+        let name = if x { "xclip" } else { "wl-clipboard" };
+        return tx(Ev::Failed(format!("Pasting needs {name} installed.")));
     };
     let types: Vec<String> = String::from_utf8_lossy(&types).lines().map(String::from).collect();
-    paste_from(tx, &types, |t| run(&["-n", "-t", t]).ok());
+    paste_from(tx, &types, |t| run(Some(t)).ok());
 }
 
 /// Takes the best of the kinds that the clipboard comes in.

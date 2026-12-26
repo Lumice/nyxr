@@ -78,6 +78,7 @@ pub(crate) enum Pk {
     /// The star on a picture, which shows while the pointer is there.
     Star(Box<Keep>),
     Audio(Box<crate::audio::Clip>),
+    LoadText(Id, String),
     /// The card for an invite code, drawn from what is known by then.
     Invite(String),
     /// The line from someone's picture up to what they answer.
@@ -470,6 +471,7 @@ impl App {
         }
         if let Some(p) = &mut self.film {
             p.area = Rect::default();
+            p.bottom = self.size.1;
         }
         self.check_audience();
         let whole = cv.clip == Rect::new(0, 0, self.size.0, self.size.1);
@@ -1270,7 +1272,10 @@ impl App {
             self.forum_view(cv, Rect::new(area.x, below, area.w, area.h - below));
             if writing {
                 let top = self.composer(cv, area);
-                self.post_head(cv, area, top);
+                let top = self.post_head(cv, area, top);
+                if let Some(p) = &mut self.film {
+                    p.bottom = top;
+                }
                 let top = self.composer(cv, area);
                 self.complete_view(cv, area, top);
             }
@@ -1278,6 +1283,9 @@ impl App {
         }
 
         let top = self.composer(cv, area);
+        if let Some(p) = &mut self.film {
+            p.bottom = top;
+        }
         let list = Rect::new(area.x, below, area.w, (top - below).max(0));
         self.messages_view(cv, list);
         self.complete_view(cv, area, top);
@@ -1998,6 +2006,11 @@ impl App {
                     }
                 }
                 Pk::Centre(s, face, col) => self.centre(cv, s, pr, *face, *col),
+                Pk::LoadText(id, url) => {
+                    if !pr.intersect(&area).empty() && msg != 0 {
+                        self.fetch_text(msg, *id, url);
+                    }
+                }
                 Pk::Audio(clip) => self.audio_view(cv, pr, area, clip, msg),
                 Pk::Invite(code) => self.invite_card(cv, pr, code, area),
                 Pk::Text(b, col) => {
@@ -2539,7 +2552,7 @@ impl App {
                 out.push(Part { r: ir, k: Pk::Label(a.filename.clone(), Face::Ui, c.link), act: None });
                 let sr = Rect::new(ir.x, r.y + self.px(21.0), ir.w, self.px(18.0));
                 out.push(Part { r: sr, k: Pk::Label(bytes(a.size), Face::Small, c.muted), act: None });
-                y = r.bottom() + self.px(6.0);
+                y = self.file_preview(out, a, msg, r) + self.px(6.0);
             }
             if !a.description.is_empty() {
                 let h = self.px(20.0);
@@ -4045,10 +4058,15 @@ impl App {
             (format!("{shown}%"), self.px(64.0), Act::ZoomBy(0)),
             ("+".into(), self.px(32.0), Act::ZoomBy(1)),
         ];
+        if !self.hide_downloads(self.chan) {
+            let label = if w < self.px(500.) { "Copy" } else { "Copy picture" };
+            acts.push((label.into(), self.tw(label, Face::Ui) + self.px(20.), Act::CopyPicture(z.proxy.clone())));
+        }
         // A picture not yet sent has no original to open.
         if !local && !self.hide_downloads(self.chan) {
             let save = Act::Save(z.open.clone(), crate::save::name_in(&z.open));
-            for (s, act) in [("Save", save), ("Open original", self.original(&z.open, &z.proxy, false))] {
+            let open = if w < self.px(500.) { "Open" } else { "Open original" };
+            for (s, act) in [("Save", save), (open, self.original(&z.open, &z.proxy, false))] {
                 acts.push((s.into(), self.tw(s, Face::Ui) + self.px(24.0), act));
             }
         }

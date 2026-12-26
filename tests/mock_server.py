@@ -269,6 +269,14 @@ RELAY = next(c for c in G0["channels"] if c["name"] == "relay")
 E = G0["emojis"]
 
 
+TEXT_FILES = {
+    "sample.big.txt": b"a" * (128 * 1024 + 1),
+    "sample.hidden.txt": b"Spoiler",
+    "sample.txt": b"Bring a map and compass.\nRemember the spare battery.",
+    "sample.rs": b'fn main() {\n    // First, check the weather.\n    let x = 42;\n    if x > 10 {\n        println!("hello");\n    }\n    let y = x + 3;\n    println!("{y}");\n}',
+}
+
+
 def rich(cid):
     a = message(cid, USERS[1], f"Morning <:{E[1]['name']}:{E[1]['id']}> did the relay hold overnight, <@1000>? Notes are in <#{RELAY['id']}> and https://example.org/log/2026", 800, mentions=[ME])
     b = message(cid, USERS[2], "It did. Three things:\n- **bold**, *italic*, ~~gone~~ and `inline code`\n- a ||hidden ending|| here\n> quoted from the manual\n```sh\nsudo relayctl status --all\nuptime 14h\n```", 760, type=19, referenced_message=a)
@@ -695,6 +703,11 @@ class H(BaseHTTPRequestHandler):
                 if path.endswith(".sha256"):
                     data = (hashlib.sha256(data).hexdigest() + "  " + path.split("/")[-1][:-7] + "\n").encode()
                 return self.out(data, kind="application/octet-stream")
+            if path.startswith("/files/sample."):
+                if path.endswith(".big.txt") or path.endswith(".hidden.txt"):
+                    LOG.append("unexpected text attachment download")
+                LOG.append(["GET", path, {}])
+                return self.out(TEXT_FILES[path.split("/")[-1]], kind="text/plain")
             if path == "/files/test.mp4" and "format" not in q:
                 from pathlib import Path
                 data = Path(__file__).with_name("film.mp4").read_bytes()
@@ -714,10 +727,10 @@ class H(BaseHTTPRequestHandler):
                 import mock_audio
                 LOG.append(["GET", path, {}])
                 return self.out(mock_audio.recording, kind="audio/ogg")
-            if path in ("/files/voice.wav", "/files/test.wav"):
+            if path in ("/files/voice.wav", "/files/test.wav", "/files/long.wav"):
                 import mock_audio
                 LOG.append(["GET", path, {}])
-                return self.out(mock_audio.file(), kind="audio/wav")
+                return self.out(mock_audio.file(90 if path.endswith("/long.wav") else 6), kind="audio/wav")
             if path == "/log":
                 return self.out(LOG)
             if "a0" in path or path == "/files/broken":
@@ -901,9 +914,20 @@ class H(BaseHTTPRequestHandler):
             if text == "!role":
                 role = next(x for g in GUILDS if any(c["id"] == m[1] for c in g["channels"]) for x in g["members"] if x["user"] is ME)["roles"][0]
                 threading.Timer(.2, lambda: self.post(message(m[1], USERS[1], f"<@&{role}> the relay is down again, and this message is long enough that it takes more than one line in a window of this size", mention_roles=[role]))).start()
+            if text == "!text-files":
+                for name, data in TEXT_FILES.items():
+                    url = f"{BASE}/files/{name}"
+                    a = dict(id=snow(), filename=name, url=url, proxy_url=url, size=len(data),
+                             content_type="application/octet-stream", flags=8 if "hidden" in name else 0)
+                    self.post(message(m[1], USERS[1], "", attachments=[a]))
             if text == "!movie":
                 clip = dict(pic("test.mp4", 640, 360, "video/mp4"), id=snow(), filename="test.mp4", size=37865)
                 self.post(message(m[1], USERS[1], "Test card", attachments=[clip]))
+            if text == "!long-audio":
+                url = f"{BASE}/files/long.wav"
+                a = dict(id=snow(), filename="long.wav", url=url, proxy_url=url, size=1440044,
+                         content_type="audio/wav", duration="90")
+                self.post(message(m[1], USERS[1], "", attachments=[a]))
             if text == "!audio":
                 import mock_audio
                 for item in mock_audio.messages(BASE, snow, message, m[1], USERS):
@@ -960,17 +984,33 @@ class H(BaseHTTPRequestHandler):
                 x["edited_timestamp"] = "2026-01-01T00:00:00Z"
                 emit("MESSAGE_UPDATE", x)
             return self.out(x)
-        if m := re.fullmatch(r"/channels/(\d+)/messages/(\d+)/reactions/([^/]+)", path):
-            LOG.append([method, path, q])
+        if m := re.fullmatch(r"/channels/(\d+)/messages/(\d+)/reactions/([^/]+)(/@me)?", path):
             name, _, eid = m[3].partition(":")
-            x = next(x for x in MSGS[m[1]] if x["id"] == m[2])
-            r = next(r for r in x["reactions"] if (r["emoji"]["id"] or "") == eid and r["emoji"]["name"] == name)
-            who = ([ME] if r["me"] else []) + USERS[1:]
-            return self.out(who[:min(r["count"], int(q.get("limit", 25)))])
-        if m := re.fullmatch(r"/channels/(\d+)/messages/(\d+)/reactions/([^/]+)/@me", path):
-            name, _, eid = m[3].partition(":")
+            x = next((x for x in MSGS[m[1]] if x["id"] == m[2]), None)
+            if not x:
+                return self.out({"message": "Unknown message"}, 404)
             emoji = {"id": eid or None, "name": name}
-            emit("MESSAGE_REACTION_" + ("ADD" if method == "PUT" else "REMOVE"), {"channel_id": m[1], "message_id": m[2], "user_id": ME["id"], "emoji": emoji})
+            reactions = x["reactions"]
+            r = next((r for r in reactions if r["emoji"]["id"] == emoji["id"] and (eid or r["emoji"]["name"] == name)), None)
+            if not m[4]:
+                LOG.append([method, path, q])
+                # The last reaction can disappear while the tooltip is loading.
+                if r is None:
+                    return self.out([])
+                who = ([ME] if r["me"] else []) + USERS[1:]
+                LOG.append(["REACTORS", path, {"me": r["me"], "count": r["count"]}])
+                return self.out(who[:min(r["count"], int(q.get("limit", 25)))])
+            # Both the gateway and the next GET must see this change.
+            add = method == "PUT"
+            if add != bool(r and r["me"]):
+                if r is None:
+                    r = {"emoji": emoji, "me": False, "count": 0}
+                    reactions.append(r)
+                r["me"] = add
+                r["count"] += 1 if add else -1
+                if not r["count"]:
+                    reactions.remove(r)
+                emit("MESSAGE_REACTION_" + ("ADD" if add else "REMOVE"), {"channel_id": m[1], "message_id": m[2], "user_id": ME["id"], "emoji": emoji})
             return self.out(b"", 204)
         if m := re.fullmatch(r"/channels/(\d+)/messages/(\d+)/ack", path):
             READ.setdefault(m[1], {"id": m[1]}).update(last_message_id=m[2], mention_count=0)

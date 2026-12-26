@@ -155,6 +155,8 @@ pub enum Act {
     Delete(Id),
     CopyText(String),
     CopyCode(Rc<str>),
+    CopyPicture(String),
+    ExpandText(Id, Id),
     /// Saves something or removes it, from a menu and from the star on it.
     Keep(Box<Keep>),
     Star(Box<Keep>),
@@ -793,6 +795,7 @@ pub struct Config {
     pub call_sounds: bool,
     pub message_sounds: bool,
     pub movie_volume: i32,
+    pub video_place: crate::film::Placement,
     pub sound_volume: i32,
     /// How loud people are, in percent, where that isn't 100.
     pub volumes: HashMap<Id, i32>,
@@ -870,6 +873,7 @@ impl Config {
             call_sounds: on("call_sounds"),
             message_sounds: on("message_sounds"),
             movie_volume: loud("video_volume").min(100),
+            video_place: crate::film::Placement::load(&t),
             sound_volume: loud("sound_volume"),
             local_mutes: (t.get("local_mutes").and_then(|v| v.as_array()).into_iter().flatten())
                 .filter_map(|v| v.as_str()?.parse().ok())
@@ -971,6 +975,7 @@ impl Config {
         t.insert("call_sounds".into(), self.call_sounds.into());
         t.insert("message_sounds".into(), self.message_sounds.into());
         t.insert("video_volume".into(), i64::from(self.movie_volume).into());
+        self.video_place.save(&mut t);
         t.insert("sound_volume".into(), i64::from(self.sound_volume).into());
         let on = [("people", self.people), ("animate", self.animate), ("notify", self.notify)];
         t.extend(on.into_iter().chain([("notify_text", self.preview)]).map(|(k, v)| (k.into(), v.into())));
@@ -1100,6 +1105,7 @@ pub struct App {
     /// The open forum, kept while one of its posts is open.
     pub forum: Option<Forum>,
     pub posting: HashMap<Id, threads::Sending>,
+    pub file_text: crate::snippet::Files,
     /// Selected message text, from where the drag began to where it is.
     pub sel: Option<(Spot, Spot)>,
     /// The text on screen, for finding what the pointer is on.
@@ -1374,6 +1380,7 @@ impl App {
             search: None,
             forum: None,
             posting: HashMap::new(),
+            file_text: Default::default(),
             sel: None,
             texts: Vec::new(),
             under: None,
@@ -1944,6 +1951,7 @@ impl App {
         self.group_scroll = 0.0;
         self.typed_at = None;
         self.leave_media();
+        self.file_text = Default::default();
         self.chan = id;
         self.reveal_channel = true;
         if self.search.as_ref().is_some_and(|s| s.focus) {
@@ -2414,6 +2422,8 @@ impl App {
             Ev::Reduced(answer) => self.system_motion(answer),
             Ev::Scheme(dark) => self.system_scheme(dark),
             Ev::Film => self.film_event(),
+            Ev::FileText(msg, id, got) => self.received_text(msg, id, got),
+            Ev::PictureCopied(data) => self.picture_ready(data),
             Ev::Checked(r) => self.checked(r),
             Ev::Discovered(h) => {
                 self.net = Net::start(*h, self.net.tx.clone());
@@ -2454,7 +2464,7 @@ impl App {
                 self.connections = None;
                 self.net.disconnected();
                 self.posting.clear();
-                self.listening = Default::default();
+                self.file_text = Default::default();
                 self.offline = None;
                 self.typing.clear();
                 self.status_at = None;
@@ -2463,6 +2473,7 @@ impl App {
                 self.give_up();
                 self.leave();
                 self.stop_audio();
+                self.listening = Default::default();
                 self.stop_camera();
                 self.stop_sharing();
                 let _ = std::fs::remove_file(token_path());
@@ -3192,6 +3203,7 @@ impl App {
                 self.drafts_written.clear();
                 self.pending.clear();
                 self.posting.clear();
+                self.file_text = Default::default();
                 self.listening = Default::default();
                 self.polls = Default::default();
                 (self.popup, self.under) = (None, None);
@@ -3773,6 +3785,8 @@ impl App {
                 self.copy(&code);
                 self.say("Code copied.");
             }
+            Act::ExpandText(msg, id) => self.expand_text(msg, id),
+            Act::CopyPicture(url) => self.copy_picture(url),
             Act::Keep(k) => self.keep(*k, true),
             Act::Star(k) => match self.stars.find(&k) {
                 Some(id @ 1..) => self.act(Act::AskUnFav(id)),
@@ -4070,6 +4084,7 @@ impl App {
                 self.stop_audio();
                 self.screen = Screen::Leaving;
                 self.posting.clear();
+                self.file_text = Default::default();
                 self.listening = Default::default();
                 self.net.sign_out();
                 self.all();
@@ -4386,6 +4401,9 @@ impl App {
             if short.len() < a.filename.len() {
                 short.push_str("...");
             }
+            if a.copyable(self.revealed.contains(&id)) {
+                items.push((format!("Copy picture {short}"), Act::CopyPicture(a.media.proxy_url.clone())));
+            }
             if a.media.content_type.starts_with("video/") {
                 items.push(("Open in another app".into(), self.original(&a.media.url, &a.media.proxy_url, true)));
             }
@@ -4580,6 +4598,9 @@ impl App {
     /// release, because it may become a text selection.
     pub fn down(&mut self) {
         self.keyboard_end();
+        if self.movie_down() {
+            return;
+        }
         let (x, y) = self.mouse;
         if let Some(Act::Movie(c @ (crate::film::Control::Seek(_) | crate::film::Control::Volume(_)))) =
             self.hit(x, y).map(|h| h.act.clone())
@@ -4632,6 +4653,9 @@ impl App {
 
     /// The pointer moved with the left button down.
     pub fn pull(&mut self) {
+        if self.movie_pull() {
+            return;
+        }
         if let Some(c) = self.film.as_ref().and_then(|p| p.drag) {
             return self.control_film(c);
         }
@@ -4682,6 +4706,9 @@ impl App {
     }
 
     pub fn up(&mut self) {
+        if self.movie_up() {
+            return;
+        }
         if let Some(c) = self.film.as_mut().and_then(|p| p.drag.take()) {
             if matches!(c, crate::film::Control::Volume(_)) {
                 self.cfg.save();
@@ -5127,6 +5154,11 @@ impl App {
         }
         let mut search = false;
         if self.zooming() {
+            if e.ctrl && e.text.eq_ignore_ascii_case("c") && !self.hide_downloads(self.chan) {
+                if let Some(Popup::Zoom(z)) = &self.popup {
+                    return self.copy_picture(z.proxy.clone());
+                }
+            }
             let fitted = matches!(&self.popup, Some(Popup::Zoom(z)) if z.k <= 1.0);
             let step = self.px(80.0) as f32;
             let (dx, dy) = match (e.k, e.text.as_str()) {

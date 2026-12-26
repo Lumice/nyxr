@@ -141,6 +141,12 @@ pub fn run(path: &str) {
                 println!("playback: {frames} advances ({:.1} ms CPU)", crate::os::cpu() - start_cpu);
                 println!("longest event and paint: {:.3} ms", longest.as_secs_f64() * 1000.0);
             }
+            "floating-video" => {
+                let film = a.film.as_ref().expect("a floating video");
+                let r = film.area;
+                assert!(!r.empty() && r.bottom() <= film.bottom && r.intersect(&a.area_ed).empty());
+                println!("log floating video {arg}: {} {} {}", r.x, r.y, r.w);
+            }
             "audio" => println!("log audio {arg}: {}", a.audio_status()),
             "playing" => println!("log playing {arg}: {}", a.anims.len()),
             // Loading takes as long as the machine is busy.

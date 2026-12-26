@@ -103,6 +103,52 @@ fn preferred(has: impl Fn(u32) -> bool) -> Option<u32> {
     [FILES, TEXT].into_iter().find(|f| has(*f))
 }
 
+fn bitmap(png: &[u8]) -> Option<Vec<u8>> {
+    // CF_DIB has the same layout as BMP after the file header.
+    let im = image::load_from_memory_with_format(png, image::ImageFormat::Png).ok()?;
+    let mut out = std::io::Cursor::new(Vec::new());
+    im.write_to(&mut out, image::ImageFormat::Bmp).ok()?;
+    Some(out.into_inner())
+}
+
+fn put_picture(_open: &Open, format: u32, bytes: &[u8]) -> bool {
+    if format == 0 {
+        return false;
+    }
+    // SAFETY: the clipboard is open. It owns this allocation only on success.
+    unsafe {
+        let h = GlobalAlloc(GMEM_MOVEABLE, bytes.len());
+        if h.is_null() {
+            return false;
+        }
+        let p = GlobalLock(h);
+        if !p.is_null() {
+            p.cast::<u8>().copy_from_nonoverlapping(bytes.as_ptr(), bytes.len());
+            GlobalUnlock(h);
+            if !SetClipboardData(format, h).is_null() {
+                return true;
+            }
+        }
+        GlobalFree(h);
+        false
+    }
+}
+
+pub fn copy_picture(png: Vec<u8>) -> Result<(), &'static str> {
+    let bmp = bitmap(&png);
+    let open = Open::new().ok_or("Another program is using the clipboard. Try again.")?;
+    // SAFETY: the clipboard is open, and the format name is null-terminated.
+    let format = unsafe {
+        if EmptyClipboard() == 0 {
+            return Err("Couldn't copy the picture. Try again.");
+        }
+        RegisterClipboardFormatW(wide("PNG").as_ptr())
+    };
+    let a = put_picture(&open, format, &png);
+    let b = bmp.as_ref().is_some_and(|b| put_picture(&open, PICTURE, &b[14..]));
+    (a || b).then_some(()).ok_or("Couldn't copy the picture. Try again.")
+}
+
 pub fn paste(tx: &Tx) {
     let Some(open) = Open::new() else {
         return tx(Ev::Failed("Another program is using the clipboard. Try again.".into()));
@@ -199,6 +245,9 @@ mod tests {
             let px: Vec<[u8; 4]> = im.pixels().map(|p| p.0).collect();
             let want = [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [255, 255, 255, 255]];
             assert_eq!(px, want, "{bits} bits, masks {masks}");
+            let bmp = bitmap(&p).unwrap();
+            let round_trip = png(&bmp[14..]).unwrap();
+            assert_eq!(image::load_from_memory(&round_trip).unwrap().into_rgba8(), im);
         }
         assert!(png(b"no picture").is_none());
     }

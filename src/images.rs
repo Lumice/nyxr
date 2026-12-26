@@ -4,6 +4,7 @@
 //! Anyone can send a file, so what decoding it takes is worked out before it starts.
 
 mod browse;
+mod clipboard;
 
 use crate::canvas::{Img, Rect};
 use crate::net::{Http, Tx};
@@ -44,6 +45,10 @@ fn hash(t: impl Hash) -> u64 {
     let mut h = DefaultHasher::new();
     t.hash(&mut h);
     h.finish()
+}
+
+pub(crate) fn media_key(url: &str) -> u64 {
+    hash(stable(url))
 }
 
 impl ImgReq {
@@ -204,7 +209,17 @@ fn decode(bytes: Vec<u8>, r: &ImgReq, path: &Path) -> Option<Decoded> {
         }
         return Some(Decoded::Anim(Moving { file, first, wait, canvas: canvas as usize, step: step as usize }));
     }
-    let mut rd = image::ImageReader::with_format(Cursor::new(&bytes), kind);
+    still(&bytes, kind, moves, u64::MAX, |im| Some(Decoded::Still(fit(&im, r.w, r.h))))
+}
+
+fn still<R>(
+    bytes: &[u8],
+    kind: ImageFormat,
+    moves: bool,
+    max_pixels: u64,
+    read: impl FnOnce(DynamicImage) -> Option<R>,
+) -> Option<R> {
+    let mut rd = image::ImageReader::with_format(Cursor::new(bytes), kind);
     rd.limits(limits(MOST));
     let d = rd.into_decoder().ok()?;
     let (w, h) = d.dimensions();
@@ -212,15 +227,15 @@ fn decode(bytes: Vec<u8>, r: &ImgReq, path: &Path) -> Option<Decoded> {
         ImageFormat::Gif => 4,
         ImageFormat::WebP if moves => 12,
         ImageFormat::WebP => 5,
-        ImageFormat::Jpeg if progressive(&bytes) => 2 * d.color_type().channel_count() as u64,
+        ImageFormat::Jpeg if progressive(bytes) => 2 * d.color_type().channel_count() as u64,
         _ => 0,
     };
     let need = d.total_bytes() + w as u64 * h as u64 * extra;
-    if w == 0 || h == 0 || need > MOST {
+    if w == 0 || h == 0 || need > MOST || u64::from(w) * u64::from(h) > max_pixels {
         return None;
     }
     let _one = (need > SMALL).then(|| LARGE.lock());
-    Some(Decoded::Still(fit(&DynamicImage::from_decoder(d).ok()?, r.w, r.h)))
+    read(DynamicImage::from_decoder(d).ok()?)
 }
 
 /// Whether no frame of a WebP is larger than the picture claims to be. The library

@@ -1,0 +1,26 @@
+size 1100 820
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 900
+type !text-files
+key enter
+wait 1000
+hover ExpandText(
+check preview
+shot preview.png
+press ExpandText(
+wait 300
+check expanded
+shot expanded.png
+theme page
+wait 300
+shot light.png
+press ExpandText(
+theme dusk
+wait 300
+check collapsed
+shot dusk.png
