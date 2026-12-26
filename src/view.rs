@@ -22,6 +22,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+mod embeds;
 mod topic;
 
 /// A folder's square in the server list, or the mark beside a server in an
@@ -2212,15 +2213,19 @@ impl App {
         y + mh + self.px(6.0)
     }
 
-    fn embed(&mut self, out: &mut Vec<Part>, e: &Embed, x: i32, y: i32, w: i32, guild: Id) -> i32 {
+    fn embed(&mut self, out: &mut Vec<Part>, e: &Embed, group: &embeds::Gallery, at: Rect, guild: Id) -> i32 {
+        let (x, y, w) = (at.x, at.y, at.w);
         let t = self.theme.clone();
         let c = &t.colors;
         // Fluxer could not read a picture that has no size, so there is
         // nothing to show for it.
-        let usable = |m: &Option<Media>| m.clone().filter(|m| !m.proxy_url.is_empty() && m.width > 0 && m.height > 0);
+        let usable = |m: &Option<Media>| m.as_ref().filter(|m| embeds::usable(m)).cloned();
         let bare = e.title.is_empty() && e.description.is_empty();
         // Fluxer passes films on, so that the other site doesn't learn who watches.
         let film = usable(&e.video).filter(|m| m.content_type.starts_with("video/")).map(|m| m.proxy_url);
+        if group.active() && e.kind == "image" && bare {
+            return self.gallery(out, group, x, y, w.min(self.px(480.0)));
+        }
         if e.kind == "gifv" || (e.kind == "image" && bare) {
             // The still or animated thumbnail is far cheaper than its video.
             if let Some(m) = usable(&e.thumbnail).or_else(|| usable(&e.image)) {
@@ -2246,7 +2251,11 @@ impl App {
         let (video, image, thumb) = (usable(&e.video), usable(&e.image), usable(&e.thumbnail));
         // A lone thumbnail sits beside the text, except on articles.
         let small = thumb.clone().filter(|_| {
-            video.is_none() && image.is_none() && !matches!(e.kind.as_str(), "article" | "image" | "video")
+            !group.active()
+                && iw >= self.px(200.0)
+                && video.is_none()
+                && image.is_none()
+                && !matches!(e.kind.as_str(), "article" | "image" | "video")
         });
         let mut low = 0;
         if let Some(m) = &small {
@@ -2262,10 +2271,12 @@ impl App {
             iw -= tw + p;
         }
         if let Some(n) = e.provider.as_ref().filter(|n| !n.name.is_empty()) {
+            let width = self.tw(&n.name, Face::MsgSmall).min(iw);
+            let act = crate::web(&n.url).then(|| self.leads(false, &n.url));
             out.push(Part {
-                r: Rect::new(ix, iy, iw, lh),
-                k: Pk::Label(n.name.clone(), Face::MsgSmall, c.muted),
-                act: None,
+                r: Rect::new(ix, iy, width, lh),
+                k: Pk::Label(n.name.clone(), Face::MsgSmall, if act.is_some() { c.link } else { c.muted }),
+                act,
             });
             iy += lh;
         }
@@ -2281,7 +2292,8 @@ impl App {
                 out.push(Part { r: Rect::new(ix, iy, lh, lh), k: Pk::Pic(req, lh * self.round() / 100), act: None });
                 nx += lh + gap;
             }
-            let runs = [Run { text: n.name.clone(), st: text::BOLD, span: None }];
+            let span = crate::web(&n.url).then(|| Span::Link(n.url.clone()));
+            let runs = [Run { text: n.name.clone(), st: text::BOLD, span }];
             let tb = self.rich(&runs, t.fonts.size, c.text, iw - (nx - ix), guild, false);
             let (tw, th) = (tb.w, tb.h);
             out.push(Part { r: Rect::new(nx, iy, tw, th), k: Pk::Text(tb, c.text), act: None });
@@ -2304,11 +2316,11 @@ impl App {
             }
             iy = self.markup(out, &d, ix, iy, iw, guild, None) + gap;
         }
-        for f in e.fields.iter().take(25) {
-            iy = self.markup(out, &format!("**{}**", f.name), ix, iy, iw, guild, None);
-            iy = self.markup(out, &f.value, ix, iy, iw, guild, None) + gap;
-        }
-        if small.is_none() {
+        let fields = &e.fields[..e.fields.len().min(25)];
+        iy = self.embed_fields(out, fields, Rect::new(ix, iy, iw, 0), guild);
+        if group.active() {
+            iy = self.gallery(out, group, ix, iy, iw);
+        } else if small.is_none() {
             let is_video = video.is_some() || e.kind == "video";
             if let Some(m) = image.or(thumb) {
                 let open = film.as_ref().unwrap_or(if e.url.is_empty() { &m.url } else { &e.url });
@@ -2323,8 +2335,17 @@ impl App {
             foot += &format!("{} at {}", crate::day_name(s), crate::clock(s));
         }
         if !foot.is_empty() {
-            out.push(Part { r: Rect::new(ix, iy, iw, lh), k: Pk::Label(foot, Face::MsgSmall, c.muted), act: None });
-            iy += lh;
+            let mut nx = ix;
+            if let Some(icon) = e.footer.as_ref().map(|n| &n.proxy_icon_url).filter(|s| !s.is_empty()) {
+                let req = ImgReq { url: sized(icon, lh as u32, false), w: lh as u32, h: lh as u32, animate: false };
+                out.push(Part { r: Rect::new(nx, iy, lh, lh), k: Pk::Pic(req, lh * self.round() / 100), act: None });
+                nx += lh + gap;
+            }
+            let runs = [Run { text: foot, st: 0, span: None }];
+            let tb = self.rich(&runs, t.fonts.size * 0.82, c.muted, iw - (nx - ix), guild, false);
+            let r = Rect::new(nx, iy, tb.w, tb.h);
+            iy += tb.h.max(lh);
+            out.push(Part { r, k: Pk::Text(tb, c.muted), act: None });
         }
         iy = iy.max(low);
         let h = iy - y + self.px(8.0);
@@ -2356,7 +2377,8 @@ impl App {
         let c = &t.colors;
         // A message that is only the link of its own GIF or picture shows
         // just the picture.
-        let only = s.embeds.len() == 1
+        let only = s.flags & SUPPRESS_EMBEDS == 0
+            && s.embeds.len() == 1
             && matches!(s.embeds[0].kind.as_str(), "gifv" | "image")
             && !s.content.trim().contains(char::is_whitespace)
             && s.content.trim().starts_with("http");
@@ -2413,9 +2435,13 @@ impl App {
                 y += h + self.px(2.0);
             }
         }
-        for (n, e) in s.embeds.iter().enumerate() {
+        for (n, e) in s.embeds.iter().enumerate().filter(|_| s.flags & SUPPRESS_EMBEDS == 0) {
+            let Some(group) = embeds::Gallery::group(&s.embeds, n, at) else { continue };
             let from = out.len();
-            y = self.embed(out, e, x, y + self.px(2.0), w, guild);
+            y = self.embed(out, e, &group, Rect::new(x, y + self.px(2.0), w, 0), guild);
+            if group.active() {
+                continue;
+            }
             let media = [&e.image, &e.video, &e.thumbnail].into_iter().flatten().next();
             let url = if e.kind == "gifv" { &e.url } else { media.map_or(&e.url, |m| &m.url) };
             self.star(out, from, || match at {

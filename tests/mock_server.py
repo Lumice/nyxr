@@ -809,6 +809,15 @@ class H(BaseHTTPRequestHandler):
                 c = next(c for g in GUILDS for c in g["channels"] if c["id"] == m[1])
                 c["rate_limit_per_user"] = 6
                 threading.Timer(.2, lambda: emit("CHANNEL_UPDATE", c)).start()
+            if text == "!gallery":
+                site = "https://example.org/hike"
+                card = {"type": "rich", "url": site, "title": "North ridge trail", "color": "5377640",
+                        "author": {"name": "Juniper", "url": site + "/guide"}, "provider": {"name": "Trail notes", "url": site + "/notes"},
+                        "fields": [{"name": k, "value": v, "inline": True} for k, v in [("Length", "14 km"), ("Ascent", "480 m"), ("Time", "4 h")]]
+                                  + [{"name": "Conditions", "value": "Snow **above** the tree line."}],
+                        "footer": {"text": "Field notes", "proxy_icon_url": BASE + "/files/owner"}, "timestamp": "2026-03-07T10:20:30Z"}
+                cards = [card] + [{"type": "image", "url": site + "/", "image": pic("ridge" + str(i), 600, 360)} for i in range(4)]
+                threading.Timer(.2, lambda: self.post(message(m[1], USERS[1], "", 0, embeds=cards))).start()
             if text == "!code":
                 blocks = ['rust\n// count them\nfn main() { let n: u32 = 42; println!("{n} ships"); }',
                           "py\ndef add(a, b=1.5):\n    return a + b  # sum", 'json\n{"on": true, "left": 3}']
