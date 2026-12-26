@@ -1208,3 +1208,21 @@ fn desktop_launch_follows_the_link_or_only_raises_the_window() {
     assert_eq!(d.a.chan, RANDOM);
     assert_eq!(d.a.flash.map(|f| f.0), Some(984));
 }
+
+#[test]
+fn the_notification_menu_explains_what_will_be_inherited() {
+    let mut d = desk();
+    d.a.d.channels.get_mut(&GENERAL).unwrap().parent_id = 55;
+    d.a.d.channels.insert(55, Channel { id: 55, guild_id: TEA, kind: 4, ..Default::default() });
+    d.on(Ev::GuildSettings(Box::new(from(json!({
+        "guild_id": "10", "message_notifications": 0,
+        "channel_overrides": {"55": {"message_notifications": 1}, "100": {"message_notifications": 2}}
+    })))));
+    d.a.level_menu(GENERAL);
+    let Some(Popup::Menu { items, .. }) = &d.a.popup else { panic!() };
+    assert!(items.iter().any(|(s, _)| s == "Nothing (current)"));
+    assert!(items.iter().any(|(s, _)| s == "Only mentions from the category"));
+    d.a.act(Act::GuildMenu(TEA));
+    let Some(Popup::Menu { items, .. }) = &d.a.popup else { panic!() };
+    assert!(items.iter().any(|(_, a)| matches!(a, Act::Notify(TEA, 0, crate::notify::Change::Level(3)))));
+}

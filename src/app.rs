@@ -682,7 +682,7 @@ impl Data {
     }
 
     /// 0 all messages, 1 only mentions, 2 nothing.
-    fn level(&self, c: &Channel) -> i32 {
+    pub(crate) fn level(&self, c: &Channel) -> i32 {
         if c.is_thread() {
             return match (c.member.map_or(0, |m| m.flags), self.channels.get(&c.parent_id)) {
                 (f, _) if f & 2 != 0 => 0,
@@ -3714,6 +3714,10 @@ impl App {
                         let a = Act::Notify(g, 0, crate::notify::Change::Level(n));
                         items.push((format!("Notify for {name}"), a));
                     }
+                }
+                if level != 3 {
+                    let reset = Act::Notify(g, 0, crate::notify::Change::Level(3));
+                    items.push(("Use server default".into(), reset));
                 }
                 items.push(("Unread badges".into(), Act::BadgeMenu(g, 0)));
                 items.push(("Mentions and mobile alerts".into(), Act::ServerAlerts(g)));

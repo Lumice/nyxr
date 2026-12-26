@@ -3,7 +3,30 @@
 use crate::app::*;
 use crate::model::*;
 use crate::net::Ev;
+use serde::{Deserialize, Deserializer};
 use serde_json::{json, Map, Value};
+
+/// Some gateways send settings as decimal strings.
+fn number<'de, D: Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error> {
+    let v = Value::deserialize(d)?;
+    Ok(v.as_i64().or_else(|| v.as_str()?.parse().ok()))
+}
+
+pub fn level<'de, D: Deserializer<'de>>(d: D) -> Result<Option<i32>, D::Error> {
+    Ok(number(d)?.filter(|n| (0..=3).contains(n)).map(|n| n as i32))
+}
+
+pub fn inherit() -> i32 {
+    3
+}
+
+pub fn guild_level<'de, D: Deserializer<'de>>(d: D) -> Result<i32, D::Error> {
+    Ok(level(d)?.unwrap_or_else(inherit))
+}
+
+pub fn duration<'de, D: Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
+    Ok(number(d)?.unwrap_or_default())
+}
 
 /// A desktop click can arrive after signing out or even after a restart.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -231,6 +254,7 @@ impl App {
             let inside = self.d.channels.get(&chan).is_some_and(|c| c.parent_id != 0);
             (current, if inside { "Same as the category" } else { "Same as the server" })
         };
+        let now = now.filter(|n| (0..=2).contains(n));
         let mut items = Vec::new();
         for (n, name) in [(None, label)].into_iter().chain(LEVELS.map(|(i, s)| (Some(i), s))) {
             let text = if now == n { format!("{name} (current)") } else { name.into() };
@@ -251,11 +275,18 @@ impl App {
         let guild = c.guild_id;
         let now = self.d.gset.get(&guild).and_then(|s| s.channel_overrides.get(&chan.to_string()));
         let now = now.and_then(|o| o.message_notifications).filter(|n| (0..=2).contains(n)).unwrap_or(3);
-        let inside = self.d.channels.get(&c.parent_id).map_or("server", |_| "category");
-        let mut items: Vec<(String, Act)> =
-            LEVELS.iter().map(|&(n, s)| (s.to_string(), Act::Notify(guild, chan, Change::Level(n)))).collect();
-        items.push((format!("Same as the {inside}"), Act::Notify(guild, chan, Change::Level(3))));
-        items.retain(|i| !matches!(i.1, Act::Notify(_, _, Change::Level(n)) if n == now));
+        let parent = self.d.channels.get(&c.parent_id);
+        let inside = if parent.is_some() { "category" } else { "server" };
+        let level = parent.map_or_else(|| self.d.server_level(guild), |p| self.d.level(p));
+        let same = format!("{} from the {inside}", LEVELS[level as usize].1);
+        let items = LEVELS
+            .into_iter()
+            .chain([(3, same.as_str())])
+            .map(|(n, name)| {
+                let text = if now == n { format!("{name} (current)") } else { name.into() };
+                (text, Act::Notify(guild, chan, Change::Level(n)))
+            })
+            .collect();
         self.over(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
     }
 }
@@ -263,6 +294,22 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_can_be_null_or_written_as_text() {
+        let mut set: GuildSettings = serde_json::from_value(json!({
+            "guild_id": "9", "message_notifications": null, "unread_badges": "2",
+            "channel_overrides": {"5": {"message_notifications": "1", "muted": true,
+                "mute_config": {"end_time":"2199-01-01T00:00:00Z", "selected_time_window":"900000"}}}
+        }))
+        .unwrap();
+        assert_eq!(set.message_notifications, 3);
+        assert_eq!(set.unread_badges, Some(2));
+        let b = apply(&mut set, 6, Change::Level(0));
+        assert_eq!(b["channel_overrides"]["5"]["message_notifications"], 1);
+        assert_eq!(b["channel_overrides"]["5"]["mute_config"]["selected_time_window"], 900000);
+        assert_eq!(apply(&mut set, 0, Change::Level(3)), json!({"message_notifications":3}));
+    }
 
     #[test]
     fn inherited_levels_follow_the_server() {
