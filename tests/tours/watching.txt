@@ -42,6 +42,13 @@ slide Volume( 25
 volumes theirs
 release
 key esc
+press WatchVolume
+shot stream-volume.png
+check stream volume
+slide Volume( 100
+release
+volumes louder
+key esc
 check menu gone
 key esc
 watching made smaller

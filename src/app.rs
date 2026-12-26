@@ -327,6 +327,7 @@ pub enum Act {
     /// Shows all of the screen again.
     WatchFit,
     WatchMenu,
+    WatchVolume,
     /// How loud someone is, as a row to drag in.
     Volume(Id),
     Device(Box<crate::calls::Device>),
@@ -1402,6 +1403,7 @@ impl App {
             self.want_ack();
         } else {
             self.let_go();
+            self.pause_own();
             if self.recorder.is_some() {
                 self.record_click(crate::audio::Record::Stop);
             }
@@ -3274,6 +3276,7 @@ impl App {
             Act::WatchFull(on) => drop(self.watch_size(on)),
             Act::WatchFloat(on) => self.watch_float(on),
             Act::WatchFit => self.watch_fit(),
+            Act::WatchVolume => self.watch_volume(),
             Act::WatchMenu => {
                 let items = self.watch_items();
                 self.popup = Some(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });

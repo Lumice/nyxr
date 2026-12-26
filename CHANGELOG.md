@@ -7,6 +7,10 @@
 - Videos play right in the chat, with sound, seeking, volume and a large view. Videos
   above 1080p, and formats your system can't read, still open in another app. On
   Windows and macOS this has not been tried on a real desktop yet.
+- A small preview of your screen while you share it. It pauses while nyxr isn't the
+  window you are using.
+- A button for the volume of the stream you watch. It is also in the menu of whoever
+  shares.
 - How many people are online and offline is shown under a server's name.
 - A shorter README. The manual is now in `docs`.
 
@@ -15,6 +19,7 @@
 - When a session ends, nyxr leaves the call and lets go of the microphone.
 - Screen sharing is only offered once the call is connected, and where you may share.
 - Nobody looks like they're talking while a call reconnects.
+- The volume of a stream works when its sound comes in as a microphone.
 
 **Fixes**
 

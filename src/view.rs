@@ -893,7 +893,7 @@ impl App {
             }
         }
         let own = self.px(44.0);
-        let bars = self.bars_height();
+        let bars = self.bars_height(area.w - line);
         let foot = own + bars;
         let list = Rect::new(area.x, hh + line, area.w - line, area.h - hh - line - foot);
         self.area_side = list;

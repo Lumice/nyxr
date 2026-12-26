@@ -255,6 +255,18 @@ impl Encoder {
     }
 
     /// Reverse only the window's copy, never the encoder's.
+    pub fn small(&self, p: &mut super::Picture) {
+        // SAFETY: av_frame_get_buffer allocated an even-sized YUV420P frame.
+        let f = unsafe { &*self.frame };
+        let (w, h) = (f.w as usize, f.h as usize);
+        let plane = |i: usize| {
+            let (w, h, line) = if i == 0 { (w, h, f.line[0]) } else { (w / 2, h / 2, f.line[i]) };
+            let line = line as usize;
+            (unsafe { std::slice::from_raw_parts(f.data[i], line * (h - 1) + w) }, line)
+        };
+        p.shrink((w, h), [plane(0), plane(1), plane(2)]);
+    }
+
     pub fn mirror(&self, p: &mut super::Picture) {
         // SAFETY: av_frame_get_buffer allocated an even-sized YUV420P frame.
         let f = unsafe { &*self.frame };

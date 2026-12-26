@@ -226,6 +226,7 @@ impl App {
     pub fn video_hidden(&mut self, hidden: bool) {
         self.voice.hidden = hidden;
         if hidden {
+            self.pause_own();
             self.imgs.only(&[]);
             self.request_video()
         } else {
@@ -509,6 +510,16 @@ impl App {
         }
     }
 
+    /// How loud the screen is that is watched.
+    pub fn watch_volume(&mut self) {
+        let Some(user) = self.watch.as_ref().and_then(|w| w.shown().iter().find(|s| !s.camera)).map(|s| s.user) else {
+            return;
+        };
+        let items = vec![("Stream volume".into(), Act::Volume(user | SCREEN))];
+        self.popup = Some(crate::app::Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
+        self.all();
+    }
+
     pub fn watch_items(&self) -> Vec<(String, Act)> {
         let Some(w) = &self.watch else { return vec![] };
         let size = if w.full { "Smaller" } else { "Fill the window" };
@@ -630,6 +641,9 @@ impl App {
         }
         if !w.grid && w.tiles.iter().any(|t| t.camera) {
             signs.push((Sign::Cameras, Act::Cameras));
+        }
+        if w.shown().iter().any(|t| !t.camera) {
+            signs.push((Sign::Volume, Act::WatchVolume));
         }
         for (s, act) in signs {
             let sw = self.sign_w(s);

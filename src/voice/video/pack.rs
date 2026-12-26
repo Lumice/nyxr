@@ -154,6 +154,13 @@ impl Encoder {
         self.picture(pic.data, pic.stride)
     }
 
+    pub fn small(&self, p: &mut super::Picture) {
+        let (w, h) = (self.size.0 as usize, self.size.1 as usize);
+        let (y, colour) = self.pixels.split_at(w * h);
+        let (u, v) = colour.split_at(w * h / 4);
+        p.shrink((w, h), [(y, w), (u, w / 2), (v, w / 2)]);
+    }
+
     #[cfg(any(windows, target_os = "macos"))]
     pub fn mirror(&self, p: &mut super::Picture) {
         (p.w, p.h, p.full) = (self.size.0 as usize, self.size.1 as usize, false);
@@ -252,4 +259,18 @@ fn mac_camera_mirrors_only_the_preview() {
     decoder.give(&mut picture).unwrap();
     let [y, u, v] = &picture.planes;
     assert!(y[0].abs_diff(82) < 8 && y[63] > 220 && u[0].abs_diff(90) < 8 && v[0] > 220);
+}
+
+#[cfg(test)]
+#[test]
+fn a_small_copy_of_a_screen_keeps_its_colours() {
+    // Red, in the order that Windows uses.
+    let mut encoder = Encoder::new((1920, 1080, true)).unwrap();
+    encoder.picture(&[0, 0, 255, 255].repeat(1920 * 1080), 1920 * 4).unwrap();
+    let mut p = super::Picture::default();
+    encoder.small(&mut p);
+    assert_eq!((p.w, p.h), (480, 270));
+    for (plane, want) in p.planes.iter().zip([82u8, 90, 240]) {
+        assert!(plane.iter().all(|v| v.abs_diff(want) < 3), "{} is not {want}", plane[0]);
+    }
 }

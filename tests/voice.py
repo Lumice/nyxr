@@ -316,6 +316,11 @@ async def cameras(exe, url):
     check("camera: the screen is silent by default", rtc.TrackSource.SOURCE_SCREENSHARE_AUDIO not in tracks())
     check("camera: sends both", rtc.TrackSource.SOURCE_CAMERA in tracks() and rtc.TrackSource.SOURCE_SCREENSHARE in tracks()
           and {p[1] for p in peer.pictures[-20:]} == {"", "screen"})
+    n.say("own")
+    await asyncio.sleep(1.5)
+    own = [json.loads(l[4:]) for l in open(n.out).read().splitlines() if l.startswith("own ")]
+    check("sharing: a small preview, only while the window draws", own and own[0][:2] == [480, 270]
+          and abs(own[0][2][0] - 92) < 8 and own[0][3:] == [True, False], str(own))
     n.say("off")
     await asyncio.sleep(1)
     first = len(peer.pictures)

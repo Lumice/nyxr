@@ -14,6 +14,9 @@ shot sound-choice.png
 press StartShare(true
 wait 250
 check sharing
+focus 0
+check paused
+focus 1
 shot sharing.png
 press StopScreenSound
 check silent

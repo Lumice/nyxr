@@ -75,6 +75,9 @@ pub struct InCall {
     /// Includes the picker. Only the current request may turn self_stream on.
     share: Option<u64>,
     sending: bool,
+    /// Our screen as the others see it, and where the window shows it.
+    own: Option<Arc<voice::Screen>>,
+    own_at: Rect,
     pub screen_sound: bool,
     camera: Option<u64>,
     pub preview: Option<Arc<voice::Screen>>,
@@ -109,6 +112,7 @@ impl InCall {
                 call.share(None, false)
             }
         }
+        self.own = None;
         self.sending = false;
         self.screen_sound = false;
     }
@@ -386,14 +390,17 @@ impl App {
         }
         self.voice.count += 1;
         let id = self.voice.count;
+        let own = Arc::new(voice::Screen::new("", self.d.me.id));
         c.share = Some(id);
+        c.own = Some(own.clone());
         c.screen_sound = sound;
         c.share_seen = false;
         if self.headless {
             let no = c.no;
+            own.show(voice::Picture::sample(480, 270));
             self.voice_news(no, News::Sharing(id, true));
         } else if let Some(call) = &c.sound {
-            call.share(Some(id), sound);
+            call.share(Some((id, own)), sound);
         }
         self.all();
     }
@@ -445,6 +452,8 @@ impl App {
                     moved: false,
                     share: None,
                     sending: false,
+                    own: None,
+                    own_at: Rect::default(),
                     screen_sound: false,
                     camera: None,
                     preview: None,
@@ -616,11 +625,14 @@ impl App {
                 }
                 if !on {
                     c.share = None;
+                    c.own = None;
                     c.screen_sound = false;
                 }
                 if c.sending != on {
                     c.sending = on;
                     self.tell_voice();
+                    // The preview needs room, or gives it back.
+                    self.all();
                 }
             }
             News::Again => {
@@ -637,6 +649,10 @@ impl App {
             News::Failed(why) => return self.hung_up(&format!("The call ended: {why}.")),
             News::Trouble(why) => return self.say(why),
             News::Picture => return self.watch_news(),
+            News::Preview => {
+                self.dirty = self.dirty.union(&c.own_at);
+                return;
+            }
             News::Talking(mut who, own) => {
                 who.retain(|u| *u != me);
                 if own {
@@ -907,7 +923,8 @@ impl App {
         let line = self.track(&row);
         let (cy, now) = (row.y + self.px(15.0), format!("{v}%"));
         let w = self.tw(&now, Face::Small);
-        self.txt(cv, "Volume", line.x, cy, line.w - w - self.px(8.0), Face::Ui, c.text);
+        let what = if u & voice::SCREEN == 0 { "Volume" } else { "Stream volume" };
+        self.txt(cv, what, line.x, cy, line.w - w - self.px(8.0), Face::Ui, c.text);
         self.txt(cv, &now, line.right() - w, cy, w, Face::Small, c.muted);
         self.knob(cv, line, v, MAX);
         self.on(row, Act::Volume(u));
@@ -965,6 +982,7 @@ impl App {
             v.extend(self.stage_items(at));
         }
         if ours && at.self_stream && u != self.d.me.id {
+            v.push(("Stream volume".into(), Act::Volume(u | voice::SCREEN)));
             v.push(("Watch their screen".into(), Act::Watch(at.connection_id.clone())));
         }
         if g == 0 || u == self.d.me.id {
@@ -1081,8 +1099,51 @@ impl App {
     // ---- drawing ----
 
     /// How much room the bars about calls take at the bottom of the sidebar.
-    pub fn bars_height(&self) -> i32 {
-        self.px(62.0) * (self.voice.call.is_some() as i32 + self.voice.ring.is_some() as i32)
+    pub fn bars_height(&self, wide: i32) -> i32 {
+        let bars = self.voice.call.is_some() as i32 + self.voice.ring.is_some() as i32;
+        self.px(62.0) * bars + self.own_height(wide)
+    }
+
+    /// How much of that is for the screen that we share.
+    fn own_height(&self, wide: i32) -> i32 {
+        if !self.voice.call.as_ref().is_some_and(|c| c.sending && c.own.is_some()) {
+            return 0;
+        }
+        // The channels keep most of a low window.
+        (wide * 9 / 16).min(self.size.1 / 4)
+    }
+
+    /// Draws the screen that we share, as the others see it.
+    fn own_view(&mut self, cv: &mut Canvas, r: Rect) {
+        let awake = self.focused && !self.voice.hidden;
+        let border = self.theme.colors.border;
+        let Some(c) = &mut self.voice.call else { return };
+        let Some(own) = c.own.as_ref().filter(|_| !r.empty()) else { return };
+        c.own_at = r;
+        if !cv.visible(&r) {
+            return;
+        }
+        cv.fill(r, self.theme.colors.bg);
+        let p = own.pic.lock().unwrap();
+        if p.w > 0 {
+            let (w, h) = (r.w as i64 * p.h as i64, r.h as i64 * p.w as i64);
+            // As large as fits, in the middle.
+            let (w, h) = if w <= h { (r.w, (w / p.w as i64) as i32) } else { ((h / p.h as i64) as i32, r.h) };
+            cv.video(Rect::new(r.x + (r.w - w) / 2, r.y + (r.h - h) / 2, w.max(1), h.max(1)), &p);
+        }
+        drop(p);
+        // While nobody looks at the window, the last picture stays.
+        if awake {
+            own.drawn();
+        }
+        cv.fill(Rect { h: self.px(1.0), ..r }, border);
+    }
+
+    /// The window isn't looked at, so what we share needs no preview.
+    pub fn pause_own(&self) {
+        if let Some(own) = self.voice.call.as_ref().and_then(|c| c.own.as_ref()) {
+            own.pause();
+        }
     }
 
     pub fn bars_view(&mut self, cv: &mut Canvas, area: Rect) {
@@ -1099,6 +1160,9 @@ impl App {
             );
             y += self.px(62.0);
         }
+        let high = self.own_height(area.w);
+        self.own_view(cv, Rect { y, h: high, ..area });
+        y += high;
         let Some(c) = &self.voice.call else { return };
         let (id, live, broken) = (c.chan, c.live, c.broken);
         let queued = c.queued.is_some();
@@ -1346,6 +1410,29 @@ mod tests {
             assert_eq!(v["d"]["self_video"], false);
             assert_eq!(v["d"]["self_stream"], false);
         }
+    }
+
+    #[test]
+    fn the_shared_screen_is_shown_while_the_window_is_looked_at() {
+        let (mut a, _) = sharing();
+        (a.size, a.focused) = ((1180, 820), true);
+        let own = a.voice.call.as_ref().unwrap().own.clone().unwrap();
+        assert_eq!(a.own_height(240), 135);
+        let r = Rect::new(0, 0, 240, 135);
+        let mut buf = vec![0; 240 * 135];
+        let mut draw = |a: &mut App| a.own_view(&mut Canvas { buf: &mut buf, w: 240, clip: r }, r);
+        a.focus(false);
+        draw(&mut a);
+        assert!(own.asleep.load(std::sync::atomic::Ordering::Relaxed), "drawn, but not looked at");
+        a.focus(true);
+        draw(&mut a);
+        assert!(!own.asleep.load(std::sync::atomic::Ordering::Relaxed));
+        a.video_hidden(true);
+        assert!(own.asleep.load(std::sync::atomic::Ordering::Relaxed));
+        assert!(buf.iter().any(|p| *p != buf[0]), "the picture is there");
+        a.stop_sharing();
+        assert_eq!(a.own_height(240), 0);
+        assert!(a.voice.call.as_ref().unwrap().own.is_none());
     }
 
     #[test]

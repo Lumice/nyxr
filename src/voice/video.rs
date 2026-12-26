@@ -330,6 +330,61 @@ pub struct Picture {
     pub full: bool,
 }
 
+impl Picture {
+    /// Becomes a small copy of planes `w` and `h` large, each with the length of its
+    /// rows. Every pixel is the average of a square, so that text doesn't flicker.
+    fn shrink(&mut self, (w, h): (usize, usize), from: [(&[u8], usize); 3]) {
+        let k = w.div_ceil(480).max(h.div_ceil(270)).min(w / 2).min(h / 2).max(1);
+        (self.w, self.h, self.full) = ((w / k) & !1, (h / k) & !1, false);
+        let (w, h) = (self.w, self.h);
+        for (i, (to, (data, stride))) in self.planes.iter_mut().zip(from).enumerate() {
+            let (w, h) = if i == 0 { (w, h) } else { (w / 2, h / 2) };
+            to.clear();
+            for y in 0..h {
+                let rows = &data[y * k * stride..];
+                to.extend((0..w).map(|x| {
+                    let row = |j| rows[j * stride + x * k..][..k].iter().map(|&v| v as usize).sum::<usize>();
+                    ((0..k).map(row).sum::<usize>() / (k * k)) as u8
+                }));
+            }
+        }
+    }
+}
+
+/// What we share ourselves, small, for the window.
+pub struct Own {
+    to: Arc<Screen>,
+    next: Picture,
+    /// There is something that it doesn't show yet.
+    pub stale: bool,
+    last: Option<Instant>,
+}
+
+impl Own {
+    pub fn new(to: Arc<Screen>) -> Own {
+        Own { to, next: Picture::default(), stale: false, last: None }
+    }
+
+    /// Ten times a second is enough to see what is shared. Says whether there is news.
+    pub fn show(&mut self, copy: impl FnOnce(&mut Picture)) -> bool {
+        let early = self.last.is_some_and(|t| t.elapsed() < Duration::from_millis(100));
+        if !self.stale || early || self.to.asleep.load(Relaxed) || self.to.fresh() {
+            return false;
+        }
+        (self.stale, self.last) = (false, Some(Instant::now()));
+        copy(&mut self.next);
+        let mut pic = self.to.pic.lock().unwrap();
+        // On a screen that shows this window, each preview would lead to another.
+        if (pic.w, pic.h) == (self.next.w, self.next.h) && pic.planes == self.next.planes {
+            return false;
+        }
+        std::mem::swap(&mut *pic, &mut self.next);
+        drop(pic);
+        self.to.set(State::Playing);
+        !self.to.fresh.swap(true, Relaxed)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum State {
     /// Nothing has come yet.
@@ -393,6 +448,10 @@ impl Screen {
     pub fn drawn(&self) -> bool {
         self.fresh.store(false, Relaxed);
         self.asleep.swap(false, Relaxed)
+    }
+    /// Keeps the picture, but wants no other until it is drawn again.
+    pub fn pause(&self) {
+        self.asleep.store(true, Relaxed);
     }
     pub fn hide(&self) {
         self.asleep.store(true, Relaxed);
@@ -641,6 +700,65 @@ mod tests {
         assert!(p.w * p.h <= MOST);
         let half = p.w.div_ceil(2) * p.h.div_ceil(2);
         assert_eq!(p.planes.each_ref().map(Vec::len), [p.w * p.h, half, half]);
+    }
+
+    #[test]
+    fn a_small_copy_keeps_the_shape_and_the_average() {
+        for ((w, h), small) in [
+            ((1920, 1080), (480, 270)),
+            ((606, 1080), (150, 270)),
+            ((300, 200), (300, 200)),
+            ((2, 1080), (2, 1080)),
+            ((1920, 2), (1920, 2)),
+        ] {
+            // Stripes of 60 and 100, and rows that are longer than what is seen of them.
+            let line = w + 32;
+            let y: Vec<u8> =
+                (0..line * h).map(|i| if i % line >= w { 0 } else { 60 + (i % line % 2 * 40) as u8 }).collect();
+            let c: Vec<u8> = (0..line * h / 2).map(|i| if i % line >= w / 2 { 0 } else { 90 }).collect();
+            let mut p = Picture::default();
+            p.shrink((w, h), [(&y, line), (&c, line), (&c, line)]);
+            assert_eq!((p.w, p.h), small);
+            assert_eq!(p.planes.each_ref().map(Vec::len), [p.w * p.h, p.w * p.h / 4, p.w * p.h / 4]);
+            assert!(p.planes[1..].iter().flatten().all(|v| *v == 90));
+            if w > small.0 {
+                assert!(p.planes[0].iter().all(|v| *v == 80), "{w}x{h}");
+            }
+        }
+    }
+
+    #[test]
+    fn our_own_screen_is_copied_only_when_it_is_seen_and_new() {
+        let to = Arc::new(Screen::new("", 1));
+        let mut own = Own::new(to.clone());
+        let mut copies = 0;
+        let mut show = |own: &mut Own, light: u8| {
+            // Not too early.
+            own.last = None;
+            own.show(|p| {
+                copies += 1;
+                *p = Picture { w: 2, h: 2, planes: [vec![light; 4], vec![128], vec![128]], full: false };
+            })
+        };
+        assert!(!show(&mut own, 10), "nothing has come");
+        own.stale = true;
+        assert!(show(&mut own, 10));
+        own.stale = true;
+        assert!(!show(&mut own, 20), "the last one wasn't drawn");
+        to.drawn();
+        assert!(show(&mut own, 20));
+        to.drawn();
+        own.stale = true;
+        assert!(!show(&mut own, 20), "the same again would never end");
+        to.pause();
+        own.stale = true;
+        assert!(!show(&mut own, 30));
+        to.drawn();
+        assert!(show(&mut own, 30), "it goes on where it was");
+        assert_eq!((copies, to.pic.lock().unwrap().planes[0][0]), (4, 30));
+        to.drawn();
+        own.stale = true;
+        assert!(!own.show(|_| panic!("too early")));
     }
 
     #[test]

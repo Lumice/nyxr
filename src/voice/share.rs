@@ -2,7 +2,7 @@
 //! The call takes one packed frame at a time. While it has one waiting we
 //! skip new pictures before encoding, so no reference frame goes missing.
 
-use super::{fastrand, video::encode::Encoder, wire, Codec, MediaTime, News, Run, Session, Wake};
+use super::{fastrand, video::encode::Encoder, video::Own, wire, Codec, MediaTime, News, Run, Session, Wake};
 use crate::os::{capture, Desktop};
 use std::sync::{
     atomic::{AtomicBool, Ordering::Relaxed},
@@ -38,6 +38,8 @@ impl Feed {
 }
 pub(super) struct Request {
     pub camera: Option<(String, Arc<super::Screen>)>,
+    /// Where the window shows the screen that is shared.
+    pub own: Option<Arc<super::Screen>>,
     pub no: u64,
     pub with_sound: bool,
     #[cfg(windows)]
@@ -163,6 +165,7 @@ impl Slot {
         let mut encoder: Option<Encoder> = None;
         let mut last: Option<Instant> = None;
         let mut refresh = began;
+        let mut own = request.own.map(Own::new);
         let take = |pic: Option<Desktop>| {
             if self.stop.load(Relaxed) || self.frame.lock().unwrap().is_some() {
                 return Ok(());
@@ -171,18 +174,26 @@ impl Slot {
             // A new viewer may miss the first picture and its request for
             // another. Bound the wait even on a still desktop.
             let whole = now >= refresh || self.whole.load(Relaxed);
+            let still = pic.is_none();
             if let Some(pic) = pic {
                 if encoder.as_ref().is_none_or(|e| e.source != pic.source) {
                     drop(encoder.take());
                     encoder = Some(Encoder::new(pic.source)?);
                 }
                 encoder.as_mut().unwrap().picture(pic.data, pic.stride)?;
-            } else if !whole && last.is_none_or(|t| now - t < Duration::from_secs(1)) {
+            }
+            let Some(e) = &mut encoder else { return Ok(()) };
+            if let Some(own) = &mut own {
+                own.stale |= !still;
+                if own.show(|p| e.small(p)) {
+                    tell(News::Preview);
+                }
+            }
+            if still && !whole && last.is_none_or(|t| now - t < Duration::from_secs(1)) {
                 // A still screen needs the occasional packet, and a fresh whole
                 // picture when somebody starts watching.
                 return Ok(());
             }
-            let Some(e) = &mut encoder else { return Ok(()) };
             if whole {
                 self.whole.store(false, Relaxed);
                 refresh = now + Duration::from_secs(2);
@@ -342,6 +353,7 @@ impl Run {
                 let request = Request {
                     no,
                     camera: None,
+                    own: None,
                     with_sound: false,
                     #[cfg(windows)]
                     picker: Ok(None),

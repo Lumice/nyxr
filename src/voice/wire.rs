@@ -157,10 +157,12 @@ impl Person {
                 3 => p.gone = v.num() == 3,
                 4 => {
                     let mut t = Track { audio: true, ..Track::default() };
+                    let mut name = String::new();
                     for (n, v) in v.msg() {
                         match n {
                             1 => t.sid = v.str(),
                             2 => t.audio = v.num() == 0,
+                            3 => name = v.str(),
                             4 => t.muted = v.num() != 0,
                             9 => t.source = v.num(),
                             11 => t.mimes.push(v.str()),
@@ -168,6 +170,12 @@ impl Person {
                             16 => t.encrypted = v.num() != 0,
                             _ => {}
                         }
+                    }
+                    // Fluxer knows the sound of a screen by its name too.
+                    name.retain(|c| c.is_ascii_alphanumeric());
+                    let screen = ["screenaudio", "screenshareaudio", "systemaudio"];
+                    if t.audio && screen.contains(&name.to_ascii_lowercase().as_str()) {
+                        t.source = 4;
                     }
                     p.tracks.push(t);
                 }
@@ -421,6 +429,17 @@ mod tests {
             let mut b = bytes.clone();
             b[n] ^= 0xff;
             let _ = read(&b);
+        }
+    }
+
+    #[test]
+    fn the_sound_of_a_screen_is_known_by_its_name_too() {
+        for (name, source, is) in
+            [("screen-share-audio", 0, 4), ("System Audio", 2, 4), ("microphone", 2, 2), ("", 4, 4), ("", 0, 0)]
+        {
+            let track = Out::default().str(1, "TR_a").str(3, name).num(9, source);
+            let p = Person::read(In(&Out::default().msg(4, track).0));
+            assert_eq!(p.tracks[0].source, is, "{name}");
         }
     }
 

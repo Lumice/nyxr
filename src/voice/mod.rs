@@ -82,6 +82,8 @@ pub enum News {
     Talking(Vec<u64>, bool),
     /// There is another picture of the screen being watched, or it can't be shown.
     Picture,
+    /// The same for the screen that we share.
+    Preview,
     /// A share started sending, or ended (including a cancelled picker).
     Sharing(u64, bool),
     ScreenSound(u64, bool),
@@ -209,9 +211,10 @@ impl Call {
     pub fn watch(&self, s: Vec<(Arc<Screen>, u8)>) {
         self.order(Order::Watch(s));
     }
-    pub fn share(&self, no: Option<u64>, with_sound: bool) {
-        let request = no.map(|no| share::Request {
+    pub fn share(&self, choice: Option<(u64, Arc<Screen>)>, with_sound: bool) {
+        let request = choice.map(|(no, own)| share::Request {
             camera: None,
+            own: Some(own),
             with_sound,
             no,
             #[cfg(windows)]
@@ -228,6 +231,7 @@ impl Call {
             choice.map(|(no, device, pic)| share::Request {
                 no,
                 camera: Some((device, pic)),
+                own: None,
                 with_sound: false,
                 #[cfg(windows)]
                 picker: Ok(None),
@@ -1331,6 +1335,7 @@ mod tests {
         let mut said = String::new();
         let mut screen: Option<Arc<Screen>> = None;
         let local = Screen::local(55);
+        let own = Arc::new(Screen::new("", 55));
         let mut tiles = vec![];
         let mut canvas = vec![0; 640 * 360];
         while began.elapsed() < Duration::from_secs(v[4].parse().unwrap()) {
@@ -1389,10 +1394,23 @@ mod tests {
                         println!("sizes {}", serde_json::to_string(&sizes).unwrap());
                     }
                 }
-                "share" => call.share(Some(1), false),
-                "share sound" => call.share(Some(1), true),
+                "share" => call.share(Some((1, own.clone())), false),
+                "share sound" => call.share(Some((1, own.clone())), true),
                 "silence" => call.stop_screen_sound(),
                 "stop" => call.share(None, false),
+                // The screen that is shared, as the window shows it, and whether it
+                // goes on while the window draws and while it doesn't.
+                "own" => {
+                    own.drawn();
+                    std::thread::sleep(Duration::from_millis(500));
+                    let moves = own.fresh();
+                    own.drawn();
+                    own.pause();
+                    std::thread::sleep(Duration::from_millis(500));
+                    let p = own.pic.lock().unwrap();
+                    let at = p.planes.each_ref().map(|v| v.first().copied().unwrap_or_default());
+                    println!("own {}", serde_json::to_string(&(p.w, p.h, at, moves, own.fresh())).unwrap());
+                }
                 "unwatch" => call.watch(vec![]),
                 // What a window would show, and that it does.
                 "look" => {

@@ -12,7 +12,8 @@ Click a picture to enlarge it, then the grid to see everyone again. The page
 button cycles through groups of four. A screen you watch can join the grid.
 Use the same buttons to float the picture or fill the window.
 
-To watch a screen, click **live** next to a person's name.
+To watch a screen, click **live** next to a person's name. The speaker button above it sets how
+loud the stream is.
 
 ## Your camera
 
@@ -28,7 +29,8 @@ pick again to switch devices. A lost connection turns it off. Video goes out at 
 
 In a call, choose **Share screen** on the call bar or in its menu. Pick one screen or
 window in your system's dialog. It is sent at up to 1080p and 30 frames a second. Use
-**Stop sharing** to end it. If the call reconnects, choose again to resume sharing.
+**Stop sharing** to end it. While you share, a small picture above the call bar shows
+what the others see. It pauses while another window has the focus. If the call reconnects, choose again to resume sharing.
 
 | System | Needs | Sound of your other apps |
 | --- | --- | --- |

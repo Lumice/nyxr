@@ -71,6 +71,7 @@ fn a_quick_permission_change_still_stops_the_camera() {
     s.allowed = [true; 3];
     let request = share::Request {
         camera: Some(("generated".into(), Screen::local(42))),
+        own: None,
         no: 1,
         with_sound: false,
         #[cfg(windows)]
