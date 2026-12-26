@@ -36,12 +36,13 @@ details, and how to build it yourself.
 
 | | nyxr | Official desktop app |
 | --- | --- | --- |
-| Memory | 89 MB | 516 MB |
+| Memory | 50 MB | 516 MB |
 | Graphics memory | 0 | 217 MB |
-| Processor, window open | 0.9% | 8.3% |
+| Processor, window open | 1.2% | 8.3% |
 | Processes | 1 | 9 |
 
-A rough picture from one Linux desktop with a real account and nyxr 0.4.0, not a benchmark.
+A rough picture from one Linux desktop with a real account, not a benchmark. nyxr 0.5.1
+had been open for nine minutes, and it uses more as you open more pictures and channels.
 Memory is PSS, which splits shared memory between the programs using it. nyxr draws on
 the processor and sleeps when nothing happens.
 
