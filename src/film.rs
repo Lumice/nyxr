@@ -21,6 +21,8 @@ pub enum Control {
     Seek(Rect),
     Volume(Rect),
 }
+mod float;
+pub use float::Placement;
 mod source;
 pub use source::Source;
 
@@ -54,6 +56,8 @@ pub struct Film {
     original: String,
     channel: crate::model::Id,
     floating: bool,
+    grab: Option<float::Grab>,
+    pub bottom: i32,
     shared: Arc<Shared>,
     pub area: Rect,
     pub drag: Option<Control>,
@@ -206,6 +210,8 @@ impl App {
         self.film = Some(Box::new(Film {
             drag: None,
             floating: false,
+            grab: None,
+            bottom: self.size.1,
             channel: self.chan,
             url: url.clone(),
             original,
@@ -328,17 +334,14 @@ impl App {
         if matches!(self.popup, Some(Popup::Movie)) {
             return;
         }
-        let (w, h) = self.size;
-        let pad = self.px(12.);
-        let width = self.px(336.).min(w - 2 * pad).min(h * 8 / 9).max(1);
-        let height = width * 9 / 16;
-        let mut r = Rect::new(w - width - pad, (h - height - self.px(96.)).max(pad), width, height);
-        if !r.intersect(&self.cover).empty() {
-            r.x = pad;
+        let r = self.floating_rect();
+        if r.empty() {
+            return;
         }
         cv.fill(r.inset(-self.px(1.)), self.theme.colors.border);
         self.on(r, Act::Block);
         self.film_view(cv, r, r, None, None);
+        self.movie_grip(cv, r);
         let side = self.px(28.);
         let stop = Rect::new(r.right() - side, r.y, side, side);
         cv.fill(stop, self.theme.colors.bg);

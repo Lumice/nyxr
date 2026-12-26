@@ -451,6 +451,7 @@ impl App {
         }
         if let Some(p) = &mut self.film {
             p.area = Rect::default();
+            p.bottom = self.size.1;
         }
         self.check_audience();
         let whole = cv.clip == Rect::new(0, 0, self.size.0, self.size.1);
@@ -1205,7 +1206,10 @@ impl App {
             self.forum_view(cv, Rect::new(area.x, below, area.w, area.h - below));
             if writing {
                 let top = self.composer(cv, area);
-                self.post_head(cv, area, top);
+                let top = self.post_head(cv, area, top);
+                if let Some(p) = &mut self.film {
+                    p.bottom = top;
+                }
                 let top = self.composer(cv, area);
                 self.complete_view(cv, area, top);
             }
@@ -1213,6 +1217,9 @@ impl App {
         }
 
         let top = self.composer(cv, area);
+        if let Some(p) = &mut self.film {
+            p.bottom = top;
+        }
         let list = Rect::new(area.x, below, area.w, (top - below).max(0));
         self.messages_view(cv, list);
         self.complete_view(cv, area, top);

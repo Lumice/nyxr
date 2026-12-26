@@ -764,6 +764,7 @@ pub struct Config {
     pub call_sounds: bool,
     pub message_sounds: bool,
     pub movie_volume: i32,
+    pub video_place: crate::film::Placement,
     pub sound_volume: i32,
     /// How loud people are, in percent, where that isn't 100.
     pub volumes: HashMap<Id, i32>,
@@ -832,6 +833,7 @@ impl Config {
             call_sounds: on("call_sounds"),
             message_sounds: on("message_sounds"),
             movie_volume: loud("video_volume").min(100),
+            video_place: crate::film::Placement::load(&t),
             sound_volume: loud("sound_volume"),
             local_mutes: (t.get("local_mutes").and_then(|v| v.as_array()).into_iter().flatten())
                 .filter_map(|v| v.as_str()?.parse().ok())
@@ -907,6 +909,7 @@ impl Config {
         t.insert("call_sounds".into(), self.call_sounds.into());
         t.insert("message_sounds".into(), self.message_sounds.into());
         t.insert("video_volume".into(), i64::from(self.movie_volume).into());
+        self.video_place.save(&mut t);
         t.insert("sound_volume".into(), i64::from(self.sound_volume).into());
         let on = [("people", self.people), ("animate", self.animate), ("notify", self.notify)];
         t.extend(on.into_iter().chain([("notify_text", self.preview)]).map(|(k, v)| (k.into(), v.into())));
@@ -4211,6 +4214,9 @@ impl App {
     /// release, because it may become a text selection.
     pub fn down(&mut self) {
         self.keyboard_end();
+        if self.movie_down() {
+            return;
+        }
         let (x, y) = self.mouse;
         if let Some(Act::Movie(c @ (crate::film::Control::Seek(_) | crate::film::Control::Volume(_)))) =
             self.hit(x, y).map(|h| h.act.clone())
@@ -4259,6 +4265,9 @@ impl App {
 
     /// The pointer moved with the left button down.
     pub fn pull(&mut self) {
+        if self.movie_pull() {
+            return;
+        }
         if let Some(c) = self.film.as_ref().and_then(|p| p.drag) {
             return self.control_film(c);
         }
@@ -4309,6 +4318,9 @@ impl App {
     }
 
     pub fn up(&mut self) {
+        if self.movie_up() {
+            return;
+        }
         if let Some(c) = self.film.as_mut().and_then(|p| p.drag.take()) {
             if matches!(c, crate::film::Control::Volume(_)) {
                 self.cfg.save();
