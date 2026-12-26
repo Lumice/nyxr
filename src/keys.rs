@@ -14,6 +14,14 @@ pub enum Cmd {
     People,
     Back,
     Forward,
+    PrevChannel,
+    NextChannel,
+    PrevUnread,
+    NextUnread,
+    FirstUnread,
+    MarkUnread,
+    PrevServer,
+    NextServer,
     Settings,
     Themes,
     Emoji,
@@ -34,7 +42,7 @@ pub enum Cmd {
     Spoiler,
 }
 
-const N: usize = 24;
+const N: usize = 32;
 
 /// On a Mac, "ctrl" stands for Command, and Option with an arrow moves by a word.
 const MAC: bool = cfg!(target_os = "macos");
@@ -47,6 +55,14 @@ const CMDS: [(Cmd, &str, &str, &str); N] = [
     (Cmd::People, "members", "Member list", "ctrl+shift+u"),
     (Cmd::Back, "back", "Back to where you were", if MAC { "ctrl+[" } else { "alt+left" }),
     (Cmd::Forward, "forward", "Forward again", if MAC { "ctrl+]" } else { "alt+right" }),
+    (Cmd::PrevChannel, "prev_channel", "Previous channel", "alt+up"),
+    (Cmd::NextChannel, "next_channel", "Next channel", "alt+down"),
+    (Cmd::PrevUnread, "prev_unread", "Previous unread channel", "shift+alt+up"),
+    (Cmd::NextUnread, "next_unread", "Next unread channel", "shift+alt+down"),
+    (Cmd::FirstUnread, "first_unread", "First unread message", "shift+pageup"),
+    (Cmd::MarkUnread, "mark_unread", "Mark focused message unread", "alt+enter"),
+    (Cmd::PrevServer, "prev_server", "Previous server", "ctrl+alt+up"),
+    (Cmd::NextServer, "next_server", "Next server", "ctrl+alt+down"),
     (Cmd::Settings, "settings", "Settings", "ctrl+,"),
     (Cmd::Themes, "themes", "Themes", "ctrl+t"),
     (Cmd::Emoji, "emoji", "Emoji", "ctrl+e"),
@@ -107,13 +123,12 @@ impl Combo {
         Combo { ctrl, shift, alt, k, ch: if k == K::Char { ch } else { '\0' } }
     }
 
-    /// What was pressed, if it can be a shortcut: without Ctrl or Alt it is typing,
-    /// and so is a character with only Option on a Mac.
+    /// Shift+PageUp is the one shortcut without Ctrl or Alt.
     pub fn of(e: &KeyIn) -> Option<Combo> {
         let ch = e.text.chars().next();
         let ch = if e.k == K::Char { ch? } else { '\0' };
         let alt = e.alt && !(MAC && e.k == K::Char);
-        (e.ctrl || alt).then(|| Combo::new(e.ctrl, e.shift, e.alt, e.k, ch))
+        (e.ctrl || alt || e.shift && e.k == K::PgUp).then(|| Combo::new(e.ctrl, e.shift, e.alt, e.k, ch))
     }
 
     /// Reads the form written to config.toml, such as `ctrl+shift+m`.
@@ -133,7 +148,7 @@ impl Combo {
                 (K::Char, c.next().filter(|_| c.next().is_none())?)
             }
         };
-        (held[0] || held[2]).then(|| Combo::new(held[0], held[1], held[2], k, ch))
+        (held[0] || held[2] || held[1] && k == K::PgUp).then(|| Combo::new(held[0], held[1], held[2], k, ch))
     }
 
     fn name(&self) -> String {
@@ -281,6 +296,24 @@ impl App {
             | Cmd::Back
             | Cmd::Forward
                 if matches!(self.popup, Some(Popup::Maker(_))) => {}
+            Cmd::PrevChannel
+            | Cmd::NextChannel
+            | Cmd::PrevUnread
+            | Cmd::NextUnread
+            | Cmd::FirstUnread
+            | Cmd::MarkUnread
+            | Cmd::PrevServer
+            | Cmd::NextServer
+                if self.popup.is_some() => {}
+            Cmd::FirstUnread => self.first_unread(),
+            Cmd::MarkUnread => {
+                if let Some(Act::MsgMenu(id)) = self.keyboard_hit().and_then(|h| h.alt.as_ref()) {
+                    self.act(Act::MarkUnread(*id));
+                }
+            }
+            Cmd::PrevChannel | Cmd::NextChannel => self.step_channel(cmd == Cmd::PrevChannel, false),
+            Cmd::PrevUnread | Cmd::NextUnread => self.step_channel(cmd == Cmd::PrevUnread, true),
+            Cmd::PrevServer | Cmd::NextServer => self.step_server(cmd == Cmd::PrevServer),
             Cmd::Mute => self.act(Act::Mute),
             Cmd::Deafen => self.act(Act::Deafen),
             Cmd::Find => self.act(Act::Switcher),

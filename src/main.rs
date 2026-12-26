@@ -46,6 +46,7 @@ mod me;
 mod mention;
 mod model;
 mod motion;
+mod moving;
 mod net;
 mod notes;
 mod notify;

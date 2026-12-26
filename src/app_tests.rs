@@ -747,6 +747,31 @@ impl Desk {
 }
 
 #[test]
+fn keyboard_marks_and_returns_to_the_first_unread_message() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.paint();
+    d.press_key(K::Tab, true);
+    d.press_key(K::Up, false);
+    d.a.key(KeyIn { k: K::Enter, shift: false, ctrl: false, alt: true, text: String::new() });
+    assert_eq!(d.a.d.read_to(GENERAL), 998);
+    d.press_key(K::PgUp, true);
+    assert_eq!(d.a.flash.unwrap().0, 999);
+
+    // The boundary itself can be off the loaded page, or deleted.
+    for start in [970, 971] {
+        d.a.log().mark = 970;
+        d.a.log().more = true;
+        d.press_key(K::PgUp, true);
+        assert!(d.a.log().loading);
+        d.page(At::Unread(970), start..1001);
+        assert_eq!(d.a.lay.jump, Some(971));
+        assert_eq!(d.a.flash.unwrap().0, 971);
+        d.a.log().msgs.retain(|m| m.id >= 990);
+    }
+}
+
+#[test]
 fn keyboard_follows_a_message_and_returns_from_its_menu() {
     let mut d = desk();
     d.open(GENERAL, 990..1001);

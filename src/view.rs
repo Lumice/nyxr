@@ -870,14 +870,7 @@ impl App {
         self.txt(cv, &title, area.x + edge, mid, tw, Face::Name, c.bright);
         self.rule(cv, area.x, hh, area.w - line);
 
-        let chans: Vec<Id> = match place {
-            Place::Favs => {
-                let ch = &self.d.channels;
-                self.d.prefs.channels.iter().map(|f| f.channel).filter(|c| ch.contains_key(c)).collect()
-            }
-            Place::Dms => self.d.dms(),
-            Place::Guild(g) => guild_rows(&self.d, g, &self.cfg.collapsed, self.chan),
-        };
+        let chans = self.side_channels();
         // People are listed below the voice channel they are in.
         let mut rows: Vec<(Id, Option<String>)> = Vec::new();
         for id in chans {
@@ -901,6 +894,12 @@ impl App {
         let rh =
             if place == Place::Guild(0) || !matches!(place, Place::Guild(_)) { self.px(40.0) } else { self.px(28.0) };
         let total = rows.len() as i32 * rh + self.px(16.0);
+        if std::mem::take(&mut self.reveal_channel) {
+            if let Some(i) = rows.iter().position(|row| row.0 == self.chan) {
+                let top = self.px(7.0) + i as i32 * rh;
+                self.side_scroll = self.side_scroll.clamp((top + rh - list.h).clamp(0, top) as f32, top as f32);
+            }
+        }
         self.side_scroll = self.side_scroll.min((total - list.h).max(0) as f32);
         let old = cv.push_clip(list);
         let mut y = list.y + self.px(7.0) - self.side_scroll as i32;

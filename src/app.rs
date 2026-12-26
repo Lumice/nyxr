@@ -1107,6 +1107,7 @@ pub struct App {
     /// Everything on screen that lights up under the pointer.
     pub glows: std::cell::RefCell<Vec<Rect>>,
     pub side_scroll: f32,
+    pub reveal_channel: bool,
     pub rail_scroll: f32,
     pub menu_scroll: f32,
     pub anims: Vec<(u64, Rect)>,
@@ -1257,6 +1258,7 @@ impl App {
             pull_at: None,
             area_right: Rect::default(),
             side_scroll: 0.0,
+            reveal_channel: false,
             rail_scroll: 0.0,
             menu_scroll: 0.0,
             anims: Vec::new(),
@@ -1743,6 +1745,7 @@ impl App {
         self.typed_at = None;
         self.stop_audio();
         self.chan = id;
+        self.reveal_channel = true;
         if self.search.as_ref().is_some_and(|s| s.focus) {
             self.offer();
         }
@@ -1867,7 +1870,7 @@ impl App {
         let request = self.nonce;
         let log = self.log();
         // Jumping somewhere else replaces whatever was on its way.
-        if channel == 0 || log.loading && !matches!(at, At::Around(_)) {
+        if channel == 0 || log.loading && !matches!(at, At::Around(_) | At::Unread(_)) {
             return;
         }
         log.loading = true;
@@ -1878,7 +1881,7 @@ impl App {
             At::Newest => {}
             At::Before(id) => path += &format!("&before={id}"),
             At::After(id) => path += &format!("&after={id}"),
-            At::Around(id) => path += &format!("&around={id}"),
+            At::Around(id) | At::Unread(id) => path += &format!("&around={id}"),
         }
         self.net.side(move |h| Some(Ev::Messages { request, channel, at, res: h.get(&path) }));
     }
@@ -3025,17 +3028,21 @@ impl App {
                         }
                         log.msgs.append(&mut v);
                     }
-                    At::Around(id) => {
+                    At::Around(id) | At::Unread(id) => {
                         log.more = true;
                         log.newer = v.last().is_some_and(|m| m.id < end);
                         log.grew.clear();
-                        // The last read message may be gone; the first new one isn't.
-                        let near = v.iter().find(|m| m.id == id || id == log.mark && m.id > id);
-                        if let Some(m) = near {
-                            self.lay.jump = Some(m.id);
-                        } else {
-                            self.toast =
-                                Some(("That message is gone.".into(), Instant::now() + Duration::from_secs(4)));
+                        if channel == self.chan {
+                            let unread = matches!(at, At::Unread(_));
+                            let near = v.iter().find(|m| if unread { m.id > id } else { m.id == id });
+                            if let Some(m) = near {
+                                self.lay.jump = Some(m.id);
+                                if unread {
+                                    self.flash = Some((m.id, Instant::now() + Duration::from_secs(3)));
+                                }
+                            } else {
+                                self.say("That message is gone.");
+                            }
                         }
                         log.msgs = v;
                     }
@@ -3655,7 +3662,11 @@ impl App {
             }
             Act::ToNew(id) => {
                 self.log().told = true;
-                self.jump(id);
+                if id == self.log().mark {
+                    self.load(At::Unread(id));
+                } else {
+                    self.jump(id);
+                }
             }
             Act::Goto(c, id) if self.ask_entry(c, Act::Goto(c, id)) => {}
             Act::Goto(c, id) => {
