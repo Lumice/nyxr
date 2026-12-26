@@ -18,7 +18,7 @@ impl Zoom {
     }
 }
 
-fn visible(file: &Attachment, revealed: bool) -> bool {
+pub(super) fn visible(file: &Attachment, revealed: bool) -> bool {
     let m = &file.media;
     m.width > 0
         && m.height > 0

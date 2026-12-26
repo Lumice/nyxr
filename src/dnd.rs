@@ -4,6 +4,7 @@
 
 use crate::attach::{uri_paths, Drag, HUGE};
 use crate::net::{Ev, Tx};
+use crate::os::Selection;
 use std::ffi::c_void;
 use std::fs::File;
 use std::io::{Read, Write};
@@ -44,7 +45,7 @@ struct Board {
     /// What another program has copied.
     offer: Option<WlDataOffer>,
     /// What we have copied, until another program copies something.
-    ours: Option<(WlDataSource, Arc<str>)>,
+    ours: Option<(WlDataSource, Selection)>,
 }
 
 /// Does something with the clipboard, if there is one.
@@ -52,17 +53,20 @@ fn board<T>(f: impl FnOnce(&mut Board) -> T) -> Option<T> {
     CLIP.lock().unwrap_or_else(|e| e.into_inner()).as_mut().map(f)
 }
 
-/// Copies text. False when the window isn't a Wayland one.
-pub fn copy(s: &str) -> bool {
+/// False when the window isn't a Wayland one.
+pub fn copy(data: &Selection) -> bool {
     board(|b| {
-        let text: Arc<str> = s.into();
-        let source = b.manager.create_data_source(&b.qh, text.clone());
-        for t in TEXTS {
+        let source = b.manager.create_data_source(&b.qh, data.clone());
+        let types: &[&str] = match data {
+            Selection::Text(_) => &TEXTS,
+            Selection::Png(_) => &["image/png"],
+        };
+        for &t in types {
             source.offer(t.into());
         }
         b.device.set_selection(Some(&source), b.serial);
         // The old one is cancelled by the compositor, and goes then.
-        b.ours = Some((source, text));
+        b.ours = Some((source, data.clone()));
         b.conn.flush().is_ok()
     })
     .unwrap_or(false)
@@ -70,7 +74,7 @@ pub fn copy(s: &str) -> bool {
 
 /// What can be pasted.
 pub enum Held {
-    Ours(Arc<str>),
+    Ours(Selection),
     /// Something of another program, in these kinds.
     Theirs(Vec<String>),
 }
@@ -78,7 +82,7 @@ pub enum Held {
 /// None when the window isn't a Wayland one.
 pub fn held() -> Option<Held> {
     board(|b| match (&b.ours, &b.offer) {
-        (Some((_, text)), _) => Held::Ours(text.clone()),
+        (Some((_, data)), _) => Held::Ours(data.clone()),
         (None, Some(o)) => {
             Held::Theirs(o.data::<Types>().and_then(|t| t.0.lock().ok().map(|v| v.clone())).unwrap_or_default())
         }
@@ -93,9 +97,9 @@ pub fn read(mime: &str) -> Option<Vec<u8>> {
     drain(r, HUGE)
 }
 
-/// Hands our text to a program that wants it, giving up if it stops reading.
-fn give(mut to: File, text: &str) {
-    for part in text.as_bytes().chunks(4096) {
+/// Hands our selection to another program, giving up if it stops reading.
+fn give(mut to: File, data: &[u8]) {
+    for part in data.chunks(4096) {
         let mut p = libc::pollfd { fd: to.as_raw_fd(), events: libc::POLLOUT, revents: 0 };
         // A pipe that is ready has room for this much.
         // SAFETY: one valid pollfd.
@@ -177,7 +181,7 @@ impl Dnd {
     }
 
     /// Says what we had on the clipboard, which goes with us.
-    pub fn stop(self) -> Option<Arc<str>> {
+    pub fn stop(self) -> Option<Selection> {
         let board = CLIP.lock().unwrap_or_else(|e| e.into_inner()).take();
         self.stop.store(true, Ordering::Relaxed);
         // The answer to this wakes the thread.
@@ -305,20 +309,20 @@ impl Dispatch<WlPointer, ()> for State {
     }
 }
 
-impl Dispatch<WlDataSource, Arc<str>> for State {
+impl Dispatch<WlDataSource, Selection> for State {
     fn event(
         _: &mut Self,
         source: &WlDataSource,
         e: wl_data_source::Event,
-        text: &Arc<str>,
+        data: &Selection,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
         match e {
             // On a thread of its own, because the reader may be slow.
             wl_data_source::Event::Send { fd, .. } => {
-                let text = text.clone();
-                crate::net::spawn("copied", move || give(fd.into(), &text));
+                let data = data.clone();
+                crate::net::spawn("copied", move || give(fd.into(), data.bytes()));
             }
             wl_data_source::Event::Cancelled => {
                 board(|b| b.ours.take_if(|o| o.0 == *source));

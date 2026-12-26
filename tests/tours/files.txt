@@ -56,6 +56,11 @@ shot revealed.png
 press Zoom(*tall.png
 wait 500
 shot description.png
+press CopyPicture(*tall.png
+wait 1000
+toast pasted
+key ctrl+c
+wait 1000
 key left
 hover CopyText(*holiday
 check previous
@@ -80,6 +85,11 @@ savedir saved
 right 565 520
 wait 200
 shot save-menu.png
+press CopyPicture(*tall.png
+wait 1000
+toast copied
+right 565 520
+wait 200
 press Save(*tall.png
 wait 1500
 toast saved

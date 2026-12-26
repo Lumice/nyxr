@@ -152,6 +152,7 @@ pub enum Act {
     AskDelete(Id),
     Delete(Id),
     CopyText(String),
+    CopyPicture(String),
     /// Saves something or removes it, from a menu and from the star on it.
     Keep(Box<Keep>),
     Star(Box<Keep>),
@@ -2245,6 +2246,7 @@ impl App {
     pub fn on_ev(&mut self, ev: Ev) {
         match ev {
             Ev::Film => self.film_event(),
+            Ev::PictureCopied(data) => self.picture_ready(data),
             Ev::Checked(r) => self.checked(r),
             Ev::Discovered(h) => {
                 self.net = Net::start(*h, self.net.tx.clone());
@@ -3465,6 +3467,7 @@ impl App {
                 self.net.fire("DELETE", format!("/channels/{}/messages/{id}", self.chan), None);
             }
             Act::CopyText(t) => self.copy(&t),
+            Act::CopyPicture(url) => self.copy_picture(url),
             Act::Keep(k) => self.keep(*k, true),
             Act::Star(k) => match self.stars.find(&k) {
                 Some(id @ 1..) => self.act(Act::AskUnFav(id)),
@@ -4026,6 +4029,9 @@ impl App {
             let mut short: String = a.filename.chars().take(28).collect();
             if short.len() < a.filename.len() {
                 short.push_str("...");
+            }
+            if a.copyable(self.revealed.contains(&id)) {
+                items.push((format!("Copy picture {short}"), Act::CopyPicture(a.media.proxy_url.clone())));
             }
             if a.media.content_type.starts_with("video/") {
                 items.push(("Open in another app".into(), self.original(&a.media.url, &a.media.proxy_url, true)));
@@ -4730,6 +4736,11 @@ impl App {
         }
         let mut search = false;
         if self.zooming() {
+            if e.ctrl && e.text.eq_ignore_ascii_case("c") && !self.hide_downloads(self.chan) {
+                if let Some(Popup::Zoom(z)) = &self.popup {
+                    return self.copy_picture(z.proxy.clone());
+                }
+            }
             let fitted = matches!(&self.popup, Some(Popup::Zoom(z)) if z.k <= 1.0);
             let step = self.px(80.0) as f32;
             let (dx, dy) = match (e.k, e.text.as_str()) {

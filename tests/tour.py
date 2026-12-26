@@ -135,7 +135,7 @@ EXPECT = {
     "uploads": [r'log composer waiting: .*files 2', r'POST /channels/\d+/attachments/abort .*job1',
                 r'PUT /store/2/0/11 .*1048576', r'POST /channels/\d+/attachments/complete .*job2',
                 r'POST /channels/\d+/messages .*"upload_filename": "key0".*"upload_filename": "key1"'],
-    "files": [r'POST /channels/\d+/messages .*look at these.*"holiday photo\.png".*"tall\.png"', r'log toast folder: a folder is a folder',
+    "files": [r'log toast pasted: Picture copied', r'log toast copied: Picture copied', r'log copied picture: 640 x 360', r'POST /channels/\d+/messages .*look at these.*"holiday photo\.png".*"tall\.png"', r'log toast folder: a folder is a folder',
               r'POST /channels/\d+/messages .*"description": "The relay box, freshly painted", "filename": "tall\.png", "flags": 8', r'log toast saved: Saved to saved.tall\.png', r'log toast large: too large\.bin is 3\.0 MB\. Files here can be up to 2\.0 MB\.'],
     "drafts": [r'log composer elsewhere: "" reply false edit false files 0', r'log composer back: "hi @Mira how are you" reply true edit false files 1',
                r'log composer restarted: "hi @Mira how are you" reply true edit false files 0', r'POST /channels/\d+/messages .*"content": "hi <@1001> how are you".*"message_reference"',

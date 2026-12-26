@@ -3805,10 +3805,15 @@ impl App {
             (format!("{shown}%"), self.px(64.0), Act::ZoomBy(0)),
             ("+".into(), self.px(32.0), Act::ZoomBy(1)),
         ];
+        if !self.hide_downloads(self.chan) {
+            let label = if w < self.px(500.) { "Copy" } else { "Copy picture" };
+            acts.push((label.into(), self.tw(label, Face::Ui) + self.px(20.), Act::CopyPicture(z.proxy.clone())));
+        }
         // A picture not yet sent has no original to open.
         if !local && !self.hide_downloads(self.chan) {
             let save = Act::Save(z.open.clone(), crate::save::name_in(&z.open));
-            for (s, act) in [("Save", save), ("Open original", self.original(&z.open, &z.proxy, false))] {
+            let open = if w < self.px(500.) { "Open" } else { "Open original" };
+            for (s, act) in [("Save", save), (open, self.original(&z.open, &z.proxy, false))] {
                 acts.push((s.into(), self.tw(s, Face::Ui) + self.px(24.0), act));
             }
         }
