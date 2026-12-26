@@ -337,12 +337,15 @@ impl App {
     }
 
     pub fn choose_share(&mut self) {
-        let Some(c) = &self.voice.call else { return };
-        if !cfg!(any(windows, target_os = "linux")) && !self.headless {
-            return self.share_screen(false, c.chan, c.no);
-        }
         if !self.may_share() {
             return self.say("You can't share a screen here.");
+        }
+        let Some(c) = &self.voice.call else { return };
+        if !c.live || self.offline.is_some() {
+            return self.say("Wait for the call to connect.");
+        }
+        if !cfg!(any(windows, target_os = "linux")) && !self.headless {
+            return self.share_screen(false, c.chan, c.no);
         }
         #[cfg(windows)]
         if !self.headless && !crate::os::can_share_sound() {
@@ -624,7 +627,9 @@ impl App {
                 c.stop_camera();
                 c.stop_share();
                 (c.live, c.broken) = (false, true);
-                if c.greeted.take().is_some() {
+                let had = c.greeted.take().is_some();
+                self.voice.talking.clear();
+                if had {
                     self.cue(Cue::Lost);
                 }
                 self.check_watch();
@@ -1126,7 +1131,7 @@ impl App {
                 acts.push((Sign::ScreenSound, Act::StopScreenSound, true));
             }
             acts.push((Sign::StopSharing, Act::StopSharing, true));
-        } else if part.is_none() {
+        } else if self.may_share() {
             acts.push((Sign::ShareScreen, Act::ShareScreen, false));
         }
         acts.push((Sign::Leave, Act::Leave, false));
@@ -1380,6 +1385,58 @@ mod tests {
     fn a_volume_goes_from_silent_to_double() {
         assert_eq!([-50, 0, 88, 100, 101, 200, 900].map(|x| percent(x, 200, MAX)), [0, 0, 90, 100, 100, 200, 200]);
         assert_eq!(percent(5, 0, MAX), 200);
+    }
+
+    #[test]
+    fn screen_sharing_is_not_offered_without_permission() {
+        let (net, _, _) = crate::net::fake("http://127.0.0.1:1".into());
+        let mut a = App::new(net, crate::app::Config::load(), 1.);
+        a.headless = true;
+        a.offline = None;
+        a.d.me.id = 5;
+        let mut g = Guild { id: 3, owner: 99, ..Default::default() };
+        g.roles.insert(3, Role { id: 3, permissions: (1 << CONNECT) | (1 << SPEAK), ..Default::default() });
+        g.members.insert(5, Mem::default());
+        a.d.guilds.push(g);
+        a.d.channels.insert(1, Channel { id: 1, guild_id: 3, kind: 2, ..Default::default() });
+        a.d.channels.insert(2, Channel { id: 2, guild_id: 3, kind: 13, ..Default::default() });
+        a.join(1);
+        let mut buf = vec![0; 240 * 80];
+        let mut cv = Canvas { buf: &mut buf, w: 240, clip: Rect::new(0, 0, 240, 80) };
+        a.bars_view(&mut cv, Rect::new(0, 0, 240, 80));
+        assert!(!a.hits.iter().any(|h| matches!(h.act, Act::ShareScreen)), "bar offered share without permission");
+        a.act(Act::ChanMenu(1));
+        let Some(crate::app::Popup::Menu { items, .. }) = &a.popup else { panic!("no menu") };
+        assert!(!items.iter().any(|(_, act)| matches!(act, Act::ShareScreen)), "menu offered share without permission");
+        // Even with STREAM permission, a stage listener cannot share a screen.
+        a.d.guilds[0].roles.get_mut(&3).unwrap().permissions |= 1 << STREAM;
+        a.join(2);
+        a.act(Act::ChanMenu(2));
+        let Some(crate::app::Popup::Menu { items, .. }) = &a.popup else { panic!("no stage menu") };
+        assert!(!items.iter().any(|(_, act)| matches!(act, Act::ShareScreen)), "stage listener menu offered share");
+    }
+
+    #[test]
+    fn reconnecting_clears_talking_indicators() {
+        let (mut a, _) = sharing();
+        let no = a.voice.call.as_ref().unwrap().no;
+        a.voice_news(no, News::Talking(vec![99], true));
+        assert_eq!(a.voice.talking, [99, a.d.me.id]);
+        a.voice_news(no, News::Again);
+        assert!(a.voice.talking.is_empty());
+    }
+
+    #[test]
+    fn share_menu_waits_for_the_call_to_connect() {
+        let (net, _, _) = crate::net::fake("http://127.0.0.1:1".into());
+        let mut a = App::new(net, crate::app::Config::load(), 1.);
+        a.headless = true;
+        a.offline = None;
+        a.d.channels.insert(1, Channel { id: 1, guild_id: 3, kind: 2, ..Default::default() });
+        a.join(1);
+        a.choose_share();
+        assert!(a.popup.is_none());
+        assert_eq!(a.toast.as_ref().map(|t| t.0.as_str()), Some("Wait for the call to connect."));
     }
 
     #[test]

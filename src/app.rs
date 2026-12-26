@@ -3434,7 +3434,9 @@ impl App {
                     items.insert(1, ("Open the chat".into(), Act::Open(id)));
                 }
                 if let Some(c) = self.voice.call.as_ref().filter(|c| c.chan == id) {
-                    items.insert(0, c.share_item());
+                    if self.may_share() {
+                        items.insert(0, c.share_item());
+                    }
                     if c.screen_sound {
                         items.insert(0, ("Stop sharing sound".into(), Act::StopScreenSound));
                     }

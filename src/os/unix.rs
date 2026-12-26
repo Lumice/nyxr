@@ -128,7 +128,7 @@ pub fn watch(fd: Fd, out: bool) -> Watched {
     Watched { fd, events: libc::POLLIN | if out { libc::POLLOUT } else { 0 }, revents: 0 }
 }
 pub fn poll(fds: &mut [Watched], timeout: Duration) {
-    let ms = timeout.as_millis().min(i32::MAX as u128) as i32 + 1;
+    let ms = timeout.as_millis().min(i32::MAX as u128 - 1) as i32 + 1;
     // SAFETY: fds is a valid, exclusively borrowed slice for the call.
     unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, ms) };
 }

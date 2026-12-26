@@ -513,6 +513,7 @@ impl Run {
             let end = self.connect(&mut grant, &mut was_live);
             self.shared.speak.store(false, Relaxed);
             self.shared.lines.lock().unwrap().clear();
+            self.talking = (vec![], false);
             self.frames.try_iter().for_each(drop);
             match end {
                 End::Over => return None,

@@ -159,6 +159,7 @@ mod tests {
         a.ring();
         a.ring();
         std::thread::sleep(Duration::from_millis(20));
+        poll(&mut [b.watch()], Duration::MAX);
         b.drain();
         assert!(wait(80) >= Duration::from_millis(60), "still ringing");
         drop(a);
