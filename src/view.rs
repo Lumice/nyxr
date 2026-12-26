@@ -575,6 +575,12 @@ impl App {
         } else {
             self.area_side = Rect::default();
         }
+        // A hidden sidebar must not take the call controls with it.
+        let bars = if side == 0 { self.bars_height(w - rail) } else { 0 };
+        let h = h - bars;
+        if bars > 0 {
+            self.bars_view(cv, Rect::new(rail, h, w - rail, bars));
+        }
         let x = rail + side;
         let left = w - x;
         let ch = self.d.channels.get(&self.chan);
