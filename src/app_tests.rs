@@ -314,6 +314,31 @@ fn returning_to_cached_messages_keeps_the_same_line_in_place() {
 }
 
 #[test]
+fn travel_restores_the_message_and_offset_after_new_posts_and_eviction() {
+    let mut d = desk();
+    d.open(GENERAL, 951..1001);
+    d.a.log().scroll = 353.0;
+    d.paint();
+    let top = d.a.trail[d.a.at].reading.unwrap();
+    d.open(RANDOM, 951..1001);
+    d.said(1001, GENERAL, MIRA);
+    d.a.travel(-1);
+    d.paint();
+    assert_eq!(d.a.trail[d.a.at].reading, Some(top));
+    assert!(d.a.log().scroll > 353.0);
+    d.open(QUARTZ, 951..1001);
+    assert!(!d.a.logs.contains_key(&GENERAL));
+    d.a.travel(-1);
+    assert_eq!(d.a.chan, GENERAL);
+    d.page(At::Return(top.0, top.1), 951..1002);
+    d.paint();
+    assert_eq!(d.a.trail[d.a.at].reading, Some(top));
+    d.a.travel(1);
+    assert_eq!(d.a.chan, QUARTZ);
+    assert_eq!(d.a.log().scroll, 0.0);
+}
+
+#[test]
 fn someone_reading_further_up_stays_there() {
     let mut d = desk();
     d.open(GENERAL, 951..1001);
@@ -842,6 +867,31 @@ impl Desk {
     fn press_key(&mut self, k: K, shift: bool) {
         self.a.key(KeyIn { k, shift, ctrl: false, alt: false, text: String::new() });
         self.paint();
+    }
+}
+
+#[test]
+fn keyboard_marks_and_returns_to_the_first_unread_message() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.paint();
+    d.press_key(K::Tab, true);
+    d.press_key(K::Up, false);
+    d.a.key(KeyIn { k: K::Enter, shift: false, ctrl: false, alt: true, text: String::new() });
+    assert_eq!(d.a.d.read_to(GENERAL), 998);
+    d.press_key(K::PgUp, true);
+    assert_eq!(d.a.flash.unwrap().0, 999);
+
+    // The boundary itself can be off the loaded page, or deleted.
+    for start in [970, 971] {
+        d.a.log().mark = 970;
+        d.a.log().more = true;
+        d.press_key(K::PgUp, true);
+        assert!(d.a.log().loading);
+        d.page(At::Unread(970), start..1001);
+        assert_eq!(d.a.lay.jump, Some((971, None)));
+        assert_eq!(d.a.flash.unwrap().0, 971);
+        d.a.log().msgs.retain(|m| m.id >= 990);
     }
 }
 

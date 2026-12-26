@@ -279,6 +279,9 @@ pub enum At {
     Before(Id),
     After(Id),
     Around(Id),
+    /// Centred on the read boundary, targeting the message just after it.
+    Unread(Id),
+    Return(Id, i32),
 }
 
 pub enum Clip {

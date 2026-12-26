@@ -97,7 +97,8 @@ pub struct Cache {
     lays: HashMap<Id, (u8, Lay, u64)>,
     heights: HashMap<Id, (u8, i32)>,
     width: i32,
-    pub jump: Option<Id>,
+    /// A message to centre, or place at a remembered height.
+    pub jump: Option<(Id, Option<i32>)>,
     /// Search results, laid out for this width, and pinned messages.
     found: (Vec<TextBlock>, i32),
     pinned: (Vec<TextBlock>, i32),
@@ -884,14 +885,7 @@ impl App {
         self.txt(cv, &title, area.x + edge, mid, tw, Face::Name, c.bright);
         self.rule(cv, area.x, hh, area.w - line);
 
-        let chans: Vec<Id> = match place {
-            Place::Favs => {
-                let ch = &self.d.channels;
-                self.d.prefs.channels.iter().map(|f| f.channel).filter(|c| ch.contains_key(c)).collect()
-            }
-            Place::Dms => self.d.dms(),
-            Place::Guild(g) => guild_rows(&self.d, g, &self.cfg.collapsed, self.chan),
-        };
+        let chans = self.side_channels();
         // People are listed below the voice channel they are in.
         let mut rows: Vec<(Id, Option<String>)> = Vec::new();
         for id in chans {
@@ -915,6 +909,12 @@ impl App {
         let rh =
             if place == Place::Guild(0) || !matches!(place, Place::Guild(_)) { self.px(40.0) } else { self.px(28.0) };
         let total = rows.len() as i32 * rh + self.px(16.0);
+        if std::mem::take(&mut self.reveal_channel) {
+            if let Some(i) = rows.iter().position(|row| row.0 == self.chan) {
+                let top = self.px(7.0) + i as i32 * rh;
+                self.side_scroll = self.side_scroll.clamp((top + rh - list.h).clamp(0, top) as f32, top as f32);
+            }
+        }
         self.side_scroll = self.side_scroll.min((total - list.h).max(0) as f32);
         let old = cv.push_clip(list);
         let mut y = list.y + self.px(7.0) - self.side_scroll as i32;
@@ -1570,10 +1570,11 @@ impl App {
         // Messages being sent sit under the newest one.
         let foot = self.pending_height(chan);
         let anchor = log.anchor.take().filter(|a| a.2 == log.scroll && log.scroll > 0.0);
-        if let Some(j) = self.lay.jump.take() {
+        if let Some((j, offset)) = self.lay.jump.take() {
             if let Some(i) = log.msgs.iter().position(|m| m.id == j) {
                 let below: i32 = (i..log.msgs.len()).map(|k| self.height(&log, k, area.w)).sum();
-                log.scroll = (below - area.h / 2).max(0) as f32;
+                let above = offset.map_or(area.h / 2, |y| area.h - pad - foot - y);
+                log.scroll = (below - above).max(0) as f32;
             }
         } else if let Some((i, offset)) =
             anchor.and_then(|(id, offset, _)| log.msgs.binary_search_by_key(&id, |m| m.id).ok().map(|i| (i, offset)))
@@ -1611,6 +1612,7 @@ impl App {
         let down = foot - self.motion.rise as i32;
         let mut y = area.bottom() - pad - down + log.scroll as i32;
         let mut top_seen = log.msgs.is_empty();
+        let mut reading = None;
         let mut bar = None;
         self.bar = self.bar.filter(|b| b.1 == log.scroll && log.msgs.iter().any(|m| m.id == b.0));
         for i in (0..log.msgs.len()).rev() {
@@ -1619,6 +1621,9 @@ impl App {
             if y < area.bottom() && y + h > area.y {
                 if log.scroll > 0.0 && self.motion.rise == 0.0 {
                     log.anchor = Some((log.msgs[i].id, y - area.y, log.scroll));
+                }
+                if !still {
+                    reading = Some((log.msgs[i].id, y - area.y));
                 }
                 self.layout(&log, i, area.w);
                 let r = Rect::new(area.x, y, area.w, h);
@@ -1630,6 +1635,9 @@ impl App {
                 break;
             }
             top_seen = i == 0;
+        }
+        if log.loaded && !log.loading {
+            self.remember_reading(reading);
         }
         // Last, because it sticks out over the message above.
         self.bar = None;
@@ -3169,7 +3177,7 @@ impl App {
     fn draw_popup(&mut self, cv: &mut Canvas, mut p: Popup) -> Popup {
         match &mut p {
             Popup::Menu { x, y, items } => self.menu_view(cv, *x, *y, items),
-            Popup::Switcher { q, sel } => self.switcher_view(cv, q, *sel),
+            Popup::Switcher { q, sel, items } => self.switcher_view(cv, q, *sel, items),
             Popup::Forward(f) => self.forward_view(cv, f),
             Popup::Audience { scroll } => self.audience_view(cv, scroll),
             Popup::Gate(id, scope, _) => self.gate_view(cv, *id, *scope),
@@ -3181,7 +3189,7 @@ impl App {
             Popup::Way(w) => self.way_view(cv, w),
             Popup::Picker { tab, q, react, scroll } => *scroll = self.picker_view(cv, *tab, q, *react, *scroll),
             Popup::Profile(s) => s.scroll = self.profile_view(cv, s),
-            Popup::Settings { page, scroll } => *scroll = self.settings_view(cv, *page, *scroll),
+            Popup::Settings { page, scroll, q } => *scroll = self.settings_view(cv, *page, *scroll, q),
             Popup::Admin(a) => self.admin_view(cv, a),
             Popup::Case(c) => self.case_view(cv, c),
             Popup::Report(r) => self.report_view(cv, r),
@@ -3730,38 +3738,48 @@ impl App {
         (Rect::new((self.size.0 - w) / 2, y, w, h), first..first + shown)
     }
 
-    fn switcher_view(&mut self, cv: &mut Canvas, q: &str, sel: usize) {
+    fn switcher_view(&mut self, cv: &mut Canvas, q: &str, sel: usize, items: &[crate::switcher::Choice]) {
+        use crate::switcher::Choice;
         let t = self.theme.clone();
         let c = &t.colors;
-        let items = self.switch_items(q);
         let rh = self.px(32.0);
         let (p, fh) = (self.px(12.0), self.px(36.0));
         let (r, rows) = self.result_panel(items.len(), sel, fh + 3 * p, rh);
         let w = r.w;
         self.panel(cv, r);
-        self.field(cv, Rect::new(r.x + p, r.y + p, w - 2 * p, fh), q, "Find a channel or person");
+        self.field(cv, Rect::new(r.x + p, r.y + p, w - 2 * p, fh), q, "Channels, people, settings or >commands");
         let mut y = r.y + 2 * p + fh;
         if items.is_empty() {
             self.txt(cv, "No matches. Try a shorter name.", r.x + 2 * p, y + rh / 2, w, Face::Ui, c.muted);
         }
         for i in rows {
-            let id = items[i];
+            let choice = items[i];
             let row = Rect::new(r.x + p, y, w - 2 * p, rh);
             let on = i == sel;
             if on || self.hot(&row) {
                 cv.rrect(row, self.px(t.shape.radius as f32), if on { c.selected } else { c.hover });
             }
-            let ch = self.d.channels.get(&id).cloned().unwrap_or_default();
-            let name = self.d.chan_name(id);
+            let (mark, name, about) = match choice {
+                Choice::Channel(id) if self.d.sees(id) => {
+                    let ch = &self.d.channels[&id];
+                    let server = self.d.guild(ch.guild_id).map(|g| g.name.clone()).unwrap_or_default();
+                    (ch.mark(), self.d.chan_name(id), server)
+                }
+                Choice::Channel(_) => ("", "Unavailable".into(), String::new()),
+                Choice::Settings(name, _) => ("", name.into(), "Settings".into()),
+                Choice::Command(cmd) => {
+                    let key = self.cfg.keys.of(cmd).map_or_else(|| "Command".into(), |k| k.to_string());
+                    (">", crate::keys::label(cmd).into(), key)
+                }
+            };
             let col = if on { c.selected_text } else { c.text };
             let sign = Rect::new(row.x + p, y, self.px(8.0), rh);
-            self.mark_txt(cv, ch.mark(), sign, if on { col } else { c.faint });
+            self.mark_txt(cv, mark, sign, if on { col } else { c.faint });
             let tx = sign.right() + self.px(4.0);
-            let g = self.d.guild(ch.guild_id).map(|g| g.name.clone()).unwrap_or_default();
-            let gw = self.tw(&g, Face::Small).min(w / 3);
+            let gw = self.tw(&about, Face::Small).min(w / 3);
             self.txt(cv, &name, tx, row.y + rh / 2, row.right() - gw - 2 * p - tx, Face::Name, col);
-            self.txt(cv, &g, row.right() - gw - p, row.y + rh / 2, gw, Face::Small, if on { col } else { c.muted });
-            self.on(row, Act::Open(id));
+            self.txt(cv, &about, row.right() - gw - p, row.y + rh / 2, gw, Face::Small, if on { col } else { c.muted });
+            self.on(row, choice.act());
             y += rh;
         }
     }

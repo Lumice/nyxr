@@ -34,7 +34,7 @@ pub enum Page {
     Here(Id),
 }
 
-const PAGES: [(&str, Page); 10] = [
+pub(crate) const PAGES: [(&str, Page); 10] = [
     ("Profile", Page::Profile),
     ("Status", Page::Status),
     ("Look", Page::Look),
@@ -238,7 +238,7 @@ impl App {
         self.under = None;
         self.binding = None;
         let fresh = !matches!(self.popup, Some(Popup::Settings { .. }));
-        self.popup = Some(Popup::Settings { page, scroll: 0.0 });
+        self.popup = Some(Popup::Settings { page, scroll: 0.0, q: String::new() });
         if fresh && !self.edits.as_ref().is_some_and(|f| f.changed()) {
             self.edits = None;
         }
@@ -476,7 +476,7 @@ impl App {
         }
     }
 
-    fn listing(&self, page: Page) -> Listing {
+    fn listing(&self, page: Page, q: &str) -> Listing {
         let head = |s: &str| Line { text: s.into(), head: true, ..Default::default() };
         let switch =
             |s: &str, on: bool, act: Act| Line { text: s.into(), on: Some(on), main: Some(act), ..Default::default() };
@@ -486,7 +486,7 @@ impl App {
         match page {
             Page::Profile | Page::Here(_) => {}
             Page::Chat => return self.cfg.display.listing(self.size.0 < self.px(500.0)),
-            Page::Keys => return self.key_lines(),
+            Page::Keys => return self.key_lines(q),
             Page::Status => v = self.status_lines(),
             Page::Look => {
                 v.extend(self.theme_lines());
@@ -692,15 +692,22 @@ impl App {
 
     // ---- drawing ----
 
-    pub fn settings_view(&mut self, cv: &mut Canvas, page: Page, scroll: f32) -> f32 {
+    pub fn settings_view(&mut self, cv: &mut Canvas, page: Page, scroll: f32, q: &str) -> f32 {
         let on = |p| {
             p == page || p == Page::Profile && matches!(page, Page::Here(_)) || p == Page::Account && page == Page::Apps
         };
         let tabs = PAGES.iter().map(|&(s, p)| (s, Act::Settings(p), on(p))).collect();
-        let area = self.shell(cv, "Settings", tabs);
+        let mut area = self.shell(cv, "Settings", tabs);
+        if page == Page::Keys {
+            let h = self.px(34.0);
+            self.field(cv, Rect { h, ..area }, q, "Find an action or key");
+            let top = h + self.px(8.0);
+            area.y += top;
+            area.h -= top;
+        }
         if !matches!(page, Page::Profile | Page::Here(_)) {
             let area = if page == Page::Chat { self.chat_sample(cv, area) } else { area };
-            let list = self.listing(page);
+            let list = self.listing(page, q);
             return self.rows_view(cv, area, list, scroll);
         }
         let c = self.theme.colors.clone();
