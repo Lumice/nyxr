@@ -561,7 +561,8 @@ impl App {
     /// Fluxer let us in.
     pub fn way_came(&mut self, w: Way) {
         let choice = self.choice(w.channel_id);
-        let volumes = self.cfg.volumes.iter().map(|(u, v)| (*u, *v as f32 / 100.0)).collect();
+        let volumes =
+            self.cfg.volumes.keys().chain(&self.cfg.local_mutes).map(|&u| (u, self.volume(u) as f32 / 100.0)).collect();
         let Some(c) = self.voice.call.as_mut().filter(|c| c.chan == w.channel_id) else { return };
         (c.conn, c.until, c.queued) = (w.connection_id, None, None);
         if w.endpoint.is_empty() || w.token.is_empty() {
@@ -877,9 +878,37 @@ impl App {
             MIC => self.cfg.gain,
             SOUNDS => self.cfg.sound_volume,
             NOISE => self.cfg.strength,
+            _ if self.cfg.local_mutes.contains(&u) => 0,
             _ => self.cfg.volumes.get(&u).copied().unwrap_or(100),
         }
     }
+    /// The microphone and the shared screen have independent local controls.
+    pub fn local_label(&self, u: Id) -> &'static str {
+        match (u & voice::SCREEN != 0, self.volume(u) == 0) {
+            (false, false) => "Mute for me",
+            (false, true) => "Unmute for me",
+            (true, false) => "Mute stream",
+            (true, true) => "Unmute stream",
+        }
+    }
+
+    pub fn local_mute(&mut self, u: Id) {
+        if self.volume(u) == 0 {
+            self.cfg.local_mutes.remove(&u);
+            // A slider left at zero has no earlier setting to restore.
+            if self.cfg.volumes.get(&u) == Some(&0) {
+                self.cfg.volumes.remove(&u);
+            }
+        } else {
+            self.cfg.local_mutes.insert(u);
+        }
+        if let Some(s) = self.sound() {
+            s.volume(u, self.volume(u) as f32 / 100.0);
+        }
+        self.cfg.save();
+        self.all();
+    }
+
     /// The line that a volume moves along, within its row.
     pub fn track(&self, row: &Rect) -> Rect {
         let (p, h) = (self.px(10.0), self.px(4.0));
@@ -903,6 +932,7 @@ impl App {
                 self.tell_strength();
             }
             _ => {
+                self.cfg.local_mutes.remove(&u);
                 if v == 100 {
                     self.cfg.volumes.remove(&u);
                 } else {
@@ -972,17 +1002,29 @@ impl App {
     /// What can be done with someone in a voice channel.
     pub fn voice_items(&self, u: Id) -> Vec<(String, Act)> {
         let mut v = Vec::new();
-        let Some(at) = self.d.voices.values().find(|v| v.user_id == u) else { return v };
+        let call = self.voice.call.as_ref().map(|c| c.chan);
+        let Some(at) = self
+            .d
+            .voices
+            .values()
+            .filter(|v| v.user_id == u)
+            .max_by_key(|v| (Some(v.channel_id) == call, v.self_stream))
+        else {
+            return v;
+        };
         let (chan, g) = (at.channel_id, at.guild_id);
         let ours = self.voice.call.as_ref().is_some_and(|c| c.chan == chan);
         if ours && u != self.d.me.id {
             v.push(("Volume".into(), Act::Volume(u)));
+            v.push((self.local_label(u).into(), Act::LocalMute(u)));
         }
         if self.d.channels.get(&chan).is_some_and(|c| c.kind == 13) {
             v.extend(self.stage_items(at));
         }
         if ours && at.self_stream && u != self.d.me.id {
-            v.push(("Stream volume".into(), Act::Volume(u | voice::SCREEN)));
+            let stream = u | voice::SCREEN;
+            v.push(("Stream volume".into(), Act::Volume(stream)));
+            v.push((self.local_label(stream).into(), Act::LocalMute(stream)));
             v.push(("Watch their screen".into(), Act::Watch(at.connection_id.clone())));
         }
         if g == 0 || u == self.d.me.id {
@@ -1267,6 +1309,11 @@ impl App {
             self.sign(cv, s, Rect::new(right - w, r.y, w, r.h), Face::Small, c.faint);
             right -= w + self.px(8.0);
         }
+        if ours && v.user_id != self.d.me.id && self.volume(v.user_id) == 0 {
+            let w = self.sign_w(Sign::MutedHere) - self.px(12.);
+            self.sign(cv, Sign::MutedHere, Rect::new(right - w, r.y, w, r.h), Face::Small, c.accent);
+            right -= w + self.px(8.);
+        }
         let mut watch = None;
         for (s, _) in [(part, listens), ("live", v.self_stream)].into_iter().filter(|w| w.1).rev() {
             let w = self.tw(s, Face::Small);
@@ -1356,6 +1403,29 @@ mod tests {
         assert!(c.video && c.sending);
         sent.try_iter().for_each(drop);
         (a, sent)
+    }
+
+    #[test]
+    fn local_mutes_restore_each_level_and_never_tell_the_channel() {
+        let (mut a, sent) = sharing();
+        let stream = 5 | voice::SCREEN;
+        a.cfg.volumes.extend([(5, 65), (stream, 145)]);
+        a.local_mute(5);
+        assert_eq!((a.volume(5), a.volume(stream)), (0, 145));
+        assert!(a.voice_items(5).iter().any(|(s, a)| s == "Unmute for me" && matches!(a, Act::LocalMute(5))));
+        a.local_mute(stream);
+        a.local_mute(5);
+        assert_eq!((a.volume(5), a.volume(stream)), (65, 0));
+        a.local_mute(stream);
+        assert_eq!(a.volume(stream), 145);
+        a.local_mute(stream);
+        a.slide = Some((stream, Rect::new(0, 0, 200, 1)));
+        a.slide_to(75);
+        assert_eq!(a.volume(stream), 75);
+        a.slide_to(0);
+        a.local_mute(stream);
+        assert_eq!(a.volume(stream), 100);
+        assert!(sent.try_recv().is_err());
     }
 
     #[test]

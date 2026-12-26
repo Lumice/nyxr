@@ -328,6 +328,7 @@ pub enum Act {
     WatchFit,
     WatchMenu,
     WatchVolume,
+    LocalMute(Id),
     /// How loud someone is, as a row to drag in.
     Volume(Id),
     Device(Box<crate::calls::Device>),
@@ -741,6 +742,7 @@ pub struct Config {
     pub sound_volume: i32,
     /// How loud people are, in percent, where that isn't 100.
     pub volumes: HashMap<Id, i32>,
+    pub local_mutes: HashSet<Id>,
     /// The kinds of mention the inbox leaves out, as bits.
     pub inbox_off: u8,
     /// The reasons a moderator gave last.
@@ -803,6 +805,9 @@ impl Config {
             message_sounds: on("message_sounds"),
             movie_volume: loud("video_volume").min(100),
             sound_volume: loud("sound_volume"),
+            local_mutes: (t.get("local_mutes").and_then(|v| v.as_array()).into_iter().flatten())
+                .filter_map(|v| v.as_str()?.parse().ok())
+                .collect(),
             volumes: (t.get("volumes").and_then(|v| v.as_table()).into_iter().flatten())
                 .filter_map(|(u, v)| Some((u.parse().ok()?, v.as_integer()?.clamp(0, 200) as i32)))
                 .collect(),
@@ -841,6 +846,9 @@ impl Config {
         t.insert("been".into(), been.into());
         let volumes: toml::Table = self.volumes.iter().map(|(u, v)| (u.to_string(), i64::from(*v).into())).collect();
         t.insert("volumes".into(), volumes.into());
+        let mut muted: Vec<_> = self.local_mutes.iter().map(Id::to_string).collect();
+        muted.sort();
+        t.insert("local_mutes".into(), muted.into());
         t.insert("keys".into(), self.keys.save().into());
         for (k, v) in [("microphone", &self.mic), ("speakers", &self.out)] {
             t.insert(k.into(), v.clone().into());
@@ -3277,6 +3285,7 @@ impl App {
             Act::WatchFloat(on) => self.watch_float(on),
             Act::WatchFit => self.watch_fit(),
             Act::WatchVolume => self.watch_volume(),
+            Act::LocalMute(u) => self.local_mute(u),
             Act::WatchMenu => {
                 let items = self.watch_items();
                 self.popup = Some(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });

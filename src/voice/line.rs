@@ -32,6 +32,8 @@ pub struct Line {
     /// Decoded, not played yet: left and right in turn.
     pcm: Vec<f32>,
     pub volume: f32,
+    /// Gain at the end of the last block, shared by both channels.
+    last: f32,
     /// How loud the last step was.
     pub level: f32,
 }
@@ -58,6 +60,7 @@ impl Line {
             spare: u64::MAX,
             pcm: vec![],
             volume,
+            last: volume,
             level: 0.0,
         })
     }
@@ -108,8 +111,18 @@ impl Line {
         }
         let n = out.len().min(self.pcm.len());
         self.level = (self.pcm[..n].iter().map(|x| x * x).sum::<f32>() / out.len() as f32).sqrt();
-        for (o, x) in out.iter_mut().zip(self.pcm.drain(..n)) {
-            *o += x * self.volume;
+        // Keep decoding while muted. A change takes one block, with no extra buffering.
+        let from = self.last;
+        self.last = self.volume;
+        if from == self.volume || n == 0 {
+            for (o, x) in out.iter_mut().zip(self.pcm.drain(..n)) {
+                *o += x * self.volume;
+            }
+        } else {
+            let step = (self.volume - from) / (n / 2) as f32;
+            for (i, (o, x)) in out.iter_mut().zip(self.pcm.drain(..n)).enumerate() {
+                *o += x * (from + step * (i / 2 + 1) as f32);
+            }
         }
         n > 0
     }
@@ -189,6 +202,26 @@ impl Line {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn muting_fades_both_channels_without_a_backlog() {
+        let Ok(opus) = Opus::load() else { return };
+        let mut line = Line::new(opus, 1.).unwrap();
+        line.pcm = vec![1.; 3 * 960];
+        let mut block = [0.; 960];
+        line.volume = 0.;
+        line.play(&mut block, Instant::now());
+        assert!(block[0] > 0.99 && block[959].abs() < 1e-6);
+        assert!(block.chunks_exact(2).all(|p| p[0] == p[1]));
+        assert!(block.windows(2).all(|p| (p[0] - p[1]).abs() < 0.003));
+        block.fill(0.);
+        line.play(&mut block, Instant::now());
+        assert_eq!(block, [0.; 960]);
+        line.volume = 1.5;
+        line.play(&mut block, Instant::now());
+        assert!(block[0] < 0.01 && (block[959] - 1.5).abs() < 1e-6);
+        assert!(line.pcm.is_empty());
+    }
 
     /// Sends five seconds of a tone through a line. `path` says for each packet how many
     /// ms it takes, or None if it is lost. Gives what comes out, and what was held back.

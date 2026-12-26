@@ -3612,6 +3612,7 @@ impl App {
             } else {
                 c.text
             };
+            let s = if let Act::LocalMute(u) = a { self.local_label(*u) } else { s };
             self.txt(cv, s, row.x + self.px(10.0), row.y + rh / 2, row.w - self.px(16.0), Face::Ui, col);
             self.on(seen, a.clone());
         }

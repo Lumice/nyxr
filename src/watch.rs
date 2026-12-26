@@ -515,9 +515,14 @@ impl App {
         let Some(user) = self.watch.as_ref().and_then(|w| w.shown().iter().find(|s| !s.camera)).map(|s| s.user) else {
             return;
         };
-        let items = vec![("Stream volume".into(), Act::Volume(user | SCREEN))];
+        let items = self.stream_controls(user);
         self.popup = Some(crate::app::Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
         self.all();
+    }
+
+    fn stream_controls(&self, user: u64) -> Vec<(String, Act)> {
+        let u = user | SCREEN;
+        vec![("Stream volume".into(), Act::Volume(u)), (self.local_label(u).into(), Act::LocalMute(u))]
     }
 
     pub fn watch_items(&self) -> Vec<(String, Act)> {
@@ -533,7 +538,7 @@ impl App {
             ("Stop watching".into(), Act::StopWatching),
         ];
         if let Some(screen) = w.shown().iter().find(|s| !s.camera) {
-            items.insert(0, ("Volume".into(), Act::Volume(screen.user | SCREEN)));
+            items.splice(..0, self.stream_controls(screen.user));
         }
         if !w.grid && w.tiles.iter().any(|t| t.camera) {
             items.insert(0, ("Watch cameras".into(), Act::Cameras));
@@ -642,9 +647,6 @@ impl App {
         if !w.grid && w.tiles.iter().any(|t| t.camera) {
             signs.push((Sign::Cameras, Act::Cameras));
         }
-        if w.shown().iter().any(|t| !t.camera) {
-            signs.push((Sign::Volume, Act::WatchVolume));
-        }
         for (s, act) in signs {
             let sw = self.sign_w(s);
             right -= sw;
@@ -652,6 +654,40 @@ impl App {
             let col = if self.hot(&r) { c.bright } else { c.muted };
             self.sign(cv, s, r, Face::Small, col);
             self.on(r, act);
+        }
+        let x = all.x + self.px(EDGE);
+        let left = x + if w.grid && w.tiles.len() > 4 { self.px(88.) } else { 0 };
+        if let Some(screen) = w.shown().iter().find(|s| !s.camera) {
+            let u = screen.user | SCREEN;
+            let v = self.volume(u);
+            let sign = if v == 0 { Sign::UnmuteStream } else { Sign::MuteStream };
+            let sw = self.sign_w(sign);
+            let pad = self.px(12.);
+            let long = self.tw("Volume 200%", Face::Small) + pad;
+            let (label, width) = if right - left >= sw + long + self.px(88.) {
+                (format!("Volume {v}%"), long)
+            } else {
+                (format!("{v}%"), self.tw("200%", Face::Small) + pad)
+            };
+            if right - left >= sw + width {
+                right -= width;
+                let r = Rect::new(right, all.y, width, bar);
+                self.centre(cv, &label, r, Face::Small, if self.hot(&r) { c.bright } else { c.accent });
+                self.on(r, Act::WatchVolume);
+            }
+            if right - left >= sw {
+                right -= sw;
+                let r = Rect::new(right, all.y, sw, bar);
+                let col = if self.hot(&r) {
+                    c.bright
+                } else if v == 0 {
+                    c.accent
+                } else {
+                    c.muted
+                };
+                self.sign(cv, sign, r, Face::Small, col);
+                self.on(r, Act::LocalMute(u));
+            }
         }
         if w.zoom > 1.0 {
             let s = format!("{}%", (w.zoom * 100.0).round() as i32);
@@ -662,7 +698,6 @@ impl App {
             self.centre(cv, &s, r, Face::Small, col);
             self.on(r, Act::WatchFit);
         }
-        let x = all.x + self.px(EDGE);
         if w.grid {
             if w.tiles.len() > 4 {
                 let pages = w.tiles.len().div_ceil(4);
