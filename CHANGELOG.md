@@ -87,7 +87,7 @@
 - A new Chat page in Settings: compact messages, space between them, 12 or 24 hours,
   seconds, role colours and more.
 - Reduced motion follows your system, or can be set by hand.
-- Smoother scrolling, and GIFs no longer hold up the rest of the window.
+- Smoother scrolling and typing, and GIFs no longer hold up the rest of the window.
 - Risky choices come last in every menu.
 
 **Your desktop**

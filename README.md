@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/nyxr.svg" width="112" alt=""></p>
 <h1 align="center">nyxr</h1>
-<p align="center">A small native client for <a href="https://fluxer.com">Fluxer</a> on Linux, Windows and macOS.<br>One 22 MB program, with no browser inside.</p>
+<p align="center">A small native client for <a href="https://fluxer.com">Fluxer</a> on Linux, Windows and macOS.<br>One 23 MB program, with no browser inside.</p>
 <p align="center"><a href="https://github.com/Lumice/nyxr/releases/latest">Download</a> · <a href="docs/install.md">Install</a> · <a href="docs/keys.md">Keys</a> · <a href="docs/themes.md">Themes</a> · <a href="CHANGELOG.md">What's new</a></p>
 
 ![A channel in the Dusk theme](docs/dusk.png)
@@ -48,7 +48,7 @@ the processor and sleeps when nothing happens.
 
 ## Themes
 
-![All the themes](docs/themes.png)
+![All the themes](docs/themes.webp)
 
 There are 16. Pick one with Ctrl+T, make your own from three colours, or
 [write one by hand](docs/themes.md).

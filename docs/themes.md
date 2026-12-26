@@ -1,6 +1,6 @@
 # Themes
 
-![All the themes](themes.png)
+![All the themes](themes.webp)
 
 | Theme | Looks like |
 | --- | --- |
