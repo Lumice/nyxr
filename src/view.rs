@@ -8,7 +8,7 @@ use crate::canvas::{with_alpha, Canvas, Color, Rect};
 use crate::folders::{Do, Item, What};
 use crate::friends::Circle;
 use crate::haul::Load;
-use crate::icons::Sign;
+use crate::icons::{Caption, Sign};
 use crate::images::{ImgReq, Pic};
 use crate::keep::Keep;
 use crate::mark::Mark;
@@ -68,6 +68,7 @@ pub(crate) enum Pk {
     /// A server's picture, its name and ID.
     Icon(Option<String>, String, Id),
     Label(String, Face, Color),
+    Clock(String, i64),
     Centre(String, Face, Color),
     /// The star on a picture, which shows while the pointer is there.
     Star(Box<Keep>),
@@ -103,11 +104,14 @@ pub struct Cache {
     found: (Vec<TextBlock>, i32),
     pinned: (Vec<TextBlock>, i32),
     day: i64,
+    /// Only messages containing relative times need another layout on a timer.
+    changes: HashMap<Id, i64>,
 }
 
 impl Cache {
     pub fn clear(&mut self) {
         self.lays.clear();
+        self.changes.clear();
         self.heights.clear();
         self.forget_found();
     }
@@ -125,6 +129,7 @@ impl Cache {
     }
     pub fn forget(&mut self, id: Id) {
         self.lays.remove(&id);
+        self.changes.remove(&id);
         self.heights.remove(&id);
     }
 }
@@ -443,7 +448,16 @@ impl App {
         }
         self.check_audience();
         let whole = cv.clip == Rect::new(0, 0, self.size.0, self.size.1);
-        let (day, hour, min, ..) = crate::local(crate::now());
+        let now = crate::now();
+        let (day, hour, min, ..) = crate::local(now);
+        self.lay.changes.retain(|id, next| {
+            if *next <= now {
+                self.lay.lays.remove(id);
+                self.lay.heights.remove(id);
+                return false;
+            }
+            self.lay.lays.contains_key(id)
+        });
         if self.lay.turn(day) {
             self.midnight = None;
             if !whole {
@@ -1537,6 +1551,20 @@ impl App {
             }
         }
         let l = self.lay_message(m, f, width);
+        let times = l.parts.iter().filter_map(|p| match &p.k {
+            Pk::Text(b, _) => Some(&b.spans),
+            _ => None,
+        });
+        if let Some(next) = times
+            .flatten()
+            .filter_map(|s| match s {
+                Span::Time(_, next) if *next > 0 => Some(*next),
+                _ => None,
+            })
+            .min()
+        {
+            self.lay.changes.insert(m.id, next);
+        }
         self.lay.heights.insert(m.id, (f, l.h));
         self.lay.lays.insert(m.id, (f, l, frame));
     }
@@ -1737,6 +1765,11 @@ impl App {
         }
         let r = whole;
         self.poll_seen(m);
+        if let Some(&next) = self.lay.changes.get(&m.id) {
+            let at = std::time::UNIX_EPOCH + Duration::from_secs(next as u64);
+            let wake = Instant::now() + at.duration_since(std::time::SystemTime::now()).unwrap_or_default();
+            self.minute = Some(self.minute.map_or(wake, |t| t.min(wake)));
+        }
         let Some((f, lay, used)) = self.lay.lays.remove(&m.id) else { return false };
         let guild = self.guild_of(m.channel_id);
         let area = self.area_msgs;
@@ -1851,6 +1884,10 @@ impl App {
                     let rad = self.px(self.theme.shape.radius as f32);
                     self.icon(cv, pr, url.clone(), name, *id, rad)
                 }
+                Pk::Clock(label, secs) => {
+                    self.txt(cv, label, pr.x, pr.y + pr.h / 2, pr.w, Face::MsgSmall, c.muted);
+                    self.signs.push((pr.intersect(&area), Caption::Time(*secs)));
+                }
                 Pk::Label(s, face, col) => {
                     self.txt(cv, s, pr.x, pr.y + pr.h / 2, pr.w, *face, *col);
                     if matches!(p.act, Some(Act::Profile(_))) && self.hot(&pr.intersect(&area)) {
@@ -1925,6 +1962,12 @@ impl App {
                 _ => None,
             };
             match b.spans[*i].visible(shown) {
+                Span::Time(secs, _) | Span::Edited(secs) => {
+                    self.signs.push((sr.intersect(&area), Caption::Time(*secs)));
+                    if matches!(b.spans[*i].visible(shown), Span::Time(..)) {
+                        cv.fill(*sr, c.code_bg);
+                    }
+                }
                 Span::Code => cv.fill(*sr, c.code_bg),
                 Span::User(_) | Span::Role(_) | Span::Everyone | Span::Channel(_) | Span::Jump(_) => {
                     cv.fill(*sr, c.mention_bg)
@@ -2006,6 +2049,9 @@ impl App {
         };
         let d = &self.d;
         self.fonts.layout(runs, &look, w, &|s| {
+            if matches!(s, Span::Edited(_)) {
+                return (String::new(), Some(c.muted));
+            }
             let (name, col) = d.mention(s, guild);
             (name, col.map(|r| t.readable(r)))
         })
@@ -2021,14 +2067,13 @@ impl App {
         mut y: i32,
         w: i32,
         guild: Id,
-        tail: Option<&str>,
+        tail: Option<Run>,
     ) -> i32 {
         let t = self.theme.clone();
         let c = &t.colors;
         let mut blocks = text::parse(&self.veil(src));
         let big = tail.is_none() && text::only_emoji(&blocks);
-        if let Some(s) = tail {
-            let run = Run { text: format!(" {s}"), st: 0, span: None };
+        if let Some(run) = tail {
             match blocks.last_mut() {
                 Some(b) if b.kind == Kind::Para => b.runs.push(run),
                 _ => blocks.push(text::Block { kind: Kind::Small, runs: vec![run] }),
@@ -2281,7 +2326,7 @@ impl App {
         mut y: i32,
         w: i32,
         guild: Id,
-        tail: Option<&str>,
+        tail: Option<Run>,
         // The channel and message, unless it was forwarded from elsewhere.
         at: Option<(Id, Id)>,
     ) -> i32 {
@@ -2293,8 +2338,8 @@ impl App {
             && matches!(s.embeds[0].kind.as_str(), "gifv" | "image")
             && !s.content.trim().contains(char::is_whitespace)
             && s.content.trim().starts_with("http");
-        if !only && (!s.content.is_empty() || tail.is_some()) {
-            y = self.markup(out, &s.content, x, y, w, guild, tail) + self.px(2.0);
+        if !only && !s.content.is_empty() || tail.is_some() {
+            y = self.markup(out, if only { "" } else { &s.content }, x, y, w, guild, tail) + self.px(2.0);
         }
         for a in &s.attachments {
             let k = &a.media.content_type;
@@ -2570,11 +2615,15 @@ impl App {
             }
             if nx + gap + sw <= x + w {
                 let r = Rect::new(nx + gap, y, sw + 1, h);
-                out.push(Part { r, k: Pk::Label(when, Face::MsgSmall, c.muted), act: None });
+                out.push(Part { r, k: Pk::Clock(when, unix_secs(m.id)), act: None });
             }
             y += h;
         }
-        let tail = m.edited_timestamp.is_some().then_some("(edited)");
+        let tail = m.edited_timestamp.as_deref().map(|s| Run {
+            text: " (edited)".into(),
+            st: 0,
+            span: iso_secs(s).map(Span::Edited),
+        });
         let own = Snapshot {
             flags: m.flags,
             content: m.content.clone(),
@@ -3319,7 +3368,8 @@ impl App {
             head(&mut out, &mut y, &format!("Local time {there}"));
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
             let left = 60_000 - now.as_millis() as u64 % 60_000;
-            self.minute = Some(Instant::now() + Duration::from_millis(left));
+            let wake = Instant::now() + Duration::from_millis(left);
+            self.minute = Some(self.minute.map_or(wake, |t| t.min(wake)));
         }
         head(&mut out, &mut y, &format!("On Fluxer since {}", crate::date(unix_secs(user))));
         if let Some(j) = pr.guild_member.as_ref().and_then(|m| iso_secs(&m.joined_at)) {

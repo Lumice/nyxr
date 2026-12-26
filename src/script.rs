@@ -161,7 +161,7 @@ pub fn run(path: &str) {
                 }
                 a.up();
             }
-            "hold" | "pull" if n.len() != 2 => {
+            "hold" | "pull" | "hover-text" if n.len() != 2 => {
                 let Some(r) = appear(&mut a, &rx, &mut buf, |a| a.find_phrase(arg)) else {
                     eprintln!("no text on screen like {arg}");
                     std::process::exit(1);
@@ -169,7 +169,7 @@ pub fn run(path: &str) {
                 a.pointer(r.x + r.w / 2, r.y + r.h / 2);
                 if cmd == "hold" {
                     a.down();
-                } else {
+                } else if cmd == "pull" {
                     a.pull();
                 }
             }

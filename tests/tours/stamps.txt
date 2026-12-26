@@ -1,0 +1,41 @@
+size 1200 800
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 1000
+type Times <t:1700000003:t> and <t:1700000003:T>
+key shift+enter
+type Dates <t:1700000003:d> and <t:1700000003:D>
+key shift+enter
+type Long <t:1700000003:f> and <t:1700000003:F>
+key shift+enter
+type Short <t:1700000003:s> and <t:1700000003:S>
+key shift+enter
+type When <t:1700000003:R>
+key enter
+wait 900
+hover-text years ago
+wait 600
+check relative
+shot times-wired.png
+move -1 -1
+theme page
+wait 400
+hover-text November
+wait 600
+check date
+shot times-page.png
+move -1 -1
+theme dusk
+key up
+key end
+type .
+key enter
+wait 900
+hover-text (edited)
+wait 600
+check edit
+shot times-dusk.png

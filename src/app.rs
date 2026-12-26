@@ -1066,7 +1066,7 @@ pub struct App {
     pub search_at: Option<Instant>,
     pub tip: Option<crate::tips::Tip>,
     /// Where icons are, their drawings by size, and the one whose name shows.
-    pub signs: Vec<(Rect, crate::icons::Sign)>,
+    pub signs: Vec<(Rect, crate::icons::Caption)>,
     pub drawn: HashMap<(crate::icons::Sign, i32), Vec<u8>>,
     pub hint: Option<crate::icons::Hint>,
     pub motion: crate::motion::Motion,

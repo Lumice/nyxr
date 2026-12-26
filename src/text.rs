@@ -9,6 +9,8 @@ use cosmic_text::{
 use std::collections::{HashMap, HashSet};
 use unicode_script::Script;
 
+pub mod stamp;
+
 pub const BOLD: u8 = 1;
 pub const ITALIC: u8 = 2;
 pub const STRIKE: u8 = 4;
@@ -30,6 +32,9 @@ pub enum Span {
     Spoiler,
     Hidden(Box<Span>),
     Code,
+    /// Unix seconds and when the label changes next (zero for a fixed time).
+    Time(i64, i64),
+    Edited(i64),
     /// A word of a code block in its own colour.
     Tint(crate::syntax::Tint),
     /// A word of a system line that opens something.
@@ -106,8 +111,8 @@ fn angle(s: &str) -> Option<(usize, String, Span)> {
         return (!t.contains(char::is_whitespace)).then(|| (n, t.to_string(), Span::Link(t.to_string())));
     }
     if let Some(r) = t.strip_prefix("t:") {
-        let secs = r.split(':').next()?.parse().ok()?;
-        return Some((n, crate::full_time(secs), Span::Code));
+        let (label, span) = stamp::parse(r)?;
+        return Some((n, label, span));
     }
     let (animated, r) = match t.strip_prefix("a:") {
         Some(r) => (true, r),
@@ -912,7 +917,14 @@ impl Fonts {
                     // Names stay as the line, the rest looks like a link.
                     Span::Tap(crate::system::Tap::Person(_)) => {}
                     Span::Tap(_) => a = a.color(ct(look.link)),
-                    Span::Jump(_) | Span::Spoiler | Span::Hidden(_) | Span::Code => {}
+                    Span::Edited(_) => {
+                        let size = look.size * 0.82;
+                        a = a.metrics(Metrics::new(size, look.line));
+                        if let Some(col) = name(s).1 {
+                            a = a.color(ct(col));
+                        }
+                    }
+                    Span::Time(..) | Span::Jump(_) | Span::Spoiler | Span::Hidden(_) | Span::Code => {}
                 }
             }
             for (t, emoji) in split_emoji(&shown) {

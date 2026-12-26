@@ -104,6 +104,26 @@ impl Desk {
 }
 
 #[test]
+fn stamp_hints_and_only_visible_relative_times_wake() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let mut m = msg(1001, GENERAL, ME);
+    m.content = format!("Countdown <t:{}:R> and <t:1700000003:T>", crate::now() + 30);
+    m.edited_timestamp = Some("2026-01-01T00:00:00Z".into());
+    d.on(Ev::Create(Box::new(m)));
+    d.paint();
+    assert!(d.a.minute.unwrap() <= Instant::now() + Duration::from_secs(1));
+    for secs in [1700000003, 1767225600] {
+        let (r, _) = d.a.signs.iter().find(|s| matches!(s.1, crate::icons::Caption::Time(t) if t == secs)).unwrap();
+        d.a.pointer(r.x + r.w / 2, r.y + r.h / 2);
+        assert!(d.a.hint.is_some());
+    }
+    d.open(RANDOM, 990..1001);
+    d.paint();
+    assert!(d.a.minute.is_none());
+}
+
+#[test]
 fn subscriptions_come_back_after_a_dead_line() {
     let mut d = desk();
     d.open(GENERAL, 990..1001);
