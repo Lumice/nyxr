@@ -1163,3 +1163,31 @@ fn deleting_the_open_channel_closes_its_topic_and_pins() {
     assert_eq!(d.a.chan, 0);
     assert!(d.a.popup.is_none());
 }
+
+#[test]
+fn notice_opens_the_exact_message_for_its_account() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let n = crate::notify::Notice { account: ME, chan: RANDOM, message: 989, read: false };
+    d.on(Ev::Notice(crate::notify::Notice { account: MIRA, ..n }));
+    assert_eq!(d.a.chan, GENERAL);
+    d.on(Ev::Notice(n));
+    assert_eq!(d.a.chan, RANDOM);
+    assert_eq!(d.a.flash.map(|f| f.0), Some(989));
+    d.page(At::Around(989), 980..1001);
+    assert_eq!(d.a.lay.jump, Some(989));
+}
+
+#[test]
+fn notice_marks_read_without_opening_or_clearing_newer_messages() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.said(1001, RANDOM, MIRA);
+    d.said(1002, RANDOM, MIRA);
+    let n = crate::notify::Notice { account: ME, chan: RANDOM, message: 1001, read: true };
+    d.on(Ev::Notice(n));
+    assert_eq!(d.a.d.read_to(RANDOM), 1000);
+    d.on(Ev::Notice(crate::notify::Notice { message: 1002, ..n }));
+    assert_eq!(d.a.d.read_to(RANDOM), 1002);
+    assert_eq!(d.a.chan, GENERAL);
+}

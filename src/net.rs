@@ -266,7 +266,7 @@ pub enum Ev {
         got: Option<(crate::canvas::Img, u32, u32)>,
         large: bool,
     },
-    OpenChannel(Id),
+    Notice(crate::notify::Notice),
     Poll(crate::polls::News),
 }
 

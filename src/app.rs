@@ -2099,7 +2099,7 @@ impl App {
         }
     }
 
-    fn ack(&mut self, chan: Id) {
+    pub(crate) fn ack(&mut self, chan: Id) {
         let Some(last) = self.d.channels.get(&chan).map(|c| c.last_message_id).filter(|l| *l != 0) else { return };
         self.save_read(chan, (last, 0), false);
         // Reading the only new post of a forum leaves nothing new there.
@@ -2767,7 +2767,7 @@ impl App {
             Ev::Drag(d) => self.file_drag(d),
             Ev::Misplaced(old, e) => self.misplaced(old, e),
             Ev::Preview { id, got, large } => self.previewed(id, got, large),
-            Ev::OpenChannel(c) => self.open(c),
+            Ev::Notice(n) => self.clicked_notice(n),
         }
     }
 
@@ -3179,7 +3179,7 @@ impl App {
     /// Tells about something that is not a message.
     pub fn tell(&self, title: &str, body: &str) {
         if self.d.set.status != "dnd" {
-            self.toast(title.into(), body, 0);
+            self.toast(title.into(), body, 0, 0);
         }
     }
 
@@ -3203,16 +3203,16 @@ impl App {
         if body.is_empty() {
             body = if m.stickers.is_empty() { "Sent an attachment" } else { "Sent a sticker" }.into();
         }
-        self.toast(title, &body, c.id);
+        self.toast(title, &body, c.id, m.id);
     }
 
     /// Tells about a call that rings.
     pub fn ring_notice(&self, who: &str, chan: Id) {
-        self.toast(format!("{who} is calling"), "", chan);
+        self.toast(format!("{who} is calling"), "", chan, 0);
     }
 
-    /// A desktop notification. A click opens the channel, if there is one.
-    fn toast(&self, title: String, body: &str, chan: Id) {
+    /// A desktop notification. A click opens the message or the call.
+    fn toast(&self, title: String, body: &str, chan: Id, message: Id) {
         if self.headless || !self.cfg.notify || self.cfg.streamer {
             return;
         }
@@ -3221,12 +3221,13 @@ impl App {
         let tx: Tx = self.net.tx.clone();
         // While it waits for a click it takes a process and a thread. With many, the
         // rest is only shown.
+        let notice = crate::notify::Notice { account: self.d.me.id, chan, message, read: false };
         let waits = Waits::new();
         crate::net::spawn("notify", move || {
-            let clicked = crate::os::notify(&title, &body, chan, waits.is_some());
+            let clicked = crate::os::notify(&title, &body, notice, waits.is_some());
             drop(waits);
-            if clicked && chan != 0 {
-                tx(Ev::OpenChannel(chan));
+            if let Some(n) = clicked.filter(|n| n.chan != 0) {
+                tx(Ev::Notice(n));
             }
         });
     }

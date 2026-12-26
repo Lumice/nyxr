@@ -46,6 +46,7 @@ fn mac_key(mut e: KeyIn, cmd: bool) -> KeyIn {
 
 struct Win {
     app: App,
+    notice: Option<crate::notify::Notice>,
     win: Option<(Rc<Window>, Surface)>,
     mods: ModifiersState,
     /// Damage of the previous frame, for buffers that are two frames old.
@@ -80,6 +81,7 @@ pub fn run() {
     app.updates = crate::updates::Updates::start(app.cfg.auto_update);
     let mut w = Win {
         app,
+        notice: None,
         win: None,
         mods: ModifiersState::empty(),
         last: Rect::default(),
@@ -224,18 +226,25 @@ impl ApplicationHandler<Ev> for Win {
     }
 
     fn user_event(&mut self, _: &ActiveEventLoop, e: Ev) {
-        if let Ev::OpenChannel(c) = &e {
-            if let Some((w, _)) = &self.win {
-                crate::os::raise(w);
+        if let Ev::Notice(n) = &e {
+            if !n.read {
+                if let Some((w, _)) = &self.win {
+                    crate::os::raise(w);
+                }
             }
-            if self.app.d.channels.is_empty() {
-                // The click started us. Once connected we go where we last were, so
-                // make that the place.
-                self.app.cfg.last = *c;
+            if self.app.d.me.id == 0 {
+                // On macOS the notification can start the app before READY.
+                self.notice = Some(*n);
                 return;
             }
         }
+        let ready = matches!(e, Ev::Ready(_));
         self.app.on_ev(e);
+        if ready {
+            if let Some(n) = self.notice.take() {
+                self.app.clicked_notice(n);
+            }
+        }
     }
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {

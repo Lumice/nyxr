@@ -5,6 +5,34 @@ use crate::model::*;
 use crate::net::Ev;
 use serde_json::{json, Map, Value};
 
+/// A desktop click can arrive after signing out or even after a restart.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Notice {
+    pub account: Id,
+    pub chan: Id,
+    /// Zero for a call.
+    pub message: Id,
+    pub read: bool,
+}
+
+impl App {
+    pub fn clicked_notice(&mut self, n: Notice) {
+        if self.screen != Screen::Main || n.account != self.d.me.id || !self.d.sees(n.chan) {
+            return;
+        }
+        if n.read {
+            // An older notification must not clear newer messages.
+            if self.d.channels[&n.chan].last_message_id == n.message && self.d.read_to(n.chan) < n.message {
+                self.ack(n.chan);
+            }
+        } else if n.message == 0 {
+            self.open(n.chan);
+        } else {
+            self.act(Act::Goto(n.chan, n.message));
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Change {
     /// For so many seconds, or until it is undone.
