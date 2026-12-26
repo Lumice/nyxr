@@ -2805,6 +2805,13 @@ impl App {
             Ev::RoleDel { guild, role } => {
                 if let Some(g) = self.d.guilds.iter_mut().find(|g| g.id == guild) {
                     g.roles.remove(&role);
+                    for member in g.members.values_mut() {
+                        member.roles.retain(|id| *id != role);
+                    }
+                    for c in self.d.channels.values_mut().filter(|c| c.guild_id == guild) {
+                        c.permission_overwrites.retain(|o| o.id != role);
+                    }
+                    self.role_gone(guild, role);
                     self.lay.clear();
                     self.all();
                 }

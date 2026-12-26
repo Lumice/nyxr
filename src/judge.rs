@@ -102,7 +102,7 @@ pub struct Picks {
 pub struct Filters {
     young: bool,
     oldest: bool,
-    role: Id,
+    pub(crate) role: Id,
 }
 
 #[derive(Default)]

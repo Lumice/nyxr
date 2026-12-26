@@ -17,3 +17,25 @@ fn a_late_refresh_cannot_discard_a_role_section_draft() {
     d.on(response());
     assert!(matches!(&d.a.popup, Some(Popup::Admin(a)) if a.editing_section()));
 }
+
+#[test]
+fn deleted_roles_stop_granting_channel_access_and_cancel_their_confirmation() {
+    let mut d = desk();
+    let role = 77;
+    let g = d.a.d.guilds.iter_mut().find(|g| g.id == TEA).unwrap();
+    g.roles.insert(role, Role { id: role, ..Default::default() });
+    g.members.insert(ME, Mem { roles: vec![role], ..Default::default() });
+    d.a.d.channels.get_mut(&GENERAL).unwrap().permission_overwrites.push(Overwrite {
+        id: role,
+        allow: 1 << 55,
+        deny: 0,
+    });
+    assert!(d.a.d.can_in(GENERAL, 55));
+    d.a.admin(TEA, Page::CopyAccess(GENERAL, role));
+    d.a.over(Popup::Menu { x: 0, y: 0, items: vec![] });
+    d.on(Ev::RoleDel { guild: TEA, role });
+    assert!(!d.a.d.can_in(GENERAL, 55));
+    assert!(d.a.d.channels[&GENERAL].permission_overwrites.is_empty());
+    assert!(matches!(d.a.popup, Some(Popup::Admin(Admin { page: Page::Access(GENERAL, 0), .. }))));
+    assert!(d.a.under.is_none());
+}
