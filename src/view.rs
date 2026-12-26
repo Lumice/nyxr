@@ -3957,7 +3957,11 @@ impl App {
             if hot {
                 cv.rrect(row, self.px(t.shape.radius as f32), c.selected);
             }
-            let danger = asks && i == 0 || menu::danger(a) || matches!(a, Act::Report(_));
+            let danger = if matches!(items.last(), Some((_, Act::Close))) {
+                i + 2 == items.len()
+            } else {
+                menu::danger(a) || matches!(a, Act::Report(_))
+            };
             let col = if hot {
                 c.selected_text
             } else if danger {
