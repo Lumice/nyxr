@@ -8,14 +8,18 @@ use std::borrow::Cow;
 
 const HIDDEN: &str = "(invite hidden)";
 
-/// The text with every invite link taken out. `bases` are what such a link
-/// starts with, after the scheme.
+/// Match the same aliases and hash routes as invite and gift cards.
 fn hide_codes<'a>(text: &'a str, bases: &[String], replacement: &str) -> Cow<'a, str> {
     let code = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    let lower = text.to_ascii_lowercase();
     let mut out = String::new();
     let (mut done, mut from) = (0, 0);
     loop {
-        let found = bases.iter().filter_map(|b| text[from..].find(b.as_str()).map(|i| (from + i, b.len()))).min();
+        // The longer base wins at the same offset, e.g. fluxer.gift/gift/code.
+        let found = bases
+            .iter()
+            .filter_map(|b| lower[from..].find(b.as_str()).map(|i| (from + i, b.len())))
+            .min_by_key(|&(at, len)| (at, std::cmp::Reverse(len)));
         let Some((at, len)) = found else { break };
         let end = at + len + text[at + len..].find(|c| !code(c)).unwrap_or(text.len() - at - len);
         from = at + len;
@@ -34,31 +38,31 @@ fn hide_codes<'a>(text: &'a str, bases: &[String], replacement: &str) -> Cow<'a,
     out.into()
 }
 
-/// What invite links start with, going by the instance's two addresses. An
-/// instance that doesn't give one must not have every slash taken for it.
-fn bases(invite: &str, web: &str) -> Vec<String> {
-    let of = |u: &str, path: &str| {
-        let host = u.split_once("://").map_or(u, |u| u.1);
-        (!host.is_empty()).then(|| format!("{host}{path}"))
-    };
-    [of(invite, "/"), of(web, "/invite/")].into_iter().flatten().collect()
+fn routes(mut bases: Vec<String>, text: &str) -> Vec<String> {
+    for base in &mut bases {
+        base.push('/');
+    }
+    if text.contains("/#/") {
+        for i in 0..bases.len() {
+            bases.push(bases[i].replacen('/', "/#/", 1));
+        }
+    }
+    bases
 }
 
 impl App {
     /// What may be shown of a text that others wrote.
     pub fn veil<'a>(&self, text: &'a str) -> Cow<'a, str> {
-        if !self.cfg.streamer {
+        if !self.cfg.streamer || !text.contains('/') {
             return text.into();
         }
         let http = &self.net.http;
-        let text = hide_codes(text, &bases(&http.invite, &http.web), HIDDEN);
+        let invites = routes(crate::join::bases(&http.invite, &http.web), text);
+        let text = hide_codes(text, &invites, HIDDEN);
         if !text.contains('/') || http.gift.is_empty() {
             return text;
         }
-        let mut gifts = crate::gift::bases(&http.gift, &http.web);
-        for base in &mut gifts {
-            base.push('/');
-        }
+        let gifts = routes(crate::gift::bases(&http.gift, &http.web), &text);
         match hide_codes(&text, &gifts, "(gift hidden)") {
             Cow::Borrowed(_) => text,
             Cow::Owned(s) => Cow::Owned(s),
@@ -80,9 +84,8 @@ mod tests {
 
     #[test]
     fn invite_links_are_taken_out() {
-        let bases = bases("https://fluxer.gg", "https://web.fluxer.app");
-        assert_eq!(bases, ["fluxer.gg/", "web.fluxer.app/invite/"]);
-        assert!(super::bases("", "").is_empty());
+        let bases = routes(crate::join::bases("https://fluxer.gg", "https://web.fluxer.app"), "/#/");
+        assert!(routes(crate::join::bases("", ""), "").is_empty());
         let hide = |s| hide_codes(s, &bases, HIDDEN).into_owned();
         assert_eq!(hide("join https://fluxer.gg/abc-1 now"), "join (invite hidden) now");
         assert_eq!(hide("fluxer.gg/x, http://web.fluxer.app/invite/Y_2)"), "(invite hidden), (invite hidden))");
@@ -90,5 +93,10 @@ mod tests {
             assert_eq!(hide(plain), plain);
         }
         assert_eq!(hide("é fluxer.gg/abcé"), "é (invite hidden)é");
+        for url in ["https://fluxer.gg/invite/abc", "https://Fluxer.com/#/invite/abc", "fluxer.gg/#/abc"] {
+            assert_eq!(hide(url), HIDDEN);
+        }
+        let gifts = routes(crate::gift::bases("https://fluxer.gift", ""), "");
+        assert_eq!(hide_codes("fluxer.gift/gift/abc", &gifts, "(gift hidden)"), "(gift hidden)");
     }
 }
