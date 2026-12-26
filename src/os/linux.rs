@@ -196,17 +196,20 @@ pub fn pick(many: bool) -> Result<Vec<PathBuf>, String> {
 }
 
 /// Let desktops that support stacking replace messages from the same chat.
-fn banner(title: &str, body: &str, n: Notice, click: bool) -> Command {
+fn banner(title: &str, body: &str, n: Notice, click: bool, modern: bool) -> Command {
     let body = body.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
     let mut cmd = Command::new("notify-send");
-    cmd.args(["-a", "nyxr", "-t", "8000", "-h", "string:desktop-entry:nyxr", "-h", "boolean:suppress-sound:true"]);
+    cmd.args(["-a", "nyxr", "-t", "8000", "-h", "string:desktop-entry:nyxr"]);
+    if modern {
+        cmd.args(["-h", "boolean:suppress-sound:true"]);
+    }
     if n.message != 0 {
         let group = format!("nyxr-{}-{}", n.account, n.chan);
         for hint in ["x-dunst-stack-tag", "x-canonical-private-synchronous"] {
             cmd.args(["-h", &format!("string:{hint}:{group}")]);
         }
     }
-    if click && n.chan != 0 {
+    if modern && click && n.chan != 0 {
         cmd.args(["-A", "default=Open"]);
         if n.message != 0 {
             cmd.args(["-A", "read=Mark as read"]);
@@ -239,7 +242,16 @@ pub fn notify(title: &str, body: &str, n: Notice, click: bool, _: bool) -> Optio
             return action;
         }
     }
-    let out = banner(title, body, n, click).output().ok()?;
+    // libnotify 0.7 (Ubuntu 22.04) rejects both actions and boolean hints
+    // before showing anything. Probe once, without sending a second banner.
+    static MODERN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let modern = MODERN.get_or_init(|| {
+        Command::new("notify-send")
+            .arg("--help")
+            .output()
+            .is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).contains("--action"))
+    });
+    let out = banner(title, body, n, click, *modern).output().ok()?;
     match std::str::from_utf8(&out.stdout).ok()?.trim() {
         "default" => Some(Ev::Notice(n)),
         "read" => Some(Ev::Notice(Notice { read: true, ..n })),
@@ -323,9 +335,15 @@ mod tests {
     fn notice_actions_and_groups_are_for_messages_only() {
         let n = Notice { account: 1, chan: 2, message: 3, read: false, can_reply: true };
         let args = |n, click| {
-            banner("-title", "<text>", n, click).get_args().map(|s| s.to_str().unwrap().to_string()).collect::<Vec<_>>()
+            banner("-title", "<text>", n, click, true)
+                .get_args()
+                .map(|s| s.to_str().unwrap().to_string())
+                .collect::<Vec<_>>()
         };
+        let legacy = banner("title", "body", n, true, false);
+        assert!(legacy.get_args().all(|arg| arg != "-A" && !arg.to_string_lossy().starts_with("boolean:")));
         let shown = args(n, true);
+        assert!(shown.iter().any(|a| a == "boolean:suppress-sound:true"));
         assert!(shown.iter().any(|a| a == "read=Mark as read"));
         assert!(shown.iter().any(|a| a == "string:x-dunst-stack-tag:nyxr-1-2"));
         assert!(shown.ends_with(&["--".into(), "-title".into(), "&lt;text&gt;".into()]));
