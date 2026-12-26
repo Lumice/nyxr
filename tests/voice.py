@@ -140,7 +140,9 @@ class Sharer(Peer):
 
         @self.lk.on("data_received")
         def _(d):
-            self.hellos.append((d.participant.identity, d.topic, json.loads(d.data)))
+            # A late data packet can outlive its sender.
+            if d.participant is not None:
+                self.hellos.append((d.participant.identity, d.topic, json.loads(d.data)))
 
         self.w, self.h = w, h
         self.film = rtc.VideoSource(self.w, self.h, is_screencast=True)
@@ -154,15 +156,20 @@ class Sharer(Peer):
         await self.lk.local_participant.publish_track(t, rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_SCREENSHARE_AUDIO))
         self.jobs = [asyncio.ensure_future(self.show()), asyncio.ensure_future(self.play())]
 
+    def send_picture(self, n, colour):
+        f = np.empty((self.h, self.w, 4), np.uint8)
+        f[:] = (*colour, 255)
+        # Something that moves, and something hard to pack.
+        f[300:340, n * 8 % 1200:][:, :40] = 255
+        f[:64] = np.random.randint(0, 255, (64, self.w, 1), np.uint8)
+        self.film.capture_frame(rtc.VideoFrame(self.w, self.h, rtc.VideoBufferType.RGBA, f.tobytes()))
+
     async def show(self):
+        # Four HD producers share this event loop with eight 10 ms audio
+        # sources. Never block the audio while making or submitting a picture.
         n = 0
         while True:
-            f = np.zeros((self.h, self.w, 4), np.uint8)
-            f[:] = (*self.colour, 255)
-            # Something that moves, and something hard to pack.
-            f[300:340, n * 8 % 1200:][:, :40] = 255
-            f[:64] = np.random.randint(0, 255, (64, self.w, 1), np.uint8)
-            self.film.capture_frame(rtc.VideoFrame(self.w, self.h, rtc.VideoBufferType.RGBA, f.tobytes()))
+            await asyncio.to_thread(self.send_picture, n, self.colour)
             n += 1
             await asyncio.sleep(1 / 30)
 
