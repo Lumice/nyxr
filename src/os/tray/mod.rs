@@ -92,7 +92,7 @@ impl Tray {
 #[cfg(any(not(target_os = "macos"), test))]
 fn pixels(s: State) -> Option<Vec<u32>> {
     let icon = include_bytes!("../../../assets/nyxr.ico");
-    let entry = icon[6..].chunks_exact(16).take(icon[4] as usize).find(|e| e[0] == 32 && e[1] == 32)?;
+    let entry = icon[6..].as_chunks::<16>().0.iter().take(icon[4] as usize).find(|e| e[0] == 32 && e[1] == 32)?;
     let len = u32::from_le_bytes(entry[8..12].try_into().ok()?) as usize;
     let at = u32::from_le_bytes(entry[12..16].try_into().ok()?) as usize;
     let rgba = image::load_from_memory(icon.get(at..at + len)?).ok()?.into_rgba8();
