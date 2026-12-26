@@ -33,7 +33,7 @@ avatars = ["#4c6116", "#77274c", "#85500b", "#236045", "#78221b", "#4d4b28"]
 
 [fonts]
 ui = "Fira Sans, Trebuchet MS, Ubuntu, Noto Sans"
-names = "Bitter, Rockwell, DejaVu Serif, Georgia"
+names = "Bitter, Rockwell, Georgia, Source Serif 4, Source Serif Pro, Noto Serif, DejaVu Serif"
 code = "Fira Code, Cascadia Mono, Menlo, Liberation Mono"
 size = 14.5
 name_size = 15.5

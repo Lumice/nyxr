@@ -464,4 +464,16 @@ mod tests {
             assert!(tint::least(c.faint, &[c.bg, c.sidebar, c.raised, c.input]) >= 3.0, "{n}: hint");
         }
     }
+
+    #[test]
+    fn serif_themes_use_book_faces_before_heavy_or_narrow_fallbacks() {
+        let fonts = crate::text::Fonts::new();
+        if fonts.families().any(|name| name == "Source Serif Pro") {
+            for name in ["porcelain", "orchard"] {
+                let t = load(name).unwrap();
+                assert_ne!(fonts.pick(&t.fonts.names), "DejaVu Serif", "{name}");
+            }
+            assert_ne!(fonts.pick(&load("kiln").unwrap().fonts.ui), "Liberation Serif");
+        }
+    }
 }

@@ -32,7 +32,7 @@ avatar_text = "#1f1006"
 avatars = ["#f5bc71", "#de9865", "#cccc73", "#f99f61", "#ebc983", "#e68e6a"]
 
 [fonts]
-ui = "Charter, Georgia, Noto Serif, Liberation Serif"
+ui = "Charter, Georgia, Source Serif 4, Source Serif Pro, Noto Serif, DejaVu Serif, Liberation Serif"
 names = "Alegreya Sans, Calibri, Liberation Sans, Noto Sans"
 code = "Inconsolata, Consolas, Menlo, Liberation Mono"
 size = 15.0
