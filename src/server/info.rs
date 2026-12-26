@@ -5,15 +5,9 @@ use crate::canvas::{Canvas, Rect};
 use crate::images::ImgReq;
 use crate::view::Face;
 
-fn messages(label: &str, g: Id, key: &str, restricted: &[Id], disabled: bool) -> Line {
+fn messages(label: &str, g: Id, bots: bool, restricted: &[Id], disabled: bool) -> Line {
     let allowed = !disabled && !restricted.contains(&g);
-    let main = (!disabled).then(|| {
-        let mut ids: Vec<_> = restricted.iter().filter(|id| **id != g).map(Id::to_string).collect();
-        if allowed {
-            ids.push(g.to_string());
-        }
-        Act::Do(Box::new(req("PATCH", "/users/@me/settings".into(), json!({key: ids}), "")))
-    });
+    let main = (!disabled).then_some(Act::GuildDms { guild: g, bots, allow: !allowed });
     let sub = if disabled { "Turned off by the server" } else { "" };
     Line { text: label.into(), sub: sub.into(), main, on: Some(allowed), ..Default::default() }
 }
@@ -55,8 +49,8 @@ impl App {
         }
         rows.push(heading("Allow direct messages from"));
         let s = &self.d.set;
-        rows.push(messages("Other members", g, "restricted_guilds", &s.restricted_guilds, has("MEMBER_DMS_DISABLED")));
-        rows.push(messages("Bots", g, "bot_restricted_guilds", &s.bot_restricted_guilds, false));
+        rows.push(messages("Other members", g, false, &s.restricted_guilds, guild.member_dms_disabled));
+        rows.push(messages("Bots", g, true, &s.bot_restricted_guilds, false));
         rows.push(heading("Notifications"));
         rows.push(Line {
             text: "Mentions and mobile alerts".into(),
@@ -101,12 +95,10 @@ mod tests {
 
     #[test]
     fn privacy_changes_just_one_server_and_respects_disabled_member_dms() {
-        let change = |ids| messages("Bots", 2, "bot_restricted_guilds", ids, false);
-        let Some(Act::Do(add)) = change(&[1, 3]).main else { panic!() };
-        assert_eq!(add.body, json!({"bot_restricted_guilds":["1","3","2"]}));
-        let Some(Act::Do(remove)) = change(&[1, 2, 3]).main else { panic!() };
-        assert_eq!(remove.body, json!({"bot_restricted_guilds":["1","3"]}));
-        let off = messages("Members", 2, "restricted_guilds", &[], true);
+        let change = |ids| messages("Bots", 2, true, ids, false);
+        assert!(matches!(change(&[1, 3]).main, Some(Act::GuildDms { guild: 2, bots: true, allow: false })));
+        assert!(matches!(change(&[1, 2, 3]).main, Some(Act::GuildDms { guild: 2, bots: true, allow: true })));
+        let off = messages("Members", 2, false, &[], true);
         assert!(off.main.is_none() && off.on == Some(false));
     }
 }
