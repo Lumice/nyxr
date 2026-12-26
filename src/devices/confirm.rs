@@ -1,5 +1,5 @@
-//! A short-lived, masked field. Neither the editor, keyboard shortcuts nor
-//! the clipboard ever see this input. The popup owns it until submission.
+//! A short-lived, masked field. Paste reads text only. Nothing here goes
+//! to the editor, its undo history or the system clipboard.
 use super::*;
 use crate::canvas::{Canvas, Rect};
 use crate::net::verify::{Method, Methods, Proof, Reply, Ticket};
@@ -48,6 +48,7 @@ pub struct Confirm {
     challenge: Option<Methods>,
     method: Option<Method>,
     ticket: Option<Ticket>,
+    paste: Option<Instant>,
     input: Zeroizing<String>,
     message: &'static str,
 }
@@ -61,12 +62,14 @@ impl Confirm {
             challenge: None,
             method: None,
             ticket: None,
+            paste: None,
             input: Zeroizing::new(String::with_capacity(1024)),
             message: "",
         }
     }
 
     fn choose(&mut self, method: Method) {
+        self.paste = None;
         self.input.zeroize();
         self.method = Some(method);
         self.message = "";
@@ -80,6 +83,7 @@ impl Confirm {
         if !self.editing() {
             return;
         }
+        self.paste = None;
         if ctrl && key == K::Back {
             self.input.zeroize();
         } else if key == K::Back {
@@ -141,9 +145,24 @@ impl Confirm {
 }
 
 impl App {
+    /// Closing to the tray keeps the app alive. Drop the field just as Cancel would.
+    pub fn close_verification(&mut self) {
+        if matches!(self.popup, Some(Popup::Verify(_))) {
+            self.act(Act::Close);
+        }
+    }
+
     pub fn verify_key(&mut self, e: KeyIn) {
         let Some(Popup::Verify(f)) = &mut self.popup else { return };
         match e.k {
+            K::Char if e.ctrl && e.text.eq_ignore_ascii_case("v") && f.editing() => {
+                let at = Instant::now();
+                f.paste = Some(at);
+                if !self.headless {
+                    let tx = self.net.tx.clone();
+                    crate::net::spawn("paste", move || tx(Ev::VerifyPaste(at, crate::os::private_text())));
+                }
+            }
             K::Char | K::Back => {
                 let text = Zeroizing::new(e.text);
                 f.type_key(e.k, &text, e.ctrl);
@@ -155,6 +174,26 @@ impl App {
             K::Enter => self.act(Act::EndDevice(Action::Submit)),
             _ => {}
         }
+    }
+
+    pub fn pending_paste(&self) -> Option<Instant> {
+        let Some(Popup::Verify(f)) = &self.popup else { return None };
+        f.paste
+    }
+
+    // A clipboard read may finish after cancelling, changing methods or submitting.
+    pub fn verify_paste(&mut self, at: Instant, text: Option<Zeroizing<String>>) {
+        let Some(Popup::Verify(f)) = &mut self.popup else { return };
+        if f.paste != Some(at) || !f.editing() {
+            return;
+        }
+        f.paste = None;
+        match text {
+            Some(s) if !s.is_empty() && !s.chars().any(char::is_control) => f.type_key(K::Char, &s, false),
+            _ => f.message = "Paste a single line of text.",
+        }
+        self.keyboard_end();
+        self.all();
     }
 
     pub fn end_device(&mut self, action: Action) {
@@ -171,6 +210,7 @@ impl App {
         if f.waiting.is_some() {
             return;
         }
+        f.paste = None;
         let proof = match action {
             Action::Continue if f.challenge.is_none() => Proof::Start(self.confirmed.take()),
             Action::Choose(method) => {

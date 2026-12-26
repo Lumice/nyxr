@@ -27,7 +27,7 @@ impl Data {
 
     pub(crate) fn friend_nick(&self, user: Id) -> Option<&str> {
         let r = self.friends.get(&user)?;
-        (r.kind == FRIEND && !r.nickname.is_empty()).then_some(r.nickname.as_str())
+        (!self.streamer && r.kind == FRIEND && !r.nickname.is_empty()).then_some(r.nickname.as_str())
     }
 
     pub(crate) fn direct_name<'a>(&'a self, user: &'a User) -> &'a str {
@@ -43,7 +43,7 @@ impl Data {
     }
 
     pub fn friend_status(&self, id: Id) -> Option<String> {
-        if self.bond(id) != FRIEND || self.offline(id) {
+        if self.streamer || self.bond(id) != FRIEND || self.offline(id) {
             return None;
         }
         let status = self.here.get(&id)?.custom_status.as_ref()?;
@@ -67,7 +67,7 @@ impl Data {
             })
             .filter(|r| {
                 q.is_empty()
-                    || r.nickname.to_lowercase().contains(&q)
+                    || !self.streamer && r.nickname.to_lowercase().contains(&q)
                     || Some(r.id) == id
                     || self.users.get(&r.id).is_some_and(|u| {
                         u.display().to_lowercase().contains(&q) || u.handle().to_lowercase().contains(&q)
@@ -109,16 +109,18 @@ impl App {
         let bot = self.d.users.get(&u).is_some_and(|x| x.bot);
         let mut v: Vec<(String, Act)> = match self.d.bond(u) {
             FRIEND => {
-                let nick = self.d.friends.get(&u).map(|r| r.nickname.clone()).unwrap_or_default();
-                let r = req("PATCH", path.clone(), json!({}), "");
-                let gone = req("DELETE", path.clone(), Value::Null, "");
-                vec![
-                    (
+                let mut items = Vec::new();
+                if !self.cfg.streamer {
+                    let nick = self.d.friend_nick(u).unwrap_or_default();
+                    let r = req("PATCH", path.clone(), json!({}), "");
+                    items.push((
                         "Friend nickname".into(),
-                        ask(format!("What you call {name}"), &nick, "Empty for none", "nickname", r),
-                    ),
-                    ("Remove friend".into(), sure(format!("Remove {name} from your friends"), gone)),
-                ]
+                        ask(format!("What you call {name}"), nick, "Empty for none", "nickname", r),
+                    ));
+                }
+                let gone = req("DELETE", path.clone(), Value::Null, "");
+                items.push(("Remove friend".into(), sure(format!("Remove {name} from your friends"), gone)));
+                items
             }
             BLOCKED => return vec![("Unblock".into(), act("DELETE", Value::Null, "Unblocked."))],
             ASKED_ME => vec![

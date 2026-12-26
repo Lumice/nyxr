@@ -141,7 +141,7 @@ impl App {
         map.insert((msg, id), State::Loading);
         let url = url.to_owned();
         self.net.side(move |h| {
-            let got = h.media_request(&url, None).ok().and_then(|mut response| {
+            let got = h.text_request(&url).ok().and_then(|mut response| {
                 let size = response.headers().get("content-length").and_then(|s| s.to_str().ok()?.parse().ok());
                 read(response.body_mut().as_reader(), size)
             });
@@ -193,7 +193,7 @@ impl App {
         let more = p.text.lines().nth(LINES).is_some();
         let limit = if expanded { EXPANDED } else { LINES };
         let sample = p.text.lines().take(limit).collect::<Vec<_>>().join("\n");
-        let runs = crate::text::tinted(extension(file), &sample);
+        let runs = crate::text::tinted(extension(file), &self.veil(&sample));
         let block = self.rich(&runs, t.fonts.size * 0.9, c.code_text, (r.w - 2 * pad).max(1), 0, false);
         let area = Rect::new(r.x, y, r.w, block.h + 2 * pad);
         out.push(Part { r: area, k: Pk::Box(c.border, c.code_bg, self.px(t.shape.radius as f32)), act: None });
@@ -221,6 +221,24 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cached_file_previews_follow_streamer_mode() {
+        let (net, _, _) = crate::net::fake("http://127.0.0.1:1".into());
+        let mut a = App::new(net, crate::app::Config::load(), 1.0);
+        a.headless = true;
+        let mut file = Attachment { id: 2, size: 23, filename: "sample.txt".into(), ..Default::default() };
+        file.media.proxy_url = format!("{}/sample.txt", a.net.http.api);
+        let sample = "fluxer.example/abc";
+        a.file_text.0.insert((1, 2), State::Ready(read(sample.as_bytes(), None).unwrap()));
+        for (streamer, expected) in [(false, sample), (true, "(invite hidden)")] {
+            a.cfg.streamer = streamer;
+            let mut parts = vec![];
+            a.file_preview(&mut parts, &file, 1, Rect::new(0, 0, 480, 40));
+            let Pk::Text(text, _) = &parts[1].k else { panic!() };
+            assert_eq!(text.buf.lines[0].text(), expected);
+        }
+    }
+
     #[test]
     fn unknown_and_wrong_sizes_cannot_read_past_the_preview_limit() {
         let bytes = vec![b'x'; LIMIT as usize + 100];

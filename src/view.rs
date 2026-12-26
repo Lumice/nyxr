@@ -3200,7 +3200,9 @@ impl App {
                     }
                     let name = self.d.user_name(id, guild);
                     let mid = r.y + rh / 2;
-                    let status = if !self.cfg.streamer && status.is_empty() {
+                    let status = if self.cfg.streamer && guild != 0 {
+                        String::new()
+                    } else if !self.cfg.streamer && status.is_empty() {
                         self.d.activity(id, guild).map(|v| self.d.activity_label(v)).unwrap_or_default()
                     } else {
                         status
@@ -3413,6 +3415,10 @@ impl App {
     }
 
     fn draw_popup(&mut self, cv: &mut Canvas, mut p: Popup) -> Popup {
+        if self.cfg.streamer && p.private_form() {
+            self.shell(cv, "Hidden in streamer mode", vec![]);
+            return p;
+        }
         match &mut p {
             Popup::Menu { x, y, items } => self.menu_view(cv, *x, *y, items),
             Popup::Switcher { q, sel, items } => self.switcher_view(cv, q, *sel, items),

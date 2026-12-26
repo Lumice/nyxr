@@ -149,6 +149,21 @@ pub fn copy_picture(png: Vec<u8>) -> Result<(), &'static str> {
     (a || b).then_some(()).ok_or("Couldn't copy the picture. Try again.")
 }
 
+pub fn private_text() -> Option<zeroize::Zeroizing<String>> {
+    use zeroize::Zeroizing;
+    let bytes = Zeroizing::new(Open::new()?.get(TEXT)?);
+    let units = bytes.as_chunks::<2>().0.iter().map(|b| u16::from_le_bytes(*b)).take_while(|c| *c != 0);
+    let mut text = Zeroizing::new(String::with_capacity(1024));
+    for c in char::decode_utf16(units) {
+        let c = c.ok()?;
+        if text.len() + c.len_utf8() > 1024 {
+            return None;
+        }
+        text.push(c);
+    }
+    Some(text)
+}
+
 pub fn paste(tx: &Tx) {
     let Some(open) = Open::new() else {
         return tx(Ev::Failed("Another program is using the clipboard. Try again.".into()));

@@ -297,7 +297,11 @@ pub fn run(path: &str) {
                     Some(n) => format!("# nyxr theme: {n}\n{}", crate::theme::source(n).expect("a theme")),
                     None => arg.replace("\\n", "\n"),
                 };
-                a.on_ev(Ev::Clipboard(crate::net::Clip::Text(s)));
+                if let Some(at) = a.pending_paste() {
+                    a.on_ev(Ev::VerifyPaste(at, Some(zeroize::Zeroizing::new(s))));
+                } else {
+                    a.on_ev(Ev::Clipboard(crate::net::Clip::Text(s)));
+                }
             }
             "theme-file" => {
                 let s = crate::theme::read(arg);

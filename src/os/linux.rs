@@ -127,6 +127,54 @@ pub fn hand_over(data: &Selection) -> Option<std::process::Child> {
     supply(cmd, data)
 }
 
+pub fn private_text() -> Option<zeroize::Zeroizing<String>> {
+    use std::io::Read;
+    use std::os::fd::AsRawFd;
+    use zeroize::Zeroizing;
+
+    // Read straight into a bounded buffer that is wiped even on error.
+    fn read(mut pipe: impl Read + AsRawFd) -> Option<Zeroizing<String>> {
+        let mut bytes = Zeroizing::new([0u8; 1025]);
+        let mut len = 0;
+        while len < bytes.len() {
+            let mut p = libc::pollfd { fd: pipe.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+            // SAFETY: one valid pollfd.
+            if unsafe { libc::poll(&mut p, 1, 5000) } <= 0 {
+                return None;
+            }
+            let n = pipe.read(&mut bytes[len..]).ok()?;
+            if n == 0 {
+                return Some(Zeroizing::new(std::str::from_utf8(&bytes[..len]).ok()?.to_owned()));
+            }
+            len += n;
+        }
+        None
+    }
+
+    #[cfg(target_os = "linux")]
+    match crate::dnd::held() {
+        Some(crate::dnd::Held::Ours(Selection::Text(t))) => return Some(Zeroizing::new(t.to_string())),
+        Some(crate::dnd::Held::Ours(_)) => return None,
+        Some(crate::dnd::Held::Theirs(types)) => return read(crate::dnd::text_pipe(&types)?),
+        None => {}
+    }
+    let mut cmd = if std::env::var_os("DISPLAY").is_some() {
+        let mut c = Command::new("xclip");
+        c.args(["-selection", "clipboard", "-out", "-target", "UTF8_STRING"]);
+        c
+    } else {
+        let mut c = Command::new("wl-paste");
+        c.args(["-n", "-t", "text"]);
+        c
+    };
+    let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let text = read(child.stdout.take()?);
+    if text.is_none() {
+        let _ = child.kill();
+    }
+    child.wait().ok()?.success().then_some(text)?
+}
+
 pub fn paste(tx: &Tx) {
     #[cfg(target_os = "linux")]
     match crate::dnd::held() {

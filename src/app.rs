@@ -450,6 +450,10 @@ pub enum Popup {
     Pins(Search),
 }
 impl Popup {
+    pub(crate) fn private_form(&self) -> bool {
+        matches!(self, Popup::Note(_)) || matches!(self, Popup::Ask(a) if a.private())
+    }
+
     /// Whether it is still there after a menu or question on top of it.
     pub fn stays(&self) -> bool {
         matches!(
@@ -585,6 +589,8 @@ pub struct Data {
     pub global_emoji: bool,
     pub reads: HashMap<Id, (Id, u32)>,
     pub gset: HashMap<Id, GuildSettings>,
+    /// Hide private nicknames and activity in labels built without the view.
+    pub streamer: bool,
     /// Friends, open requests and blocked people.
     pub friends: HashMap<Id, Relationship>,
     pub pinned_dms: HashMap<Id, usize>,
@@ -2466,6 +2472,7 @@ impl App {
                 self.all();
             }
             Ev::Incompatible => {
+                self.close_verification();
                 self.screen = Screen::Incompatible;
                 self.all();
             }
@@ -3066,6 +3073,10 @@ impl App {
                 let area = self.imgs.insert(key, img);
                 self.dirty = self.dirty.union(&area);
             }
+            Ev::VerifyPaste(at, text) => self.verify_paste(at, text),
+            Ev::Clipboard(Clip::Text(t)) if matches!(self.popup, Some(Popup::Verify(_))) => {
+                drop(zeroize::Zeroizing::new(t));
+            }
             Ev::Clipboard(_) if matches!(self.popup, Some(Popup::Verify(_))) => {}
             Ev::Clipboard(Clip::Text(t)) => self.pasted(&t),
             Ev::Clipboard(Clip::File { name, data }) => {
@@ -3091,9 +3102,18 @@ impl App {
             Ev::MessageCue(n) => self.message_cue(n),
             Ev::ReplyNotice(n, text) => self.reply_notice(n, text),
             Ev::Launch(link) => {
-                if !link.is_empty() && self.screen == Screen::Main {
-                    self.follow_link(&link);
+                if self.screen != Screen::Main || !crate::os::instance::link(&link) {
+                    return;
                 }
+                // A desktop launch must not replace a form or change where typing goes.
+                if self.popup.is_some() {
+                    return self.say("Close the dialog and open the link again.");
+                }
+                let items = vec![("Open this Fluxer link?".into(), Act::Url(link)), ("Cancel".into(), Act::Close)];
+                self.menu_scroll = 0.0;
+                self.popup = Some(Popup::Menu { x: self.size.0 / 3, y: self.size.1 / 3, items });
+                self.keyboard_start();
+                self.all();
             }
         }
     }
@@ -3211,6 +3231,7 @@ impl App {
             &mut self.d,
             Data { me: r.user.clone(), max_file, max_message, max_group, global_emoji, ..Default::default() },
         );
+        self.d.streamer = self.cfg.streamer;
         if old.me.id != self.d.me.id {
             if old.me.id != 0 {
                 // A different account signed in after the session ended.
@@ -5085,12 +5106,16 @@ impl App {
 
     /// Text from the clipboard goes wherever typing goes.
     fn pasted(&mut self, t: &str) {
+        if self.cfg.streamer && self.popup.as_ref().is_some_and(Popup::private_form) {
+            return;
+        }
         let t = t.replace("\r\n", "\n");
         let line = t.replace('\n', " ");
         let soon = Some(Instant::now() + Duration::from_millis(350));
         match &mut self.popup {
             Some(Popup::Ask(a)) => a.q += &line,
             Some(Popup::Note(f)) => f.paste(&t),
+            Some(Popup::Profile(_)) if self.cfg.streamer => return,
             Some(Popup::Profile(Sheet { quick: Some(q), .. })) => q.paste(&t),
             Some(Popup::Case(_)) => return self.case_paste(&line),
             Some(Popup::Admin(a)) if a.page.searches() => {
@@ -5164,6 +5189,9 @@ impl App {
         }
         if e.k == K::Esc {
             return self.close();
+        }
+        if self.cfg.streamer && self.popup.as_ref().is_some_and(Popup::private_form) {
+            return;
         }
         if e.ctrl && e.k == K::Char && e.text.eq_ignore_ascii_case("v") {
             return self.paste();

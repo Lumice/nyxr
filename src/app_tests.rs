@@ -177,6 +177,36 @@ fn the_end_of_a_group_is_reachable_without_a_server_subscription() {
 }
 
 #[test]
+fn streamer_shortcut_repaints_and_removes_cached_confirmation_labels() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.paint();
+    d.a.run_command(crate::keys::Cmd::Streamer);
+    assert_eq!(d.a.dirty, Rect::new(0, 0, 1100, 740));
+    d.a.run_command(crate::keys::Cmd::Streamer);
+    d.a.act(Act::More(vec![("Remove private account?".into(), Act::Close)]));
+    d.paint();
+    d.a.run_command(crate::keys::Cmd::Streamer);
+    assert!(d.a.popup.is_none());
+}
+
+#[test]
+fn streamer_mode_keeps_friend_aliases_and_activity_private_across_ready() {
+    let mut d = desk();
+    d.a.act(Act::Flip(me::Flip::Streamer));
+    d.on(Ev::Ready(Box::new(from(ready()))));
+    d.on(Ev::Bond(MIRA, Some(from(json!({"id": MIRA, "type": 1, "nickname": "private alias"})))));
+    d.a.d.here.insert(MIRA, from(json!({"status":"online", "custom_status":{"text":"reading"}})));
+    assert_eq!(d.a.d.user_name(MIRA, 0), "mira");
+    assert!(d.a.d.friend_status(MIRA).is_none());
+    assert!(!d.a.bond_items(MIRA).iter().any(|(label, _)| label == "Friend nickname"));
+    assert!(d.a.d.in_circle(crate::friends::Circle::Friends, "alias").is_empty());
+    d.a.act(Act::Flip(me::Flip::Streamer));
+    assert_eq!(d.a.d.user_name(MIRA, 0), "private alias");
+    assert_eq!(d.a.d.friend_status(MIRA).as_deref(), Some("reading"));
+}
+
+#[test]
 fn group_search_keeps_the_people_already_chosen() {
     use crate::group::Do;
     let mut d = desk();
@@ -194,6 +224,26 @@ fn group_search_keeps_the_people_already_chosen() {
     let listed = |u| d.a.hits.iter().any(|h| matches!(h.act, Act::Group(Do::Toggle(id)) if id == u));
     assert!(listed(3) && !listed(MIRA));
     assert!(d.a.hits.iter().any(|h| matches!(h.act, Act::Group(Do::Go))));
+}
+
+#[test]
+fn leaving_streamer_mode_starts_the_skipped_account_request() {
+    for page in [me::Page::Apps, me::Page::Connections] {
+        let mut d = desk_at(String::new());
+        d.a.act(Act::Flip(me::Flip::Streamer));
+        d.a.open_settings(page);
+        d.a.run_command(crate::keys::Cmd::Streamer);
+        // A marker behind all account requests, even when the fake API can't answer.
+        d.a.net.job(|_| Some(Ev::Film));
+        loop {
+            let e = d.ev.recv_timeout(Duration::from_secs(5)).unwrap();
+            if matches!(e, Ev::Film) {
+                break;
+            }
+            d.on(e);
+        }
+        assert!(d.a.grants.is_some() || d.a.connections.is_some());
+    }
 }
 
 #[test]
@@ -707,6 +757,52 @@ fn profile_messages_are_private_and_stop_when_blocked() {
     assert_eq!(d.a.chan, GENERAL);
     assert_eq!(d.a.ed_string(), "in the channel");
     assert!(!d.a.can_write_card(ME));
+}
+
+#[test]
+fn streamer_mode_hides_and_pauses_a_profile_draft() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.act(Act::Profile(MIRA));
+    d.paint();
+    d.a.typed("private draft");
+    d.paint();
+    let before = d.px.clone();
+    let nonce = d.a.nonce;
+    d.a.act(Act::Flip(me::Flip::Streamer));
+    d.paint();
+    assert!(!d.a.hits.iter().any(|h| matches!(h.act, Act::CardField | Act::CardSend)));
+    d.a.typed("invisible");
+    d.a.pasted("paste");
+    d.press_key(K::Enter, false);
+    assert_eq!(d.a.nonce, nonce);
+    d.a.act(Act::Flip(me::Flip::Streamer));
+    d.paint();
+    assert!(d.px == before);
+}
+
+#[test]
+fn streamer_shortcut_hides_open_notes_and_nicknames_without_losing_edits() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.on(Ev::Bond(MIRA, Some(from(json!({"id": MIRA, "type": 1, "nickname": "alias"})))));
+    let nickname = d.a.bond_items(MIRA).into_iter().find(|(s, _)| s == "Friend nickname").unwrap().1;
+    for action in [Act::EditNote(MIRA), nickname] {
+        d.a.act(action);
+        d.a.typed("private");
+        d.paint();
+        let before = d.px.clone();
+        d.a.run_command(crate::keys::Cmd::Streamer);
+        d.paint();
+        assert!(!d.a.hits.iter().any(|h| matches!(h.act, Act::SaveNote | Act::Answer)));
+        d.a.typed("ignored");
+        d.a.pasted("ignored");
+        d.press_key(K::Enter, false);
+        d.a.run_command(crate::keys::Cmd::Streamer);
+        d.paint();
+        assert!(d.px == before);
+        d.a.act(Act::Close);
+    }
 }
 
 #[test]
@@ -1632,6 +1728,45 @@ fn a_password_never_shows_while_it_is_composed() {
 }
 
 #[test]
+fn password_paste_belongs_only_to_the_requesting_field() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.typed("keep this");
+    let ctrl = |a: &mut App, text: &str| {
+        a.key(KeyIn { k: K::Char, text: text.into(), ctrl: true, shift: false, alt: false });
+    };
+    let paste = |at| Ev::VerifyPaste(at, Some(zeroize::Zeroizing::new(" test-é ".into())));
+    d.a.ask_password();
+    ctrl(&mut d.a, "v");
+    d.on(paste(d.a.pending_paste().unwrap()));
+    for key in ["a", "c", "x", "z"] {
+        ctrl(&mut d.a, key);
+    }
+    assert!(d.a.typed_secret() == " test-é ");
+    ctrl(&mut d.a, "v");
+    let late = d.a.pending_paste().unwrap();
+    d.press_key(K::Esc, false);
+    d.on(paste(late));
+    assert_eq!(d.a.ed_text, "keep this");
+    d.a.ask_password();
+    d.on(paste(late));
+    assert!(d.a.typed_secret().is_empty());
+}
+
+#[test]
+fn hiding_the_window_or_losing_the_gateway_drops_the_password_form() {
+    let mut d = desk();
+    d.a.ask_password();
+    d.a.typed("private");
+    d.a.close_verification();
+    assert!(d.a.popup.is_none());
+    d.a.ask_password();
+    d.a.typed("private");
+    d.on(Ev::Incompatible);
+    assert!(d.a.popup.is_none());
+}
+
+#[test]
 fn notice_opens_the_exact_message_for_its_account() {
     let mut d = desk();
     d.open(GENERAL, 990..1001);
@@ -1660,12 +1795,27 @@ fn notice_marks_read_without_opening_or_clearing_newer_messages() {
 }
 
 #[test]
-fn desktop_launch_follows_the_link_or_only_raises_the_window() {
+fn desktop_launch_waits_for_confirmation_and_leaves_forms_alone() {
     let mut d = desk();
     d.open(GENERAL, 990..1001);
     d.on(Ev::Launch(String::new()));
     assert_eq!(d.a.chan, GENERAL);
-    d.on(Ev::Launch(format!("fluxer://channels/{TEA}/{RANDOM}/984")));
+    assert!(d.a.popup.is_none());
+    let link = format!("fluxer://channels/{TEA}/{RANDOM}/984");
+    d.a.ask_password();
+    d.on(Ev::Launch(link.clone()));
+    assert!(matches!(d.a.popup, Some(Popup::Verify(_))));
+    d.press_key(K::Esc, false);
+    d.on(Ev::Launch(link.clone()));
+    d.paint();
+    assert_eq!(d.a.chan, GENERAL);
+    d.press_key(K::Enter, false);
+    assert_eq!(d.a.chan, GENERAL);
+    assert!(d.a.popup.is_none());
+    d.on(Ev::Launch(link.clone()));
+    let Some(Popup::Menu { items, .. }) = &d.a.popup else { panic!() };
+    assert!(matches!(&items[0].1, Act::Url(u) if u == &link));
+    d.a.act(items[0].1.clone());
     assert_eq!(d.a.chan, RANDOM);
     assert_eq!(d.a.flash.map(|f| f.0), Some(984));
 }

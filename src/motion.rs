@@ -121,6 +121,13 @@ impl Default for Motion {
 }
 
 impl Motion {
+    /// Don't fade an old frame with private details over the new one.
+    pub(crate) fn forget_popup(&mut self) {
+        self.going = None;
+        self.covered = None;
+        self.panel = Rect::default();
+    }
+
     /// A window can move between screens without being resized.
     pub fn refresh(&mut self, rate: Option<u32>) {
         if let Some(hz) = rate.filter(|hz| (30_000..=1_000_000).contains(hz)) {

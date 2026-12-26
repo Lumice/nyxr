@@ -37,7 +37,7 @@ impl Quick {
 
 impl App {
     pub fn can_write_card(&self, user: Id) -> bool {
-        user != 0 && user != self.d.me.id && !self.d.blocked(user) && !self.net.http.dms_disabled
+        !self.cfg.streamer && user != 0 && user != self.d.me.id && !self.d.blocked(user) && !self.net.http.dms_disabled
     }
 
     pub fn card_field(&mut self, cv: &mut Canvas, s: &mut Sheet, r: Rect) {
@@ -99,6 +99,9 @@ impl App {
     }
 
     pub fn card_key(&mut self, e: &KeyIn) {
+        if self.cfg.streamer {
+            return;
+        }
         if e.k == K::Enter && !e.shift {
             return self.card_send();
         }

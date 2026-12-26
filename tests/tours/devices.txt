@@ -33,7 +33,12 @@ type mock-lost-link
 key enter
 wait 600
 shot devices-offline.png
-type mock-accepted
+key ctrl+v
+paste mock-accepted
+key ctrl+a
+key ctrl+c
+key ctrl+x
+key ctrl+z
 key enter
 wait 600
 theme dusk

@@ -273,6 +273,7 @@ E = G0["emojis"]
 TEXT_FILES = {
     "sample.big.txt": b"a" * (128 * 1024 + 1),
     "sample.hidden.txt": b"Spoiler",
+    "sample.redirect.txt": b"Redirect",
     "sample.txt": b"Bring a map and compass.\nRemember the spare battery.",
     "sample.rs": b'fn main() {\n    // First, check the weather.\n    let x = 42;\n    if x > 10 {\n        println!("hello");\n    }\n    let y = x + 3;\n    println!("{y}");\n}',
 }
@@ -704,6 +705,15 @@ class H(BaseHTTPRequestHandler):
                 if path.endswith(".sha256"):
                     data = (hashlib.sha256(data).hexdigest() + "  " + path.split("/")[-1][:-7] + "\n").encode()
                 return self.out(data, kind="application/octet-stream")
+            if path == "/files/redirect-target":
+                LOG.append("text preview followed a redirect")
+                return self.out({})
+            if path == "/files/sample.redirect.txt":
+                LOG.append(["GET", path, {}])
+                self.send_response(302)
+                self.send_header("Location", "/files/redirect-target")
+                self.send_header("Content-Length", "0")
+                return self.end_headers()
             if path.startswith("/files/sample."):
                 if path.endswith(".big.txt") or path.endswith(".hidden.txt"):
                     LOG.append("unexpected text attachment download")
