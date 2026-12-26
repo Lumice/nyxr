@@ -1485,6 +1485,11 @@ impl App {
             self.sign(cv, Sign::MutedHere, Rect::new(right - w, r.y, w, r.h), Face::Small, c.accent);
             right -= w + self.px(8.);
         }
+        if v.self_video {
+            let w = self.sign_w(Sign::VideoOn) - self.px(12.);
+            self.sign(cv, Sign::VideoOn, Rect::new(right - w, r.y, w, r.h), Face::Small, c.accent);
+            right -= w + self.px(8.);
+        }
         let mut watch = None;
         for (s, _) in [(part, listens), ("live", v.self_stream)].into_iter().filter(|w| w.1).rev() {
             let w = self.tw(s, Face::Small);
@@ -1711,6 +1716,20 @@ mod tests {
         a.voice_state(state("here", 1, 7));
         let c = a.voice.call.as_ref().unwrap();
         assert!(!c.video && !c.sending);
+    }
+
+    #[test]
+    fn before_joining_both_camera_and_screen_are_visible_without_subscribing() {
+        let (net, _, sent) = crate::net::fake("http://127.0.0.1:1".into());
+        let mut a = App::new(net, crate::app::Config::load(), 1.);
+        a.headless = true;
+        a.d.heard_of(VoiceState { self_stream: true, self_video: true, ..state("peer", 7, 1) });
+        let r = Rect::new(0, 0, 232, 28);
+        let mut buf = vec![0; 232 * 28];
+        a.voice_row(&mut Canvas { buf: &mut buf, w: 232, clip: r }, r, r, "peer");
+        assert!(a.signs.iter().any(|(_, s)| *s == Sign::VideoOn));
+        assert!(a.hits.iter().any(|h| matches!(&h.act, Act::Watch(c) if c == "peer")));
+        assert!(a.watch.is_none() && a.voice.call.is_none() && sent.try_recv().is_err());
     }
 
     #[test]

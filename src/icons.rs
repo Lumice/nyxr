@@ -51,6 +51,7 @@ pub enum Sign {
     StopAudio,
     Camera,
     CameraOff,
+    VideoOn,
     Cameras,
     CallGrid,
     ShareScreen,
@@ -357,6 +358,7 @@ impl Sign {
             Sign::Float => ("float", "Let it float", None, FLOAT),
             Sign::Dock => ("dock", "Put it above the chat", None, DOCK),
             Sign::Camera => ("cam", "Turn on camera", None, CAMERA),
+            Sign::VideoOn => ("cam", "Camera on", None, CAMERA),
             Sign::CameraOff => ("off", "Turn off camera", None, OFF),
             Sign::CallGrid => ("people", "Show everyone in the call", None, PEOPLE),
             Sign::Cameras => ("grid", "Watch cameras", None, GRID),
@@ -600,7 +602,7 @@ impl App {
 mod tests {
     use super::*;
 
-    const ALL: [Sign; 64] = [
+    const ALL: [Sign; 65] = [
         Sign::Favourites,
         Sign::Messages,
         Sign::Add,
@@ -640,6 +642,7 @@ mod tests {
         Sign::StopAudio,
         Sign::Camera,
         Sign::CameraOff,
+        Sign::VideoOn,
         Sign::Cameras,
         Sign::CallGrid,
         Sign::ShareScreen,
