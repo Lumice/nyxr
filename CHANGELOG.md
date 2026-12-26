@@ -24,6 +24,9 @@
 - Undo and redo while writing. Lists continue on the next line, and text that is too
   long can be sent as a file.
 - Rename and reorder files before you send them.
+- A paste or a chosen file never ends up in another channel when you move on while it
+  loads.
+- Copying a selection keeps covered spoilers covered.
 - Start a message with `@silent` to send it without a notification.
 - Recent emoji, and a skin tone that follows your account.
 - Look through the pictures of a channel with the arrow keys, and copy one with Ctrl+C.
