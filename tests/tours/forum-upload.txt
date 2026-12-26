@@ -19,7 +19,7 @@ wait 450
 check uploading
 shot uploading.png
 press CancelPost
-wait 2500
+wait 4500
 text retry
 check cancelled
 theme page

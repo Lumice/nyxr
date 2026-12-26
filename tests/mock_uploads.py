@@ -18,9 +18,9 @@ def put(handler):
     expected = (1 << 20 if part == "11" else PART) if index == "0" else 4
     if size != expected or handler.headers.get("Content-Type") != "application/octet-stream":
         S.LOG.append("wrong part length or type")
-    # Give the first transfer time to be cancelled.
+    # Leave time for the tour to paint and save the progress picture before Cancel.
     if part == "2":
-        time.sleep(2 if number == "1" else 1)
+        time.sleep(4 if number == "1" else 1)
     left = size
     while left:
         data = handler.rfile.read(min(65536, left))
@@ -54,7 +54,10 @@ def rest(path, body):
     if re.fullmatch(r"/channels/\d+/attachments/(complete|abort)", path):
         assert body["uploads"] == [{"upload_filename": "key0", "upload_id": f"job{attempt}"}]
         if path.endswith("complete"):
-            assert attempt == 2 and sorted(received) == [(0, n) for n in range(1, 12)] + [(1, 1)]
+            if attempt != 2 or sorted(received) != [(0, n) for n in range(1, 12)] + [(1, 1)]:
+                # A dropped request alone can look like a successful cancellation.
+                S.LOG.append(f"unexpected completion of upload {attempt}, parts {received}")
+                return {"message": "Unexpected upload completion"}, 400
             finished = True
         else:
             assert attempt == 1
