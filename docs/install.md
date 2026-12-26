@@ -94,7 +94,8 @@ What is different from Linux:
 
 **Settings → Desktop** can start nyxr when you log in and keep it in the tray when you
 close the window. Both are off at first. On Linux your desktop has to offer a tray.
-Without one, the window stays in reach.
+Without one, the window stays in reach. If you move nyxr, start it once by hand so that
+starting at login finds it again.
 
 ## Updates
 
@@ -105,7 +106,9 @@ hand there. Builds you compile or get from a package manager leave updates to yo
 
 When an update is ready, open **What's new** to read the changes and restart,
 or keep chatting and get the new version next time. If nyxr can't write to its
-folder, it only tells you about the release.
+folder, it only tells you about the release. The version before
+stays in the same folder in case you need to go back. It has `nyxr-old` in its name, or
+is the hidden `.nyxr-previous.app` on macOS.
 
 nyxr checks the download against a SHA-256 checksum from the same GitHub release.
 That catches damage in transit. Someone who controls the GitHub account could

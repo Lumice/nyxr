@@ -93,6 +93,8 @@
 - On Windows: drop files from Explorer, a real Save As dialog, and a title bar in the
   colours of the theme.
 - On macOS: the usual menus, and updates that install themselves.
+- An update keeps the version before it, in case you need to go back.
+- Notifications work again on older systems such as Ubuntu 22.04.
 - Text from input methods, for Chinese or Japanese for example, is shown while you
   compose it on Windows and macOS.
 
