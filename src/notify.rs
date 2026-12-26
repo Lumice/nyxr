@@ -124,7 +124,7 @@ impl App {
         {
             return;
         }
-        if !self.can_reply_from_notice(n.chan) || text.chars().count() as u64 > self.d.max_message {
+        if !self.can_reply_from_notice(n.chan) || text.encode_utf16().count() as u64 > self.d.max_message {
             self.tell("Reply not sent", "Open the conversation to reply.");
             return;
         }

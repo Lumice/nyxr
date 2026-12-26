@@ -2012,6 +2012,10 @@ fn inline_reply_uses_the_notified_message_and_leaves_the_composer_alone() {
     d.on(Ev::ReplyNotice(crate::notify::Notice { account: MIRA, ..n }, "wrong account".into()));
     d.on(Ev::ReplyNotice(crate::notify::Notice { chan: 999, ..n }, "gone".into()));
     d.on(Ev::ReplyNotice(n, "   ".into()));
+    let limit = d.a.d.max_message;
+    d.a.d.max_message = 1;
+    d.on(Ev::ReplyNotice(n, "\u{1D11E}".into()));
+    d.a.d.max_message = limit;
     assert!(d.a.pending.is_empty());
     d.on(Ev::ReplyNotice(n, "/ban is just text".into()));
     assert_eq!(d.a.pending.len(), 1);
