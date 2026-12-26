@@ -246,7 +246,7 @@ pub fn run(path: &str) {
             }
             "travel" => a.travel(n[0] as isize),
             "theme" => a.set_theme(arg),
-            "scheme" => a.on_ev(Ev::Scheme(match arg {
+            "scheme" => a.on_ev(Ev::Scheme(match arg.as_str() {
                 "dark" => Some(true),
                 "light" => Some(false),
                 _ => None,
