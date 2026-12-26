@@ -32,7 +32,7 @@ pub struct Line {
     /// Decoded, not played yet: left and right in turn.
     pcm: Vec<f32>,
     pub volume: f32,
-    /// Gain at the end of the last block, shared by both channels.
+    /// Manual gain at the end of the last block, shared by both channels.
     last: f32,
     boost: f32,
     /// How loud the last step was.
@@ -113,28 +113,23 @@ impl Line {
         }
         let n = out.len().min(self.pcm.len());
         self.level = (self.pcm[..n].iter().map(|x| x * x).sum::<f32>() / out.len() as f32).sqrt();
-        // Ease quiet speech up, back down quickly for a loud syllable. Never
-        // raise the gain on background noise or the sound of a shared screen.
-        if lift {
-            let want = if self.level >= 0.006 { (0.09 / self.level).clamp(1., 3.) } else { 1. };
-            let rate = if self.level < 0.006 {
-                0.005
-            } else if want > self.boost {
-                0.015
-            } else {
-                0.25
-            };
-            self.boost += (want - self.boost) * rate;
-            if self.boost < 1.001 {
-                self.boost = 1.;
-            }
+        // Fade the controls independently of speech. A quiet block after
+        // speech must not inherit its boost, even for the first sample.
+        let gain = self.volume * output;
+        let from = std::mem::replace(&mut self.last, gain);
+        let (from, gain) = if lift && self.level >= 0.006 {
+            // A peak may come before a gradual gain reduction has time to work.
+            // Keep the extra gain below the mixer's soft knee on both channels.
+            let peak = self.pcm[..n].iter().fold(0.0f32, |p, x| p.max(x.abs()));
+            let limit = (0.8 / (peak * from.max(gain))).clamp(1., 3.);
+            let before = self.boost.min(limit);
+            let want = (0.09 / self.level).clamp(1., limit);
+            self.boost = before + (want - before) * if want > before { 0.015 } else { 0.25 };
+            (from * before, gain * self.boost)
         } else {
             self.boost = 1.;
-        }
-        let gain = self.volume * output * self.boost;
-        // Keep decoding while muted. A change takes one block, with no extra buffering.
-        let from = self.last;
-        self.last = gain;
+            (from, gain)
+        };
         if from == gain || n == 0 {
             for (o, x) in out.iter_mut().zip(self.pcm.drain(..n)) {
                 *o += x * gain;
@@ -243,6 +238,26 @@ mod tests {
         line.play(&mut block, Instant::now(), 1., false);
         assert!(block[0] < 0.01 && (block[959] - 1.5).abs() < 1e-6);
         assert!(line.pcm.is_empty());
+    }
+
+    #[test]
+    fn quiet_speech_never_lifts_the_following_noise_or_overloads_a_peak() {
+        let Ok(opus) = Opus::load() else { return };
+        for (sample, peak, ceiling) in [(0.002, 0.002, 0.002), (0.02, 0.75, 0.8 + f32::EPSILON)] {
+            let mut line = Line::new(opus, 1.).unwrap();
+            let mut block = [0.; 960];
+            for _ in 0..400 {
+                block.fill(0.);
+                line.pcm.resize(960, 0.02);
+                line.play(&mut block, Instant::now(), 1., true);
+            }
+            assert!(block[959] > 0.05);
+            block.fill(0.);
+            line.pcm.resize(960, sample);
+            line.pcm[0] = peak;
+            line.play(&mut block, Instant::now(), 1., true);
+            assert!(block.iter().all(|v| *v <= ceiling), "{}", block[0]);
+        }
     }
 
     #[test]
