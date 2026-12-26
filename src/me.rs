@@ -435,6 +435,11 @@ impl App {
                         self.act(Act::Close);
                     }
                     self.motion.forget_popup();
+                } else if let Some(Popup::Settings { page, .. }) = self.popup {
+                    // These pages skip their requests while hidden.
+                    if matches!(page, Page::Apps | Page::Connections | Page::ProfileBadges) {
+                        self.open_settings(page);
+                    }
                 }
                 self.offer();
                 self.all();

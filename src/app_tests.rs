@@ -227,6 +227,26 @@ fn group_search_keeps_the_people_already_chosen() {
 }
 
 #[test]
+fn leaving_streamer_mode_starts_the_skipped_account_request() {
+    for page in [me::Page::Apps, me::Page::Connections] {
+        let mut d = desk_at(String::new());
+        d.a.act(Act::Flip(me::Flip::Streamer));
+        d.a.open_settings(page);
+        d.a.run_command(crate::keys::Cmd::Streamer);
+        // A marker behind all account requests, even when the fake API can't answer.
+        d.a.net.job(|_| Some(Ev::Film));
+        loop {
+            let e = d.ev.recv_timeout(Duration::from_secs(5)).unwrap();
+            if matches!(e, Ev::Film) {
+                break;
+            }
+            d.on(e);
+        }
+        assert!(d.a.grants.is_some() || d.a.connections.is_some());
+    }
+}
+
+#[test]
 fn subscriptions_come_back_after_a_dead_line() {
     let mut d = desk();
     d.open(GENERAL, 990..1001);
