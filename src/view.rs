@@ -79,6 +79,7 @@ pub(crate) enum Pk {
     Audio(Box<crate::audio::Clip>),
     /// The card for an invite code, drawn from what is known by then.
     Invite(String),
+    Gift(String),
     /// The line from someone's picture up to what they answer.
     Bend(Color),
     /// Lights up under the pointer, with this corner radius.
@@ -1958,6 +1959,7 @@ impl App {
                 Pk::Centre(s, face, col) => self.centre(cv, s, pr, *face, *col),
                 Pk::Audio(clip) => self.audio_view(cv, pr, area, clip, msg),
                 Pk::Invite(code) => self.invite_card(cv, pr, code, area),
+                Pk::Gift(code) => self.gift_card(cv, pr, code, area),
                 Pk::Text(b, col) => {
                     let mut sel = Vec::new();
                     if msg != 0 {
@@ -2799,6 +2801,11 @@ impl App {
         for code in self.invite_codes(m) {
             let r = Rect::new(x, y + self.px(2.0), w.min(self.px(420.0)), self.invite_height());
             out.push(Part { r, k: Pk::Invite(code), act: None });
+            y = r.bottom() + self.px(4.0);
+        }
+        for code in self.gift_codes(m) {
+            let r = Rect::new(x, y + self.px(2.0), w.min(self.px(420.0)), self.invite_height());
+            out.push(Part { r, k: Pk::Gift(code), act: None });
             y = r.bottom() + self.px(4.0);
         }
         for s in &m.message_snapshots {

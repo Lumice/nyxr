@@ -676,7 +676,7 @@ class H(BaseHTTPRequestHandler):
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         path = unquote(u.path)
         if path == "/.well-known/fluxer":
-            return self.out({"endpoints": {"api_public": f"{BASE}/api", "gateway": BASE.replace("http", "ws") + "/gw", "media": BASE, "webapp": BASE, "invite": "https://fluxer.example"}, "features": {"self_hosted": False, "presigned_attachment_uploads": opt.uploads}, "limits": {"version": 2, "rules": [{"id": "default", "overrides": {"max_attachment_file_size": (110 if opt.uploads else 2) << 20, "feature_global_expressions": 1}},
+            return self.out({"endpoints": {"api_public": f"{BASE}/api", "gateway": BASE.replace("http", "ws") + "/gw", "media": BASE, "webapp": BASE, "invite": "https://fluxer.example", "gift": "https://gifts.example"}, "features": {"self_hosted": False, "presigned_attachment_uploads": opt.uploads}, "limits": {"version": 2, "rules": [{"id": "default", "overrides": {"max_attachment_file_size": (110 if opt.uploads else 2) << 20, "feature_global_expressions": 1}},
                 {"id": "premium", "filters": {"traits": ["premium"]}, "overrides": {"feature_per_guild_profiles": 1}}]}})
         if not path.startswith("/api/v1"):
             if self.headers.get("Authorization"):
@@ -751,6 +751,12 @@ class H(BaseHTTPRequestHandler):
             return self.out(*a)
         if a := mock_places.rest(method, path, q, b):
             return self.out(*a)
+        if m := re.fullmatch(r"/gifts/([a-z0-9-]+)", path):
+            LOG.append([method, path, q])
+            if m[1] == "missing":
+                return self.out({"code": "UNKNOWN_GIFT_CODE"}, 404)
+            return self.out({"code": m[1], "duration_type": "months", "duration_quantity": "3",
+                             "created_by": USERS[1], "rules": None, "expired": m[1] == "old", "redeemed": m[1] == "used"})
         if path == "/auth/handoff/initiate":
             return self.out({"code": "WXYZ-1234", "poll_secret": "s", "expires_at": ""})
         if path.startswith("/auth/handoff/"):

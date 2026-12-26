@@ -21,6 +21,7 @@ pub type Tx = Arc<dyn Fn(Ev) + Send + Sync>;
 type Res<T> = Result<T, String>;
 
 pub enum Ev {
+    Gift(String, crate::gift::Reply),
     Film,
     LargeFile(String, crate::upload::Source),
     ReportFlow(Instant, Result<Value, String>),
@@ -310,6 +311,7 @@ pub struct Http {
     pub gateway: String,
     pub web: String,
     pub invite: String,
+    pub gift: String,
     /// Where links into this instance can point.
     pub hosts: Vec<String>,
     /// The instance's rules on how much an account may do.
@@ -369,6 +371,7 @@ impl Http {
             gateway: String::new(),
             web: String::new(),
             invite: String::new(),
+            gift: String::new(),
             hosts: vec![],
             limits: Value::Null,
             presigned: false,
@@ -404,6 +407,7 @@ impl Http {
             gateway: ep("gateway"),
             web: ep("webapp"),
             invite: ep("invite"),
+            gift: ep("gift"),
             per_server: crate::here::gate(&v["limits"]),
             hosts: crate::jump::hosts(&v, instance),
             limits: v["limits"].clone(),

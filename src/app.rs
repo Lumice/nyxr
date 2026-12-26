@@ -1048,6 +1048,7 @@ pub struct App {
     pub under: Option<Box<Popup>>,
     /// Invites looked up this run, by code.
     pub invites: HashMap<String, crate::join::Info>,
+    pub gifts: HashMap<String, crate::gift::State>,
     /// The server and channel to open once they are there; server 0 is a group.
     pub arriving: Option<(Id, Id)>,
     /// The group a chosen picture is for.
@@ -1342,6 +1343,7 @@ impl App {
             texts: Vec::new(),
             under: None,
             invites: HashMap::new(),
+            gifts: HashMap::new(),
             arriving: None,
             picture_for: 0,
             edits: None,
@@ -2845,6 +2847,7 @@ impl App {
                     }
                 }
             }
+            Ev::Gift(code, reply) => self.gift_known(code, reply),
             Ev::Invited(link) => {
                 self.copy(&link);
                 self.done(Ok("Invite link copied."));
@@ -3118,6 +3121,7 @@ impl App {
                     (None, None, None, None, None, None);
                 (self.arriving, self.picture_for, self.large, self.keyboard) = (None, 0, None, None);
                 self.invites.clear();
+                self.gifts.clear();
                 self.revealed.clear();
                 self.lay.expanded.clear();
                 self.cool.clear();
