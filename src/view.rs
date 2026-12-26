@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 
 mod blocks;
 mod embeds;
+mod long;
 mod topic;
 
 /// A folder's square in the server list, or the mark beside a server in an
@@ -103,6 +104,7 @@ pub struct Cache {
     heights: HashMap<Id, (u8, i32)>,
     width: i32,
     pub jump: Option<Id>,
+    pub expanded: HashSet<Id>,
     /// Search results, laid out for this width, and pinned messages.
     found: (Vec<TextBlock>, i32),
     pinned: (Vec<TextBlock>, i32),
@@ -2077,8 +2079,11 @@ impl App {
         mut y: i32,
         w: i32,
         guild: Id,
-        tail: Option<Run>,
+        message: Option<(Id, Option<Run>)>,
     ) -> i32 {
+        let (id, tail) = message.unwrap_or_default();
+        let fold = id != 0 && !self.lay.expanded.contains(&id);
+        let start = y;
         let t = self.theme.clone();
         let c = &t.colors;
         let mut blocks = text::parse(&self.veil(src));
@@ -2090,7 +2095,12 @@ impl App {
             }
         }
         let gap = self.px(4.0);
+        let line = self.px(t.fonts.size * self.cfg.size(Sz::Text) * 1.45).max(1);
         for b in &blocks {
+            let room = long::LINES - (y - start) / line;
+            if fold && room <= 0 {
+                return self.more_button(out, id, x, y, w);
+            }
             let base = t.fonts.size;
             let (size, col, dx) = match b.kind {
                 Kind::Head(1) => (base * 1.6, c.bright, 0),
@@ -2118,7 +2128,8 @@ impl App {
             } else {
                 0
             };
-            let tb = self.rich(&b.runs, size, col, w - 2 * dx - copy, guild, big);
+            let mut tb = self.rich(&b.runs, size, col, w - 2 * dx - copy, guild, big);
+            let cut = fold && self.fold_text(&mut tb, room, b.kind == Kind::Code);
             let (tw, th) = (tb.w, tb.h);
             match b.kind {
                 Kind::Code => {
@@ -2149,6 +2160,9 @@ impl App {
                     out.push(Part { r: Rect::new(x, y, tw, th), k: Pk::Text(tb, col), act: None });
                     y += th;
                 }
+            }
+            if cut {
+                return self.more_button(out, id, x, y, w);
             }
         }
         y
@@ -2398,7 +2412,7 @@ impl App {
             && !s.content.trim().contains(char::is_whitespace)
             && s.content.trim().starts_with("http");
         if !only && !s.content.is_empty() || tail.is_some() {
-            y = self.markup(out, if only { "" } else { &s.content }, x, y, w, guild, tail) + self.px(2.0);
+            y = self.markup(out, if only { "" } else { &s.content }, x, y, w, guild, Some((msg, tail))) + self.px(2.0);
         }
         for a in &s.attachments {
             let k = &a.media.content_type;

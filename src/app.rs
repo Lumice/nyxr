@@ -140,6 +140,7 @@ pub enum Act {
     Go(crate::links::Way, bool),
     Zoom(Box<Zoom>),
     Spoiler(Id),
+    ShowMore(Id),
     React(Id, Emoji),
     Quick(Id, Emoji),
     Reply(Id),
@@ -1809,6 +1810,7 @@ impl App {
         }
         self.lay.clear();
         self.revealed.clear();
+        self.lay.expanded.clear();
         self.want_ack();
         self.all();
     }
@@ -2895,6 +2897,7 @@ impl App {
                 (self.arriving, self.picture_for, self.large, self.keyboard) = (None, 0, None, None);
                 self.invites.clear();
                 self.revealed.clear();
+                self.lay.expanded.clear();
                 self.cool.clear();
                 self.slow_shown.clear();
                 self.undo.clear();
@@ -3353,6 +3356,7 @@ impl App {
             Act::Out(w) => self.over(Popup::Way(w)),
             Act::Go(w, always) => self.go(w, always),
             Act::Zoom(z) => self.over(Popup::Zoom(*z)),
+            Act::ShowMore(id) => self.show_more(id),
             Act::Spoiler(m) => {
                 self.revealed.insert(m);
                 self.lay.forget(m);

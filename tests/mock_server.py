@@ -809,6 +809,11 @@ class H(BaseHTTPRequestHandler):
                 c = next(c for g in GUILDS for c in g["channels"] if c["id"] == m[1])
                 c["rate_limit_per_user"] = 6
                 threading.Timer(.2, lambda: emit("CHANNEL_UPDATE", c)).start()
+            if text in ("!paragraph", "!listing"):
+                body = "Start of the notes\n" + "\n".join(f"{n}. {LINES[n % len(LINES)]}" for n in range(1, 41))
+                if text == "!listing":
+                    body = "```py\n# Start of the listing\n" + "\n".join(f"total += {n}" for n in range(1, 41)) + "\n```"
+                threading.Timer(.2, lambda: self.post(message(m[1], USERS[1], body, 0))).start()
             if text == "!gallery":
                 site = "https://example.org/hike"
                 card = {"type": "rich", "url": site, "title": "North ridge trail", "color": "5377640",
