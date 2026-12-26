@@ -306,3 +306,27 @@ fn unread_banner_has_its_own_space_above_tall_posts() {
     d.paint();
     assert!(!d.a.hits.iter().any(|h| matches!(h.act, Act::ToNew(_))));
 }
+
+#[test]
+fn devices_with_the_same_long_prefix_look_different_in_settings_and_menus() {
+    let mut d = desk();
+    d.a.resize(800, 600, 1.5);
+    for menu in [false, true] {
+        let mut picture = |port: &str| {
+            let name = format!("alsa_output.usb-Example_Studio_Audio_Adapter_Serial_Number_0123456789.{port}");
+            let device = crate::calls::Device { name: name.clone(), id: name.clone(), mic: false };
+            if menu {
+                let items = vec![(name, Act::Device(Box::new(device)))];
+                d.a.popup = Some(Popup::Menu { x: 10, y: 10, items });
+            } else {
+                d.a.voice.devices = vec![device];
+                d.a.popup = Some(Popup::Settings { page: me::Page::Voice, scroll: 10000.0, q: String::new() });
+            }
+            d.a.all();
+            d.paint();
+            assert!(d.a.hits.iter().any(|h| matches!(&h.act, Act::Device(v) if !v.id.is_empty() && !h.r.empty())));
+            d.px.clone()
+        };
+        assert!(picture("analog-stereo") != picture("digital-hdmi"), "menu: {menu}");
+    }
+}

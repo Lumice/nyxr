@@ -151,6 +151,8 @@ impl Cache {
 #[derive(Clone, Copy, PartialEq)]
 pub enum Face {
     Ui,
+    /// Keep the port or selection at the end of long device names.
+    Device,
     Small,
     Name,
     Big,
@@ -169,7 +171,7 @@ impl Face {
         let follows = matches!(self, Face::Msg | Face::MsgName | Face::MsgSmall | Face::MsgTag);
         let scale = if follows { scale * text } else { scale };
         let (f, s, b) = match self {
-            Face::Ui | Face::Msg => (&t.fonts.ui, t.fonts.size, false),
+            Face::Ui | Face::Device | Face::Msg => (&t.fonts.ui, t.fonts.size, false),
             Face::Tag | Face::MsgTag => (&t.fonts.ui, (t.fonts.size * 0.72).round(), true),
             Face::Small | Face::MsgSmall => (&t.fonts.ui, (t.fonts.size * 0.82).round(), false),
             Face::Name | Face::MsgName => (&t.fonts.names, t.fonts.name_size, t.shape.bold_names),
@@ -261,7 +263,7 @@ impl App {
             _ => (fam, size, bold),
         };
         let low = self.fonts.cap(lf, ls, lb) / 2;
-        self.fonts.text(cv, s, x, cy, low, w, fam, size, bold, c)
+        self.fonts.text(cv, s, x, cy, low, w, fam, size, bold, c, f == Face::Device)
     }
 
     /// The sign of a channel in the middle of its column, which is `r`.
@@ -282,7 +284,7 @@ impl App {
         let t = self.theme.clone();
         let (fam, size, bold) = f.get(&t, self.scale, self.cfg.size(Sz::Text));
         let low = self.fonts.cap(fam, size, bold) / 2;
-        self.fonts.text(cv, s, r.x + (r.w - w) / 2, r.y + r.h / 2, low, r.w, fam, size, bold, c);
+        self.fonts.text(cv, s, r.x + (r.w - w) / 2, r.y + r.h / 2, low, r.w, fam, size, bold, c, false);
     }
 
     /// Lights up something that is filled already.
@@ -3970,7 +3972,8 @@ impl App {
                 c.text
             };
             let s = if let Act::LocalMute(u) = a { self.local_label(*u) } else { s };
-            self.txt(cv, s, row.x + self.px(10.0), row.y + rh / 2, row.w - self.px(16.0), Face::Ui, col);
+            let face = if matches!(a, Act::Device(_)) { Face::Device } else { Face::Ui };
+            self.txt(cv, s, row.x + self.px(10.0), row.y + rh / 2, row.w - self.px(16.0), face, col);
             self.on(seen, a.clone());
         }
         cv.clip = old;

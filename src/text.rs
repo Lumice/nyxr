@@ -1015,29 +1015,30 @@ impl Fonts {
         TextBlock { buf, spans: vec![], veiled: vec![], w: w.ceil() as i32, h: h.ceil() as i32 }
     }
 
-    fn label(&mut self, s: &str, family: &str, size: f32, bold: bool, max_w: i32) -> (u64, u32, u32) {
+    fn label(&mut self, s: &str, family: &str, size: f32, bold: bool, max_w: i32, middle: bool) -> (u64, u32, u32) {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut h = DefaultHasher::new();
-        (s, family, bold).hash(&mut h);
+        (s, family, bold, middle).hash(&mut h);
         let key = (h.finish(), size.to_bits(), max_w.max(1) as u32);
         if !self.labels.contains_key(&key) {
             if self.labels.len() > 500 {
                 self.labels.clear();
             }
-            let t = Label::new(self.shape_label(s, family, size, bold, max_w));
+            let t = Label::new(self.shape_label(s, family, size, bold, max_w, middle));
             self.labels.insert(key, t);
         }
         key
     }
 
-    fn shape_label(&mut self, s: &str, family: &str, size: f32, bold: bool, max_w: i32) -> TextBlock {
+    fn shape_label(&mut self, s: &str, family: &str, size: f32, bold: bool, max_w: i32, middle: bool) -> TextBlock {
         let mut a = Attrs::new().family(Family::Name(family));
         if bold {
             a = a.weight(Weight::BOLD);
         }
         let mut buf = Buffer::new(&mut self.fs, Metrics::new(size, (size * 1.35).round()));
         buf.set_wrap(Wrap::None);
-        buf.set_ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1)));
+        let line_limit = EllipsizeHeightLimit::Lines(1);
+        buf.set_ellipsize(if middle { Ellipsize::Middle(line_limit) } else { Ellipsize::End(line_limit) });
         buf.set_size(Some(max_w.max(1) as f32), None);
         let one = self.known(&line(s)).into_owned();
         let parts = split_emoji(&one)
@@ -1049,7 +1050,7 @@ impl Fonts {
     }
 
     pub fn width(&mut self, s: &str, family: &str, size: f32, bold: bool) -> i32 {
-        let k = self.label(s, family, size, bold, 4000);
+        let k = self.label(s, family, size, bold, 4000, false);
         self.labels[&k].w
     }
 
@@ -1076,7 +1077,7 @@ impl Fonts {
         if self.caps.len() > 60 {
             self.caps.clear();
         }
-        let k = self.label("H", family, size, bold, 4000);
+        let k = self.label("H", family, size, bold, 4000, false);
         let n = self.ink(&k).h;
         self.caps.insert(key, n);
         n
@@ -1086,7 +1087,7 @@ impl Fonts {
     /// the font has it.
     #[allow(clippy::too_many_arguments)]
     pub fn mark(&mut self, cv: &mut Canvas, s: &str, r: Rect, family: &str, size: f32, bold: bool, c: Color) {
-        let k = self.label(s, family, size, bold, 4000);
+        let k = self.label(s, family, size, bold, 4000, false);
         let ink = self.ink(&k);
         let (x, y) = (r.x + (r.w - ink.w) / 2 - ink.x, r.y + (r.h - ink.h) / 2 - ink.y);
         self.labels[&k].draw(&mut self.fs, &mut self.cache, cv, x, y, c);
@@ -1109,8 +1110,9 @@ impl Fonts {
         size: f32,
         bold: bool,
         c: Color,
+        middle: bool,
     ) -> i32 {
-        let k = self.label(s, family, size, bold, max_w);
+        let k = self.label(s, family, size, bold, max_w, middle);
         let t = &self.labels[&k];
         let (w, h) = (t.w, t.h);
         let y = if family == EMOJI_FONT { cy - h / 2 } else { cy + low - t.line };
@@ -1289,7 +1291,7 @@ mod tests {
                 let mut buf = vec![0; (w * h) as usize];
                 let low = f.cap(family, size, bold) / 2;
                 let mut cv = Canvas { buf: &mut buf, w, clip: Rect::new(0, 0, w, h) };
-                f.text(&mut cv, "H", 10, 20, low, 30, family, size, bold, 0xffff_ffff);
+                f.text(&mut cv, "H", 10, 20, low, 30, family, size, bold, 0xffff_ffff, false);
                 let lit: Vec<i32> = (0..h).filter(|y| (0..w).any(|x| buf[(y * w + x) as usize] & 0xff > 100)).collect();
                 let (top, bottom) = (lit[0], lit[lit.len() - 1] + 1);
                 assert!((top + bottom - 40).abs() <= 2, "{theme}, {family}: from {top} to {bottom}");
@@ -1469,7 +1471,7 @@ mod font_tests {
         {
             for bold in [false, true] {
                 let draw = |f: &mut Fonts| {
-                    let t = f.shape_label(s, "IBM Plex Mono", 14.0, bold, 300);
+                    let t = f.shape_label(s, "IBM Plex Mono", 14.0, bold, 300, false);
                     let g = t.buf.layout_runs().next().unwrap().glyphs[0].clone();
                     let name = f.fs.db().face(g.font_id).unwrap().post_script_name.clone();
                     (name, g.glyph_id, g.w)
@@ -1517,10 +1519,10 @@ mod font_tests {
     fn a_name_is_one_line_and_reads_from_its_beginning() {
         let mut f = Fonts::new();
         for s in ["Mira x", "Mira\u{2029}x", "Mira\u{2028}x", "Mira\u{85}x", "Mira\rx", "Mira\nx", "Mira\u{b}x"] {
-            let t = f.shape_label(s, "IBM Plex Mono", 15.0, false, 300);
+            let t = f.shape_label(s, "IBM Plex Mono", 15.0, false, 300, false);
             assert_eq!((t.buf.lines.len(), t.h), (1, 20), "{s:?}");
         }
-        let t = f.shape_label("photo\u{202e}gnp.exe", "IBM Plex Mono", 15.0, false, 300);
+        let t = f.shape_label("photo\u{202e}gnp.exe", "IBM Plex Mono", 15.0, false, 300, false);
         assert_eq!(t.buf.lines[0].text(), "photognp.exe");
         let b = block(&mut f, "\u{202e}https://evil.example/moc.knab//:sptth");
         let run = b.buf.layout_runs().next().unwrap();
@@ -1531,13 +1533,13 @@ mod font_tests {
     fn cached_labels_draw_the_same_pixels_as_their_layout() {
         let mut f = Fonts::new();
         for s in ["Mira", "مرحبا", "long channel name to shorten", "A mixed label 123"] {
-            let t = f.shape_label(s, "Noto Sans", 15.0, false, 90);
+            let t = f.shape_label(s, "Noto Sans", 15.0, false, 90, false);
             let mut pixels = [0; 120 * 40];
             let mut cv = Canvas { buf: &mut pixels, w: 120, clip: Rect::new(0, 0, 120, 40) };
             f.draw(&mut cv, &t.buf, 13, 7, 0xffffffff, &|_| true);
             let expected = cv.buf.to_vec();
             cv.buf.fill(0);
-            let k = f.label(s, "Noto Sans", 15.0, false, 90);
+            let k = f.label(s, "Noto Sans", 15.0, false, 90, false);
             f.labels[&k].draw(&mut f.fs, &mut f.cache, &mut cv, 13, 7, 0xffffffff);
             assert!(cv.buf == expected, "{s}");
         }
@@ -1546,7 +1548,7 @@ mod font_tests {
     #[test]
     fn right_to_left_names_stay_in_their_measured_space() {
         let mut f = Fonts::new();
-        let b = f.shape_label("مرحبا", "Noto Sans", 16.0, false, 300);
+        let b = f.shape_label("مرحبا", "Noto Sans", 16.0, false, 300, false);
         let run = b.buf.layout_runs().next().unwrap();
         assert!(run.rtl);
         assert!(run.glyphs.iter().all(|g| g.x + g.w <= b.w as f32 + 1.0));
@@ -1599,7 +1601,19 @@ mod font_tests {
         }
         let clip = Rect::new(0, 0, 60, 60);
         let mut buf = vec![0xff00_0000; 60 * 60];
-        f.text(&mut Canvas { buf: &mut buf, w: 60, clip }, "🎉", 4, 30, 0, 50, "Noto Sans", 32.0, false, 0xffff_ffff);
+        f.text(
+            &mut Canvas { buf: &mut buf, w: 60, clip },
+            "🎉",
+            4,
+            30,
+            0,
+            50,
+            "Noto Sans",
+            32.0,
+            false,
+            0xffff_ffff,
+            false,
+        );
         let coloured = buf.iter().filter(|p| (*p >> 16 & 255).abs_diff(*p & 255) > 40).count();
         assert!(coloured > 50, "{coloured} pixels");
     }
