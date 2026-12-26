@@ -28,11 +28,30 @@ pub enum Span {
     Everyone,
     Emoji(Emoji),
     Spoiler,
+    Hidden(Box<Span>),
     Code,
     /// A word of a code block in its own colour.
     Tint(crate::syntax::Tint),
     /// A word of a system line that opens something.
     Tap(crate::system::Tap),
+}
+
+impl Span {
+    fn covered(self, parent: Option<&Span>) -> Self {
+        if matches!(parent, Some(Self::Spoiler | Self::Hidden(_))) {
+            Self::Hidden(Box::new(self))
+        } else {
+            self
+        }
+    }
+
+    pub fn visible(&self, shown: bool) -> &Self {
+        match self {
+            Self::Hidden(inner) if shown => inner,
+            Self::Hidden(_) => &Self::Spoiler,
+            _ => self,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -152,7 +171,7 @@ fn inline(s: &str, st: u8, span: Option<&Span>, depth: u8, out: &mut Vec<Run>) {
             '<' => {
                 if let Some((n, text, sp)) = angle(rest) {
                     flush(out);
-                    out.push(Run { text, st, span: Some(sp) });
+                    out.push(Run { text, st, span: Some(sp.covered(span)) });
                     used = n;
                 }
             }
@@ -199,7 +218,7 @@ fn inline(s: &str, st: u8, span: Option<&Span>, depth: u8, out: &mut Vec<Run>) {
                         let web = ["https://", "http://", "fluxer:/"].iter().any(|s| u.starts_with(s));
                         if web && !label.is_empty() && !label.contains('\n') && !u.contains(char::is_whitespace) {
                             flush(out);
-                            inline(label, st, Some(&Span::Link(u.into())), depth + 8, out);
+                            inline(label, st, Some(&Span::Link(u.into()).covered(span)), depth + 8, out);
                             used = 1 + label.len() + 2 + url.len() + 1;
                         }
                     }
@@ -227,7 +246,7 @@ fn inline(s: &str, st: u8, span: Option<&Span>, depth: u8, out: &mut Vec<Run>) {
                 for w in ["@everyone", "@here"] {
                     if rest.starts_with(w) {
                         flush(out);
-                        push(out, w, st, Some(Span::Everyone));
+                        push(out, w, st, Some(Span::Everyone.covered(span)));
                         used = w.len();
                     }
                 }
@@ -277,6 +296,25 @@ pub fn parse(src: &str) -> Vec<Block> {
         }
     }
     while !rest.is_empty() {
+        // A spoiler at the start of a line can contain whole blocks. Its
+        // first closing pair ends it, so the inner parse cannot nest these.
+        if let Some((inside, after)) = rest.trim_start_matches(' ').strip_prefix("||").and_then(|s| s.split_once("||"))
+        {
+            if inside.contains('\n') && !inside.trim().is_empty() {
+                flush(&mut para, &mut out);
+                for mut block in parse(inside.trim_matches('\n')) {
+                    for run in &mut block.runs {
+                        run.span = Some(match run.span.take() {
+                            Some(s) => Span::Hidden(Box::new(s)),
+                            None => Span::Spoiler,
+                        });
+                    }
+                    out.push(block);
+                }
+                rest = after.strip_prefix('\n').unwrap_or(after);
+                continue;
+            }
+        }
         if let Some(body) = rest.strip_prefix("```") {
             if let Some(e) = body.find("```") {
                 flush(&mut para, &mut out);
@@ -347,7 +385,7 @@ pub fn plain(src: &str, name: &dyn Fn(&Span) -> String) -> String {
         for r in b.runs {
             match &r.span {
                 Some(Span::Emoji(e)) => s += &format!(":{}:", e.name),
-                Some(Span::Spoiler) => s += "▒▒▒",
+                Some(Span::Spoiler | Span::Hidden(_)) => s += "▒▒▒",
                 Some(sp @ Span::Link(u)) if r.text == *u => {
                     let n = name(sp);
                     s += if n.is_empty() { u } else { &n };
@@ -852,7 +890,7 @@ impl Fonts {
             if let Some(s) = &r.span {
                 spans.push(s.clone());
                 a = a.metadata(spans.len());
-                match s {
+                match s.visible(true) {
                     Span::Emoji(_) => {
                         let a = a.letter_spacing(look.emoji / look.size - em);
                         parts.push(("M".into(), a));
@@ -866,7 +904,7 @@ impl Fonts {
                         a = a.color(ct(look.link))
                     }
                     Span::User(_) | Span::Role(_) | Span::Channel(_) | Span::Everyone => {
-                        let (t, c) = if r.text.is_empty() { name(s) } else { (r.text.clone(), None) };
+                        let (t, c) = if r.text.is_empty() { name(s.visible(true)) } else { (r.text.clone(), None) };
                         parts.push((line(&t).into_owned(), a.color(ct(c.unwrap_or(look.mention)))));
                         continue;
                     }
@@ -874,7 +912,7 @@ impl Fonts {
                     // Names stay as the line, the rest looks like a link.
                     Span::Tap(crate::system::Tap::Person(_)) => {}
                     Span::Tap(_) => a = a.color(ct(look.link)),
-                    Span::Jump(_) | Span::Spoiler | Span::Code => {}
+                    Span::Jump(_) | Span::Spoiler | Span::Hidden(_) | Span::Code => {}
                 }
             }
             for (t, emoji) in split_emoji(&shown) {
@@ -1083,7 +1121,14 @@ pub fn slice(t: &TextBlock, from: cosmic_text::Cursor, to: cosmic_text::Cursor) 
         let a = if n == from.line { from.index } else { 0 };
         let b = if n == to.line { to.index } else { usize::MAX };
         for (i, c) in line.text().char_indices().filter(|(i, _)| (a..b).contains(i)) {
-            match line.attrs_list().get_span(i).metadata.checked_sub(1).and_then(|m| t.spans.get(m)) {
+            match line
+                .attrs_list()
+                .get_span(i)
+                .metadata
+                .checked_sub(1)
+                .and_then(|m| t.spans.get(m))
+                .map(|s| s.visible(true))
+            {
                 Some(Span::Emoji(e)) => out.push_str(&format!(":{}:", e.name)),
                 _ => out.push(c),
             }
@@ -1178,6 +1223,21 @@ mod tests {
         assert_eq!(show("some_snake_case and _it_"), "Para[some_snake_case and |it/2]");
         assert_eq!(show(r"\*no\*"), "Para[*no*]");
         assert_eq!(show("||boo|| ~~x~~"), "Para[boo@spoiler| |x/4]");
+    }
+
+    #[test]
+    fn spoilers_cover_links_mentions_and_pictures() {
+        let s = "||<@12> <@&21> <#4> @everyone <:hi:9> [secret](https://a.b) <https://a.b>||";
+        assert!(plain(s, &|_| "name".into()).chars().all(|c| c == '▒'));
+        let blocks = "||\n# Secret\n```rust\nlet answer = 42;\n```\n||";
+        assert!(!plain(blocks, &|_| String::new()).contains("42"));
+        assert_eq!(parse(blocks)[1].kind, Kind::Code);
+        let b = &parse(s)[0];
+        let spans = || b.runs.iter().map(|r| r.span.as_ref().unwrap());
+        assert!(spans().all(|s| s.visible(false) == &Span::Spoiler));
+        assert!(spans().any(|s| matches!(s.visible(true), Span::User(12))));
+        assert!(spans().any(|s| matches!(s.visible(true), Span::Emoji(_))));
+        assert_eq!(spans().filter(|s| matches!(s.visible(true), Span::Link(_))).count(), 2);
     }
 
     #[test]

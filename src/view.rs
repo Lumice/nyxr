@@ -1912,7 +1912,7 @@ impl App {
         let guild_threads = self.d.guild(self.guild_of(self.chan)).is_some_and(|g| g.threads);
         let rects = text::span_rects(b, r.x, r.y);
         for (i, sr) in &rects {
-            let act = match &b.spans[*i] {
+            let act = match b.spans[*i].visible(shown) {
                 Span::External(u) => Some(Act::Out(crate::links::Way { url: u.clone(), play: false })),
                 Span::Link(u) => Some(self.leads(!b.veiled.contains(i), u)),
                 Span::Jump(u) => Some(Act::Url(u.clone())),
@@ -1924,7 +1924,7 @@ impl App {
                 Span::Spoiler if !shown => Some(Act::Spoiler(msg)),
                 _ => None,
             };
-            match &b.spans[*i] {
+            match b.spans[*i].visible(shown) {
                 Span::Code => cv.fill(*sr, c.code_bg),
                 Span::User(_) | Span::Role(_) | Span::Everyone | Span::Channel(_) | Span::Jump(_) => {
                     cv.fill(*sr, c.mention_bg)
@@ -1948,12 +1948,12 @@ impl App {
             cv.fill(Rect::new(r.x + s.x, r.y + s.y, s.w, s.h), with_alpha(c.accent, 90));
         }
         let hidden = |meta: usize| {
-            meta > 0 && matches!(b.spans[meta - 1], Span::Emoji(_))
-                || meta > 0 && !shown && b.spans[meta - 1] == Span::Spoiler
+            meta > 0 && matches!(b.spans[meta - 1].visible(shown), Span::Emoji(_))
+                || meta > 0 && !shown && b.spans[meta - 1].visible(shown) == &Span::Spoiler
         };
         self.fonts.draw(cv, &b.buf, r.x, r.y, col, &|meta| !hidden(meta));
         for (i, sr) in rects {
-            if let Span::Emoji(e) = &b.spans[i] {
+            if let Span::Emoji(e) = b.spans[i].visible(shown) {
                 let s = (sr.w - self.px(2.0)).min(sr.h).max(8);
                 let pr = Rect::new(sr.x + (sr.w - s) / 2, sr.y + (sr.h - s) / 2, s, s);
                 let req = self.emoji_req(e, s);
