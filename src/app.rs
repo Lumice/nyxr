@@ -379,6 +379,7 @@ pub enum Act {
     /// Where channels and roles stand.
     Order(crate::order::Do),
     Sections(crate::server::Edit),
+    ServerArt(crate::server::Art),
     GuildFeature(Id, &'static str, bool),
     /// Starts or stops trying the microphone.
     TryMic,
@@ -2849,6 +2850,7 @@ impl App {
                 self.copy(&link);
                 self.done(Ok("Invite link copied."));
             }
+            Ev::ServerArt(which, name, data) => self.art_picked(which, name, data),
             Ev::NewEmoji(name, data) => self.upload_expression(&name, &data, false, true),
             Ev::NewPicture("emoji", name, data) => self.upload_expression(&name, &data, false, false),
             Ev::NewPicture("sticker", name, data) => self.upload_expression(&name, &data, true, false),
@@ -3545,6 +3547,7 @@ impl App {
             Act::Folders(d) => self.folder_act(d),
             Act::Order(d) => self.order_act(d),
             Act::Sections(d) => self.edit_sections(d),
+            Act::ServerArt(which) => self.pick_art(which),
             Act::GuildFeature(g, feature, on) => self.guild_feature(g, feature, on),
             Act::TryMic => self.try_mic(),
             Act::TalkKey => self.choose_key(),

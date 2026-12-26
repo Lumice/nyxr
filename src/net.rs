@@ -218,6 +218,7 @@ pub enum Ev {
     },
     Invited(String),
     NewEmoji(String, Vec<u8>),
+    ServerArt(crate::server::Art, String, Vec<u8>),
     /// A picture chosen for the profile: which one, and the file.
     NewPicture(&'static str, String, Vec<u8>),
     /// Where the account is signed in.

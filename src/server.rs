@@ -10,6 +10,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 mod advanced;
+mod appearance;
+pub(crate) use appearance::Art;
 mod choices;
 pub(crate) use choices::Edit;
 mod info;
@@ -36,6 +38,14 @@ pub struct Overview {
     problem: String,
     #[serde(deserialize_with = "nul")]
     banner: String,
+    #[serde(deserialize_with = "nul")]
+    icon: String,
+    #[serde(deserialize_with = "nul")]
+    splash: String,
+    #[serde(deserialize_with = "nul")]
+    embed_splash: String,
+    #[serde(deserialize_with = "oid")]
+    splash_card_alignment: u64,
     #[serde(deserialize_with = "oid")]
     rules_channel_id: Id,
     #[serde(deserialize_with = "oid")]
@@ -205,7 +215,8 @@ impl App {
             }
             v.push(Line { text, acts, ..Default::default() });
         }
-        let mut top = vec![("Advanced", Act::Admin(g, Page::Advanced))];
+        let mut top =
+            vec![("Appearance", Act::Admin(g, Page::Appearance)), ("Advanced", Act::Admin(g, Page::Advanced))];
         if o.sections_allowed(&self.d, g) {
             top.push(("Role sections", Act::Admin(g, Page::Sections)));
         }

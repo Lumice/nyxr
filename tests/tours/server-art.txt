@@ -1,0 +1,37 @@
+size 1180 760
+wait 300
+press Login
+wait 3000
+right 30 182
+press Admin(*Overview)
+press Admin(*Appearance)
+wait 600
+shot server-art.png
+press ServerArt(Icon)
+wait 200
+press Do(*icon
+wait 700
+press ServerArt(Banner)
+wait 200
+press Do(*banner
+wait 700
+press ServerArt(Invite)
+wait 200
+press Do(*splash
+wait 700
+press ServerArt(Card)
+wait 200
+press Do(*embed_splash
+wait 700
+press Do(*splash_card_alignment*Number(2)
+wait 700
+theme dusk
+shot art-dusk.png
+press Sure("Remove the banner
+key esc
+theme page
+shot art-page.png
+press Sure("Remove the banner
+press Do(*banner*Null
+wait 700
+check removed

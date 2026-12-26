@@ -186,6 +186,7 @@ pub enum Page {
     Choices,
     Sections,
     Advanced,
+    Appearance,
     Follow(Id),
     Overview,
     /// Choosing where joins are announced.
@@ -615,7 +616,7 @@ impl App {
             Page::Log(..) => return self.fetch_log(guild, false),
             Page::Members => return self.fetch_people(guild, false),
             Page::Webhooks(c) => return self.fetch_hooks(guild, c, page),
-            Page::Info | Page::Choices | Page::Sections | Page::Advanced | Page::Overview => {
+            Page::Info | Page::Choices | Page::Sections | Page::Advanced | Page::Appearance | Page::Overview => {
                 return self.fetch_overview(guild, page)
             }
             Page::Emoji => return self.own_emoji(guild),
@@ -904,6 +905,7 @@ impl App {
             Page::Choices => self.choice_lines(a, guild),
             Page::Sections => self.section_lines(a, guild),
             Page::Advanced => self.advanced_lines(a, guild),
+            Page::Appearance => self.art_lines(a, guild),
             Page::Follow(id) => self.follow_lines(id),
             Page::Overview => self.overview_lines(a),
             Page::SystemChannel => self.system_channels(g),
@@ -1193,7 +1195,7 @@ impl App {
             let on = page == a.page
                 || page == Page::Roles && matches!(a.page, Page::Role(_) | Page::AsRole(_))
                 || page == Page::Channels && matches!(a.page, Page::Access(..) | Page::CopyAccess(..))
-                || page == Page::Overview && matches!(a.page, Page::SystemChannel | Page::Advanced)
+                || page == Page::Overview && matches!(a.page, Page::SystemChannel | Page::Advanced | Page::Appearance)
                 || matches!((page, a.page), (Page::Log(..), Page::Log(..)))
                 || page == Page::Webhooks(0) && matches!(a.page, Page::Webhooks(_) | Page::HookTo(..));
             (s, Act::Admin(a.guild, page), on)
@@ -1209,6 +1211,9 @@ impl App {
         } else {
             self.shell(cv, &name, tabs.collect())
         };
+        if a.page == Page::Appearance {
+            self.art_header(cv, a, &mut area);
+        }
         if a.page.searches() {
             let h = self.px(36.0);
             let hint = if a.page == Page::Bans { "Name, reason or ID" } else { "Find someone" };
