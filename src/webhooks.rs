@@ -72,12 +72,12 @@ impl App {
 
     /// Asks which picture to use, or offers to drop the one there is.
     pub fn hook_picture(&mut self, id: Id, choose: bool) {
-        let has = self.hooks().iter().any(|w| w.id == id && !w.avatar.is_empty());
-        if has && !choose {
+        let Some(hook) = self.hooks().iter().find(|w| w.id == id) else { return };
+        if !hook.avatar.is_empty() && !choose {
             let drop = req("PATCH", format!("/webhooks/{id}"), json!({"avatar": null}), "");
             let items = vec![
                 ("Choose a picture".into(), Act::HookPicture(id, true)),
-                ("Remove the picture".into(), Act::Do(Box::new(drop))),
+                ("Remove the picture".into(), sure(format!("Remove the picture from {}?", hook.name), drop)),
             ];
             return self.over(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
         }

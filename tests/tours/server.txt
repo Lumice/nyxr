@@ -36,7 +36,7 @@ wheel -3000
 wait 100
 shot overview-bottom.png
 check overview
-press Sure("Remove the invite
+press Sure("Remove the invite link for Night Relay?
 wait 100
 press Do(
 wait 900

@@ -229,7 +229,8 @@ impl App {
             }
             if !o.vanity.is_empty() {
                 let r = req("PATCH", path, json!({"code": null}), "Invite link removed.");
-                acts.push(("Remove", sure("Remove the invite link".into(), r)));
+                let name = self.d.guild(g).map_or("", |guild| guild.name.as_str());
+                acts.push(("Remove", sure(format!("Remove the invite link for {name}?"), r)));
             }
             v.push(Line { text, acts, ..Default::default() });
         }
