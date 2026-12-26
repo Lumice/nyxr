@@ -764,8 +764,7 @@ impl App {
                     ..Default::default()
                 });
                 v.push(Line {
-                    text: "Username, email, password and two-step sign-in".into(),
-                    sub: "on the website".into(),
+                    text: "Username, email, password, two-step login".into(),
                     acts: vec![("Open Fluxer", Act::Url(web))],
                     ..Default::default()
                 });
@@ -1002,5 +1001,27 @@ mod tests {
         assert_eq!(CustomStatus::default().wire(), Value::Null);
         let s = CustomStatus { text: "out".into(), ..Default::default() };
         assert_eq!(s.wire(), json!({"text": "out", "expires_at": null, "emoji_id": null, "emoji_name": null}));
+    }
+
+    #[test]
+    fn account_instructions_fit_beside_their_actions() {
+        let (net, _, _) = crate::net::fake("http://127.0.0.1:1".into());
+        let mut a = App::new(net, Config::load(), 1.5);
+        a.headless = true;
+        a.resize(800, 600, 1.5);
+        a.connections = Some(Ok(vec![]));
+        for theme in ["wired", "print"] {
+            a.set_theme(theme);
+            let room = a.size.0 - 4 * a.px(crate::view::EDGE);
+            let (_, _, account) = a.listing(Page::Account, "");
+            let website = account.iter().find(|r| matches!(r.acts.first(), Some((_, Act::Url(_))))).unwrap();
+            let button = a.tw(website.acts[0].0, Face::Small) + a.px(24.0);
+            assert!(a.tw(&website.text, Face::Ui) + button <= room);
+            let (_, _, links) = a.listing(Page::Connections, "");
+            for line in links {
+                let font = if line.head { Face::Name } else { Face::Ui };
+                assert!(a.tw(&line.text, font) <= room);
+            }
+        }
     }
 }
