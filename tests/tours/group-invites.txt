@@ -1,0 +1,22 @@
+size 1100 740
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type Trip
+key enter
+wait 700
+press-right Open($chan)
+press Group(Link($chan))
+wait 600
+press-right Open($chan)
+press Group(Invites($chan))
+wait 600
+hover Sure("Revoke daypass
+shot group-links.png
+theme page
+shot group-links-page.png
+press Sure("Revoke daypass
+press Do(*DELETE*/invites/daypass
+wait 600
+check revoked

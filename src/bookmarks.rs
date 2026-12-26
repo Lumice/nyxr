@@ -366,12 +366,19 @@ impl App {
             cv.boxed(r, self.px(t.shape.radius as f32), self.px(1.0), edge, c.raised);
             let x = r.x + pad;
             let cy = r.y + gap + head / 2;
-            let name = item.name.as_deref().or_else(|| snapshot.map(|m| m.author.display())).unwrap_or("Bookmark");
+            let direct = closed.is_some() || self.d.channels.get(&chan).is_some_and(Channel::is_dm);
+            let nick = snapshot.filter(|_| direct).and_then(|m| self.d.friend_nick(m.author.id)).map(str::to_owned);
+            let name = item
+                .name
+                .as_deref()
+                .or(nick.as_deref())
+                .or_else(|| snapshot.map(|m| m.author.display()))
+                .unwrap_or("Bookmark");
             let nw = self.txt(cv, name, x, cy, w / 3, Face::Name, c.bright);
             let place = if !item.available {
                 "Original unavailable".into()
             } else if let Some(user) = closed {
-                user.display().into()
+                self.d.direct_name(user).into()
             } else {
                 self.d.chan_name(chan)
             };

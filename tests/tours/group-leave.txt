@@ -1,0 +1,24 @@
+size 1100 740
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type Trip
+key enter
+wait 600
+press-right Open($chan)
+press Group(Leave($chan, false, false))
+press Group(Leave($chan, false, true))
+press Sure("Permanently delete
+key esc
+where cancelled
+theme dusk
+press-right Open($chan)
+press Group(Leave($chan, false, false))
+press Group(Leave($chan, true, false))
+shot leave-quiet.png
+theme page
+shot leave-quiet-page.png
+press Do(*DELETE*silent=true
+wait 600
+where left

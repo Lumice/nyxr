@@ -937,13 +937,17 @@ impl App {
         }
     }
 
-    fn invite_line(&self, i: &Invite) -> Line {
-        let mut sub = format!("#{}, used {}", i.channel.name, i.uses);
+    pub(crate) fn invite_line(&self, i: &Invite) -> Line {
+        let mut sub = if i.channel.kind == 3 {
+            format!("Used {}", i.uses)
+        } else {
+            format!("#{}, used {}", i.channel.name, i.uses)
+        };
         if i.max_uses > 0 {
             sub += &format!(" of {}", i.max_uses);
         }
         if let Some(u) = &i.inviter {
-            sub += &format!(", by {}", u.display());
+            sub += &format!(", by {}", if i.channel.kind == 3 { self.d.direct_name(u) } else { u.display() });
         }
         if let Some(t) = iso_secs(&i.expires_at) {
             sub += &format!(", until {}", crate::full_time(t));
@@ -1205,14 +1209,24 @@ impl App {
             }
             let dim = l.on.is_some() && l.main.is_none();
             let col = l.col.unwrap_or(if dim { c.muted } else { c.text });
+            let activity = l
+                .friend
+                .filter(|id| {
+                    !self.cfg.streamer
+                        && matches!(l.main, Some(Act::FullProfile(_)))
+                        && self.d.friends.get(id).is_some_and(|r| r.kind == 1)
+                })
+                .and_then(|id| self.d.activity(id, 0))
+                .map(|v| self.d.activity_label(v));
+            let sub = activity.as_deref().unwrap_or(&l.sub);
             // The keys form a column. A long command yields to its shortcut.
             let room = right - x - pad / 2;
             let name =
-                if shortcut { (area.w / 2).min(room - pad - self.tw(&l.sub, Face::Small)).max(room / 3) } else { room };
+                if shortcut { (area.w / 2).min(room - pad - self.tw(sub, Face::Small)).max(room / 3) } else { room };
             let tw = self.txt(cv, &l.text, x, mid, name, Face::Ui, col);
             let sx = x + if shortcut { name } else { tw } + pad;
-            if !l.sub.is_empty() && right - sx > self.px(40.0) {
-                self.txt(cv, &l.sub, sx, mid, right - sx - pad / 2, Face::Small, c.muted);
+            if !sub.is_empty() && right - sx > self.px(40.0) {
+                self.txt(cv, sub, sx, mid, right - sx - pad / 2, Face::Small, c.muted);
             }
         }
         cv.clip = inner;

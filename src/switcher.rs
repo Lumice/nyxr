@@ -91,12 +91,20 @@ pub fn choices(d: &Data, trail: impl IntoIterator<Item = Id>, here: Id, q: &str)
             let (quality, score) = if q.is_empty() {
                 (u8::from(c.id == here), last)
             } else {
-                let name = if c.name.is_empty() { d.chan_name(c.id).to_lowercase() } else { c.name.to_lowercase() };
+                let name = if c.name.is_empty() || c.kind == 1 {
+                    d.chan_name(c.id).to_lowercase()
+                } else {
+                    c.name.to_lowercase()
+                };
                 let guild = guilds.get(&c.guild_id);
                 let found = |w: &&str| {
                     name.contains(*w)
                         || guild.is_some_and(|g| g.contains(*w))
-                        || c.is_dm() && c.recipients.iter().any(|u| u.username.to_lowercase().contains(*w))
+                        || c.is_dm()
+                            && c.recipients.iter().any(|u| {
+                                u.username.to_lowercase().contains(*w)
+                                    || d.friend_nick(u.id).is_some_and(|n| n.to_lowercase().contains(*w))
+                            })
                 };
                 if !words.iter().all(found) {
                     continue;

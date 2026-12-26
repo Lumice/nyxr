@@ -22,3 +22,11 @@ wait 200
 shot inviting-page.png
 press Invitation(Send(1500))
 wait 800
+hover Message(1500)
+check delivered
+shot invite-sent.png
+theme dusk
+shot invite-sent-dusk.png
+press Message(1500)
+wait 600
+where invited

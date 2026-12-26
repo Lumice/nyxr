@@ -260,6 +260,9 @@ pub enum Act {
     ProfileTab(u8),
     /// Opens or creates the direct message with someone.
     Message(Id),
+    Activity(Id, Id),
+    CardField,
+    CardSend,
     Size(Sz, i32),
     /// Shows or hides who is in this channel.
     People,
@@ -460,7 +463,7 @@ impl Popup {
                 | Popup::Inbox(_)
                 | Popup::News { .. }
                 | Popup::Places(_)
-                | Popup::Group(_)
+                | Popup::Group(crate::group::Pick { links: None, .. })
                 | Popup::Profile(Sheet { full: true, .. })
         )
     }
@@ -475,6 +478,7 @@ pub struct Sheet {
     pub tab: u8,
     pub scroll: f32,
     pub data: Option<Result<Box<Profile>, String>>,
+    pub quick: Option<Box<crate::direct::card::Quick>>,
 }
 
 /// How long the loaded history gets by messages that arrive while someone
@@ -611,8 +615,8 @@ impl Data {
         if let Some(m) = self.guild(guild).and_then(|g| g.members.get(&u)).filter(|m| !m.nick.is_empty()) {
             return m.nick.clone();
         }
-        if let Some(n) = self.friends.get(&u).map(|r| &r.nickname).filter(|n| guild == 0 && !n.is_empty()) {
-            return n.clone();
+        if let Some(n) = self.friend_nick(u).filter(|_| guild == 0) {
+            return n.into();
         }
         self.users.get(&u).map_or_else(|| "unknown user".into(), |u| u.display().to_string())
     }
@@ -622,10 +626,15 @@ impl Data {
         if c.kind == 999 {
             return "Personal notes".into();
         }
+        if c.kind == 1 {
+            if let Some(u) = c.recipients.first() {
+                return self.direct_name(self.users.get(&u.id).unwrap_or(u)).into();
+            }
+        }
         if !c.name.is_empty() {
             return c.name.clone();
         }
-        let v: Vec<String> = c.recipients.iter().map(|u| self.user_name(u.id, 0)).collect();
+        let v: Vec<_> = c.recipients.iter().map(|u| self.direct_name(self.users.get(&u.id).unwrap_or(u))).collect();
         if v.is_empty() {
             "Empty group".into()
         } else {
@@ -2937,6 +2946,7 @@ impl App {
                 }
             }
             Ev::Gift(code, reply) => self.gift_known(code, reply),
+            Ev::InviteReply(r) => self.invite_reply(r),
             Ev::Invited(link) => {
                 self.copy(&link);
                 self.done(Ok("Invite link copied."));
@@ -3015,6 +3025,7 @@ impl App {
                     self.all();
                 }
             }
+            Ev::CardReply(r) => self.card_reply(r),
             Ev::Profile { user, guild, res } => {
                 if let Ok(p) = &res {
                     self.d.users.insert(user, p.user.clone());
@@ -3835,6 +3846,7 @@ impl App {
                 }
                 if let Some(u) = self.d.channels.get(&id).filter(|c| c.kind == 1).and_then(|c| c.recipients.first()) {
                     items.insert(0, ("View profile".into(), Act::FullProfile(u.id)));
+                    items.extend(self.bond_items(u.id).into_iter().filter(|(s, _)| s == "Friend nickname"));
                     items.push(("Copy user ID".into(), Act::CopyText(u.id.to_string())));
                 }
                 if self.d.channels.get(&id).is_some_and(|c| c.is_voice()) {
@@ -4225,12 +4237,13 @@ impl App {
             Act::Profile(user) | Act::FullProfile(user) | Act::Viewer(user) => {
                 let guild = self.guild_of(self.chan);
                 self.under = None;
-                let old = match self.popup.take() {
-                    Some(Popup::Profile(s)) if s.user == user => s.data,
-                    _ => None,
+                let (old, quick) = match self.popup.take() {
+                    Some(Popup::Profile(s)) if s.user == user => (s.data, s.quick),
+                    _ => (None, None),
                 };
                 let known = old.is_some();
-                self.popup = Some(Popup::Profile(Sheet { user, at: self.mouse, full, tab: 0, scroll: 0.0, data: old }));
+                self.popup =
+                    Some(Popup::Profile(Sheet { user, at: self.mouse, full, tab: 0, scroll: 0.0, data: old, quick }));
                 if known {
                     return self.all();
                 }
@@ -4240,6 +4253,17 @@ impl App {
                 }
                 self.net.side(move |h| Some(Ev::Profile { user, guild, res: h.get(&path).map(Box::new) }));
             }
+            Act::Activity(user, chan) => {
+                if !self.cfg.streamer
+                    && self.d.activity(user, self.guild_of(self.chan)).is_some_and(|v| v.channel_id == chan)
+                {
+                    self.open(chan);
+                } else {
+                    self.say("That call is no longer visible.");
+                }
+            }
+            Act::CardField => self.card_click(),
+            Act::CardSend => self.card_send(),
             Act::Message(user) => {
                 (self.popup, self.under) = (None, None);
                 let dm = |c: &&Channel| c.kind == 1 && c.recipients.first().is_some_and(|u| u.id == user);
@@ -5067,6 +5091,7 @@ impl App {
         match &mut self.popup {
             Some(Popup::Ask(a)) => a.q += &line,
             Some(Popup::Note(f)) => f.paste(&t),
+            Some(Popup::Profile(Sheet { quick: Some(q), .. })) => q.paste(&t),
             Some(Popup::Case(_)) => return self.case_paste(&line),
             Some(Popup::Admin(a)) if a.page.searches() => {
                 a.q += &line;
@@ -5145,6 +5170,9 @@ impl App {
         }
         if matches!(self.popup, Some(Popup::Note(_))) {
             return self.note_key(&e);
+        }
+        if matches!(self.popup, Some(Popup::Profile(_))) {
+            return self.card_key(&e);
         }
         if self.form().is_some() {
             return self.form_key(e);

@@ -185,6 +185,8 @@ pub enum Ev {
         append: bool,
         res: Res<(Vec<Favorite>, Option<String>)>,
     },
+    CardReply(crate::direct::send::Reply),
+    InviteReply(crate::direct::send::Reply),
     Profile {
         user: Id,
         guild: Id,

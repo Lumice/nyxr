@@ -61,6 +61,13 @@ EXPECT = {
     "handy": [r'log over lower: the second of two', r'log over upper half: the second of two', r'log over left it: (?!the second)', r'DELETE /channels/\d+/messages/\d+ ',
               r'log faces at first: \d+ emoji \["unicode:thumbsup", "unicode:heart", "custom:\d+:\d+"\] stickers \[\]', r'log faces one more: .*"unicode:grinning"\]',
               r'log faces as before: .*"custom:\d+:\d+"\] ', r'log faces sticker: .*stickers \[\d+\]', r'log faces round: 50 ', r'log faces square: 0 '],
+    "profile-activity": [r'log where opened: Lounge'],
+    "profile-message": [r'log toast failed: Not sent to Teddy', r'log toast retried: $', r'log where stayed: general', r'log composer original: "channel draft"',
+                        r'log where opened: Teddy', r'POST /users/@me/channels .*"recipient_id": "1005"',
+                        r'log where another: general', r'log where new: Sasha', r'POST /channels/\d+/messages .*"content": "first note\\nsecond line"'],
+    "dm-nickname": [r'PATCH /users/@me/relationships/1002 .*"nickname": "Moss"', r'log where changed: Moss', r'log where cleared: Theo'],
+    "dm-mute": [r'PATCH /users/@me/guilds/@me/settings .*"selected_time_window": 900000', r'PATCH /users/@me/guilds/@me/settings .*"mute_config": null, "muted": true',
+                r'PATCH /users/@me/guilds/@me/settings .*"mute_config": null, "muted": false'],
     "chat-pins": [r'PUT /users/@me/channels/\d+/pin ', r'DELETE /users/@me/channels/\d+/pin ',
                   r'DELETE /channels/\d+ ', r'log where closed: unknown channel', r'log where reopened: Teddy',
                   r'log composer draft: "See you soon"'],
@@ -74,7 +81,7 @@ EXPECT = {
     "updates": [r'GET /releases/latest ', r'GET /releases/download/v1.10.0/nyxr-v1.10.0-x86_64-(linux|windows|macos).bin.gz.sha256 ',
                 r'GET /releases/download/v1.10.0/nyxr-v1.10.0-x86_64-(linux|windows|macos).bin.gz ', r'log session restart: there, pictures there, ends',
                 r'log composer restored: "A draft before restarting"'],
-    "inviting": [r'POST /channels/\d+/invites .*"max_age": 1800, "max_uses": 5, "temporary": true',
+    "inviting": [r'log where invited: Robin', r'POST /channels/\d+/invites .*"max_age": 1800, "max_uses": 5, "temporary": true',
                  r'POST /users/@me/channels .*"recipient_id": "1500"', r'POST /channels/\d+/messages .*"content": "https://fluxer\.example/relay0"'],
     "admin": [r'POST /guilds/\d+/emojis .*"name": "sky"', r'PATCH /guilds/\d+/emojis/\d+ .*"name": "sky_blue"',
               r'DELETE /guilds/\d+/members/1004/roles/8000 ', r'PUT /guilds/\d+/members/1004/roles/8001 ', r'POST /guilds/\d+/roles .*"Night watch"', r'PATCH /guilds/\d+/roles/80\d+ .*"mentionable": true',
@@ -276,6 +283,9 @@ EXPECT = {
     "folders": [r'PATCH /users/@me/settings .*"color": 5614216, "flags": 0, "guild_ids": .*"icon": "star", "id": 7, "name": "Work"'],
     "member-message": [r'POST /users/@me/channels .*"recipient_id": "1005"', r'log where conversation: Sasha',
                        r'log composer ready: "See you later"'],
+    "group-leave": [r'log where cancelled: Trip planning', r'GROUP_LEAVE /channels/\d+ \{"silent": "true"\}', r'log where left: unknown channel'],
+    "group-invites": [r'POST /channels/\d+/invites \{"max_age": 86400\}', r'copied "https://fluxer\.example/daypass"',
+                      r'GET /channels/\d+/invites ', r'DELETE /invites/daypass '],
     "group-owner": [r'PATCH /channels/\d+ \{"owner_id": "1005", "type": 3\}'],
     "groups": [r'POST /users/@me/channels .*"recipients": \["1001", "1002"\]', r'log where made: Mira, Teddy|log where made: Teddy, Mira', r'PATCH /channels/\d+ .*"name": "Signal crew"',
                r'log where renamed: Signal crew', r'PATCH /channels/\d+ .*"icon": "data:image/png', r'PUT /channels/\d+/recipients/1001 ', r'DELETE /channels/\d+/recipients/1001 ',
@@ -455,6 +465,11 @@ def run(tour, binary, out, verbose=False, server_args=()):
         bad.append("the recent search did not run again")
     if tour.stem == "recording" and sum("voice-message.ogg" in s and s.startswith("POST ") for s in sent) != 1:
         bad.append("expected exactly one voice message")
+    if tour.stem == "profile-message":
+        posts = [(path, body["content"]) for method, path, body in log if method == "POST" and path.endswith("/messages")]
+        if ([text for _, text in posts] != ["!fail", "meet at noon", "follow up", "first note\nsecond line"]
+                or not posts[0][0] == posts[1][0] == posts[2][0] != posts[3][0]):
+            bad.append("a profile message was lost, repeated or sent to the wrong chat")
     if tour.stem == "forward":
         posts = [(x[1], x[2]) for x in log if isinstance(x, list) and x[0] == "POST" and x[1].endswith("/messages")]
         forwards = [(path, body) for path, body in posts if "message_reference" in body]

@@ -25,6 +25,15 @@ impl Data {
         self.friends.get(&u).map_or(0, |r| r.kind)
     }
 
+    pub(crate) fn friend_nick(&self, user: Id) -> Option<&str> {
+        let r = self.friends.get(&user)?;
+        (r.kind == FRIEND && !r.nickname.is_empty()).then_some(r.nickname.as_str())
+    }
+
+    pub(crate) fn direct_name<'a>(&'a self, user: &'a User) -> &'a str {
+        self.friend_nick(user.id).unwrap_or_else(|| user.display())
+    }
+
     pub fn blocked(&self, u: Id) -> bool {
         self.bond(u) == BLOCKED
     }

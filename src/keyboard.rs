@@ -55,7 +55,8 @@ impl Hit {
     fn field(&self) -> bool {
         matches!(
             self.act,
-            Act::Field(_)
+            Act::CardField
+                | Act::Field(_)
                 | Act::SearchField
                 | Act::PostTitle
                 | Act::Editor(..)

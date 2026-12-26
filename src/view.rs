@@ -22,6 +22,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+mod activity;
 mod blocks;
 pub mod display;
 mod edges;
@@ -403,7 +404,7 @@ impl App {
                 return;
             }
         }
-        let name = u.display().to_string();
+        let name = if guild == 0 { self.d.direct_name(u) } else { u.display() }.to_string();
         self.icon(cv, r, url, &name, u.id, rad);
     }
 
@@ -3199,6 +3200,11 @@ impl App {
                     }
                     let name = self.d.user_name(id, guild);
                     let mid = r.y + rh / 2;
+                    let status = if !self.cfg.streamer && status.is_empty() {
+                        self.d.activity(id, guild).map(|v| self.d.activity_label(v)).unwrap_or_default()
+                    } else {
+                        status
+                    };
                     if status.is_empty() {
                         self.txt(cv, &name, tx, mid, tw, Face::Name, col);
                     } else {
@@ -3612,7 +3618,7 @@ impl App {
             } else {
                 rows.extend(friends.into_iter().map(|u| {
                     let act = Act::FullProfile(u.id);
-                    (Pk::Avatar(Box::new(u.clone())), u.display().to_string(), self.handle_of(u), act)
+                    (Pk::Avatar(Box::new(u.clone())), self.d.direct_name(u).to_string(), self.handle_of(u), act)
                 }));
             }
             for (icon, name, sub, act) in rows {
@@ -3629,6 +3635,9 @@ impl App {
                 y += rh;
             }
             return (out, y);
+        }
+        if !preview && !pr.profile_limited {
+            y += self.profile_activity(&mut out, user, guild, Rect::new(ix, y, iw, 0));
         }
         let bio = pick(&own.bio, &base.bio);
         if !bio.is_empty() {
@@ -3660,7 +3669,7 @@ impl App {
                 }
             };
             let gs = servers.iter().filter_map(|g| self.d.guild(g.id)).map(|g| g.name.clone()).collect::<Vec<_>>();
-            let fs = friends.iter().map(|u| u.display().to_string()).collect::<Vec<_>>();
+            let fs = friends.iter().map(|u| self.d.direct_name(u).to_string()).collect::<Vec<_>>();
             for (title, v) in [("Servers in common", gs), ("Friends in common", fs)] {
                 if v.is_empty() {
                     continue;
@@ -3743,7 +3752,11 @@ impl App {
         let w = self.px(if s.full { 620.0 } else { 330.0 }).min(sw - if s.full { 4 * m } else { 0 });
         let (out, y) = self.profile_parts(s, w, None);
         let y = y + self.px(8.0);
-        let foot = self.px(if s.full { 56.0 } else { 52.0 });
+        let buttons = self.px(if s.full { 56.0 } else { 52.0 });
+        let quick = self.can_write_card(user);
+        // Two lines to write in, or one in a short window so the tabs stay whole.
+        let write = self.px(if sh < self.px(480.0) { 48.0 } else { 60.0 });
+        let foot = buttons + if quick { write } else { 0 };
         let (at, full) = (s.at, s.full);
         // A page has a steady height, so switching tabs doesn't move it.
         let steady = self.px(720.0).min(sh - 4 * m);
@@ -3797,7 +3810,11 @@ impl App {
         if user == self.d.me.id {
             acts.push(("Edit profile", Act::Settings(crate::me::Page::Profile)));
         } else {
-            acts.push(("Message", Act::Message(user)));
+            if quick {
+                let field = Rect::new(r.x + 2 * m, r.bottom() - foot + m, r.w - 4 * m, foot - buttons - m);
+                self.card_field(cv, s, field);
+            }
+            acts.push(("Open chat", Act::Message(user)));
         }
         if !s.full {
             acts.push(("Full profile", Act::FullProfile(user)));
@@ -3814,6 +3831,11 @@ impl App {
             }));
         }
         if s.full && user != self.d.me.id {
+            if !self.cfg.streamer
+                && !self.hits.iter().any(|h| matches!(h.act, Act::EditNote(_)) && h.r.h >= self.px(16.0))
+            {
+                acts.push(("Private note", Act::EditNote(user)));
+            }
             acts.push(("More", Act::PersonMenu(user)));
         }
         if y > r.h - foot {
@@ -3823,7 +3845,7 @@ impl App {
         }
         let gap = self.px(4.0);
         let k = self.px(32.0);
-        let mut b = Rect::new(r.x + self.px(if s.full { 24.0 } else { 16.0 }), r.bottom() - foot + m, 0, k);
+        let mut b = Rect::new(r.x + self.px(if s.full { 24.0 } else { 16.0 }), r.bottom() - buttons + m, 0, k);
         let end = r.right() - 2 * m - if s.full { k + gap } else { 0 };
         let labels: i32 = acts.iter().map(|(label, _)| self.tw(label, Face::Ui)).sum();
         let mut pad = ((end - b.x + gap - labels) / acts.len() as i32 - gap).min(self.px(20.0));

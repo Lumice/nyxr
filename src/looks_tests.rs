@@ -98,7 +98,15 @@ fn a_long_menu_fits_between_the_edges() {
 fn the_profile_buttons_are_inside_the_window() {
     let mut d = many_channels();
     for full in [false, true] {
-        d.a.popup = Some(Popup::Profile(Sheet { user: MIRA, at: (400, 490), full, tab: 0, scroll: 0.0, data: None }));
+        d.a.popup = Some(Popup::Profile(Sheet {
+            user: MIRA,
+            at: (400, 490),
+            full,
+            tab: 0,
+            scroll: 0.0,
+            data: None,
+            quick: None,
+        }));
         d.a.all();
         d.paint();
         on_screen(&d);
