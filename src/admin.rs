@@ -11,6 +11,7 @@ use crate::view::{Face, EDGE};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+pub(crate) mod access;
 pub mod invite;
 
 pub const INVITE: u8 = 0;
@@ -151,6 +152,8 @@ impl Ask {
 pub enum Page {
     Roles,
     Role(Id),
+    AsRole(Id),
+    CopyAccess(Id, Id),
     /// The roles of one person.
     Person(Id),
     Channels,
@@ -299,13 +302,7 @@ impl Data {
             return u64::MAX;
         }
         let mine = g.members.get(&self.me.id).map(|m| m.roles.as_slice()).unwrap_or_default();
-        // The role everyone has shares the server's ID.
-        let all = mine.iter().chain([&guild]).filter_map(|r| g.roles.get(r)).fold(0, |a, r| a | r.permissions);
-        if all & (1 << ADMIN) != 0 {
-            u64::MAX
-        } else {
-            all
-        }
+        g.role_powers(mine)
     }
 
     pub fn can(&self, guild: Id, bit: u8) -> bool {
@@ -327,18 +324,7 @@ impl Data {
             return Some(all);
         }
         let mine = &g.members.get(&self.me.id)?.roles;
-        // Everyone first, then all roles together, then the person.
-        let has = |o: &&Overwrite| o.id != g.id && mine.contains(&o.id);
-        let mut p = all;
-        for step in [
-            c.permission_overwrites.iter().filter(|o| o.id == g.id).collect::<Vec<_>>(),
-            c.permission_overwrites.iter().filter(has).collect(),
-            c.permission_overwrites.iter().filter(|o| o.id == self.me.id).collect(),
-        ] {
-            p &= !step.iter().fold(0, |a, o| a | o.deny);
-            p |= step.iter().fold(0, |a, o| a | o.allow);
-        }
-        Some(p)
+        Some(g.resolve(all, mine, Some(self.me.id), c.permission_overwrites.iter()))
     }
 
     pub fn can_in(&self, chan: Id, bit: u8) -> bool {
@@ -466,7 +452,7 @@ impl App {
 
     pub fn channel_items(&self, id: Id) -> Vec<(String, Act)> {
         let Some(c) = self.d.channels.get(&id) else { return vec![] };
-        if c.is_thread() || !self.d.can(c.guild_id, CHANNELS) {
+        if c.is_thread() || c.guild_id == 0 || self.d.powers_in(id).is_none_or(|p| p & (1 << CHANNELS) == 0) {
             return self.d.age_items(c);
         }
         let edit = || req("PATCH", format!("/channels/{id}"), json!({}), "");
@@ -492,6 +478,9 @@ impl App {
                 "Change topic".into(),
                 ask(format!("Topic of {}", c.name), &c.topic, "Empty for none", "topic", edit()),
             ));
+        }
+        if self.d.edits_access(id) {
+            v.push(("Who can use it".into(), Act::Admin(c.guild_id, Page::Access(id, 0))));
         }
         v.extend(self.d.age_items(c));
         v.extend(self.calm_items(c));
@@ -645,6 +634,8 @@ impl App {
             // A channel has been chosen: back to the list it was chosen for.
             if let Page::HookTo(_, back) = p {
                 p = Page::Webhooks(back);
+            } else if let Page::CopyAccess(c, role) = p {
+                p = Page::Access(c, role);
             } else if p == Page::SystemChannel {
                 p = Page::Overview;
             }
@@ -750,7 +741,8 @@ impl App {
                 let mine = r.position < rank;
                 let toggle = |b: Value| mine.then(|| Act::Do(Box::new(edit(b))));
                 let mut v = Vec::new();
-                let mut top = vec![("Back", Act::Admin(g, Page::Roles))];
+                let mut top =
+                    vec![("Back", Act::Admin(g, Page::Roles)), ("View as role", Act::Admin(g, Page::AsRole(id)))];
                 if id != g {
                     if mine {
                         top.push((
@@ -846,6 +838,8 @@ impl App {
                 });
                 ("Drag to change the order.".into(), vec![("New", Act::Order(Do::New(g)))], rows.collect())
             }
+            Page::AsRole(id) => self.as_role(guild, id),
+            Page::CopyAccess(chan, who) => self.copy_access(guild, chan, who),
             Page::Access(chan, who) => self.access_lines(a, chan, who),
             Page::Webhooks(chan) => self.hook_lines(a, chan),
             Page::HookTo(hook, back) => self.hook_targets(g, hook, back),
@@ -1150,8 +1144,8 @@ impl App {
         let name = self.d.guild(a.guild).map(|g| g.name.clone()).unwrap_or_default();
         let tabs = self.d.pages(a.guild).into_iter().map(|(s, page)| {
             let on = page == a.page
-                || page == Page::Roles && matches!(a.page, Page::Role(_))
-                || page == Page::Channels && matches!(a.page, Page::Access(..))
+                || page == Page::Roles && matches!(a.page, Page::Role(_) | Page::AsRole(_))
+                || page == Page::Channels && matches!(a.page, Page::Access(..) | Page::CopyAccess(..))
                 || page == Page::Overview && a.page == Page::SystemChannel
                 || matches!((page, a.page), (Page::Log(..), Page::Log(..)))
                 || page == Page::Webhooks(0) && matches!(a.page, Page::Webhooks(_) | Page::HookTo(..));
