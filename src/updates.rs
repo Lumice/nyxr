@@ -419,9 +419,9 @@ impl App {
             }
             let (scale, color) = match b.kind {
                 Kind::Head(_) => (1.3, c.bright),
-                Kind::Quote | Kind::Small => (0.95, c.muted),
+                Kind::Quote | Kind::Alert(_) | Kind::Small => (0.95, c.muted),
                 Kind::Code => (0.95, c.code_text),
-                Kind::Para => (1.0, c.text),
+                Kind::Para | Kind::Item(_) | Kind::Table(_) => (1.0, c.text),
             };
             let block = self.rich(&b.runs, t.fonts.size * scale, color, area.w, 0, false);
             let h = block.h;

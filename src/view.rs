@@ -22,6 +22,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+mod blocks;
 mod embeds;
 mod topic;
 
@@ -2091,9 +2092,19 @@ impl App {
             let (size, col, dx) = match b.kind {
                 Kind::Head(1) => (base * 1.6, c.bright, 0),
                 Kind::Head(2) => (base * 1.35, c.bright, 0),
-                Kind::Head(_) => (base * 1.15, c.bright, 0),
+                Kind::Head(3) => (base * 1.15, c.bright, 0),
+                Kind::Head(_) => (base, c.bright, 0),
                 Kind::Small => (base * 0.82, c.muted, 0),
                 Kind::Quote => (base, c.muted, self.px(12.0)),
+                Kind::Alert(_) => (base, c.text, self.px(12.0)),
+                Kind::Item(depth) => {
+                    y = self.list_item(out, &b.runs, depth, Rect::new(x, y, w, 0), guild);
+                    continue;
+                }
+                Kind::Table(head) => {
+                    y = self.table_row(out, &b.runs, head, Rect::new(x, y, w, 0), guild);
+                    continue;
+                }
                 Kind::Code => (base * 0.94, c.code_text, self.px(10.0)),
                 Kind::Para => (base, c.text, 0),
             };
@@ -2124,9 +2135,10 @@ impl App {
                     }
                     y = r.bottom() + gap;
                 }
-                Kind::Quote => {
+                Kind::Quote | Kind::Alert(_) => {
                     let bar = Rect::new(x, y, self.px(3.0), th);
-                    out.push(Part { r: bar, k: Pk::Box(c.accent, c.accent, 0), act: None });
+                    let tint = if b.kind == Kind::Alert(true) { c.danger } else { c.accent };
+                    out.push(Part { r: bar, k: Pk::Box(tint, tint, 0), act: None });
                     out.push(Part { r: Rect::new(x + dx, y, tw, th), k: Pk::Text(tb, col), act: None });
                     y += th;
                 }

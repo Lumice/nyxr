@@ -9,7 +9,9 @@ use cosmic_text::{
 use std::collections::{HashMap, HashSet};
 use unicode_script::Script;
 
+mod blocks;
 pub mod stamp;
+pub use blocks::Align;
 
 pub const BOLD: u8 = 1;
 pub const ITALIC: u8 = 2;
@@ -35,6 +37,7 @@ pub enum Span {
     /// Unix seconds and when the label changes next (zero for a fixed time).
     Time(i64, i64),
     Edited(i64),
+    Cell(Align),
     /// A word of a code block in its own colour.
     Tint(crate::syntax::Tint),
     /// A word of a system line that opens something.
@@ -71,6 +74,9 @@ pub enum Kind {
     Para,
     Head(u8),
     Quote,
+    Alert(bool),
+    Item(u8),
+    Table(bool),
     Code,
     Small,
 }
@@ -341,41 +347,46 @@ pub fn parse(src: &str) -> Vec<Block> {
         let n = cut.unwrap_or(eol);
         let line = &rest[..n];
         let t = line.trim_end_matches('\n');
-        let (kind, body) = if let Some(b) = t.strip_prefix("### ") {
-            (Kind::Head(3), b)
-        } else if let Some(b) = t.strip_prefix("## ") {
-            (Kind::Head(2), b)
-        } else if let Some(b) = t.strip_prefix("# ") {
-            (Kind::Head(1), b)
-        } else if let Some(b) = t.strip_prefix("-# ") {
-            (Kind::Small, b)
-        } else if let Some(b) = t.strip_prefix("> ") {
-            (Kind::Quote, b)
-        } else {
-            (Kind::Para, t)
-        };
-        if kind == Kind::Para {
-            let lead = t.len() - t.trim_start().len();
-            match t.trim_start().strip_prefix("- ").or_else(|| t.trim_start().strip_prefix("* ")) {
-                Some(b) => {
-                    para.push_str(&t[..lead]);
-                    para.push_str("• ");
-                    para.push_str(b);
-                    para.push('\n');
-                }
-                None => para.push_str(line),
+        if t.contains('|') {
+            if let Some((rows, used)) = blocks::table(rest) {
+                flush(&mut para, &mut out);
+                out.extend(rows);
+                rest = &rest[used..];
+                continue;
             }
-        } else {
+        }
+        if let Some(body) = rest.trim_start_matches(' ').strip_prefix(">>> ") {
             flush(&mut para, &mut out);
             let mut runs = Vec::new();
-            inline(body, if matches!(kind, Kind::Head(_)) { BOLD } else { 0 }, None, 0, &mut runs);
-            match out.last_mut() {
-                Some(l) if kind == Kind::Quote && l.kind == kind => {
-                    l.runs.push(Run { text: "\n".into(), st: 0, span: None });
-                    l.runs.extend(runs);
+            inline(body, 0, None, 0, &mut runs);
+            out.push(Block { kind: Kind::Quote, runs });
+            break;
+        }
+        if let Some((kind, body)) = blocks::heading(t) {
+            flush(&mut para, &mut out);
+            let mut runs = Vec::new();
+            inline(body, if kind == Kind::Small { 0 } else { BOLD }, None, 0, &mut runs);
+            out.push(Block { kind, runs });
+        } else if let Some(body) = t.trim_start().strip_prefix("> ") {
+            flush(&mut para, &mut out);
+            if let Some(alert) = blocks::alert(body) {
+                out.push(alert);
+            } else {
+                let mut runs = Vec::new();
+                inline(body, 0, None, 0, &mut runs);
+                match out.last_mut() {
+                    Some(l) if matches!(l.kind, Kind::Quote | Kind::Alert(_)) => {
+                        l.runs.push(Run { text: "\n".into(), st: 0, span: None });
+                        l.runs.extend(runs);
+                    }
+                    _ => out.push(Block { kind: Kind::Quote, runs }),
                 }
-                _ => out.push(Block { kind, runs }),
             }
+        } else if let Some(item) = blocks::item(t) {
+            flush(&mut para, &mut out);
+            out.push(item);
+        } else {
+            para.push_str(line);
         }
         rest = &rest[n..];
     }
@@ -940,7 +951,7 @@ impl Fonts {
                             a = a.color(ct(col));
                         }
                     }
-                    Span::Time(..) | Span::Jump(_) | Span::Spoiler | Span::Hidden(_) | Span::Code => {}
+                    Span::Cell(_) | Span::Time(..) | Span::Jump(_) | Span::Spoiler | Span::Hidden(_) | Span::Code => {}
                 }
             }
             for (t, emoji) in split_emoji(&shown) {
@@ -1292,7 +1303,7 @@ mod tests {
     fn blocks() {
         assert_eq!(show("# T\nx\n> q1\n> q2"), "Head(1)[T/1]Para[x]Quote[q1|\n|q2]");
         assert_eq!(show("a```rust\nfn x\n```b"), "Para[a]Code[fn/16@other| x/16]Para[b]");
-        assert_eq!(show("- a\n- b"), "Para[• a\n• b]");
+        assert_eq!(show("- a\n- b"), "Item(0)[• |a]Item(0)[• |b]");
         assert_eq!(show("```open"), "Para[```open]");
     }
 

@@ -1,0 +1,48 @@
+size 1200 860
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 900
+type #### Route notes
+key shift+enter
+type -# Last updated on Friday
+key shift+enter
+type 3. Follow the orange markers past the bridge.
+key shift+enter
+type   - After the turn, look for a small stone hut with a red roof behind the trees on the right.
+key shift+enter
+type > [!WARNING] High water
+key shift+enter
+type > Use the **upper** crossing.
+key shift+enter
+type | Stop | Shelter | Distance |
+key shift+enter
+type | :--- | :---: | ---: |
+key shift+enter
+type | Meadow | Yes | 3 km |
+key shift+enter
+type | North ridge | No | 11 km |
+key shift+enter
+type >>> Leave no trace.
+key shift+enter
+type Bring everything home.
+key enter
+wait 1000
+hover-text Warning
+check markdown
+shot blocks-wired.png
+move -1 -1
+theme page
+wait 500
+hover-text North ridge
+check light
+shot blocks-page.png
+move -1 -1
+theme dusk
+size 560 960
+wait 600
+check narrow
+shot blocks-dusk.png
