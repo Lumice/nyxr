@@ -62,6 +62,8 @@ EXPECT = {
                         r'log where opened: Teddy', r'POST /users/@me/channels .*"recipient_id": "1005"',
                         r'log where another: general', r'log where new: Sasha', r'POST /channels/\d+/messages .*"content": "first note\\nsecond line"'],
     "dm-nickname": [r'PATCH /users/@me/relationships/1002 .*"nickname": "Moss"', r'log where changed: Moss', r'log where cleared: Theo'],
+    "dm-mute": [r'PATCH /users/@me/guilds/@me/settings .*"selected_time_window": 900000', r'PATCH /users/@me/guilds/@me/settings .*"mute_config": null, "muted": true',
+                r'PATCH /users/@me/guilds/@me/settings .*"mute_config": null, "muted": false'],
     "chat-pins": [r'PUT /users/@me/channels/\d+/pin ', r'DELETE /users/@me/channels/\d+/pin ',
                   r'DELETE /channels/\d+ ', r'log where closed: unknown channel', r'log where reopened: Teddy',
                   r'log composer draft: "See you soon"'],
