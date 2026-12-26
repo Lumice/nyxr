@@ -303,6 +303,8 @@ def run(tour, binary, out, verbose=False, server_args=()):
         if tour.stem in ("drafts", "files"):
             sample_files(pathlib.Path(out or d))
         args = {"returning": ["--lose"], "first": ["--first"], "network": ["--faults"]}.get(tour.stem, [])
+        if tour.stem == "devices":
+            args = ["--devices"]
         if tour.stem == "uploads":
             args = ["--uploads"]
             where = pathlib.Path(out or d)
@@ -325,6 +327,9 @@ def run(tour, binary, out, verbose=False, server_args=()):
             server.wait()
             if server.stdout:
                 server.stdout.close()
+        if tour.stem == "devices":
+            import mock_devices
+            bad += mock_devices.check(log, p.stdout + p.stderr, conf)
         if tour.stem == "updates":
             if "auto_update = false" not in (conf / "config.toml").read_text():
                 bad.append("automatic updates were not turned off")

@@ -1,0 +1,339 @@
+//! A short-lived, masked field. Neither the editor, keyboard shortcuts nor
+//! the clipboard ever see this input. The popup owns it until submission.
+use super::*;
+use crate::canvas::{Canvas, Rect};
+use crate::net::verify::{Method, Methods, Proof, Reply, Ticket};
+use crate::view::Face;
+use std::time::Instant;
+use zeroize::{Zeroize, Zeroizing};
+
+#[derive(Clone, Copy, Debug)]
+pub enum Action {
+    One(usize),
+    Others,
+    Continue,
+    Choose(Method),
+    SendEmail,
+    Submit,
+}
+
+impl Method {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Password => "Password",
+            Self::Authenticator => "Authenticator code",
+            Self::Backup => "Backup code",
+            Self::Email => "Email code",
+        }
+    }
+}
+
+impl Methods {
+    fn choices(&self) -> impl Iterator<Item = Method> {
+        [
+            (self.password, Method::Password),
+            (self.totp, Method::Authenticator),
+            (self.backup_codes, Method::Backup),
+            (self.email_code, Method::Email),
+        ]
+        .into_iter()
+        .filter_map(|(on, method)| on.then_some(method))
+    }
+}
+
+pub struct Confirm {
+    title: String,
+    ids: Vec<String>,
+    waiting: Option<Instant>,
+    challenge: Option<Methods>,
+    method: Option<Method>,
+    ticket: Option<Ticket>,
+    input: Zeroizing<String>,
+    message: &'static str,
+}
+
+impl Confirm {
+    fn new(title: String, ids: Vec<String>) -> Self {
+        Self {
+            title,
+            ids,
+            waiting: None,
+            challenge: None,
+            method: None,
+            ticket: None,
+            input: Zeroizing::new(String::with_capacity(1024)),
+            message: "",
+        }
+    }
+
+    fn choose(&mut self, method: Method) {
+        self.input.zeroize();
+        self.method = Some(method);
+        self.message = "";
+    }
+
+    fn editing(&self) -> bool {
+        self.waiting.is_none() && self.method.is_some() && (self.method != Some(Method::Email) || self.ticket.is_some())
+    }
+
+    fn type_key(&mut self, key: K, text: &str, ctrl: bool) {
+        if !self.editing() {
+            return;
+        }
+        if ctrl && key == K::Back {
+            self.input.zeroize();
+        } else if key == K::Back {
+            if let Some((i, _)) = self.input.char_indices().next_back() {
+                self.input[i..].zeroize();
+                self.input.truncate(i);
+            }
+        } else if key == K::Char && !ctrl {
+            if text.chars().any(char::is_control) {
+                return;
+            }
+            if self.input.len() + text.len() > 1024 {
+                self.input.zeroize();
+                self.message = "Too long. Enter it again.";
+                return;
+            }
+            self.input.push_str(text);
+        } else {
+            return;
+        }
+        self.message = "";
+    }
+
+    fn answer(&mut self) -> Option<Proof> {
+        let method = self.method?;
+        let n = self.input.chars().count();
+        let problem = match method {
+            Method::Password if !(8..=256).contains(&n) => "Enter 8 to 256 characters.",
+            Method::Email if n != 6 || !self.input.bytes().all(|c| c.is_ascii_digit()) => {
+                "Enter the six digits from the email."
+            }
+            Method::Authenticator | Method::Backup if !(1..=32).contains(&n) => "Enter your code.",
+            _ => "",
+        };
+        if !problem.is_empty() {
+            self.message = problem;
+            self.input.zeroize();
+            return None;
+        }
+        let ticket = if method == Method::Email {
+            let t = self.ticket.as_ref()?;
+            if crate::now() >= t.expires {
+                self.expired();
+                return None;
+            }
+            Some(t.value.clone())
+        } else {
+            None
+        };
+        let input = std::mem::replace(&mut self.input, Zeroizing::new(String::with_capacity(1024)));
+        Some(Proof::Answer(method, input, ticket))
+    }
+
+    fn expired(&mut self) {
+        self.input.zeroize();
+        self.ticket = None;
+        self.message = "That code expired. Ask for a new one.";
+    }
+}
+
+impl App {
+    pub fn verify_key(&mut self, e: KeyIn) {
+        let Some(Popup::Verify(f)) = &mut self.popup else { return };
+        match e.k {
+            K::Char | K::Back => {
+                let text = Zeroizing::new(e.text);
+                f.type_key(e.k, &text, e.ctrl);
+                self.keyboard_end();
+                self.all();
+            }
+            K::Esc => self.act(Act::Close),
+            _ if self.navigate(&e) => {}
+            K::Enter => self.act(Act::EndDevice(Action::Submit)),
+            _ => {}
+        }
+    }
+
+    pub fn end_device(&mut self, action: Action) {
+        if matches!(action, Action::One(_) | Action::Others) {
+            let Some(Ok(list)) = &self.devices else { return };
+            let Some(ids) = super::targets(list, action) else { return };
+            let title = match action {
+                Action::One(i) => format!("Sign out {}?", list[i].name()),
+                _ => format!("Sign out all {} other devices?", ids.len()),
+            };
+            return self.over(Popup::Verify(Box::new(Confirm::new(title, ids))));
+        }
+        let Some(Popup::Verify(f)) = &mut self.popup else { return };
+        if f.waiting.is_some() {
+            return;
+        }
+        let proof = match action {
+            Action::Continue if f.challenge.is_none() => Proof::Start(self.confirmed.take()),
+            Action::Choose(method) => {
+                if f.challenge.as_ref().is_some_and(|m| m.choices().any(|x| x == method)) {
+                    f.choose(method);
+                }
+                return;
+            }
+            Action::SendEmail if f.method == Some(Method::Email) => {
+                if f.ticket.as_ref().is_some_and(|t| crate::now() < t.resend) {
+                    f.message = "Wait a little before requesting another code.";
+                    return;
+                }
+                f.input.zeroize();
+                Proof::SendEmail
+            }
+            Action::Submit if f.editing() => {
+                let Some(answer) = f.answer() else { return };
+                answer
+            }
+            _ => return,
+        };
+        let at = Instant::now();
+        f.waiting = Some(at);
+        f.message = "";
+        self.net.end_devices(at, f.ids.clone(), proof, self.headless);
+    }
+
+    pub fn verified(&mut self, at: Instant, reply: Reply) {
+        let Some(Popup::Verify(f)) = &mut self.popup else { return };
+        if f.waiting != Some(at) {
+            return;
+        }
+        f.waiting = None;
+        match reply {
+            Reply::SignedOut(pass) => {
+                self.confirmed = pass;
+                self.open_settings(crate::me::Page::Account);
+                self.say("Signed out. This device is still signed in.");
+            }
+            Reply::Challenge(methods, expired) => {
+                f.ticket = None;
+                f.input.zeroize();
+                f.method = methods.choices().next();
+                let send = f.method == Some(Method::Email) && !methods.webauthn;
+                f.challenge = Some(methods);
+                if send {
+                    self.end_device(Action::SendEmail);
+                    return self.all();
+                }
+                if expired {
+                    f.message = "Confirmation expired. Confirm again.";
+                }
+            }
+            Reply::Web => {
+                f.method = None;
+                f.ticket = None;
+                f.challenge = Some(Methods::default());
+            }
+            Reply::Sent(ticket) => {
+                f.ticket = Some(ticket);
+                f.message = "Check your email for a six-digit code.";
+            }
+            Reply::Expired => f.expired(),
+            Reply::Incorrect => {
+                f.message = match f.method {
+                    Some(Method::Password) => "Incorrect password. Try again.",
+                    Some(_) => "Incorrect code. Try again.",
+                    None => "Refresh the device list and try again.",
+                }
+            }
+            Reply::Failed(message) => f.message = message,
+        }
+        self.all();
+    }
+
+    pub fn verify_view(&mut self, cv: &mut Canvas, f: &Confirm) {
+        let c = self.theme.colors.clone();
+        let p = self.px(16.0);
+        let w = self.px(500.0).min(self.size.0 - 2 * p);
+        let h = self.px(238.0).min(self.size.1 - 2 * p);
+        let r = Rect::new((self.size.0 - w) / 2, (self.size.1 - h) / 2, w, h);
+        self.panel(cv, r);
+        let x = r.x + p;
+        let width = w - 2 * p;
+        let row = |i| r.y + p + (h - 2 * p) * i / 10;
+        self.txt(cv, &f.title, x, row(1), width, Face::Name, c.bright);
+        let height = self.px(32.0);
+        let button = |start, end| Rect::new(start, row(8), end - start, height);
+        let end = r.right() - p;
+        let action = Act::EndDevice;
+        let mut submit = None;
+        if f.waiting.is_some() {
+            self.txt(cv, "Waiting for Fluxer…", x, row(4), width, Face::Ui, c.muted);
+        } else if let Some(methods) = &f.challenge {
+            if let Some(method) = f.method {
+                let mut left = x;
+                for choice in methods.choices() {
+                    let label = choice.label();
+                    let tw = (self.tw(label, Face::Small) + p).min(end - left);
+                    let b = Rect::new(left, row(2), tw, self.px(30.0));
+                    if choice == method {
+                        self.centre(cv, label, b, Face::Small, c.bright);
+                    } else {
+                        self.button(cv, b, label, action(Action::Choose(choice)), false);
+                    }
+                    left += tw;
+                }
+                if f.editing() {
+                    let dots = "•".repeat(f.input.chars().count());
+                    self.field(cv, Rect::new(x, row(4), width, self.px(36.0)), &dots, "");
+                    submit = Some(("Sign out", action(Action::Submit)));
+                    if method == Method::Email {
+                        self.button(cv, button(x, x + self.px(94.0)), "Resend", action(Action::SendEmail), false);
+                    }
+                } else {
+                    self.txt(cv, "Send a code to your account email.", x, row(5), width, Face::Ui, c.text);
+                    submit = Some(("Send code", action(Action::SendEmail)));
+                }
+            } else {
+                self.txt(cv, "Finish verification in Fluxer’s security settings.", x, row(4), width, Face::Ui, c.text);
+                submit = Some(("Open Fluxer", Act::Url(self.net.http.web.clone())));
+            }
+        } else {
+            self.txt(cv, "You’ll need to sign in again there.", x, row(3), width, Face::Ui, c.text);
+            self.txt(cv, "This device will stay signed in.", x, row(5), width, Face::Ui, c.muted);
+            submit = Some(("Sign out", action(Action::Continue)));
+        }
+        self.txt(cv, f.message, x, row(7), width, Face::Small, c.muted);
+        let split = end - self.px(118.0);
+        self.button(
+            cv,
+            button(split - self.px(90.0), split - self.px(6.0)),
+            if f.waiting.is_some() { "Close" } else { "Cancel" },
+            Act::Close,
+            false,
+        );
+        if let Some((label, act)) = submit {
+            self.button(cv, button(split, end), label, act, true);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn switching_methods_and_submission_clear_the_field() {
+        let mut f = Confirm::new(String::new(), vec![]);
+        f.choose(Method::Password);
+        f.type_key(K::Char, "test-only", false);
+        f.type_key(K::Char, "é", false);
+        f.type_key(K::Back, "", false);
+        assert!(f.input.as_str() == "test-only");
+        f.choose(Method::Backup);
+        assert!(f.input.is_empty());
+        f.type_key(K::Char, "sample", false);
+        assert!(matches!(f.answer(), Some(Proof::Answer(Method::Backup, _, None))));
+        assert!(f.input.is_empty());
+        f.choose(Method::Password);
+        f.type_key(K::Char, "short", false);
+        assert!(f.answer().is_none());
+        assert!(f.input.is_empty());
+    }
+}

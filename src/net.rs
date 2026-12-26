@@ -15,6 +15,7 @@ use std::time::{Duration, Instant, SystemTime};
 use tungstenite::{protocol::WebSocketConfig, stream::MaybeTlsStream, Message as Ws, WebSocket};
 
 mod recovery;
+pub mod verify;
 
 pub type Tx = Arc<dyn Fn(Ev) + Send + Sync>;
 type Res<T> = Result<T, String>;
@@ -31,6 +32,7 @@ pub enum Ev {
     /// Connection problem to show, or None when it is over.
     Offline(Option<String>),
     LoggedOut,
+    Verified(Instant, verify::Reply),
     Incompatible,
     /// Whether signing out reached Fluxer, or why not.
     SignedOut(Res<()>),

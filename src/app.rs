@@ -257,6 +257,7 @@ pub enum Act {
     /// Asks before doing it, saying what it is.
     Sure(String, Box<Req>),
     RevokeApp(Id, bool),
+    EndDevice(crate::devices::Action),
     GuildDms {
         guild: Id,
         bots: bool,
@@ -389,6 +390,7 @@ pub enum Popup {
     Topic { scroll: f32 },
     Gate(Id, crate::age::Gate, Box<Act>),
     Ask(Ask),
+    Verify(Box<crate::devices::Confirm>),
     Note(Box<crate::notes::Form>),
     Way(crate::links::Way),
     Admin(Admin),
@@ -1010,6 +1012,7 @@ pub struct App {
     pub binding: Option<crate::keys::Cmd>,
     /// Where the account is signed in, as last asked.
     pub devices: Option<Result<Vec<crate::devices::Device>, String>>,
+    pub confirmed: Option<crate::net::verify::Pass>,
     pub grants: Option<Result<Vec<me::apps::Grant>, String>>,
     pub people: Option<People>,
     pub search: Option<Search>,
@@ -1266,6 +1269,7 @@ impl App {
             people: None,
             binding: None,
             devices: None,
+            confirmed: None,
             grants: None,
             search: None,
             forum: None,
@@ -2261,7 +2265,11 @@ impl App {
                 self.screen = Screen::Incompatible;
                 self.all();
             }
+            Ev::Verified(at, result) => self.verified(at, result),
             Ev::LoggedOut => {
+                self.confirmed = None;
+                self.devices = None;
+                self.grants = None;
                 self.net.disconnected();
                 self.offline = None;
                 self.typing.clear();
@@ -2794,6 +2802,7 @@ impl App {
                 self.imgs.insert(key, img);
                 self.all();
             }
+            Ev::Clipboard(_) if matches!(self.popup, Some(Popup::Verify(_))) => {}
             Ev::Clipboard(Clip::Text(t)) => self.pasted(&t),
             Ev::Clipboard(Clip::File { name, data }) => {
                 self.accept_file(name, crate::upload::Source::Memory(Arc::new(data)))
@@ -2924,6 +2933,7 @@ impl App {
                 self.polls = Default::default();
                 (self.popup, self.under) = (None, None);
                 (self.edits, self.devices) = (None, None);
+                (self.confirmed, self.grants) = (None, None);
                 (self.favs, self.fav_next) = (Vec::new(), None);
                 (self.search, self.forum, self.sel, self.picks, self.comp, self.flash) =
                     (None, None, None, None, None, None);
@@ -3621,6 +3631,7 @@ impl App {
             Act::Close => self.close(),
             Act::Do(r) => self.request(*r),
             Act::GuildDms { guild, bots, allow } => self.guild_dms(guild, bots, allow),
+            Act::EndDevice(action) => self.end_device(action),
             Act::RevokeApp(id, confirmed) => self.revoke_app(id, confirmed),
             Act::Sure(what, r) => {
                 let (x, y) = self.mouse;
@@ -3678,6 +3689,9 @@ impl App {
                 self.net.login();
             }
             Act::Logout => {
+                self.confirmed = None;
+                self.devices = None;
+                self.grants = None;
                 let _ = std::fs::remove_file(token_path());
                 crate::compose::forget_saved();
                 crate::recent::forget();
@@ -4407,6 +4421,9 @@ impl App {
     }
 
     pub fn key(&mut self, e: KeyIn) {
+        if matches!(self.popup, Some(Popup::Verify(_))) {
+            return self.verify_key(e);
+        }
         if !self.hot_key(&e) {
             self.plain_key(e);
         }
@@ -4780,6 +4797,7 @@ impl App {
     /// When `tick` next has something to do, if ever.
     pub fn next_wake(&mut self) -> Option<Instant> {
         let mut v = [
+            self.confirmed.as_ref().map(|p| p.until),
             self.toast.as_ref().map(|t| t.1),
             self.flash.map(|f| f.1),
             self.ack_at,
@@ -4833,6 +4851,9 @@ impl App {
 
     pub fn tick(&mut self) {
         let now = Instant::now();
+        if self.confirmed.as_ref().is_some_and(|p| p.until <= now) {
+            self.confirmed = None;
+        }
         if self.offline.is_none() {
             self.send_asks();
         }

@@ -18,6 +18,7 @@ import mock_places
 ap = argparse.ArgumentParser()
 ap.add_argument("--port", type=int, default=8471)
 ap.add_argument("--guilds", type=int, default=4)
+ap.add_argument("--devices", action="store_true")
 ap.add_argument("--uploads", action="store_true")
 ap.add_argument("--first", action="store_true", help="two failed codes and a new account")
 ap.add_argument("--faults", action="store_true", help="drop connections and interrupt requests")
@@ -725,6 +726,10 @@ class H(BaseHTTPRequestHandler):
         path = path[7:]
         if self.headers.get("X-Fluxer-Features") != "channel_threads,polls,stage_channels":
             LOG.append("NO THREADS HEADER " + path)
+        if path in ("/auth/sessions/logout", "/users/@me/sudo/email-code") or opt.devices and path == "/auth/sessions":
+            import mock_devices
+            with lock:
+                return mock_devices.answer(self, path, b, LOG)
         if method != "GET":
             why = self.headers.get("X-Audit-Log-Reason")
             LOG.append([method, path, {**(b or {}), "!why": unquote(why)} if why else b])
