@@ -86,6 +86,7 @@ EXPECT = {
               r'log volumes held: now \{1001: [3-5]\d\}, saved \{\}', r'log volumes loud: now \{1001: 200\}, saved \{1001: 200\}',
               r'log volumes normal: now \{\}, saved \{\}', r'log volumes silent: now \{1001: 0\}, saved \{1001: 0\}',
               r'WS 4 .*"channel_id": null', r'RTC /rtc .*access_token', r'POST /channels/\d+/call/ring ', r'POST /channels/\d+/call/stop-ringing '],
+    "call-grid": [r'log feeds voices: \[\]', r'log tiles mixed: 5', r'log feeds mixed: \[0, 0, 0, 0\]'],
     "cameras": [r'log feeds grid: \[0, 0, 0, 0\]', r'log feeds hidden: \[\]', r'log feeds resumed: \[0, 0, 0, 0\]',
                 r'log feeds focus: \[1\]', r'log feeds next: \[0, 0\]', r'log tiles direct: 1', r'log watching left: nothing',
                 r'log tiles grid: 4', r'log tiles together: 6', r'WS 4 .*"self_stream": true.*"self_video": true',

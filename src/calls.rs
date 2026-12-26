@@ -667,7 +667,11 @@ impl App {
                 }
                 if on {
                     c.video = true;
-                    self.show_cameras();
+                    if self.watch.as_ref().is_some_and(|w| w.everyone) {
+                        self.call_grid();
+                    } else {
+                        self.show_cameras();
+                    }
                 } else {
                     self.stop_camera();
                 }
@@ -720,6 +724,7 @@ impl App {
                 }
                 if who != self.voice.talking {
                     self.voice.talking = who;
+                    self.speakers_changed();
                     self.dirty = self.dirty.union(&self.area_side);
                 }
                 return;
@@ -1333,6 +1338,9 @@ impl App {
             if part.is_some() { stage } else { vec![(if m { Sign::Unmute } else { Sign::Mute }, Act::Mute, m)] };
         acts.push((if d { Sign::Undeafen } else { Sign::Deafen }, Act::Deafen, d));
         acts.push((Sign::CallSound, Act::CallSound, self.cfg.output != 100));
+        if live {
+            acts.push((Sign::CallGrid, Act::CallGrid, self.watch.as_ref().is_some_and(|w| w.everyone)));
+        }
         if self.has_cameras() {
             acts.push((Sign::Cameras, Act::Cameras, false));
         }

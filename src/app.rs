@@ -313,6 +313,7 @@ pub enum Act {
     UseCamera(Id, u64, String),
     CameraOff,
     Cameras,
+    CallGrid,
     Tile(usize),
     PageOfCameras(usize),
     ShareScreen,
@@ -3298,6 +3299,7 @@ impl App {
             Act::UseCamera(chan, no, device) => self.start_camera(chan, no, device),
             Act::CameraOff => self.stop_camera(),
             Act::Cameras => self.show_cameras(),
+            Act::CallGrid => self.call_grid(),
             Act::Tile(i) => self.select_tile(i),
             Act::PageOfCameras(page) => self.camera_page(page),
             Act::ShareScreen => self.choose_share(),
@@ -3487,6 +3489,9 @@ impl App {
                     }
                     if self.may_share() {
                         items.insert(0, c.camera_item());
+                    }
+                    if c.live {
+                        items.insert(0, ("Show everyone".into(), Act::CallGrid));
                     }
                     if self.has_cameras() {
                         items.insert(0, ("Watch cameras".into(), Act::Cameras));
