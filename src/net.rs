@@ -20,6 +20,8 @@ pub type Tx = Arc<dyn Fn(Ev) + Send + Sync>;
 type Res<T> = Result<T, String>;
 
 pub enum Ev {
+    /// The desktop prefers dark, light, or has no preference.
+    Scheme(Option<bool>),
     Film,
     LargeFile(String, crate::upload::Source),
     ReportFlow(Instant, Result<Value, String>),

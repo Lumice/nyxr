@@ -23,6 +23,8 @@ pub enum Grip {
 pub enum Do {
     New,
     Keep,
+    Follow,
+    UseFor(bool),
     Undo,
     Edit(String),
     Copy(String),
@@ -273,6 +275,7 @@ impl App {
             self.trying = false;
             let n = self.cfg.theme.clone();
             self.set_theme(&n);
+            self.apply_scheme();
         }
     }
 
@@ -313,6 +316,8 @@ impl App {
 
     pub fn make(&mut self, d: Do) {
         match d {
+            Do::Follow => self.follow_system(),
+            Do::UseFor(dark) => self.use_for(dark),
             Do::Keep => self.set_theme(&self.theme.name.clone()),
             Do::Undo => self.undo_theme(),
             Do::New => self.open_maker(None),
@@ -338,8 +343,12 @@ impl App {
                 }
                 self.gallery = None;
                 self.undo_theme();
+                if !theme::is_builtin(&n) {
+                    self.relink_theme(&n, None);
+                }
                 if self.cfg.theme == n {
                     self.set_theme(if theme::is_builtin(&n) { &n } else { "wired" });
+                    self.apply_scheme();
                 }
             }
             Do::Save(sure) => return self.save_theme(sure),
@@ -401,7 +410,7 @@ impl App {
             return self.say(e);
         }
         (self.popup, self.trying) = (None, false);
-        self.set_theme(&name);
+        self.use_new_theme(&name);
         self.open_settings(crate::me::Page::Look);
     }
 
@@ -419,6 +428,7 @@ impl App {
             }
             self.gallery = None;
             self.undo_theme();
+            self.relink_theme(old, Some(&new));
             if self.cfg.theme == old {
                 self.set_theme(&new);
             }
@@ -436,7 +446,7 @@ impl App {
         match done {
             Ok(n) => {
                 self.gallery = None;
-                self.set_theme(&n);
+                self.use_new_theme(&n);
                 self.say(format!("Added {n}."));
             }
             Err(e) => self.say(e),

@@ -26,15 +26,34 @@ impl App {
         let gallery = self.gallery.as_ref().unwrap();
         let name = &self.theme.name;
         let copy = ("Copy", Act::Make(Do::Copy(name.clone())));
-        let (note, mut top) = if self.trial.is_some() {
+        let follow = self.cfg.follow_system;
+        let (note, mut top) = if self.trial.is_some() && follow {
+            let (light, dark) =
+                if width >= self.px(500.0) { ("Use for light", "Use for dark") } else { ("Light", "Dark") };
+            (
+                format!("Trying {name}"),
+                vec![
+                    ("Undo", Act::Make(Do::Undo)),
+                    (light, Act::Make(Do::UseFor(false))),
+                    (dark, Act::Make(Do::UseFor(true))),
+                ],
+            )
+        } else if self.trial.is_some() {
             (format!("Trying {name}"), vec![("Undo", Act::Make(Do::Undo)), ("Keep", Act::Make(Do::Keep))])
         } else {
             (format!("Theme   {name}"), vec![("Make", Act::Make(Do::New)), ("Paste", Act::Make(Do::Paste))])
         };
-        if width >= self.px(370.0) {
+        if width >= self.px(if follow { 610.0 } else { 370.0 }) {
             top.insert(0, copy);
         }
-        let mut rows = Vec::new();
+        let [light, dark] = &self.cfg.themes;
+        let mut rows = vec![Line {
+            text: "Follow system".into(),
+            sub: if follow { format!("Light   {light}      Dark   {dark}") } else { String::new() },
+            on: Some(follow),
+            main: Some(Act::Make(Do::Follow)),
+            ..Default::default()
+        }];
         for (n, t) in &gallery.own {
             let mut acts = Vec::new();
             if t.is_some() {
@@ -145,7 +164,7 @@ impl App {
     }
 
     pub fn preview_theme(&mut self, name: &str) {
-        if name == self.cfg.theme {
+        if !self.cfg.follow_system && name == self.cfg.theme {
             return self.undo_theme();
         }
         match theme::load(name) {
@@ -162,6 +181,7 @@ impl App {
         if let Some(t) = self.trial.take() {
             self.theme = t;
             self.restyle();
+            self.apply_scheme();
         }
     }
 
@@ -173,5 +193,60 @@ impl App {
             }
             self.undo_theme();
         }
+    }
+}
+
+impl App {
+    pub(super) fn follow_system(&mut self) {
+        self.cfg.follow_system = !self.cfg.follow_system;
+        self.system_dark = None;
+        self.undo_theme();
+        self.cfg.save();
+    }
+
+    pub fn system_scheme(&mut self, dark: Option<bool>) {
+        if self.cfg.follow_system {
+            self.system_dark = dark;
+            self.apply_scheme();
+        }
+    }
+
+    pub(super) fn apply_scheme(&mut self) {
+        if self.trying || self.trial.is_some() || !self.cfg.follow_system {
+            return;
+        }
+        if let Some(dark) = self.system_dark {
+            let name = &self.cfg.themes[dark as usize];
+            if name != &self.cfg.theme {
+                self.set_theme(&name.clone());
+            }
+        }
+    }
+
+    pub(super) fn use_for(&mut self, dark: bool) {
+        let name = self.theme.name.clone();
+        self.cfg.themes[dark as usize] = name.clone();
+        self.cfg.save();
+        if self.system_dark.is_none() {
+            self.set_theme(&name);
+        } else {
+            self.undo_theme();
+        }
+    }
+
+    pub(super) fn use_new_theme(&mut self, name: &str) {
+        if let Some(dark) = self.system_dark.filter(|_| self.cfg.follow_system) {
+            self.cfg.themes[dark as usize] = name.into();
+        }
+        self.set_theme(name);
+    }
+
+    pub(super) fn relink_theme(&mut self, old: &str, new: Option<&str>) {
+        for (name, fallback) in self.cfg.themes.iter_mut().zip(["page", "wired"]) {
+            if name == old {
+                *name = new.unwrap_or(fallback).into();
+            }
+        }
+        self.cfg.save();
     }
 }

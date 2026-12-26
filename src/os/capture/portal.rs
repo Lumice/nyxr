@@ -1,5 +1,8 @@
-//! A private connection for one share. The portal sends replies directly to
-//! this connection. Closing it also cancels a picker left open on hangup.
+//! Each share and each settings subscription has a private bus. Closing it
+//! also cancels a picker left open on hangup.
+
+mod scheme;
+pub use scheme::watch_scheme;
 
 use super::{find, library, Ptr, Res};
 use std::ffi::{c_char, CStr, CString};
@@ -15,6 +18,7 @@ const FAILED: &str = "The desktop portal couldn't share a screen. Check xdg-desk
 
 pub struct Portal {
     bus: Ptr,
+    fd: unsafe extern "C" fn(Ptr) -> i32,
     close: unsafe extern "C" fn(Ptr) -> Ptr,
     call: unsafe extern "C" fn(Ptr, Text, Text, Text, Text, Ptr, *mut Ptr, Text, ...) -> i32,
     process: unsafe extern "C" fn(Ptr, *mut Ptr) -> i32,
@@ -67,6 +71,7 @@ impl Portal {
             let mut p = Self {
                 bus: null_mut(),
                 session: CString::default(),
+                fd: find(l, "sd_bus_get_fd")?,
                 close: find(l, "sd_bus_flush_close_unref")?,
                 call: find(l, "sd_bus_call_method")?,
                 process: find(l, "sd_bus_process")?,

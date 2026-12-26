@@ -703,6 +703,9 @@ impl Data {
 #[derive(Default)]
 pub struct Config {
     pub theme: String,
+    pub follow_system: bool,
+    /// Light, then dark.
+    pub themes: [String; 2],
     pub instance: String,
     pub last: Id,
     /// The channel last open in each server.
@@ -819,6 +822,11 @@ impl Config {
                 .collect(),
             keys: crate::keys::Keys::load(t.get("keys").and_then(|v| v.as_table())),
             streamer: t.get("streamer").and_then(|v| v.as_bool()).unwrap_or(false),
+            follow_system: t.get("follow_system").and_then(|v| v.as_bool()).unwrap_or(false),
+            themes: [
+                s("theme_light").unwrap_or_else(|| "page".into()),
+                s("theme_dark").unwrap_or_else(|| "wired".into()),
+            ],
             theme: s("theme").unwrap_or_else(|| "wired".into()),
             instance: s("instance").unwrap_or_else(|| "https://fluxer.com".into()),
             last: s("last_channel").and_then(|s| s.parse().ok()).unwrap_or(0),
@@ -830,6 +838,9 @@ impl Config {
     pub fn save(&self) {
         let mut t = toml::Table::new();
         t.insert("theme".into(), self.theme.clone().into());
+        t.insert("follow_system".into(), self.follow_system.into());
+        t.insert("theme_light".into(), self.themes[0].clone().into());
+        t.insert("theme_dark".into(), self.themes[1].clone().into());
         t.insert("instance".into(), self.instance.clone().into());
         t.insert("last_channel".into(), self.last.to_string().into());
         let mut c: Vec<String> = self.collapsed.iter().map(|i| i.to_string()).collect();
@@ -1001,6 +1012,7 @@ pub struct App {
     pub trying: bool,
     pub gallery: Option<Box<maker::Gallery>>,
     pub trial: Option<Rc<Theme>>,
+    pub system_dark: Option<bool>,
     /// The last click on a message: when, where, and which in a row.
     pub clicked: Option<(Instant, (i32, i32), u8)>,
     /// When a selection held at the edge scrolls on.
@@ -1257,6 +1269,7 @@ impl App {
             trying: false,
             gallery: None,
             trial: None,
+            system_dark: None,
             clicked: None,
             pull_at: None,
             area_right: Rect::default(),
@@ -1328,7 +1341,11 @@ impl App {
             b.set_metrics(Metrics::new(size, (size * 1.45).round()));
             b.set_wrap(Wrap::WordOrGlyph);
         });
+        // The desktop may switch colours in the middle of an edit.
+        let (caret, selection) = (self.ed.cursor(), self.ed.selection());
         self.set_editor(&text);
+        self.ed.set_cursor(caret);
+        self.ed.set_selection(selection);
         self.theme_time = theme_mtime(&self.cfg.theme);
         self.all();
     }
@@ -2206,6 +2223,7 @@ impl App {
 
     pub fn on_ev(&mut self, ev: Ev) {
         match ev {
+            Ev::Scheme(dark) => self.system_scheme(dark),
             Ev::Film => self.film_event(),
             Ev::Checked(r) => self.checked(r),
             Ev::Discovered(h) => {

@@ -246,6 +246,11 @@ pub fn run(path: &str) {
             }
             "travel" => a.travel(n[0] as isize),
             "theme" => a.set_theme(arg),
+            "scheme" => a.on_ev(Ev::Scheme(match arg {
+                "dark" => Some(true),
+                "light" => Some(false),
+                _ => None,
+            })),
             "focus" => a.focus(arg == "1"),
             "shot" => {
                 a.all();
