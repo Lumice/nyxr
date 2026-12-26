@@ -58,7 +58,7 @@ USERS[4]["bot"] = True
 USERS[3]["avatar"] = "a_3"
 ME = USERS[0]
 ME["nsfw_allowed"] = True
-MINE = {"bio": "Night shift at the relay.", "pronouns": None, "accent_color": 0x9cbfae, "banner": None, "traits": ["premium"]}
+MINE = {"hidden_profile_badges": ["custom:99", "partner"], "bio": "Night shift at the relay.", "pronouns": None, "accent_color": 0x9cbfae, "banner": None, "traits": ["premium"]}
 # The own profile in single servers.
 THERE = {}
 GUILDS, DMS, MSGS, READ = [], [], {}, {}
@@ -1030,6 +1030,9 @@ class H(BaseHTTPRequestHandler):
                 NOTES.pop(m[1], None)
             emit("USER_NOTE_UPDATE", {"id": m[1], "note": b["note"] or ""})
             return self.out(b"", 204)
+        if method == "POST" and path == "/users/@me/profile-badges/preview":
+            badges = [("partner", "Partner"), ("custom:81", "Night watch"), ("bug_hunter", "Bug hunter")]
+            return self.out({"own_badges": [{"key": k, "label": label, "hidden": k in MINE["hidden_profile_badges"]} for k, label in badges]})
         if method == "GET" and path == "/users/@me/connections":
             LOG.append([method, path, {"remaining": len(LINKED_ACCOUNTS)}])
             return self.out(LINKED_ACCOUNTS)

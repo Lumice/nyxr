@@ -22,6 +22,8 @@ EXPECT = {
     "connections": [r'GET /users/@me/connections .*"remaining": 2', r'PATCH /users/@me/connections/domain/test.example \{"visibility_flags": 0\}',
                     r'PATCH /users/@me/connections/domain/test.example \{"visibility_flags": 6\}', r'DELETE /users/@me/connections/bsky/did:sample ',
                     r'GET /users/@me/connections .*"remaining": 1', r'opened http://127\.0\.0\.1:\d+$'],
+    "profile-badges": [r'POST /users/@me/profile-badges/preview \{\}', r'PATCH /users/@me \{"hidden_profile_badges": \["custom:99"\]\}',
+                       r'PATCH /users/@me \{"hidden_profile_badges": \["custom:99", "custom:81"\]\}'],
     "time-zone": [r'PATCH /users/@me \{"timezone": "America/New_York", "timezone_privacy_flags": 2\}', r'PATCH /users/@me \{"timezone_privacy_flags": 0\}',
                   r'PATCH /users/@me \{"timezone": "Europe/Paris"\}', r'PATCH /users/@me \{"timezone": null\}'],
     "privacy": [r'PATCH /users/@me/settings \{"group_dm_add_permission_flags": 16\}', r'PATCH /users/@me/settings \{"bot_restricted_guilds": \["\d+"\]\}',

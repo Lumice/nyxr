@@ -257,6 +257,7 @@ pub enum Act {
     /// Asks before doing it, saying what it is.
     Sure(String, Box<Req>),
     RevokeApp(Id, bool),
+    ShowBadge(usize),
     LinkAccount(me::connections::Action),
     EndDevice(crate::devices::Action),
     Zone(me::zone::Action),
@@ -1023,6 +1024,7 @@ pub struct App {
     pub confirmed: Option<crate::net::verify::Pass>,
     pub zone_pending: Option<Instant>,
     pub grants: Option<Result<Vec<me::apps::Grant>, String>>,
+    pub profile_badges: Option<Result<me::badges::List, String>>,
     pub connections: Option<Result<Vec<me::connections::Link>, String>>,
     pub people: Option<People>,
     pub search: Option<Search>,
@@ -1282,6 +1284,7 @@ impl App {
             confirmed: None,
             zone_pending: None,
             grants: None,
+            profile_badges: None,
             connections: None,
             search: None,
             forum: None,
@@ -2285,6 +2288,7 @@ impl App {
                 self.zone_pending = None;
                 self.devices = None;
                 self.grants = None;
+                self.profile_badges = None;
                 self.connections = None;
                 self.net.disconnected();
                 self.offline = None;
@@ -2689,6 +2693,14 @@ impl App {
                     self.all();
                 }
             }
+            Ev::ProfileBadges(r) => {
+                if matches!(self.popup, Some(Popup::Settings { page: me::Page::ProfileBadges, .. }))
+                    && !self.cfg.streamer
+                {
+                    self.profile_badges = Some(r);
+                    self.all();
+                }
+            }
             Ev::Apps(r) => {
                 if matches!(self.popup, Some(Popup::Settings { page: me::Page::Apps, .. })) {
                     self.grants = Some(r);
@@ -2957,6 +2969,7 @@ impl App {
                 (self.popup, self.under) = (None, None);
                 (self.edits, self.devices) = (None, None);
                 (self.confirmed, self.grants, self.connections) = (None, None, None);
+                self.profile_badges = None;
                 self.zone_pending = None;
                 (self.favs, self.fav_next) = (Vec::new(), None);
                 (self.search, self.forum, self.sel, self.picks, self.comp, self.flash) =
@@ -3659,6 +3672,7 @@ impl App {
             Act::EndDevice(action) => self.end_device(action),
             Act::Zone(action) => self.edit_zone(action),
             Act::LinkAccount(action) => self.link_account(action),
+            Act::ShowBadge(i) => self.profile_badges(Some(i)),
             Act::RevokeApp(id, confirmed) => self.revoke_app(id, confirmed),
             Act::Sure(what, r) => {
                 let (x, y) = self.mouse;
@@ -3720,6 +3734,7 @@ impl App {
                 self.zone_pending = None;
                 self.devices = None;
                 self.grants = None;
+                self.profile_badges = None;
                 self.connections = None;
                 let _ = std::fs::remove_file(token_path());
                 crate::compose::forget_saved();
@@ -3932,6 +3947,9 @@ impl App {
         if matches!(self.popup, Some(Popup::Settings { page: me::Page::Apps | me::Page::Connections, .. })) {
             self.grants = None;
             self.connections = None;
+        }
+        if matches!(self.popup, Some(Popup::Settings { page: me::Page::ProfileBadges, .. })) {
+            self.profile_badges = None;
         }
         if let Some(Popup::Picker { .. }) = self.popup.take() {
             // The grids hold hundreds of glyphs and previews.

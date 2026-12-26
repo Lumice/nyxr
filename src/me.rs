@@ -14,6 +14,7 @@ use cosmic_text::{Action, Attrs, Buffer, Edit, Editor, Family, Metrics, Motion, 
 use serde_json::{json, Value};
 
 pub mod apps;
+pub mod badges;
 pub mod connections;
 mod privacy;
 mod status;
@@ -31,6 +32,7 @@ pub enum Page {
     Privacy,
     Account,
     Apps,
+    ProfileBadges,
     Connections,
     About,
     /// The own profile in one server.
@@ -247,6 +249,10 @@ impl App {
         }
         if page == Page::Voice {
             self.find_devices();
+        }
+        self.profile_badges = None;
+        if page == Page::ProfileBadges {
+            self.profile_badges(None);
         }
         self.connections = None;
         if page == Page::Connections && !self.cfg.streamer && self.d.me.claimed != Some(false) {
@@ -660,6 +666,7 @@ impl App {
                 }
             }
             Page::Apps => return self.apps_listing(),
+            Page::ProfileBadges => return self.badge_listing(),
             Page::Connections => return self.connections_listing(),
             Page::Account => {
                 let id = self.d.me.id.to_string();
@@ -710,7 +717,7 @@ impl App {
     pub fn settings_view(&mut self, cv: &mut Canvas, page: Page, scroll: f32) -> f32 {
         let on = |p| {
             p == page
-                || p == Page::Profile && matches!(page, Page::Here(_))
+                || p == Page::Profile && matches!(page, Page::Here(_) | Page::ProfileBadges)
                 || p == Page::Account && matches!(page, Page::Apps | Page::Connections)
         };
         let tabs = PAGES.iter().map(|&(s, p)| (s, Act::Settings(p), on(p))).collect();
@@ -784,6 +791,8 @@ impl App {
         if local {
             let b = Rect::new(view.x, y, self.px(140.0), self.px(30.0));
             self.button_in(cv, view, b, "Local time", Act::Zone(zone::Action::Open));
+            let b = Rect::new(b.right(), y, self.px(100.0), b.h);
+            self.button_in(cv, view, b, "Badges", Act::Settings(Page::ProfileBadges));
             y += self.px(34.0);
         }
         y += gap;

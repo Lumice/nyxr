@@ -223,6 +223,7 @@ pub enum Ev {
     /// Where the account is signed in.
     SignedIn(Res<Vec<crate::devices::Device>>),
     Apps(Res<Vec<crate::me::apps::Grant>>),
+    ProfileBadges(Res<crate::me::badges::List>),
     Connections(Res<Vec<crate::me::connections::Link>>),
     /// The own profile in a server, and what to say about it.
     MineHere(Id, Res<Box<crate::here::Mine>>, &'static str),
