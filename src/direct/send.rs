@@ -25,7 +25,7 @@ impl Data {
 }
 
 impl Http {
-    fn open_direct(&self, user: Id) -> Result<Box<Channel>, String> {
+    pub(crate) fn open_direct(&self, user: Id) -> Result<Box<Channel>, String> {
         let b = self.call("POST", "/users/@me/channels", Some(json!({"recipient_id": user.to_string()})))?;
         serde_json::from_slice::<Box<Channel>>(&b)
             .ok()

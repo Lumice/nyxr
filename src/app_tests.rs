@@ -753,6 +753,23 @@ fn pins_leave_with_their_channel() {
 }
 
 #[test]
+fn forwarding_rechecks_a_destination_when_its_age_gate_changes() {
+    use crate::forward::Dest;
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.act(Act::Forward(1000));
+    d.a.act(Act::ForwardPick(Dest::Channel(RANDOM)));
+    d.a.d.channels.get_mut(&RANDOM).unwrap().nsfw_override = Some(true);
+    let nonce = d.a.nonce;
+    d.a.act(Act::ForwardSend);
+    assert_eq!(d.a.nonce, nonce);
+    assert!(matches!(d.a.popup, Some(Popup::Forward(_))));
+    d.a.act(Act::ForwardPick(Dest::Channel(RANDOM)));
+    d.paint();
+    assert!(!d.a.hits.iter().any(|h| matches!(h.act, Act::ForwardPick(Dest::Channel(RANDOM)))));
+}
+
+#[test]
 fn profile_messages_are_private_and_stop_when_blocked() {
     let mut d = desk();
     d.open(GENERAL, 990..1001);
