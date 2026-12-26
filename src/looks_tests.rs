@@ -198,3 +198,17 @@ fn a_long_menu_scrolls_without_squeezing_its_rows_together() {
     let last = d.a.hits.iter().find(|h| matches!(h.act, Act::Open(39))).unwrap();
     assert!(last.r.h >= d.a.px(20.0));
 }
+
+#[test]
+fn empty_picker_explains_the_blank_grid() {
+    let mut d = desk();
+    d.a.resize(800, 600, 1.0);
+    for tab in [Tab::Emoji, Tab::Stickers, Tab::Gifs, Tab::Favs] {
+        d.a.popup = Some(Popup::Picker { tab, q: "nothingmatches".into(), react: None, scroll: 0.0 });
+        d.a.all();
+        d.paint();
+        // The middle of the grid should have text even when there are no cells.
+        let middle = &d.px.as_chunks::<800>().0[260..360];
+        assert!(middle.iter().any(|row| row[440..660].iter().any(|&p| p != row[400])));
+    }
+}

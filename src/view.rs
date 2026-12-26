@@ -3817,7 +3817,26 @@ impl App {
             self.centre(cv, s, b, Face::Small, col);
             room -= bw + p;
         }
-        self.txt(cv, &note, grid.x, r.bottom() - foot / 2 - self.px(3.0), room, Face::Small, c.muted);
+        if total == 0 {
+            let old = cv.push_clip(grid);
+            let loading = matches!(tab, Tab::Favs | Tab::Gifs) && self.grid_busy;
+            let hint = match tab {
+                _ if loading => "",
+                _ if !q.trim().is_empty() => "Try a shorter search.",
+                Tab::Favs => "Right-click a GIF to add it here.",
+                _ => "",
+            };
+            let gap = self.px(24.0);
+            let pair = !hint.is_empty() && grid.h >= gap * 2;
+            let title = if pair { Rect { h: grid.h - gap, ..grid } } else { grid };
+            self.centre(cv, &note, title, Face::Name, c.text);
+            if pair {
+                self.centre(cv, hint, Rect { y: title.y + gap, ..title }, Face::Small, c.muted);
+            }
+            cv.clip = old;
+        } else {
+            self.txt(cv, &note, grid.x, r.bottom() - foot / 2 - self.px(3.0), room, Face::Small, c.muted);
+        }
         let max = (total - grid.h).max(0) as f32;
         if tab == Tab::Favs && self.fav_next.is_some() && !self.grid_busy && scroll > max - 2.0 * grid.h as f32 {
             // The popup is out of `self` while it is drawn.
