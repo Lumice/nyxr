@@ -204,6 +204,7 @@ pub enum Act {
     StatusEmoji,
     AskLogout,
     Switcher,
+    Command(crate::keys::Cmd),
     Close,
     Attach,
     Unattach(usize),
@@ -370,7 +371,7 @@ pub const TOAST: Duration = Duration::from_secs(6);
 
 pub enum Popup {
     Picker { tab: Tab, q: String, react: Option<Id>, scroll: f32 },
-    Switcher { q: String, sel: usize },
+    Switcher { q: String, sel: usize, items: Vec<crate::switcher::Choice> },
     Forward(Box<crate::forward::Forward>),
     Audience { scroll: f32 },
     Topic { scroll: f32 },
@@ -3323,6 +3324,9 @@ impl App {
                     }
                 }
             }
+            Act::Open(c) if matches!(self.popup, Some(Popup::Switcher { .. })) && !self.d.sees(c) => {
+                self.say("That channel is no longer available.");
+            }
             Act::Open(c) => self.open(c),
             Act::Collapse(c) => {
                 if !self.cfg.collapsed.remove(&c) {
@@ -3577,7 +3581,15 @@ impl App {
             }
             Act::Theme(n) => self.set_theme(&n),
             Act::Make(d) => self.make(d),
-            Act::Switcher => self.popup = Some(Popup::Switcher { q: String::new(), sel: 0 }),
+            Act::Switcher => {
+                self.under = None;
+                let items = crate::switcher::choices(&self.d, &self.trail, self.chan, "");
+                self.popup = Some(Popup::Switcher { q: String::new(), sel: 0, items });
+            }
+            Act::Command(cmd) => {
+                self.popup = None;
+                self.run_command(cmd);
+            }
             Act::Close => self.close(),
             Act::Do(r) => self.request(*r),
             Act::Sure(what, r) => {
@@ -4570,9 +4582,10 @@ impl App {
                 *scroll = 0.0;
             }
             Some(Popup::Places(p)) => p.paste(&line),
-            Some(Popup::Switcher { q, sel }) => {
+            Some(Popup::Switcher { q, sel, items }) => {
                 *q += &line;
                 *sel = 0;
+                *items = crate::switcher::choices(&self.d, &self.trail, self.chan, q);
             }
             Some(Popup::Forward(f)) => f.paste(&t),
             Some(Popup::Picker { q, .. }) => {
@@ -4621,10 +4634,6 @@ impl App {
         if e.k == K::Esc {
             return self.close();
         }
-        let hits = match &self.popup {
-            Some(Popup::Switcher { q, .. }) => self.switch_items(q),
-            _ => vec![],
-        };
         if e.ctrl && e.k == K::Char && e.text.eq_ignore_ascii_case("v") {
             return self.paste();
         }
@@ -4673,19 +4682,19 @@ impl App {
             return self.all();
         }
         match &mut self.popup {
-            Some(Popup::Switcher { q, sel }) => match e.k {
+            Some(Popup::Switcher { q, sel, items }) => match e.k {
                 K::Up => *sel = sel.saturating_sub(1),
-                K::Down => *sel = (*sel + 1).min(hits.len().saturating_sub(1)),
+                K::Down => *sel = (*sel + 1).min(items.len().saturating_sub(1)),
                 K::Enter => {
-                    if let Some(c) = hits.get(*sel) {
-                        let c = *c;
-                        return self.open(c);
+                    if let Some(choice) = items.get(*sel).copied() {
+                        return self.act(choice.act());
                     }
                 }
-                _ => {
-                    edit_line(q, &e);
+                _ if edit_line(q, &e) => {
                     *sel = 0;
+                    *items = crate::switcher::choices(&self.d, &self.trail, self.chan, q);
                 }
+                _ => {}
             },
             Some(Popup::Ask(a)) => {
                 if e.k == K::Enter {
@@ -4713,25 +4722,6 @@ impl App {
             self.search_at = Some(Instant::now() + Duration::from_millis(350));
         }
         self.all();
-    }
-
-    /// Channels matching a switcher query, most recently active first.
-    pub fn switch_items(&self, q: &str) -> Vec<Id> {
-        let q = q.trim().trim_start_matches(['#', '@']).to_lowercase();
-        let mut v: Vec<(bool, std::cmp::Reverse<Id>, Id)> = self
-            .d
-            .channels
-            .values()
-            .filter(|c| c.has_text() || c.is_forum())
-            .filter_map(|c| {
-                let n = self.d.chan_name(c.id).to_lowercase();
-                let g = self.d.guild(c.guild_id).map(|g| g.name.to_lowercase()).unwrap_or_default();
-                let all = q.split_whitespace().all(|w| n.contains(w) || g.contains(w));
-                all.then_some((!n.starts_with(&q), std::cmp::Reverse(c.last_message_id), c.id))
-            })
-            .collect();
-        v.sort_unstable();
-        v.into_iter().map(|t| t.2).take(12).collect()
     }
 
     // ---- time ----

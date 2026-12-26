@@ -68,6 +68,7 @@ mod sounds;
 mod stage;
 mod stickers;
 mod streamer;
+mod switcher;
 mod syntax;
 mod system;
 mod talk;

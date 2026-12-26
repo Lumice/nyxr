@@ -30,7 +30,7 @@ pub enum Page {
     Here(Id),
 }
 
-const PAGES: [(&str, Page); 9] = [
+pub(crate) const PAGES: [(&str, Page); 9] = [
     ("Profile", Page::Profile),
     ("Status", Page::Status),
     ("Look", Page::Look),

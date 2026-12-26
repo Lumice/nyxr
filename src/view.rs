@@ -3100,7 +3100,7 @@ impl App {
     fn draw_popup(&mut self, cv: &mut Canvas, mut p: Popup) -> Popup {
         match &mut p {
             Popup::Menu { x, y, items } => self.menu_view(cv, *x, *y, items),
-            Popup::Switcher { q, sel } => self.switcher_view(cv, q, *sel),
+            Popup::Switcher { q, sel, items } => self.switcher_view(cv, q, *sel, items),
             Popup::Forward(f) => self.forward_view(cv, f),
             Popup::Audience { scroll } => self.audience_view(cv, scroll),
             Popup::Gate(id, scope, _) => self.gate_view(cv, *id, *scope),
@@ -3660,38 +3660,48 @@ impl App {
         (Rect::new((self.size.0 - w) / 2, y, w, h), first..first + shown)
     }
 
-    fn switcher_view(&mut self, cv: &mut Canvas, q: &str, sel: usize) {
+    fn switcher_view(&mut self, cv: &mut Canvas, q: &str, sel: usize, items: &[crate::switcher::Choice]) {
+        use crate::switcher::Choice;
         let t = self.theme.clone();
         let c = &t.colors;
-        let items = self.switch_items(q);
         let rh = self.px(32.0);
         let (p, fh) = (self.px(12.0), self.px(36.0));
         let (r, rows) = self.result_panel(items.len(), sel, fh + 3 * p, rh);
         let w = r.w;
         self.panel(cv, r);
-        self.field(cv, Rect::new(r.x + p, r.y + p, w - 2 * p, fh), q, "Find a channel or person");
+        self.field(cv, Rect::new(r.x + p, r.y + p, w - 2 * p, fh), q, "Channels, people, settings or >commands");
         let mut y = r.y + 2 * p + fh;
         if items.is_empty() {
             self.txt(cv, "No matches. Try a shorter name.", r.x + 2 * p, y + rh / 2, w, Face::Ui, c.muted);
         }
         for i in rows {
-            let id = items[i];
+            let choice = items[i];
             let row = Rect::new(r.x + p, y, w - 2 * p, rh);
             let on = i == sel;
             if on || self.hot(&row) {
                 cv.rrect(row, self.px(t.shape.radius as f32), if on { c.selected } else { c.hover });
             }
-            let ch = self.d.channels.get(&id).cloned().unwrap_or_default();
-            let name = self.d.chan_name(id);
+            let (mark, name, about) = match choice {
+                Choice::Channel(id) if self.d.sees(id) => {
+                    let ch = &self.d.channels[&id];
+                    let server = self.d.guild(ch.guild_id).map(|g| g.name.clone()).unwrap_or_default();
+                    (ch.mark(), self.d.chan_name(id), server)
+                }
+                Choice::Channel(_) => ("", "Unavailable".into(), String::new()),
+                Choice::Settings(name, _) => ("", name.into(), "Settings".into()),
+                Choice::Command(cmd) => {
+                    let key = self.cfg.keys.of(cmd).map_or_else(|| "Command".into(), |k| k.to_string());
+                    (">", crate::keys::label(cmd).into(), key)
+                }
+            };
             let col = if on { c.selected_text } else { c.text };
             let sign = Rect::new(row.x + p, y, self.px(8.0), rh);
-            self.mark_txt(cv, ch.mark(), sign, if on { col } else { c.faint });
+            self.mark_txt(cv, mark, sign, if on { col } else { c.faint });
             let tx = sign.right() + self.px(4.0);
-            let g = self.d.guild(ch.guild_id).map(|g| g.name.clone()).unwrap_or_default();
-            let gw = self.tw(&g, Face::Small).min(w / 3);
+            let gw = self.tw(&about, Face::Small).min(w / 3);
             self.txt(cv, &name, tx, row.y + rh / 2, row.right() - gw - 2 * p - tx, Face::Name, col);
-            self.txt(cv, &g, row.right() - gw - p, row.y + rh / 2, gw, Face::Small, if on { col } else { c.muted });
-            self.on(row, Act::Open(id));
+            self.txt(cv, &about, row.right() - gw - p, row.y + rh / 2, gw, Face::Small, if on { col } else { c.muted });
+            self.on(row, choice.act());
             y += rh;
         }
     }

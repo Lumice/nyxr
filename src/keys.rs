@@ -49,7 +49,7 @@ const MAC: bool = cfg!(target_os = "macos");
 
 /// Each command: its name in config.toml, what it is called, and its keys as shipped.
 const CMDS: [(Cmd, &str, &str, &str); N] = [
-    (Cmd::Find, "find", "Find a channel", "ctrl+k"),
+    (Cmd::Find, "find", "Find channels and commands", "ctrl+k"),
     (Cmd::Inbox, "inbox", "Inbox", "ctrl+shift+i"),
     (Cmd::Search, "search", "Search messages", "ctrl+f"),
     (Cmd::People, "members", "Member list", "ctrl+shift+u"),
@@ -271,7 +271,7 @@ impl Keys {
     }
 }
 
-fn label(cmd: Cmd) -> &'static str {
+pub(crate) fn label(cmd: Cmd) -> &'static str {
     CMDS[cmd as usize].2
 }
 
@@ -279,6 +279,10 @@ impl App {
     /// Does what a shortcut asks for, and says whether the key was used up.
     pub fn shortcut(&mut self, e: &KeyIn) -> bool {
         let Some(cmd) = Combo::of(e).and_then(|c| self.cfg.keys.cmd(c)) else { return false };
+        self.run_command(cmd)
+    }
+
+    pub fn run_command(&mut self, cmd: Cmd) -> bool {
         match cmd {
             // Where they mean nothing, the keys are left to whatever has the focus.
             Cmd::Mute | Cmd::Deafen if self.voice.call.is_none() => return false,

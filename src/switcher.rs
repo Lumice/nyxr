@@ -1,0 +1,177 @@
+//! Ctrl+K. Keep only the best few matches, and only while the window is open.
+
+use crate::app::{Act, Data};
+use crate::keys::{self, Cmd};
+use crate::me::{Page, PAGES};
+use crate::model::Id;
+use std::cmp::Reverse;
+use std::collections::HashMap;
+
+const LIMIT: usize = 12;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Choice {
+    Channel(Id),
+    Settings(&'static str, Page),
+    Command(Cmd),
+}
+
+impl Choice {
+    pub fn act(self) -> Act {
+        match self {
+            Self::Channel(id) => Act::Open(id),
+            Self::Settings(_, page) => Act::Settings(page),
+            Self::Command(cmd) => Act::Command(cmd),
+        }
+    }
+}
+
+fn keywords(page: Page) -> &'static str {
+    match page {
+        Page::Profile | Page::Here(_) => "avatar picture banner bio name pronouns",
+        Page::Status => "away busy invisible online custom",
+        Page::Look => "theme colours colors appearance zoom size font text icons animation motion emoji reactions",
+        Page::Alerts => "sounds volume calls messages alerts",
+        Page::Voice => "audio microphone mic speakers input output push to talk noise echo",
+        Page::Keys => "keyboard shortcuts keybinds hotkeys",
+        Page::Privacy => "streamer mode friend requests direct messages",
+        Page::Account => "devices sessions sign out logout",
+        Page::About => "version updates",
+    }
+}
+
+// Order by quality of match, then recent visits and activity. The final ID
+// keeps equal matches in a stable order even if the channel map changes.
+type Rank = (u8, Reverse<usize>, Reverse<Id>, Id);
+
+pub fn choices(d: &Data, trail: &[Id], here: Id, q: &str) -> Vec<Choice> {
+    let q = q.trim().to_lowercase();
+    let prefix = q.chars().next();
+    let q = q.trim_start_matches(['#', '@', '>']).trim();
+    let words: Vec<_> = q.split_whitespace().collect();
+    let mut best: Vec<(Rank, Choice)> = Vec::with_capacity(LIMIT + 1);
+    let mut add = |rank, choice| {
+        if best.len() == LIMIT && best[LIMIT - 1].0 <= rank {
+            return;
+        }
+        if let Choice::Channel(id) = choice {
+            if !d.sees(id) {
+                return;
+            }
+        }
+        let at = best.partition_point(|v| v.0 <= rank);
+        best.insert(at, (rank, choice));
+        best.truncate(LIMIT);
+    };
+
+    if prefix != Some('>') {
+        let mut usage = HashMap::new();
+        // Reuse the bounded back/forward trail. No extra history on disk.
+        for (i, &id) in trail.iter().enumerate() {
+            let count = usage.entry(id).or_insert((0, 0));
+            count.0 += 1;
+            count.1 = i + 1;
+        }
+        let guilds: HashMap<_, _> =
+            d.guilds.iter().filter(|_| !q.is_empty()).map(|g| (g.id, g.name.to_lowercase())).collect();
+        for c in d.channels.values() {
+            if !(c.has_text() || c.is_forum()) || prefix == Some('@') && !c.is_dm() || prefix == Some('#') && c.is_dm()
+            {
+                continue;
+            }
+            let (visits, last) = usage.get(&c.id).copied().unwrap_or_default();
+            let (quality, score) = if q.is_empty() {
+                (u8::from(c.id == here), last)
+            } else {
+                let name = if c.name.is_empty() { d.chan_name(c.id).to_lowercase() } else { c.name.to_lowercase() };
+                let guild = guilds.get(&c.guild_id);
+                let found = |w: &&str| {
+                    name.contains(*w)
+                        || guild.is_some_and(|g| g.contains(*w))
+                        || c.is_dm() && c.recipients.iter().any(|u| u.username.to_lowercase().contains(*w))
+                };
+                if !words.iter().all(found) {
+                    continue;
+                }
+                let quality = if name == q {
+                    0
+                } else if name.starts_with(q) {
+                    1
+                } else {
+                    3
+                };
+                (quality, visits * 16 + last)
+            };
+            add((quality, Reverse(score), Reverse(c.last_message_id), c.id), Choice::Channel(c.id));
+        }
+    }
+    if prefix == Some('>') || !q.is_empty() && !matches!(prefix, Some('#' | '@')) {
+        let mut tool = |name: &str, extra: &str, choice| {
+            let name = name.to_lowercase();
+            let settings = matches!(choice, Choice::Settings(..));
+            let in_title = |s: &str| name.contains(s) || settings && "settings".contains(s);
+            if words.iter().all(|w| in_title(w) || extra.contains(w)) {
+                let quality = if name == q {
+                    0
+                } else if name.starts_with(q) {
+                    2
+                } else {
+                    4
+                };
+                add((quality, Reverse(0), Reverse(0), 0), choice);
+            }
+        };
+        for cmd in [
+            Cmd::Inbox,
+            Cmd::Search,
+            Cmd::NextUnread,
+            Cmd::PrevUnread,
+            Cmd::FirstUnread,
+            Cmd::Saved,
+            Cmd::Gifs,
+            Cmd::Emoji,
+            Cmd::Back,
+            Cmd::Forward,
+        ] {
+            let extra = if cmd == Cmd::Inbox { "mentions bookmarks" } else { "" };
+            tool(keys::label(cmd), extra, Choice::Command(cmd));
+        }
+        for (name, page) in PAGES {
+            tool(name, keywords(page), Choice::Settings(name, page));
+        }
+    }
+    best.into_iter().map(|(_, choice)| choice).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Channel, Guild, User};
+
+    #[test]
+    fn visits_break_ties_but_never_beat_an_exact_match() {
+        let mut d = Data::default();
+        for (id, name) in [(1, "garden"), (2, "gardening"), (3, "garden")] {
+            d.channels
+                .insert(id, Channel { id, guild_id: 9, name: name.into(), last_message_id: id, ..Default::default() });
+        }
+        d.guilds.push(Guild { id: 9, name: "Night".into(), ..Default::default() });
+        let chat = Channel {
+            id: 4,
+            kind: 1,
+            recipients: vec![User { id: 5, username: "garden".into(), ..Default::default() }],
+            ..Default::default()
+        };
+        d.channels.insert(4, chat);
+        let pick = |q| choices(&d, &[1, 2, 1, 2, 3], 3, q);
+        use Choice::Channel as C;
+        assert_eq!(pick("")[..2], [C(2), C(1)]);
+        assert_eq!(pick("#garden")[..3], [C(1), C(3), C(2)]);
+        assert_eq!(pick("gar night"), [C(2), C(1), C(3)]);
+        assert_eq!(pick("@gard"), [C(4)]);
+        assert_eq!(pick(">inbox"), [Choice::Command(Cmd::Inbox)]);
+        assert_eq!(pick("settings noise"), [Choice::Settings("Voice", Page::Voice)]);
+        assert_eq!(pick("settings").len(), PAGES.len());
+        assert!(pick(">quit").is_empty());
+    }
+}
