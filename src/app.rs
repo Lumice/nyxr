@@ -2317,6 +2317,11 @@ impl App {
                     self.reply = None;
                     self.say("The message you were answering was deleted.");
                 }
+                if channel == self.chan && self.editing.is_some_and(|id| ids.contains(&id)) {
+                    self.end_edit();
+                    self.say("The message you were editing was deleted.");
+                }
+                self.pending.retain(|p| p.channel != channel || !p.edit.is_some_and(|id| ids.contains(&id)));
                 for (s, _) in lists(&mut self.search, &mut self.popup) {
                     let n = s.hits.len();
                     s.hits.retain(|m| !ids.contains(&m.id));

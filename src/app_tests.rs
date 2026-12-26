@@ -566,6 +566,20 @@ fn an_answer_to_a_deleted_message_becomes_a_message() {
 }
 
 #[test]
+fn deleting_the_message_being_edited_restores_the_draft() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1000);
+    d.said(1000, GENERAL, ME);
+    d.a.set_editor("unsent draft");
+    d.a.begin_edit(1000, "old words", vec![]);
+    assert_eq!(d.a.editing, Some(1000));
+    d.on(Ev::Delete { channel: GENERAL, ids: vec![1000] });
+    assert!(d.a.editing.is_none());
+    assert_eq!(d.a.ed_string(), "unsent draft");
+    assert!(d.a.toast.is_some());
+}
+
+#[test]
 fn an_old_read_mark_changes_nothing() {
     let mut d = desk();
     let mut m = msg(1001, GENERAL, MIRA);
