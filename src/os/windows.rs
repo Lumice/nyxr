@@ -352,9 +352,21 @@ unsafe extern "system" fn hear(w: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
     DefWindowProcW(w, m, wp, lp)
 }
 
+/// The shell reports presentation, full-screen, locked and quiet states.
+pub fn quiet() -> bool {
+    let mut state = QUNS_ACCEPTS_NOTIFICATIONS;
+    // SAFETY: a writable QUERY_USER_NOTIFICATION_STATE for the duration of the call.
+    let result = unsafe { SHQueryUserNotificationState(&mut state) };
+    result >= 0
+        && matches!(
+            state,
+            QUNS_NOT_PRESENT | QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE | QUNS_QUIET_TIME
+        )
+}
+
 /// Shows a notification until it is gone. Windows only shows
 /// them for programs with an icon next to the clock, so there is one meanwhile.
-pub fn notify(title: &str, body: &str, notice: Notice, _click: bool) -> Option<Notice> {
+pub fn notify(title: &str, body: &str, notice: Notice, _click: bool, _: bool) -> Option<Notice> {
     let win = Hidden::new()?;
     // SAFETY: plain data, a window of this thread, and a message loop for it.
     unsafe {

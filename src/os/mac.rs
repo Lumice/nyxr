@@ -19,8 +19,8 @@ use objc2_foundation::{
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNMutableNotificationContent, UNNotification, UNNotificationAction,
     UNNotificationActionOptions, UNNotificationCategory, UNNotificationCategoryOptions,
-    UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse, UNUserNotificationCenter,
-    UNUserNotificationCenterDelegate,
+    UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse, UNNotificationSound,
+    UNUserNotificationCenter, UNUserNotificationCenterDelegate,
 };
 use std::ffi::c_void;
 use std::path::PathBuf;
@@ -143,10 +143,14 @@ define_class!(
         fn shows(
             &self,
             _: &UNUserNotificationCenter,
-            _: &UNNotification,
+            notification: &UNNotification,
             done: &DynBlock<dyn Fn(UNNotificationPresentationOptions)>,
         ) {
-            done.call((UNNotificationPresentationOptions::Banner | UNNotificationPresentationOptions::List,));
+            let mut options = UNNotificationPresentationOptions::Banner | UNNotificationPresentationOptions::List;
+            if notification.request().content().sound().is_some() {
+                options |= UNNotificationPresentationOptions::Sound;
+            }
+            done.call((options,));
         }
 
         #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
@@ -200,9 +204,15 @@ pub fn hear_clicks(tx: Tx) {
     std::mem::forget(me);
 }
 
+/// Let Notification Center enforce Focus for the banner and its sound.
+/// Reading Focus status directly would require a separate user permission.
+pub fn quiet() -> bool {
+    false
+}
+
 /// Shows a notification and returns at once. The first one asks whether we may.
 /// Clicks go to where `hear_clicks` says, also after hours.
-pub fn notify(title: &str, body: &str, n: Notice, _: bool) -> Option<Notice> {
+pub fn notify(title: &str, body: &str, n: Notice, _: bool, sound: bool) -> Option<Notice> {
     if !in_app() {
         notice(title, body);
         return None;
@@ -210,16 +220,21 @@ pub fn notify(title: &str, body: &str, n: Notice, _: bool) -> Option<Notice> {
     let (title, body) = (title.to_string(), body.to_string());
     let answer = RcBlock::new(move |yes: Bool, _: *mut NSError| {
         if yes.as_bool() {
-            show(&title, &body, n);
+            show(&title, &body, n, sound);
         }
     });
-    UNUserNotificationCenter::currentNotificationCenter()
-        .requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert, &answer);
+    UNUserNotificationCenter::currentNotificationCenter().requestAuthorizationWithOptions_completionHandler(
+        UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
+        &answer,
+    );
     None
 }
 
-fn show(title: &str, body: &str, n: Notice) {
+fn show(title: &str, body: &str, n: Notice, sound: bool) {
     let c = UNMutableNotificationContent::new();
+    if sound {
+        c.setSound(Some(&UNNotificationSound::defaultSound()));
+    }
     c.setTitle(&NSString::from_str(title));
     c.setBody(&NSString::from_str(body));
     if n.chan != 0 {
@@ -462,7 +477,7 @@ mod tests {
         let quiet = UNAuthorizationOptions::Alert | UNAuthorizationOptions::Provisional;
         centre.requestAuthorizationWithOptions_completionHandler(quiet, &answer);
         assert_eq!(rx.recv_timeout(wait), Ok((true, None)));
-        show("Mira in #trails", "Which trail <is> this?", Notice { chan: 42, ..Default::default() });
+        show("Mira in #trails", "Which trail <is> this?", Notice { chan: 42, ..Default::default() }, false);
         std::thread::sleep(Duration::from_secs(3));
         let (tx, rx) = channel();
         let list = RcBlock::new(move |all: std::ptr::NonNull<NSArray<UNNotification>>| {

@@ -2887,6 +2887,7 @@ impl App {
                 }
             }
             Ev::Notice(n) => self.clicked_notice(n),
+            Ev::MessageCue(n) => self.message_cue(n),
             Ev::Launch(link) => {
                 if !link.is_empty() && self.screen == Screen::Main {
                     self.follow_link(&link);
@@ -3291,10 +3292,11 @@ impl App {
             && m.flags & (1 << 12) == 0
             && self.d.gate(chan).is_none()
         {
-            if !self.headless {
+            if self.headless {
+                self.cue(crate::voice::Cue::Message);
+            } else {
                 self.notify(&m, &c);
             }
-            self.cue(crate::voice::Cue::Message);
         }
         let mut back = false;
         if let Some(log) = self.logs.get_mut(&chan).filter(|l| l.loaded || l.loading || mine) {
@@ -3343,11 +3345,11 @@ impl App {
     /// Tells about something that is not a message.
     pub fn tell(&self, title: &str, body: &str) {
         if self.d.set.status != "dnd" {
-            self.toast(title.into(), body, 0, 0);
+            self.toast(title.into(), body, 0, 0, false);
         }
     }
 
-    fn notify(&self, m: &Message, c: &Channel) {
+    fn notify(&mut self, m: &Message, c: &Channel) {
         let who = self.d.user_name(m.author.id, m.guild_id);
         let title = match self.d.guild(c.guild_id) {
             Some(g) => format!("{who} in #{} ({})", c.name, g.name),
@@ -3355,16 +3357,19 @@ impl App {
             None => who,
         };
         let body = crate::notify::preview(&self.d, m, self.cfg.preview);
-        self.toast(title, &body, c.id, m.id);
+        let sound = self.cfg.message_sounds
+            && self.cfg.sound_volume > 0
+            && (!crate::os::SYSTEM_SOUND || self.sounds.due(crate::voice::Cue::Message, Instant::now()));
+        self.toast(title, &body, c.id, m.id, sound);
     }
 
     /// Tells about a call that rings.
     pub fn ring_notice(&self, who: &str, chan: Id) {
-        self.toast(format!("{who} is calling"), "", chan, 0);
+        self.toast(format!("{who} is calling"), "", chan, 0, false);
     }
 
     /// A desktop notification. A click opens the message or the call.
-    fn toast(&self, title: String, body: &str, chan: Id, message: Id) {
+    fn toast(&self, title: String, body: &str, chan: Id, message: Id, sound: bool) {
         if self.headless || !self.cfg.notify || self.cfg.streamer {
             return;
         }
@@ -3376,7 +3381,13 @@ impl App {
         let notice = crate::notify::Notice { account: self.d.me.id, chan, message, read: false };
         let waits = Waits::new();
         crate::net::spawn("notify", move || {
-            let clicked = crate::os::notify(&title, &body, notice, waits.is_some());
+            if crate::os::quiet() {
+                return;
+            }
+            if sound && !crate::os::SYSTEM_SOUND {
+                tx(Ev::MessageCue(notice));
+            }
+            let clicked = crate::os::notify(&title, &body, notice, waits.is_some(), sound);
             drop(waits);
             if let Some(n) = clicked.filter(|n| n.chan != 0) {
                 tx(Ev::Notice(n));

@@ -146,7 +146,24 @@ fn banner(title: &str, body: &str, n: Notice, click: bool) -> Command {
     cmd
 }
 
-pub fn notify(title: &str, body: &str, n: Notice, click: bool) -> Option<Notice> {
+/// Run only on a notification worker. Plasma and some other servers
+/// expose Inhibited. GNOME instead stores the banner preference in GSettings.
+pub fn quiet() -> bool {
+    if std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|s| s.split(':').any(|v| v.eq_ignore_ascii_case("gnome"))) {
+        if let Ok(out) =
+            Command::new("gsettings").args(["get", "org.gnome.desktop.notifications", "show-banners"]).output()
+        {
+            if out.status.success() && out.stdout.starts_with(b"false") {
+                return true;
+            }
+        }
+    }
+    super::bus::Bus::open()
+        .and_then(|b| b.boolean(c"org.freedesktop.Notifications", c"/org/freedesktop/Notifications", c"Inhibited"))
+        .unwrap_or(false)
+}
+
+pub fn notify(title: &str, body: &str, n: Notice, click: bool, _: bool) -> Option<Notice> {
     let out = banner(title, body, n, click).output().ok()?;
     match std::str::from_utf8(&out.stdout).ok()?.trim() {
         "default" => Some(n),

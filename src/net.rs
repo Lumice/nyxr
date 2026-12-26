@@ -271,6 +271,7 @@ pub enum Ev {
         large: bool,
     },
     Notice(crate::notify::Notice),
+    MessageCue(crate::notify::Notice),
     Launch(String),
     Tray(crate::os::tray::Command),
     Poll(crate::polls::News),

@@ -1476,3 +1476,17 @@ fn the_notification_menu_explains_what_will_be_inherited() {
     let Some(Popup::Menu { items, .. }) = &d.a.popup else { panic!() };
     assert!(items.iter().any(|(_, a)| matches!(a, Act::Notify(TEA, 0, crate::notify::Change::Level(3)))));
 }
+
+#[test]
+fn a_delayed_message_cue_cannot_outlive_a_change_to_quiet_or_another_account() {
+    let mut d = desk();
+    d.a.cfg.notify = true;
+    let n = crate::notify::Notice { account: ME, chan: RANDOM, message: 1001, read: false };
+    d.a.d.set.status = "dnd".into();
+    d.on(Ev::MessageCue(n));
+    d.a.d.set.status = "online".into();
+    d.on(Ev::MessageCue(crate::notify::Notice { account: MIRA, ..n }));
+    assert!(d.a.sounds.made.is_empty());
+    d.on(Ev::MessageCue(n));
+    assert_eq!(d.a.sounds.made, [crate::voice::Cue::Message]);
+}

@@ -85,6 +85,22 @@ pub struct Notice {
 }
 
 impl App {
+    /// The desktop may have taken a moment to answer.
+    pub fn message_cue(&mut self, n: Notice) {
+        if self.screen == Screen::Main
+            && self.d.me.id == n.account
+            && self.cfg.notify
+            && !self.cfg.streamer
+            && self.d.set.status != "dnd"
+            && self.d.sees(n.chan)
+            && !self.d.muted(n.chan)
+            && self.d.read_to(n.chan) < n.message
+            && !(self.focused && self.chan == n.chan)
+        {
+            self.cue(crate::voice::Cue::Message);
+        }
+    }
+
     pub fn clicked_notice(&mut self, n: Notice) {
         if self.screen != Screen::Main || n.account != self.d.me.id || !self.d.sees(n.chan) {
             return;

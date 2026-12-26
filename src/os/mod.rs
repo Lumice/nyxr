@@ -1,6 +1,9 @@
 //! Everything that depends on the system. Each one offers the same names, so the
 //! rest of nyxr doesn't ask where it runs.
 
+/// Native notification sounds follow Focus and the system volume on macOS.
+pub const SYSTEM_SOUND: bool = cfg!(target_os = "macos");
+
 mod badge;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod bus;
