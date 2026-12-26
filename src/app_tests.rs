@@ -740,6 +740,28 @@ fn profile_messages_are_private_and_stop_when_blocked() {
 }
 
 #[test]
+fn streamer_mode_hides_and_pauses_a_profile_draft() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.act(Act::Profile(MIRA));
+    d.paint();
+    d.a.typed("private draft");
+    d.paint();
+    let before = d.px.clone();
+    let nonce = d.a.nonce;
+    d.a.act(Act::Flip(me::Flip::Streamer));
+    d.paint();
+    assert!(!d.a.hits.iter().any(|h| matches!(h.act, Act::CardField | Act::CardSend)));
+    d.a.typed("invisible");
+    d.a.pasted("paste");
+    d.press_key(K::Enter, false);
+    assert_eq!(d.a.nonce, nonce);
+    d.a.act(Act::Flip(me::Flip::Streamer));
+    d.paint();
+    assert!(d.px == before);
+}
+
+#[test]
 fn streamer_shortcut_hides_open_notes_and_nicknames_without_losing_edits() {
     let mut d = desk();
     d.open(GENERAL, 990..1001);

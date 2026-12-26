@@ -5115,6 +5115,7 @@ impl App {
         match &mut self.popup {
             Some(Popup::Ask(a)) => a.q += &line,
             Some(Popup::Note(f)) => f.paste(&t),
+            Some(Popup::Profile(_)) if self.cfg.streamer => return,
             Some(Popup::Profile(Sheet { quick: Some(q), .. })) => q.paste(&t),
             Some(Popup::Case(_)) => return self.case_paste(&line),
             Some(Popup::Admin(a)) if a.page.searches() => {
