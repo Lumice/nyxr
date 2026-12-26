@@ -176,6 +176,18 @@ impl App {
         }
     }
 
+    /// Whether a link leads to a place that is already in the lists.
+    pub fn only_moves(&self, url: &str) -> bool {
+        match parse(url, &self.d.hosts) {
+            Some(Target::Dms) => true,
+            Some(Target::Guild(g)) => self.d.guild(g).is_some(),
+            Some(Target::Chan { chan, .. }) => {
+                self.d.sees(chan) && self.d.channels.get(&chan).is_some_and(|c| c.has_text() || c.is_forum())
+            }
+            _ => false,
+        }
+    }
+
     /// Asks once for threads that messages link to, so their names can show.
     pub fn links_seen<'a>(&mut self, msgs: impl Iterator<Item = &'a str>) {
         for src in msgs.filter(|s| s.contains("/channels/")) {

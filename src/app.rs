@@ -3109,6 +3109,9 @@ impl App {
                 if self.popup.is_some() {
                     return self.say("Close the dialog and open the link again.");
                 }
+                if self.only_moves(&link) {
+                    return self.follow_link(&link);
+                }
                 let items = vec![("Open this Fluxer link?".into(), Act::Url(link)), ("Cancel".into(), Act::Close)];
                 self.menu_scroll = 0.0;
                 self.popup = Some(Popup::Menu { x: self.size.0 / 3, y: self.size.1 / 3, items });

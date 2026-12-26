@@ -89,7 +89,8 @@
 - Do not disturb on your system is respected.
 - An optional tray icon, starting at login, and a count on the app icon.
 - The window comes back where it was, and starting nyxr twice shows the one that runs.
-- Fluxer links can open in nyxr, which asks first.
+- Fluxer links can open in nyxr. It goes straight to places you are in, and asks about
+  anything else.
 - Streamer mode also hides drafts, nicknames, activity and more kinds of invite links.
 - On Windows: drop files from Explorer, a real Save As dialog, and a title bar in the
   colours of the theme.

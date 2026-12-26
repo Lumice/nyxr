@@ -1795,7 +1795,7 @@ fn notice_marks_read_without_opening_or_clearing_newer_messages() {
 }
 
 #[test]
-fn desktop_launch_waits_for_confirmation_and_leaves_forms_alone() {
+fn desktop_links_move_at_once_but_ask_for_the_rest_and_leave_forms_alone() {
     let mut d = desk();
     d.open(GENERAL, 990..1001);
     d.on(Ev::Launch(String::new()));
@@ -1805,19 +1805,20 @@ fn desktop_launch_waits_for_confirmation_and_leaves_forms_alone() {
     d.a.ask_password();
     d.on(Ev::Launch(link.clone()));
     assert!(matches!(d.a.popup, Some(Popup::Verify(_))));
+    assert_eq!(d.a.chan, GENERAL);
     d.press_key(K::Esc, false);
-    d.on(Ev::Launch(link.clone()));
-    d.paint();
-    assert_eq!(d.a.chan, GENERAL);
-    d.press_key(K::Enter, false);
-    assert_eq!(d.a.chan, GENERAL);
+    d.on(Ev::Launch(link));
     assert!(d.a.popup.is_none());
-    d.on(Ev::Launch(link.clone()));
-    let Some(Popup::Menu { items, .. }) = &d.a.popup else { panic!() };
-    assert!(matches!(&items[0].1, Act::Url(u) if u == &link));
-    d.a.act(items[0].1.clone());
     assert_eq!(d.a.chan, RANDOM);
     assert_eq!(d.a.flash.map(|f| f.0), Some(984));
+
+    let person = format!("fluxer://users/{MIRA}");
+    d.on(Ev::Launch(person.clone()));
+    d.paint();
+    let Some(Popup::Menu { items, .. }) = &d.a.popup else { panic!() };
+    assert!(matches!(&items[0].1, Act::Url(u) if u == &person));
+    d.press_key(K::Enter, false);
+    assert!(d.a.popup.is_none());
 }
 
 #[test]
