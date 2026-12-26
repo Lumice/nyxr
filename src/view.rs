@@ -3153,6 +3153,7 @@ impl App {
             Popup::Movie => self.movie_large(cv),
             Popup::Ask(a) => self.ask_view(cv, a),
             Popup::Verify(f) => self.verify_view(cv, f),
+            Popup::Zone(p) => self.zone_view(cv, p),
             Popup::Note(f) => self.note_view(cv, f),
             Popup::Way(w) => self.way_view(cv, w),
             Popup::Picker { tab, q, react, scroll } => *scroll = self.picker_view(cv, *tab, q, *react, *scroll),

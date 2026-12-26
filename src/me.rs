@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 pub mod apps;
 mod privacy;
 mod status;
+pub mod zone;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Page {
@@ -727,7 +728,8 @@ impl App {
         let (gap, label, inner) = (self.px(10.0), self.px(20.0), self.px(8.0));
         let bio_h = 6 * lh + 2 * inner;
         let one = lh + 2 * inner;
-        let pics = (1 + i32::from(f.banner)) * self.px(34.0) + gap;
+        let local = f.guild == 0 && !self.cfg.streamer && f.was.may_customize(self);
+        let pics = (1 + i32::from(f.banner) + i32::from(local)) * self.px(34.0) + gap;
         let title = if f.guild == 0 { 0 } else { self.px(58.0) };
         let fields = (0..4).filter(|i| f.may[*i]).map(|i| label + gap + if i == BIO { bio_h } else { one });
         let total = title + pics + fields.sum::<i32>();
@@ -761,6 +763,11 @@ impl App {
                 let act = Act::NoPicture(which, false);
                 self.button_in(cv, view, Rect::new(b.right(), y, rw, h), "Remove", act);
             }
+            y += self.px(34.0);
+        }
+        if local {
+            let b = Rect::new(view.x, y, self.px(140.0), self.px(30.0));
+            self.button_in(cv, view, b, "Local time", Act::Zone(zone::Action::Open));
             y += self.px(34.0);
         }
         y += gap;

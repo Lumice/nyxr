@@ -963,6 +963,12 @@ impl CustomStatus {
 #[serde(default)]
 pub struct Account {
     #[serde(flatten)]
+    pub zone: crate::me::zone::Zone,
+    #[serde(deserialize_with = "nul")]
+    pub account_limited: bool,
+    #[serde(deserialize_with = "nul")]
+    pub account_tier: String,
+    #[serde(flatten)]
     pub user: User,
     #[serde(flatten)]
     pub profile: ProfileData,
