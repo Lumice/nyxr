@@ -203,6 +203,21 @@ fn selecting_table_cells_keeps_columns_and_stops_at_the_fold() {
 }
 
 #[test]
+fn copying_a_selection_respects_the_spoilers_in_each_message() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let mut m = msg(1001, GENERAL, ME);
+    m.content = "Before ||hidden <@2>|| after".into();
+    d.on(Ev::Create(Box::new(m)));
+    d.paint();
+    let r = d.a.find_text("Before").unwrap();
+    d.a.sel = d.a.passage(r.x, r.y + r.h / 2);
+    assert_eq!(d.a.selected(), "Before ▒▒▒ after");
+    d.a.revealed.insert(1001);
+    assert_eq!(d.a.selected(), format!("Before hidden @{} after", d.a.d.user_name(MIRA, TEA)));
+}
+
+#[test]
 fn show_more_anchors_the_first_line_and_lasts_for_this_visit() {
     for code in [false, true] {
         let mut d = desk();

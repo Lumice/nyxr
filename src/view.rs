@@ -2988,7 +2988,10 @@ impl App {
 
     /// Where a piece of message text is on screen, for scripts.
     pub fn find_text(&self, s: &str) -> Option<Rect> {
-        let has = |m, p| self.text_part(m, p).is_some_and(|b| text::slice(b, Cursor::new(0, 0), end_of(b)).contains(s));
+        let has = |m, p| {
+            self.text_part(m, p)
+                .is_some_and(|b| text::slice(b, Cursor::new(0, 0), end_of(b), self.revealed.contains(&m)).contains(s))
+        };
         let seen = |r: &Rect| r.y >= self.area_msgs.y && r.bottom() <= self.area_msgs.bottom();
         self.texts.iter().find(|(r, m, p)| seen(r) && has(*m, *p)).map(|t| t.0)
     }
@@ -3089,7 +3092,7 @@ impl App {
                     if !first {
                         text.push(sep);
                     }
-                    text.push_str(&text::slice(b, from, to));
+                    text.push_str(&text::slice(b, from, to, self.revealed.contains(&m.id)));
                     first = false;
                 }
             }

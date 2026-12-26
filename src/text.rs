@@ -1194,7 +1194,7 @@ fn glyphs(
 }
 
 /// The text between two places, with emoji pictures written as `:name:`.
-pub fn slice(t: &TextBlock, from: cosmic_text::Cursor, to: cosmic_text::Cursor) -> String {
+pub fn slice(t: &TextBlock, from: cosmic_text::Cursor, to: cosmic_text::Cursor, shown: bool) -> String {
     let mut out = String::new();
     for (n, line) in t.buf.lines.iter().enumerate().take(to.line + 1).skip(from.line) {
         if n > from.line {
@@ -1202,6 +1202,7 @@ pub fn slice(t: &TextBlock, from: cosmic_text::Cursor, to: cosmic_text::Cursor) 
         }
         let a = if n == from.line { from.index } else { 0 };
         let b = if n == to.line { to.index } else { usize::MAX };
+        let mut hidden = false;
         for (i, c) in line.text().char_indices().filter(|(i, _)| (a..b).contains(i)) {
             match line
                 .attrs_list()
@@ -1209,11 +1210,19 @@ pub fn slice(t: &TextBlock, from: cosmic_text::Cursor, to: cosmic_text::Cursor) 
                 .metadata
                 .checked_sub(1)
                 .and_then(|m| t.spans.get(m))
-                .map(|s| s.visible(true))
+                .map(|s| s.visible(shown))
             {
+                Some(Span::Spoiler) if !shown => {
+                    if !hidden {
+                        out.push_str("▒▒▒");
+                    }
+                    hidden = true;
+                    continue;
+                }
                 Some(Span::Emoji(e)) => out.push_str(&format!(":{}:", e.name)),
                 _ => out.push(c),
             }
+            hidden = false;
         }
     }
     out
