@@ -1461,6 +1461,25 @@ fn a_role_of_mine_calls_me() {
 }
 
 #[test]
+fn typing_in_a_tall_draft_repaints_the_visible_lines_and_count() {
+    let mut d = desk();
+    d.open(GENERAL, 970..1001);
+    d.a.d.max_message = 50;
+    d.a.set_editor(&"abc\n".repeat(9));
+    d.paint();
+    for input in ["line", " more", " than fifty characters", "\nmore lines\nhere"] {
+        d.a.typed(input);
+        assert!(d.a.dirty.y >= d.a.area_msgs.bottom());
+        d.paint();
+        let partial = d.px.clone();
+        d.a.all();
+        d.paint();
+        assert!(partial == d.px, "after typing {input:?}");
+    }
+    assert!(d.a.ed_count.is_some_and(|n| n > 50));
+}
+
+#[test]
 fn typing_repaints_just_the_editor_until_the_text_wraps() {
     let mut d = desk();
     d.open(GENERAL, 990..1001);

@@ -110,6 +110,8 @@ pub struct Cache {
     // Partial repaints still need the same click targets.
     rail_edges: edges::Edges,
     side_edges: edges::Edges,
+    /// Visible draft lines and the counter below them.
+    pub(crate) draft: Rect,
     lays: HashMap<Id, (u8, Lay, u64)>,
     heights: HashMap<Id, (u8, i32)>,
     width: i32,
@@ -1479,6 +1481,7 @@ impl App {
             .collect();
         let slow = self.d.channels.get(&self.chan).map_or(0, |c| c.rate_limit_per_user);
         let footer = Rect::new(outer.x + small, area.bottom() - foot, outer.w - 2 * small, foot);
+        self.lay.draft = vis.union(&footer);
         let mut end = self.count_view(cv, footer);
         self.slow_at = Rect::default();
         self.slow_shown = crate::compose::wait_text(self.slow_left(self.chan));
