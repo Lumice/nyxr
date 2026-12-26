@@ -322,9 +322,9 @@ impl App {
         let now = self.d.gset.get(&guild).and_then(|s| s.channel_overrides.get(&chan.to_string()));
         let now = now.and_then(|o| o.message_notifications).filter(|n| (0..=2).contains(n)).unwrap_or(3);
         let parent = self.d.channels.get(&c.parent_id);
-        let inside = if parent.is_some() { "category" } else { "server" };
+        let inside = if parent.is_some() { "Category" } else { "Server" };
         let level = parent.map_or_else(|| self.d.server_level(guild), |p| self.d.level(p));
-        let same = format!("{} from the {inside}", LEVELS[level as usize].1);
+        let same = format!("{inside} · {}", LEVELS[level as usize].1);
         let items = LEVELS
             .into_iter()
             .chain([(3, same.as_str())])

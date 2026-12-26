@@ -1221,7 +1221,7 @@ fn the_notification_menu_explains_what_will_be_inherited() {
     d.a.level_menu(GENERAL);
     let Some(Popup::Menu { items, .. }) = &d.a.popup else { panic!() };
     assert!(items.iter().any(|(s, _)| s == "Nothing (current)"));
-    assert!(items.iter().any(|(s, _)| s == "Only mentions from the category"));
+    assert!(items.iter().any(|(s, _)| s == "Category · Only mentions"));
     d.a.act(Act::GuildMenu(TEA));
     let Some(Popup::Menu { items, .. }) = &d.a.popup else { panic!() };
     assert!(items.iter().any(|(_, a)| matches!(a, Act::Notify(TEA, 0, crate::notify::Change::Level(3)))));
