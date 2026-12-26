@@ -918,6 +918,9 @@ impl App {
             for (s, act) in
                 [(Sign::Friends, Act::Friends(circle)), (Sign::Group, Act::Group(crate::group::Do::Pick(0)))]
             {
+                if s == Sign::Group && self.d.dms_disabled {
+                    continue;
+                }
                 let (w, h) = (self.sign_w(s), self.px(28.0));
                 right -= w;
                 self.sign_button(cv, Rect::new(right, (hh - h) / 2, w, h), s, act);
@@ -3180,7 +3183,7 @@ impl App {
                         act: Act::Profile(id),
                         alt: Some(Act::PersonMenu(id)),
                     });
-                    if hot && id != self.d.me.id && !self.d.blocked(id) {
+                    if hot && self.can_write_card(id) {
                         let w = self.sign_w(Sign::Message).min(tw / 2);
                         let b = Rect::new(r.right() - w, r.y, w, rh);
                         let ink = if self.hot(&b) { c.bright } else { c.accent };
@@ -3810,11 +3813,9 @@ impl App {
         let mut acts: Vec<(&str, Act)> = Vec::new();
         if user == self.d.me.id {
             acts.push(("Edit profile", Act::Settings(crate::me::Page::Profile)));
-        } else {
-            if quick {
-                let field = Rect::new(r.x + 2 * m, r.bottom() - foot + m, r.w - 4 * m, foot - buttons - m);
-                self.card_field(cv, s, field);
-            }
+        } else if quick {
+            let field = Rect::new(r.x + 2 * m, r.bottom() - foot + m, r.w - 4 * m, foot - buttons - m);
+            self.card_field(cv, s, field);
             acts.push(("Open chat", Act::Message(user)));
         }
         if !s.full {

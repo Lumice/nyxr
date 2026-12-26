@@ -47,11 +47,10 @@ impl Forward {
 }
 
 impl Data {
-    fn forward_to(&self, dest: Dest, dms_disabled: bool) -> bool {
+    fn forward_to(&self, dest: Dest) -> bool {
         match dest {
-            // Existing conversations remain available when new DMs are disabled.
             Dest::Person(u) => {
-                !dms_disabled && u != 0 && u != self.me.id && self.friends.get(&u).is_some_and(|r| r.kind == 1)
+                !self.dms_disabled && u != 0 && u != self.me.id && self.friends.get(&u).is_some_and(|r| r.kind == 1)
             }
             Dest::Channel(id) => self.channels.get(&id).is_some_and(|c| {
                 c.has_text()
@@ -94,7 +93,7 @@ impl App {
         let q = q.trim().trim_start_matches(['#', '@']).to_lowercase();
         let matches = |name: &str, more: &str| q.split_whitespace().all(|w| name.contains(w) || more.contains(w));
         let mut found: Vec<(bool, Reverse<Id>, Dest)> = Vec::new();
-        let allowed = |d| self.d.forward_to(d, self.net.http.dms_disabled);
+        let allowed = |d| self.d.forward_to(d);
         for c in self.d.channels.values().filter(|c| allowed(Dest::Channel(c.id))) {
             let name = self.d.chan_name(c.id).to_lowercase();
             let guild = self.d.guild(c.guild_id).map(|g| g.name.to_lowercase()).unwrap_or_default();
@@ -185,7 +184,7 @@ impl App {
         if f.picked.is_empty() {
             return;
         }
-        if let Some(d) = f.picked.iter().find(|d| !self.d.forward_to(**d, self.net.http.dms_disabled)) {
+        if let Some(d) = f.picked.iter().find(|d| !self.d.forward_to(**d)) {
             return self.say(format!("Remove {} before forwarding. It is no longer available.", self.dest_name(*d)));
         }
         if f.picked.iter().any(|d| matches!(d, Dest::Channel(c) if self.slow_left(*c) > 0)) {
@@ -359,11 +358,19 @@ impl App {
 fn forwarding_only_opens_new_direct_chats_when_allowed() {
     let mut d = Data::default();
     d.friends.insert(2, serde_json::from_value(json!({"id":2,"type":1})).unwrap());
-    assert!(d.forward_to(Dest::Person(2), false));
-    assert!(!d.forward_to(Dest::Person(2), true));
+    assert!(d.forward_to(Dest::Person(2)));
+    d.dms_disabled = true;
+    assert!(!d.forward_to(Dest::Person(2)));
     let dm = serde_json::from_value(json!({"id":4,"type":1,"recipients":[{"id":2}]})).unwrap();
     d.channels.insert(4, dm);
-    assert!(d.forward_to(Dest::Channel(4), true));
+    assert!(!d.forward_to(Dest::Channel(4)));
+    d.channels.get_mut(&4).unwrap().kind = 3;
+    assert!(!d.forward_to(Dest::Channel(4)));
+    d.channels.get_mut(&4).unwrap().kind = 999;
+    assert!(d.forward_to(Dest::Channel(4)));
+    d.channels.get_mut(&4).unwrap().kind = 1;
+    d.dms_disabled = false;
+    assert!(d.forward_to(Dest::Channel(4)));
     d.friends.get_mut(&2).unwrap().kind = 2;
-    assert!(!d.forward_to(Dest::Channel(4), false));
+    assert!(!d.forward_to(Dest::Channel(4)));
 }

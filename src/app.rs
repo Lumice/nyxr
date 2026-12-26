@@ -582,6 +582,7 @@ pub struct Data {
     pub max_file: u64,
     pub max_message: u64,
     pub max_group: usize,
+    pub dms_disabled: bool,
     /// Whether emoji work outside the server they belong to.
     pub global_emoji: bool,
     pub reads: HashMap<Id, (Id, u32)>,
@@ -3254,6 +3255,7 @@ impl App {
             }
             old = Data::default();
         }
+        self.d.dms_disabled = self.net.http.dms_disabled;
         self.polls.session = r.session_id;
         // After a lost connection nobody turns into a stranger.
         self.d.recent_emoji = old.recent_emoji;
@@ -4273,6 +4275,7 @@ impl App {
             }
             Act::CardField => self.card_click(),
             Act::CardSend => self.card_send(),
+            Act::Message(user) if !self.can_write_card(user) => self.say("Direct messaging is unavailable."),
             Act::Message(user) => {
                 (self.popup, self.under) = (None, None);
                 let dm = |c: &&Channel| c.kind == 1 && c.recipients.first().is_some_and(|u| u.id == user);

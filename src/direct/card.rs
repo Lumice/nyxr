@@ -37,7 +37,7 @@ impl Quick {
 
 impl App {
     pub fn can_write_card(&self, user: Id) -> bool {
-        user != 0 && user != self.d.me.id && !self.d.blocked(user) && !self.net.http.dms_disabled
+        user != 0 && user != self.d.me.id && !self.d.blocked(user) && !self.d.dms_disabled
     }
 
     pub fn card_field(&mut self, cv: &mut Canvas, s: &mut Sheet, r: Rect) {

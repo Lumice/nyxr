@@ -753,6 +753,22 @@ fn pins_leave_with_their_channel() {
 }
 
 #[test]
+fn disabled_dms_offer_neither_new_chats_nor_replies_to_existing_ones() {
+    let mut d = desk();
+    d.a.d.dms_disabled = true;
+    d.a.d.channels.insert(30, from(json!({"id":"30","type":1,"recipients":[{"id":"2"}]})));
+    d.a.d.channels.insert(31, from(json!({"id":"31","type":3})));
+    for chan in [30, 31] {
+        assert!(!d.a.can_reply_from_notice(chan));
+    }
+    assert!(!d.a.can_write_card(MIRA));
+    assert!(!d.a.person_items(MIRA).iter().any(|(_, a)| matches!(a, Act::Message(_))));
+    d.a.act(Act::Group(crate::group::Do::Pick(0)));
+    assert!(d.a.popup.is_none());
+    assert!(d.a.can_reply_from_notice(GENERAL));
+}
+
+#[test]
 fn forwarding_rechecks_a_destination_when_its_age_gate_changes() {
     use crate::forward::Dest;
     let mut d = desk();
