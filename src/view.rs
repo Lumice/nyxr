@@ -2205,7 +2205,12 @@ impl App {
         }
         let gap = self.px(4.0);
         let line = self.px(t.fonts.size * self.cfg.size(Sz::Text) * 1.45).max(1);
+        let mut bordered = false;
         for b in &blocks {
+            if bordered && matches!(b.kind, Kind::Quote | Kind::Alert(_) | Kind::Table(true)) {
+                y += gap;
+            }
+            bordered = matches!(b.kind, Kind::Quote | Kind::Alert(_) | Kind::Table(_));
             let room = long::LINES - (y - start) / line;
             if fold && room <= 0 {
                 return self.more_button(out, id, x, y, w);

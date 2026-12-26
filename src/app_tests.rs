@@ -168,6 +168,21 @@ fn finishing_a_forum_upload_keeps_files_renamed_in_the_meantime() {
 }
 
 #[test]
+fn adjacent_markdown_blocks_leave_space_between_their_borders() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let mut m = msg(1001, GENERAL, ME);
+    m.content = "> [!WARNING] High water\nStop|Distance\n---|---\nMeadow|3 km\n>>> Stay safe".into();
+    d.on(Ev::Create(Box::new(m)));
+    d.paint();
+    let at = |s| d.a.find_text(s).unwrap();
+    let pad = d.a.px(6.0);
+    assert!(at("Stop").y - pad > at("High water").bottom());
+    assert_eq!(at("Meadow").y - at("Stop").bottom(), 2 * pad - d.a.px(1.0));
+    assert!(at("Stay safe").y > at("Meadow").bottom() + pad);
+}
+
+#[test]
 fn show_more_anchors_the_first_line_and_lasts_for_this_visit() {
     for code in [false, true] {
         let mut d = desk();
