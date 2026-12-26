@@ -27,6 +27,11 @@ press 'keystroke "gen"'
 sleep 1
 press 'key code 36'
 sleep 2
+# Exercise the native menu target as well as a key equivalent.
+press 'keystroke "first"'
+press 'keystroke "a" using command down'
+press 'keystroke "replace me"'
+press 'tell process "nyxr" to click menu item "Select All" of menu "Edit" of menu bar item "Edit" of menu bar 1'
 press 'keystroke "two words gone"'
 # Option+Backspace takes a word, Cmd+Left goes to the start of the line.
 press 'key code 51 using option down'

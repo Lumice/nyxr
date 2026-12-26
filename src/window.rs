@@ -47,6 +47,8 @@ fn mac_key(mut e: KeyIn, cmd: bool) -> KeyIn {
 struct Win {
     app: App,
     win: Option<(Rc<Window>, Surface)>,
+    #[cfg(target_os = "macos")]
+    menu: Option<crate::os::mac_menu::Menu>,
     mods: ModifiersState,
     /// Damage of the previous frame, for buffers that are two frames old.
     last: Rect,
@@ -81,6 +83,8 @@ pub fn run() {
     let mut w = Win {
         app,
         win: None,
+        #[cfg(target_os = "macos")]
+        menu: None,
         mods: ModifiersState::empty(),
         last: Rect::default(),
         title: String::new(),
@@ -178,6 +182,10 @@ impl ApplicationHandler<Ev> for Win {
             .with_min_inner_size(winit::dpi::LogicalSize::new(380.0, 300.0));
         let win = Rc::new(el.create_window(crate::os::dress(attrs)).expect("could not open a window"));
         win.set_ime_allowed(true);
+        #[cfg(target_os = "macos")]
+        {
+            self.menu = crate::os::mac_menu::install(self.app.net.tx.clone());
+        }
         let ctx = softbuffer::Context::new(el.owned_display_handle()).expect("display");
         let surf = Surface::new(&ctx, win.clone()).expect("window surface");
         let s = win.inner_size();

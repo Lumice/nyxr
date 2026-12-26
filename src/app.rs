@@ -2767,6 +2767,8 @@ impl App {
             Ev::Drag(d) => self.file_drag(d),
             Ev::Misplaced(old, e) => self.misplaced(old, e),
             Ev::Preview { id, got, large } => self.previewed(id, got, large),
+            #[cfg(target_os = "macos")]
+            Ev::MacEdit(key) => self.key(KeyIn { k: K::Char, text: key.into(), ctrl: true, shift: false, alt: false }),
             Ev::OpenChannel(c) => self.open(c),
         }
     }

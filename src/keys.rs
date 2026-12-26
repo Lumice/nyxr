@@ -185,6 +185,8 @@ fn reserved(c: Combo) -> Option<&'static str> {
         return None;
     }
     match (c.k, c.ch) {
+        (K::Char, 'w') if MAC && !c.shift => Some("closing the window"),
+        (K::Char, 'm') if MAC && !c.shift => Some("minimizing the window"),
         (K::Char, 'c') => Some("copying"),
         (K::Char, 'v') => Some("pasting"),
         (K::Char, 'x') => Some("cutting"),
@@ -420,6 +422,10 @@ mod tests {
         assert_eq!(keys.cmd(both), Some(Cmd::Find));
         assert_eq!(keys.cmd(press(K::PgUp, "", true, false, false).unwrap()), None);
         assert_eq!(press(K::Char, "@", false, false, true).is_none(), MAC);
+        for key in ["m", "w"] {
+            assert_eq!(reserved(press(K::Char, key, true, false, false).unwrap()).is_some(), MAC);
+            assert!(reserved(press(K::Char, key, true, true, false).unwrap()).is_none());
+        }
         assert_eq!(reserved(press(K::Left, "", false, false, true).unwrap()).is_some(), MAC);
         assert!(reserved(press(K::Left, "", true, false, false).unwrap()).is_some());
     }

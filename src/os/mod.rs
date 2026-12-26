@@ -18,6 +18,8 @@ mod coreaudio;
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(target_os = "macos")]
+pub mod mac_menu;
+#[cfg(target_os = "macos")]
 mod mac_h264;
 #[cfg(target_os = "macos")]
 pub use mac_h264::H264;
