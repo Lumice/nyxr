@@ -1824,7 +1824,7 @@ impl App {
                 }
                 Pk::Pic(req, rad) => {
                     if let Some(Act::Film(url, _)) = &p.act {
-                        if self.film_view(cv, pr, area, url, alt.clone()) {
+                        if self.film_view(cv, pr, area, Some(url), alt.clone()) {
                             continue;
                         }
                     }
@@ -3107,6 +3107,7 @@ impl App {
             Popup::Gate(id, scope, _) => self.gate_view(cv, *id, *scope),
             Popup::Topic { scroll } => self.topic_view(cv, scroll),
             Popup::Zoom(z) => self.zoom_view(cv, z),
+            Popup::Movie => self.movie_large(cv),
             Popup::Ask(a) => self.ask_view(cv, a),
             Popup::Note(f) => self.note_view(cv, f),
             Popup::Way(w) => self.way_view(cv, w),

@@ -1,6 +1,6 @@
 //! One movie in the chat. The worker owns the reader, decoder and speakers.
 //! Only the most recent picture crosses to the window.
-use crate::app::{Act, App, Hit};
+use crate::app::{Act, App, Hit, Popup};
 use crate::canvas::with_alpha;
 use crate::icons::Sign;
 use crate::view::Face;
@@ -8,6 +8,8 @@ use crate::view::Face;
 #[derive(Clone, Copy, Debug)]
 pub enum Control {
     Toggle,
+    Large,
+    By(i64),
     Mute,
     Seek(Rect),
     Volume(Rect),
@@ -248,6 +250,9 @@ impl App {
         self.dirty = self.dirty.union(&p.area);
         if let Some(ok) = done {
             let p = self.film.take().unwrap();
+            if matches!(self.popup, Some(Popup::Movie)) {
+                self.act(Act::Close);
+            }
             if !ok {
                 self.act(self.original(&p.original, &p.url, true));
             }
@@ -264,11 +269,23 @@ impl App {
     }
 
     pub fn control_film(&mut self, control: Control) {
+        if matches!(control, Control::Large) {
+            if matches!(self.popup, Some(Popup::Movie)) {
+                return self.act(Act::Close);
+            }
+            self.over(Popup::Movie);
+            return self.all();
+        }
         let Some(p) = &mut self.film else { return };
         let mut s = p.shared.state.lock().unwrap();
         let x = self.mouse.0;
         let fraction = |r: Rect, total: i64| i64::from((x - r.x).clamp(0, r.w)) * total / i64::from(r.w.max(1));
         match control {
+            Control::Large => return,
+            Control::By(delta) => {
+                let ms = s.seek.unwrap_or(s.ms);
+                s.jump(ms + delta);
+            }
             Control::Toggle => s.paused = !s.paused,
             Control::Mute => {
                 if s.volume == 0 {
@@ -298,8 +315,21 @@ impl App {
         self.dirty = self.dirty.union(&p.area);
     }
 
-    pub fn film_view(&mut self, cv: &mut Canvas, r: Rect, area: Rect, url: &str, alt: Option<Act>) -> bool {
-        let Some(p) = self.film.as_mut().filter(|p| p.url == url) else { return false };
+    pub fn movie_large(&mut self, cv: &mut Canvas) {
+        if self.film.is_none() {
+            return;
+        }
+
+        let (w, h) = self.size;
+        let area = Rect::new(0, 0, w, h);
+        let pad = self.px(18.);
+        cv.fill(area, with_alpha(self.theme.colors.bg, 235));
+        self.film_view(cv, Rect::new(pad, 2 * pad, w - 2 * pad, h - 3 * pad), area, None, None);
+        self.cross(cv, Rect::new(w - 2 * pad, 0, 2 * pad, 2 * pad), Act::Close);
+    }
+
+    pub fn film_view(&mut self, cv: &mut Canvas, r: Rect, area: Rect, url: Option<&str>, alt: Option<Act>) -> bool {
+        let Some(p) = self.film.as_mut().filter(|p| url.is_none_or(|u| p.url == u)) else { return false };
         let visible = r.intersect(&area);
         p.area = p.area.union(&visible);
         let mut s = p.shared.state.lock().unwrap();
@@ -331,8 +361,11 @@ impl App {
         cv.fill(panel, with_alpha(c.bg, 235));
         let button = |x| Rect::new(x, bottom, side, side);
         let play = button(r.x);
-        let mute = button(r.right() - side);
+        let large = button(r.right() - side);
+        let mute = button(large.x - side);
+        let expand = if url.is_none() { Sign::Smaller } else { Sign::Larger };
         for (b, sign, act) in [
+            (large, expand, Control::Large),
             (play, if paused { Sign::PlayAudio } else { Sign::Pause }, Control::Toggle),
             (mute, if volume > 0 { Sign::Sound } else { Sign::Silent }, Control::Mute),
         ] {
@@ -358,7 +391,7 @@ impl App {
         let time = |v: i64| format!("{}:{:02}", v / 60000, v / 1000 % 60);
         let mut stamp = format!("{} / {}", time(ms), time(len));
         let mut end = mute.x;
-        if r.w > self.px(208.) {
+        if r.w > self.px(238.) {
             let width = self.px(68.).min(r.w / 5);
             let v = Rect::new(end - width - pad, bottom, width, side);
             track(cv, v, volume as i64, 100);

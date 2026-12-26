@@ -26,3 +26,26 @@ move 10 10
 wait 200
 check paused
 shot paused-dusk.png
+press Movie(Large
+wait 200
+check large
+shot large-dusk.png
+key left
+theme page
+wait 200
+shot large-page.png
+key esc
+move 10 10
+shot paused-page.png
+press Movie(Toggle
+move 10 10
+wait 300
+shot playing-page.png
+hover Movie(Toggle
+shot hover-page.png
+press Movie(Large
+key left
+key esc
+press View(Dms
+wait 300
+check left

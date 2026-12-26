@@ -384,6 +384,7 @@ pub enum Popup {
     Friends { circle: Circle, q: String, scroll: f32 },
     Menu { x: i32, y: i32, items: Vec<(String, Act)> },
     Zoom(Zoom),
+    Movie,
     Profile(Sheet),
     Settings { page: me::Page, scroll: f32 },
     Maker(Box<Maker>),
@@ -4332,6 +4333,15 @@ impl App {
 
     /// Any other key.
     pub fn plain_key(&mut self, e: KeyIn) {
+        if matches!(self.popup, Some(Popup::Movie)) {
+            use crate::film::Control;
+            match (e.k, e.text.as_str()) {
+                (K::Left, _) => return self.control_film(Control::By(-5000)),
+                (K::Right, _) => return self.control_film(Control::By(5000)),
+                (K::Char, " ") => return self.control_film(Control::Toggle),
+                _ => {}
+            }
+        }
         if self.navigate(&e) {
             return;
         }
