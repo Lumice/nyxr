@@ -1,0 +1,33 @@
+size 1180 900
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type off
+key enter
+wait 1800
+move -1 -1
+theme wired
+wait 300
+shot theme-wired.png
+theme dusk
+wait 300
+shot theme-dusk.png
+theme plain
+wait 300
+shot theme-plain.png
+theme page
+wait 300
+shot theme-page.png
+theme pitch
+wait 300
+shot theme-pitch.png
+theme beacon
+wait 300
+shot theme-beacon.png
+theme carbon
+wait 300
+shot theme-carbon.png
+theme tram
+wait 300
+shot theme-tram.png
