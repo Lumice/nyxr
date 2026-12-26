@@ -28,6 +28,52 @@ pub fn duration<'de, D: Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
     Ok(number(d)?.unwrap_or_default())
 }
 
+/// Keep spoilers out of previews, including names of hidden files.
+pub fn preview(d: &Data, m: &Message, show: bool) -> String {
+    if !show {
+        return "Sent a message".into();
+    }
+    let plain = |s: &str| crate::text::plain(s, &|span| d.mention(span, m.guild_id).0);
+    if let Some(poll) = crate::polls::brief(m) {
+        return plain(&poll);
+    }
+    if crate::system::is(m.kind) {
+        return crate::system::line(m, d, m.guild_id).into_iter().map(|r| r.text).collect();
+    }
+    let content = |text: &str, stickers: &[Emoji], files: &[Attachment], embeds: &[Embed]| {
+        let body = plain(text);
+        if !body.is_empty() {
+            return Some(body);
+        }
+        if !stickers.is_empty() {
+            let names: Vec<_> = stickers.iter().map(|s| s.name.trim()).filter(|s| !s.is_empty()).collect();
+            return Some(if names.is_empty() {
+                "Sent a sticker".into()
+            } else {
+                format!("Sticker: {}", names.join(", "))
+            });
+        }
+        if let Some(file) = files.first() {
+            if u64::from(file.media.flags) & crate::attach::SPOILER != 0 || file.filename.starts_with("SPOILER_") {
+                return Some("Sent an attachment".into());
+            }
+            return Some(format!("Attachment: {}", file.filename));
+        }
+        let embed = embeds.first()?;
+        let parts = [embed.title.trim(), embed.description.trim()];
+        let body = parts.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(": ");
+        (!body.is_empty()).then(|| plain(&body))
+    };
+    if let Some(body) = content(&m.content, &m.stickers, &m.attachments, &m.embeds) {
+        return body;
+    }
+    if let Some(s) = m.message_snapshots.first() {
+        return content(&s.content, &s.stickers, &s.attachments, &s.embeds)
+            .unwrap_or_else(|| "Forwarded a message".into());
+    }
+    "Sent a message".into()
+}
+
 /// A desktop click can arrive after signing out or even after a restart.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Notice {
@@ -294,6 +340,25 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notice_previews_respect_spoilers_and_the_preview_switch() {
+        let d = Data::default();
+        let mut m = Message::default();
+        m.attachments.push(Attachment { filename: "trail.jpg".into(), ..Default::default() });
+        assert_eq!(preview(&d, &m, true), "Attachment: trail.jpg");
+        assert_eq!(preview(&d, &m, false), "Sent a message");
+        m.attachments[0].media.flags = crate::attach::SPOILER as u32;
+        assert_eq!(preview(&d, &m, true), "Sent an attachment");
+        m.attachments.clear();
+        m.message_snapshots.push(Snapshot { content: "Tea ||secret||".into(), ..Default::default() });
+        let body = preview(&d, &m, true);
+        assert!(body.starts_with("Tea") && !body.contains("secret"));
+        m.embeds.push(Embed { title: "Meet".into(), description: "At noon".into(), ..Default::default() });
+        assert_eq!(preview(&d, &m, true), "Meet: At noon");
+        m.stickers.push(Emoji { name: "Wave".into(), ..Default::default() });
+        assert_eq!(preview(&d, &m, true), "Sticker: Wave");
+    }
 
     #[test]
     fn settings_can_be_null_or_written_as_text() {

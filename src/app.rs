@@ -14,7 +14,6 @@ use crate::me;
 use crate::model::*;
 use crate::net::{enc, At, Clip, Ev, Net, Tx};
 use crate::prefs::{self, Prefs};
-use crate::system;
 use crate::text::{self, Fonts, Span};
 use crate::theme::{self, Theme};
 use crate::threads::{self, Forum, Threads};
@@ -3133,13 +3132,20 @@ impl App {
                     1 => ping,
                     _ => false,
                 };
-        if !mine && !looking && !muted && loud && !blocked && m.flags & (1 << 12) == 0 && self.d.set.status != "dnd" {
-            if self.d.gate(chan).is_none() {
+        let alerts = self.cfg.notify && !self.cfg.streamer && self.d.set.status != "dnd";
+        if alerts
+            && !mine
+            && !looking
+            && !muted
+            && loud
+            && !blocked
+            && m.flags & (1 << 12) == 0
+            && self.d.gate(chan).is_none()
+        {
+            if !self.headless {
                 self.notify(&m, &c);
             }
-            if self.cfg.notify && !self.cfg.streamer {
-                self.cue(crate::voice::Cue::Message);
-            }
+            self.cue(crate::voice::Cue::Message);
         }
         let mut back = false;
         if let Some(log) = self.logs.get_mut(&chan).filter(|l| l.loaded || l.loading || mine) {
@@ -3198,19 +3204,7 @@ impl App {
             None if c.kind == 3 => format!("{who} in {}", self.d.chan_name(c.id)),
             None => who,
         };
-        let mut body = if let Some(b) = crate::polls::brief(m) {
-            b
-        } else if system::is(m.kind) {
-            system::line(m, &self.d, m.guild_id).into_iter().map(|r| r.text).collect()
-        } else {
-            text::plain(&m.content, &|s| self.d.mention(s, m.guild_id).0)
-        };
-        if !self.cfg.preview {
-            body = "Sent a message".into();
-        }
-        if body.is_empty() {
-            body = if m.stickers.is_empty() { "Sent an attachment" } else { "Sent a sticker" }.into();
-        }
+        let body = crate::notify::preview(&self.d, m, self.cfg.preview);
         self.toast(title, &body, c.id, m.id);
     }
 
