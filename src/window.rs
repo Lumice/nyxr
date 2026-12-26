@@ -1,6 +1,8 @@
 //! The window: turns system events into `App` calls and copies what changed to
 //! the screen. It sleeps until something happens.
 
+mod placement;
+
 use crate::app::{App, Config, KeyIn, Sz, K};
 use crate::attach::Drag;
 use crate::canvas::{Canvas, Rect};
@@ -46,6 +48,7 @@ fn mac_key(mut e: KeyIn, cmd: bool) -> KeyIn {
 
 struct Win {
     app: App,
+    placement: placement::Placement,
     notice: Option<crate::notify::Notice>,
     win: Option<(Rc<Window>, Surface)>,
     mods: ModifiersState,
@@ -81,6 +84,7 @@ pub fn run() {
     app.updates = crate::updates::Updates::start(app.cfg.auto_update);
     let mut w = Win {
         app,
+        placement: placement::Placement::load(),
         notice: None,
         win: None,
         mods: ModifiersState::empty(),
@@ -174,10 +178,7 @@ impl ApplicationHandler<Ev> for Win {
         if self.win.is_some() {
             return;
         }
-        let attrs = Window::default_attributes()
-            .with_title("nyxr")
-            .with_inner_size(winit::dpi::LogicalSize::new(1100.0, 740.0))
-            .with_min_inner_size(winit::dpi::LogicalSize::new(380.0, 300.0));
+        let attrs = self.placement.attributes(el);
         let win = Rc::new(el.create_window(crate::os::dress(attrs)).expect("could not open a window"));
         win.set_ime_allowed(true);
         let ctx = softbuffer::Context::new(el.owned_display_handle()).expect("display");
@@ -208,6 +209,9 @@ impl ApplicationHandler<Ev> for Win {
         #[cfg(windows)]
         crate::updates::exiting();
         self.app.save_drafts();
+        if let Some((win, _)) = &self.win {
+            let _ = self.placement.save(win);
+        }
         // It reads from the connection, which closes with the event loop.
         #[cfg(target_os = "linux")]
         if let Some(d) = self.dnd.take() {
