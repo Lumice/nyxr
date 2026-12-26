@@ -1,6 +1,6 @@
 # Themes
 
-![All eight themes](themes.png)
+![All the themes](themes.png)
 
 | Theme | Looks like |
 | --- | --- |
@@ -12,8 +12,19 @@
 | `beacon` | High contrast, larger type |
 | `carbon` | A typed form in blue ink on yellow paper |
 | `tram` | Bottle green enamel, cream letters, yellow signs |
+| `porcelain` | Light. Cobalt brushwork and a vermilion seal on white glaze |
+| `orchard` | Light. Green fruit crates with blackberry labels |
+| `gelato` | Light. Peach and cherry, rounded |
+| `print` | Large black type on white, high contrast |
+| `phosphor` | A green terminal with amber warnings |
+| `kiln` | Fired clay, soot and amber, with little blue light |
+| `soundings` | A deep sea chart with cyan marks and orange buoys |
+| `cabaret` | Velvet, gold leaf and theatre type |
 
-Pick one with Ctrl+T. "Make" there builds a theme from a background, a text
+Pick one with Ctrl+T. You see it at once, and then keep it or undo. **Follow system**
+uses one theme while your desktop is light and another while it is dark.
+
+"Make" there builds a theme from a background, a text
 colour and an accent, and starts with the fonts of the theme you use. The other
 colours are worked out so that everything stays readable. "Copy" puts a theme on
 the clipboard as text, and "Paste" or Ctrl+V on that page adds one from a friend.
@@ -38,5 +49,6 @@ window again.
     author_suffix = ""
 
 A font can be a list; the first one you have is used. `contrast` under `[shape]`
-is how readable the colours of roles are made, from 1 to 7. Every setting is
-listed in [themes/page.toml](../themes/page.toml).
+is how readable the colours of roles are made, from 1 to 7. `message_gap`
+is the space between two speakers, from 4 to 32. Every setting is listed in
+[themes/page.toml](../themes/page.toml).

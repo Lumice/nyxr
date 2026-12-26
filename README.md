@@ -28,9 +28,6 @@ details, and how to build it yourself.
 - **Private:** your session stays on your computer and only goes to Fluxer. nyxr adds no
   tracking
 
-Not there yet: the sound of a shared screen on macOS, files over 100 MB in the first
-message of a forum post, and signing out your other devices.
-
 | | |
 | --- | --- |
 | ![The GIF picker](docs/gifs.png) | ![A profile](docs/profile.png) |
@@ -50,9 +47,9 @@ the processor and sleeps when nothing happens.
 
 ## Themes
 
-![All eight themes](docs/themes.png)
+![All the themes](docs/themes.png)
 
-Pick one with Ctrl+T, make your own from three colours, or
+There are 16. Pick one with Ctrl+T, make your own from three colours, or
 [write one by hand](docs/themes.md).
 
 ## Contributing

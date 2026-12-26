@@ -28,6 +28,7 @@ It uses these programs when you have them:
 | `mpv` | Videos that nyxr can't play itself |
 | `kdialog` or `zenity` | Attaching and saving files |
 | `wl-clipboard` | Keeping what you copied after nyxr is closed |
+| `xclip` | Copying pictures on X11 |
 
 Calls and video need a few libraries that most desktops have. They are listed under
 [calls](calls.md#libraries-on-linux).
@@ -79,10 +80,8 @@ What is different from Linux:
   the first.
 - It needs none of the programs above. Only `mpv` is still used, when it is
   installed, for videos that nyxr can't play itself. Opus is inside the app.
-- Sharing a screen or window needs macOS 12.3 or later, and goes without its sound.
+- Sharing a screen or window needs macOS 12.3 or later, and its sound macOS 13.
   From macOS 14 the system's own picker asks what to share.
-- nyxr tells you about a new version but doesn't install it: download it and replace
-  the app.
 - Use Command instead of Ctrl. Back and forward are Cmd+[ and Cmd+]. Option moves by
   words, and Cmd+Left and Cmd+Right go to the ends of the line. Ctrl+click is a
   right-click. In `config.toml`, `ctrl` means Command.
@@ -90,6 +89,12 @@ What is different from Linux:
 - macOS asks about notifications at the first one, about the microphone in your
   first call, and about the camera and screen when you first share them. After an
   update it may ask again.
+
+## Starting and closing
+
+**Settings → Desktop** can start nyxr when you log in and keep it in the tray when you
+close the window. Both are off at first. On Linux your desktop has to offer a tray.
+Without one, the window stays in reach.
 
 ## Updates
 
@@ -100,7 +105,7 @@ hand there. Builds you compile or get from a package manager leave updates to yo
 
 When an update is ready, open **What's new** to read the changes and restart,
 or keep chatting and get the new version next time. If nyxr can't write to its
-folder, and always on macOS, it only tells you about the release.
+folder, it only tells you about the release.
 
 nyxr checks the download against a SHA-256 checksum from the same GitHub release.
 That catches damage in transit. Someone who controls the GitHub account could

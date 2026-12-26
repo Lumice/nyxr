@@ -28,15 +28,20 @@ pick again to switch devices. A lost connection turns it off. Video goes out at 
 ## Your screen
 
 In a call, choose **Share screen** on the call bar or in its menu. Pick one screen or
-window in your system's dialog. It is sent at up to 1080p and 30 frames a second. Use
+window in your system's dialog. Use
 **Stop sharing** to end it. While you share, a small picture above the call bar shows
-what the others see. It pauses while another window has the focus. If the call reconnects, choose again to resume sharing.
+what the others see. It pauses while another window has the focus. If the call
+reconnects, choose again to resume sharing.
+
+Pick the size, from 240p to 2160p, and 15, 30 or 60 frames a second before you share or
+while you do. The server may set a lower limit. More of either costs more processor
+time and bandwidth.
 
 | System | Needs | Sound of your other apps |
 | --- | --- | --- |
 | Linux | The ScreenCast portal and PipeWire | With WirePlumber, `pw-dump` and `pw-record` |
 | Windows | Windows 10 version 1903 or later | Windows 11 or Server 2022 |
-| macOS | macOS 12.3 or later | Not yet |
+| macOS | macOS 12.3 or later | macOS 13 or later |
 
 **Include sound from other apps** sends everything your other apps play, not only the
 window you picked, and never the call itself. You can turn it off without stopping the
