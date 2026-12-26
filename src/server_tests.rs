@@ -59,3 +59,20 @@ fn an_open_age_prompt_repaints_when_account_access_changes() {
     assert!(d.a.popup.is_none());
     assert_ne!(d.a.chan, RANDOM);
 }
+
+#[test]
+fn losing_a_server_or_channel_closes_only_its_own_settings_and_dialog() {
+    let mut d = desk();
+    d.a.admin(TEA, Page::Access(RANDOM, TEA));
+    d.a.over(Popup::Menu { x: 0, y: 0, items: vec![] });
+    d.on(Ev::ChannelDel(GENERAL));
+    assert!(d.a.under.is_some());
+    d.on(Ev::ChannelDel(RANDOM));
+    assert!(d.a.popup.is_none() && d.a.under.is_none());
+    d.a.admin(TEA, Page::Roles);
+    d.a.over(Popup::Menu { x: 0, y: 0, items: vec![] });
+    d.on(Ev::GuildDel(ROCKS));
+    assert!(d.a.under.is_some());
+    d.on(Ev::GuildDel(TEA));
+    assert!(d.a.popup.is_none() && d.a.under.is_none());
+}

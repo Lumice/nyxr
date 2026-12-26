@@ -600,6 +600,31 @@ impl App {
         v
     }
 
+    /// A confirmation can cover the page whose target just disappeared.
+    pub(crate) fn dismiss_missing_targets(&mut self) {
+        let gone = |p: &Popup| match p {
+            Popup::Admin(a) => {
+                self.d.guild(a.guild).is_none()
+                    || match a.page {
+                        Page::Access(c, _) | Page::CopyAccess(c, _) | Page::Follow(c) => {
+                            !self.d.channels.contains_key(&c)
+                        }
+                        Page::Webhooks(c) | Page::HookTo(_, c) => c != 0 && !self.d.channels.contains_key(&c),
+                        _ => false,
+                    }
+            }
+            Popup::Gate(c, ..) => !self.d.channels.contains_key(c),
+            Popup::Invite(f) => !self.d.channels.contains_key(&f.channel),
+            Popup::Case(c) => self.d.guild(c.guild).is_none(),
+            _ => false,
+        };
+        if self.under.as_deref().is_some_and(gone) {
+            (self.popup, self.under) = (None, None);
+        } else if self.popup.as_ref().is_some_and(gone) {
+            self.popup = self.under.take().map(|p| *p);
+        }
+    }
+
     /// Opens a settings page, fetching what only the server knows.
     pub fn admin(&mut self, guild: Id, page: Page) {
         let same = matches!(&self.popup, Some(Popup::Admin(a)) if a.guild == guild && a.page == page);

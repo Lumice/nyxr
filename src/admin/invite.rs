@@ -22,7 +22,7 @@ pub enum Do {
 }
 
 pub struct Form {
-    channel: Id,
+    pub(super) channel: Id,
     age: usize,
     uses: usize,
     temporary: bool,

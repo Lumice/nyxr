@@ -2710,6 +2710,7 @@ impl App {
                 self.d.pinned_dms.remove(&id);
                 let gone = self.d.channels.remove(&id);
                 self.d.channels.retain(|_, c| !c.is_thread() || c.parent_id != id);
+                self.dismiss_missing_targets();
                 let had_tabs = self.cfg.tabs.is_some();
                 self.check_tabs();
                 self.logs.remove(&id);
@@ -2777,6 +2778,7 @@ impl App {
             Ev::GuildDel(id) => {
                 self.d.guilds.retain(|g| g.id != id);
                 self.d.channels.retain(|_, c| c.guild_id != id);
+                self.dismiss_missing_targets();
                 let had_tabs = self.cfg.tabs.is_some();
                 self.check_tabs();
                 if self.place == Place::Guild(id) {
