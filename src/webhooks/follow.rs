@@ -67,7 +67,7 @@ impl App {
                     body,
                     "Following announcements. Stop in Webhooks.",
                 );
-                let question = format!("Follow !{} in #{}?", c.name, target.name);
+                let question = format!("Follow !{} in #{} on {}?", c.name, target.name, g.name);
                 let sub = self.d.channels.get(&target.parent_id).map(|p| p.name.clone()).unwrap_or_default();
                 rows.push(Line {
                     text: format!("#{}", target.name),

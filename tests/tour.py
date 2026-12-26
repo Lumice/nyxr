@@ -352,6 +352,10 @@ def run(tour, binary, out, verbose=False, server_args=()):
     sent += re.findall("^(?:copied |opened |log ).*", p.stdout, re.M)
     bad += [f"no request like {e}" for e in EXPECT.get(tour.stem, []) if not any(re.search(e, s) for s in sent)]
     bad += [f"must not be sent: {s}" for s in sent if any(re.search(n, s) for n in NEVER)]
+    if tour.stem == "webhooks" and sum(bool(re.match(r"POST /channels/\d+/followers ", s)) for s in sent) != 1:
+        bad.append("expected one confirmed follow and no request on cancel")
+    if tour.stem == "order" and sum(bool(re.match(r"DELETE /channels/\d+/permissions/", s)) for s in sent) != 1:
+        bad.append("expected one confirmed reset and no request on cancel")
     if tour.stem == "commands" and any('"content": "/msg' in s or "/bans/" in s for s in sent):
         bad.append("a private command went to chat or a cancelled ban was submitted")
     if tour.stem == "older" and sum(s.startswith("POST /search/messages ") and '"content": "weather"' in s for s in sent) != 2:

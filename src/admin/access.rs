@@ -166,7 +166,14 @@ impl App {
                 }
                 let path = format!("/channels/{target}/permissions/{who}");
                 let body = json!({"type":0, "allow":rule.allow.to_string(), "deny":rule.deny.to_string()});
-                let what = format!("Replace {} in {}{} from {}{}", role.name, c.mark(), c.name, from.mark(), from.name);
+                let what = format!(
+                    "Replace {} permissions in {}{} with those from {}{}?",
+                    role.name,
+                    c.mark(),
+                    c.name,
+                    from.mark(),
+                    from.name
+                );
                 let main = Some(sure(what, req("PUT", path, body, "Permissions copied.")));
                 let sub = format!("{} allowed, {} denied", rule.allow.count_ones(), rule.deny.count_ones());
                 Some(Line { text: format!("{}{}", from.mark(), from.name), sub, main, ..Default::default() })
