@@ -69,7 +69,8 @@ EXPECT = {
                 r'log composer restored: "A draft before restarting"'],
     "inviting": [r'POST /channels/\d+/invites .*"max_age": 1800, "max_uses": 5, "temporary": true',
                  r'POST /users/@me/channels .*"recipient_id": "1500"', r'POST /channels/\d+/messages .*"content": "https://fluxer\.example/relay0"'],
-    "admin": [r'DELETE /guilds/\d+/members/1004/roles/8000 ', r'PUT /guilds/\d+/members/1004/roles/8001 ', r'POST /guilds/\d+/roles .*"Night watch"', r'PATCH /guilds/\d+/roles/80\d+ .*"mentionable": true',
+    "admin": [r'POST /guilds/\d+/emojis .*"name": "sky"', r'PATCH /guilds/\d+/emojis/\d+ .*"name": "sky_blue"',
+              r'DELETE /guilds/\d+/members/1004/roles/8000 ', r'PUT /guilds/\d+/members/1004/roles/8001 ', r'POST /guilds/\d+/roles .*"Night watch"', r'PATCH /guilds/\d+/roles/80\d+ .*"mentionable": true',
               r'PATCH /guilds/\d+/roles/80\d+ .*"color": 16746496', r'POST /guilds/\d+/channels .*"field-notes", "type": 0', r'DELETE /channels/\d+ ',
               r'copied "https://fluxer\.example/relay0"', r'DELETE /invites/relay0', r'PATCH /guilds/\d+/members/1003 .*"communication_disabled_until": "20',
               r'PUT /guilds/\d+/bans/1004', r'DELETE /guilds/\d+/bans/1004', r'PUT /channels/\d+/pins/\d+'],
@@ -78,9 +79,13 @@ EXPECT = {
     "format": [r'log composer bold: "\*\*letters\*\*"', r'log composer underline: "__letters__"',
                r'(PUT|DELETE) /channels/\d+/messages/\d+/reactions/[^: ]+/@me', r'PUT /channels/\d+/messages/\d+/reactions/blobcat:5001/@me',
                r'log composer reacted: ""', r'POST /channels/\d+/messages .*"sticker_ids": \["7002"\]', r'log composer sent: ""'],
-    "muted": [r'COUNTS /gateway \{"guild_ids": \["\d+"\]'],
+    "muted": [r'PATCH /users/@me/guilds/\d+/settings .*"hide_muted_channels": true',
+              r'POST /read-states/ack .*"channel_id": "\d+"', r'PATCH /users/@me/guilds/\d+/settings .*"hide_muted_channels": false',
+              r'COUNTS /gateway \{"guild_ids": \["\d+"\]'],
     "marking": [r'log marked word: Some\("quick"\)', r'log marked line: Some\("the quick brown fox"\)', r'log marked reach: Some\("the q', r'log marked pulled: Some\("the quick brown fox"\)', r'log marked typed over: None'],
-    "judging": [r'PATCH /guilds/\d+/members/1003 .*"communication_disabled_until": "20[^"]*", "!why": "Spam, again"', r'PATCH /guilds/\d+/members/1003 .*"communication_disabled_until": null',
+    "judging": [r'GET /guilds/\d+/audit-logs .*"action_type": "22".*"user_id": "100[1-3]"',
+                r'POST /guilds/\d+/members-search .*"role_ids": \["8000"\].*"sort_by": "joinedAt", "sort_order": "asc"',
+                r'PATCH /guilds/\d+/members/1003 .*"communication_disabled_until": "20[^"]*", "!why": "Spam, again"', r'PATCH /guilds/\d+/members/1003 .*"communication_disabled_until": null',
                 r'PUT /guilds/\d+/bans/1003 .*"ban_duration_seconds": 604800, "delete_message_seconds": 86400, "reason": "Spam, again", "!why": "Spam, again"', r'DELETE /guilds/\d+/bans/1003 ',
                 r'POST /channels/\d+/messages/bulk-delete .*"message_ids": \["\d+", "\d+"', r'POST /guilds/\d+/members-search .*"query": "sash"', r'POST /guilds/\d+/members-search .*"user_created_at_gte": \d+',
                 r'PUT /guilds/\d+/bans/\d{15,} .*"reason": "Spam"', r'PUT /guilds/\d+/bans/123456789012345678 ', r'PATCH /channels/\d+ .*"rate_limit_per_user": 30',
@@ -195,7 +200,8 @@ EXPECT = {
     "themes": [r'log theme my theme: ".*radius = 0.*, uses my theme', r'log theme moss: ".*accent = ..#8fa35f.*, uses moss', r'log theme gone: "none", uses wired',
                r'log theme open: "none", uses tries one', r'log theme left: "none", uses wired', r'log theme lichen: ".*accent = ..#cf8a35.*, uses lichen', r'log theme fern: ".*# by hand.*, uses tries one',
                r'log theme fern: "\[colors\].*, uses fern', r'log theme wired 2: ".*, uses wired 2', r'log theme shared: "none"', r'copied "# nyxr theme: fern\\n\[colors\]'],
-    "webhooks": [r'POST /channels/\d+/webhooks .*"Weather"', r'PATCH /webhooks/\d+ .*"name": "Trail notes"',
+    "webhooks": [r'POST /channels/\d+/followers .*"webhook_channel_id": "\d+"',
+                 r'POST /channels/\d+/webhooks .*"Weather"', r'PATCH /webhooks/\d+ .*"name": "Trail notes"',
                  r'PATCH /webhooks/\d+ .*"avatar": "data:image/png', r'PATCH /webhooks/\d+ .*"avatar": null', r'PATCH /webhooks/\d+ .*"channel_id": "\d+"',
                  r'DELETE /webhooks/\d+ ', r'copied "http://127.0.0.1:\d+/api/webhooks/\d+/\*\*\*"'],
     "notes": [r'PUT /users/@me/notes/1001 .*"Met at the relay meet-up\.\\nLikes soldering\.\\nThird line"', r'PUT /users/@me/notes/1001 .*"Likes soldering and tea"', r'PUT /users/@me/notes/1001 \{"note": null\}', r'PUT /users/@me/notes/1003 .*"Owes me a coffee"'],
@@ -208,9 +214,10 @@ EXPECT = {
     "notify": [r'PATCH /users/@me/guilds/\d+/settings .*"channel_overrides": .*"selected_time_window": 3600000',
                r'PATCH /users/@me/guilds/\d+/settings .*"message_notifications": 2', r'PATCH /users/@me/guilds/\d+/settings \{"mute_config": \{"end_time": "20[^"]*", "selected_time_window": 900000\}, "muted": true\}',
                r'PATCH /users/@me/guilds/\d+/settings \{"mute_config": null, "muted": false\}', r'PATCH /users/@me/guilds/@me/settings .*"mute_config": null, "muted": true'],
-    "server": [r'PATCH /guilds/\d+ \{"system_channel_id": "\d+"\}', r'PATCH /guilds/\d+ \{"system_channel_flags": 1\}', r'PATCH /guilds/\d+ \{"default_message_notifications": 1\}',
+    "server": [r'PATCH /users/@me/settings .*"bot_restricted_guilds": \["\d+"\]', r'log where rules: welcome',
+               r'PATCH /guilds/\d+ \{"system_channel_id": "\d+"\}', r'PATCH /guilds/\d+ \{"system_channel_flags": 1\}', r'PATCH /guilds/\d+ \{"default_message_notifications": 1\}',
                r'PATCH /guilds/\d+ \{"verification_level": 3\}', r'PATCH /guilds/\d+ \{"explicit_content_filter": 2\}', r'PATCH /guilds/\d+/vanity-url \{"code": "night-relay"\}',
-               r'PATCH /guilds/\d+/vanity-url \{"code": null\}', r'POST /guilds/\d+/stickers .*"name": "picked", "tags": \[\]',
+               r'PATCH /guilds/\d+/vanity-url \{"code": null\}', r'POST /guilds/\d+/stickers .*"name": "pickedup", "tags": \[\]',
                r'PATCH /guilds/\d+/stickers/\d+ .*"name": "Big wave"', r'PATCH /guilds/\d+/stickers/\d+ .*"tags": \["sea", "swell"\]',
                r'PATCH /guilds/\d+/stickers/\d+ .*"description": "Said at dawn"', r'DELETE /guilds/\d+/stickers/\d+ '],
     "links": [r'opened https://evil\.example/x', r'opened https://plain\.example/', r'PATCH /users/@me/settings .*"trusted_domains": \["evil\.example"\]',
@@ -228,7 +235,8 @@ EXPECT = {
                r'PATCH /users/@me/guilds/\d+/settings '],
     "inbox": [r'GET /users/@me/mentions .*"everyone": "false"', r'DELETE /users/@me/mentions/\d+ ', r'POST /channels/\d+/messages/\d+/ack .*"mention_count": 0',
               r'POST /users/@me/mentions/read .*"message_ids": \["\d+"', r'POST /read-states/ack ', r'log where mention: general', r'log where live: logs'],
-    "places": [r'GET /invites/moss ', r'POST /invites/moss ', r'log where member: general', r'log where joined: general', r'log where made: general',
+    "places": [r'GET /discovery/guilds .*"sort_by": "online_count".*"language": "en-US".*"tag": "art & games"',
+               r'GET /invites/moss ', r'POST /invites/moss ', r'log where member: general', r'log where joined: general', r'log where made: general',
                r'POST /guilds .*"name": "Night owls".*"icon": "data:image/png|POST /guilds .*"icon": "data:image/png.*"name": "Night owls"',
                r'GET /discovery/categories ', r'GET /discovery/guilds .*"query": "ridge".*"category": "0"',
                r'GET /discovery/guilds .*"category": "4"', r'POST /discovery/guilds/\d+/join ', r'log where listed: general'],
@@ -396,6 +404,10 @@ def run(tour, binary, out, verbose=False, server_args=()):
             bad.append("a cancelled revocation was submitted")
         if sum(s.startswith("GET /oauth2/@me/authorizations ") for s in sent) != 3:
             bad.append("unexpected app lookup, including while streaming")
+    if tour.stem == "webhooks" and sum(bool(re.match(r"POST /channels/\d+/followers ", s)) for s in sent) != 1:
+        bad.append("expected one confirmed follow and no request on cancel")
+    if tour.stem == "order" and sum(bool(re.match(r"DELETE /channels/\d+/permissions/", s)) for s in sent) != 1:
+        bad.append("expected one confirmed reset and no request on cancel")
     if tour.stem == "commands" and any('"content": "/msg' in s or "/bans/" in s for s in sent):
         bad.append("a private command went to chat or a cancelled ban was submitted")
     if tour.stem == "older" and sum(s.startswith("POST /search/messages ") and '"content": "weather"' in s for s in sent) != 2:

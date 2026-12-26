@@ -35,7 +35,8 @@ def new_guild(name, icon=None, gid=None):
 
 MOSS = "900001"
 PUBLIC = [{"id": str(910000 + i), "name": f"{a} {b}", "icon": f"d{i}" if i % 3 else None, "description": "Notes from the field, and the odd photo.\nEveryone welcome." if i % 4 else None,
-           "member_count": 900 - i * 17, "online_count": 80 - i} for i, (a, b) in enumerate((a, b) for b in ["Radio", "Gardens", "Cartography"]
+           "primary_language": "en-US" if i % 2 else "et", "custom_tags": ["art & games"] if i % 2 else ["outdoors"],
+           "member_count": 900 - i * 17, "online_count": 80 + i} for i, (a, b) in enumerate((a, b) for b in ["Radio", "Gardens", "Cartography"]
            for a in ["Moss", "Ridge", "Harbour", "Lantern", "Quiet", "Copper", "Juniper", "Drift", "North", "Ember"])]
 
 
@@ -115,6 +116,12 @@ def rest(method, path, q, b):
         v = [g for g in PUBLIC if q.get("query", "").lower() in g["name"].lower()]
         if "category" in q:
             v = [g for g in v if str([0, 1, 4][(int(g["id"]) - 910000) // 10]) == q["category"]]
+        if "language" in q:
+            v = [g for g in v if g["primary_language"] == q["language"]]
+        if "tag" in q:
+            v = [g for g in v if q["tag"] in g["custom_tags"]]
+        if q.get("sort_by") == "online_count":
+            v.sort(key=lambda g: -g["online_count"])
         a = int(q["offset"])
         return {"guilds": v[a:a + int(q["limit"])], "total": len(v)}, 200
     if m := re.fullmatch(r"/discovery/guilds/(\d+)/join", path):

@@ -52,3 +52,24 @@ key enter
 wait 700
 shot hooks-after.png
 check hooks-after
+key esc
+right 110 180
+press Admin(*Follow(
+wait 200
+shot follow.png
+press Sure("Follow !news
+key esc
+theme page
+shot follow-page.png
+press Sure("Follow !news
+press Do(*webhook_channel_id
+wait 700
+key esc
+right 30 182
+press Admin(*Overview)
+press Admin(*Webhooks(0)
+wait 600
+shot following.png
+press Sure("Stop following
+press Do(*No longer following
+wait 600

@@ -9,12 +9,18 @@ use crate::net::Ev;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+mod info;
+
 /// The permission to add stickers, and to change one's own.
 pub const CREATE_EXPRESSIONS: u8 = 43;
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct Overview {
+    #[serde(deserialize_with = "nul")]
+    banner: String,
+    #[serde(deserialize_with = "oid")]
+    rules_channel_id: Id,
     #[serde(deserialize_with = "oid")]
     system_channel_id: Id,
     #[serde(deserialize_with = "nul")]
@@ -68,7 +74,7 @@ impl App {
     pub fn fetch_overview(&self, guild: Id, page: Page) {
         self.net.side(move |h| {
             let rows = h.get::<Overview>(&format!("/guilds/{guild}")).and_then(|mut o| {
-                if o.features.iter().any(|f| f == "VANITY_URL") {
+                if page == Page::Overview && o.features.iter().any(|f| f == "VANITY_URL") {
                     o.vanity = h.get::<Vanity>(&format!("/guilds/{guild}/vanity-url"))?.code;
                 }
                 Ok(Rows::Overview(Box::new(o)))
@@ -181,7 +187,7 @@ impl App {
             .iter()
             .map(|s| {
                 let mine = s.user.id == self.d.me.id;
-                let may = self.d.can(g, if mine { CREATE_EXPRESSIONS } else { EXPRESSIONS });
+                let may = self.d.can(g, EXPRESSIONS) || mine && self.d.can(g, CREATE_EXPRESSIONS);
                 let mut acts = Vec::new();
                 if may {
                     let path = format!("/guilds/{g}/stickers/{}", s.id);
@@ -190,7 +196,7 @@ impl App {
                         "tags": s.tags});
                     let edit = || req("PATCH", path.clone(), now.clone(), "");
                     let title = |what: &str| format!("{what} {}", s.name);
-                    acts.push(("Rename", ask(title("Rename"), &s.name, "Sticker name", "name", edit())));
+                    acts.push(("Rename", ask(title("Rename"), &s.name, "Sticker name", "sticker_name", edit())));
                     let about = ask(title("Describe"), &s.description, "Empty for none", "description", edit());
                     acts.push(("Describe", about));
                     let tags = ask(title("Tags of"), &s.tags.join(", "), "Words, with commas", "tags", edit());
@@ -206,23 +212,6 @@ impl App {
             .collect();
         let note = if rows.is_empty() { "There are no stickers.".into() } else { String::new() };
         (note, top, rows)
-    }
-
-    pub fn add_sticker(&mut self, file: &str, data: &[u8]) {
-        let Some(Popup::Admin(Admin { guild, .. })) = &self.popup else { return };
-        let guild = *guild;
-        let stem = file.rsplit_once('.').map_or(file, |f| f.0);
-        let mut name: String = stem.chars().take(30).collect();
-        while name.chars().count() < 2 {
-            name.push('_');
-        }
-        match data_url(file, data) {
-            Ok(image) => {
-                let body = json!({"name": name, "tags": [], "image": image});
-                self.request(req("POST", format!("/guilds/{guild}/stickers"), body, "Sticker added."));
-            }
-            Err(e) => self.say(e),
-        }
     }
 }
 

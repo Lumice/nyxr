@@ -1180,6 +1180,8 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
         default_message_notifications: Option<i32>,
         nsfw: Option<bool>,
         features: Option<Vec<String>>,
+        #[serde(deserialize_with = "oid")]
+        content_warning_level: u64,
     }
     let ev = match name {
         "READY" => p::<Ready>(d).filter(|r| r.user.id != 0 && !r.session_id.is_empty()).map(|mut r| {
@@ -1328,6 +1330,7 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
                         owner_id: x.owner_id,
                         default_message_notifications: x.default_message_notifications,
                         nsfw: x.nsfw,
+                        content_warning_level: x.content_warning_level,
                         features: x.features,
                     }));
                     props.map(|props| Ev::GuildProps { id: x.id, props })

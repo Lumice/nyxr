@@ -289,11 +289,13 @@ pub enum Act {
     Invite(Id),
     Invitation(crate::admin::invite::Do),
     PickEmoji,
+    PickManyEmoji,
     MoreFound,
     /// Opens a channel at one message.
     Goto(Id, Id),
     GuildMenu(Id),
     MarkGuild(Id),
+    MarkCategory(Id),
     /// Changes how a guild notifies.
     /// A change to the notifications of a server (channel 0) or a channel.
     Notify(Id, Id, crate::notify::Change),
@@ -2662,6 +2664,7 @@ impl App {
                     if let Some(features) = props.features {
                         g.features = features;
                     }
+                    g.announcements_off = g.features.iter().any(|f| f == "ANNOUNCEMENT_CHANNELS_DISABLED");
                     (g.name, g.icon) = (props.name, props.icon);
                     if props.owner_id != 0 {
                         g.owner = props.owner_id;
@@ -2669,6 +2672,7 @@ impl App {
                     g.level = props.default_message_notifications.unwrap_or(g.level);
                     g.large |= large;
                     g.nsfw = props.nsfw.unwrap_or(g.nsfw);
+                    g.warning = props.content_warning_level;
                 }
                 self.check_entry();
                 self.all();
@@ -2843,8 +2847,9 @@ impl App {
                 self.copy(&link);
                 self.done(Ok("Invite link copied."));
             }
-            Ev::NewEmoji(name, data) => self.add_emoji(name, data),
-            Ev::NewPicture("sticker", name, data) => self.add_sticker(&name, &data),
+            Ev::NewEmoji(name, data) => self.upload_expression(&name, &data, false, true),
+            Ev::NewPicture("emoji", name, data) => self.upload_expression(&name, &data, false, false),
+            Ev::NewPicture("sticker", name, data) => self.upload_expression(&name, &data, true, false),
             Ev::NewPicture("webhook", name, data) => self.hook_picked(&name, &data),
             Ev::NewPicture(which, name, data) => self.new_picture(which, &name, &data),
             Ev::Me(r, say) => self.me_came(r, say),
@@ -3023,6 +3028,8 @@ impl App {
             id: g.id,
             owner: g.properties.owner_id,
             nsfw: g.properties.nsfw.unwrap_or_default(),
+            warning: g.properties.content_warning_level,
+            announcements_off: g.properties.features.iter().flatten().any(|f| f == "ANNOUNCEMENT_CHANNELS_DISABLED"),
             member_dms_disabled: g.properties.member_dms_disabled().unwrap_or_default(),
             features: g.properties.features.unwrap_or_default(),
             name: g.properties.name,
@@ -3668,7 +3675,9 @@ impl App {
             Act::ChanMenu(id) => {
                 let fav = self.d.prefs.channels.iter().any(|c| c.channel == id);
                 let mut items = Vec::new();
-                if self.d.channels.get(&id).is_some_and(|c| c.is_thread() || c.is_forum()) {
+                if self.d.channels.get(&id).is_some_and(|c| c.kind == 4) {
+                    items.push(("Mark category as read".into(), Act::MarkCategory(id)));
+                } else if self.d.channels.get(&id).is_some_and(|c| c.is_thread() || c.is_forum()) {
                     items.push(("Mark as read".into(), Act::MarkRead(id)));
                 } else if self.d.channels.get(&id).is_some_and(|c| c.has_text()) {
                     let l = if fav { "Remove from favourites" } else { "Add to favourites" };
@@ -3708,6 +3717,7 @@ impl App {
                 if id == self.chan && self.d.channels.get(&id).is_some_and(Channel::has_text) {
                     items.push(Ask::jump_to_date());
                 }
+                items.extend(self.d.follow_item(id));
                 items.extend(self.stage_menu(id));
                 items.extend(self.thread_items(id));
                 items.extend(self.invite_items(id));
@@ -3876,8 +3886,9 @@ impl App {
             }
             Act::Invite(c) => self.create_invite(c),
             Act::Invitation(action) => self.invitation(action),
-            Act::PickEmoji => self.pick(true, Ev::NewEmoji),
-            Act::PickSticker => self.pick(false, |n, d| Ev::NewPicture("sticker", n, d)),
+            Act::PickEmoji => self.pick_expression(false, false),
+            Act::PickManyEmoji => self.pick_expression(false, true),
+            Act::PickSticker => self.pick_expression(true, false),
             Act::HookCopy(id) => self.hook_copy(id),
             Act::HookPicture(id, choose) => self.hook_picture(id, choose),
             Act::Attach if self.headless => self.pick(true, crate::attach::attached),
@@ -4012,6 +4023,7 @@ impl App {
                 }
                 items.push(("Unread badges".into(), Act::BadgeMenu(g, 0)));
                 items.push(("Mentions and mobile alerts".into(), Act::ServerAlerts(g)));
+                items.push(self.d.hide_muted_item(g));
                 items.push(crate::admin::gap());
                 items.extend(self.move_items(crate::folders::What::Server(g)));
                 items.push(("Copy server ID".into(), Act::CopyText(g.to_string())));
@@ -4031,23 +4043,8 @@ impl App {
             Act::BadgeMenu(g, c) => self.badge_menu(g, c),
             Act::Levels(c) => self.level_menu(c),
             Act::ServerAlerts(g) => self.server_alerts(g),
-            Act::MarkGuild(g) => {
-                let all: Vec<(Id, Id)> = self
-                    .d
-                    .channels
-                    .values()
-                    .filter(|c| c.guild_id == g && (self.d.unread(c.id) || self.d.mentions(c.id) > 0))
-                    .map(|c| (c.id, c.last_message_id))
-                    .collect();
-                for part in all.chunks(100) {
-                    let v: Vec<Value> = part
-                        .iter()
-                        .map(|(c, m)| json!({"channel_id": c.to_string(), "message_id": m.to_string(), "mention_count": 0}))
-                        .collect();
-                    self.net.fire("POST", "/read-states/ack".into(), Some(json!({"read_states": v})));
-                }
-                self.d.reads.extend(all.into_iter().map(|(c, m)| (c, (m, 0))));
-            }
+            Act::MarkGuild(g) => self.ack_many(self.d.unread_in(g, None)),
+            Act::MarkCategory(id) => self.ack_many(self.d.unread_in(self.guild_of(id), Some(id))),
             Act::Size(s, by) => self.set_size(s, by),
             Act::Threads(c, tab) => self.open_threads(c, tab),
             Act::MoreThreads => self.more_threads(),

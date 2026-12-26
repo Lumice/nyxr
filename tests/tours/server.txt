@@ -44,6 +44,10 @@ press Admin(*Stickers)
 wait 900
 shot stickers.png
 press PickSticker
+wait 300
+shot sticker-name.png
+type up
+key enter
 wait 900
 press Ask(*title: "Rename sticker 0"
 key ctrl+back
@@ -68,3 +72,15 @@ wait 900
 theme dusk
 wait 200
 shot stickers-dusk.png
+key esc
+right 30 182
+press Admin(*Info)
+wait 600
+shot info-dusk.png
+press Do(*bot_restricted_guilds
+wait 500
+theme page
+shot info-page.png
+press Open(
+wait 700
+where rules

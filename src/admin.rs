@@ -11,6 +11,8 @@ use crate::view::{Face, EDGE};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+pub(crate) mod access;
+mod expressions;
 pub mod invite;
 
 pub const INVITE: u8 = 0;
@@ -163,6 +165,8 @@ impl Ask {
 pub enum Page {
     Roles,
     Role(Id),
+    AsRole(Id),
+    CopyAccess(Id, Id),
     /// The roles of one person.
     Person(Id),
     Channels,
@@ -178,6 +182,8 @@ pub enum Page {
     Webhooks(Id),
     /// Where to make a webhook (0) or move one, and the page to go back to.
     HookTo(Id, Id),
+    Info,
+    Follow(Id),
     Overview,
     /// Choosing where joins are announced.
     SystemChannel,
@@ -190,13 +196,13 @@ pub struct Admin {
     pub scroll: f32,
     /// Invites, bans or the log, which only exist on the server.
     pub rows: Option<Result<Rows, String>>,
-    /// The webhook a picture is being chosen for.
+    /// The webhook or server a picture is being chosen for.
     pub picking: Id,
     /// What is looked for among members or bans.
     pub q: String,
-    /// Members that are selected, and whether only new accounts are shown.
+    /// Members selected for moderation and the current search filters.
     pub marked: Vec<Id>,
-    pub young: bool,
+    pub members: crate::judge::Filters,
 }
 
 impl Page {
@@ -208,6 +214,7 @@ impl Page {
 
 pub enum Rows {
     Invites(Vec<Invite>),
+    OwnEmoji(Vec<Id>),
     Bans(Vec<Ban>),
     Log(crate::log::Log),
     People(crate::judge::People),
@@ -311,13 +318,7 @@ impl Data {
             return u64::MAX;
         }
         let mine = g.members.get(&self.me.id).map(|m| m.roles.as_slice()).unwrap_or_default();
-        // The role everyone has shares the server's ID.
-        let all = mine.iter().chain([&guild]).filter_map(|r| g.roles.get(r)).fold(0, |a, r| a | r.permissions);
-        if all & (1 << ADMIN) != 0 {
-            u64::MAX
-        } else {
-            all
-        }
+        g.role_powers(mine)
     }
 
     pub fn can(&self, guild: Id, bit: u8) -> bool {
@@ -339,18 +340,7 @@ impl Data {
             return Some(all);
         }
         let mine = &g.members.get(&self.me.id)?.roles;
-        // Everyone first, then all roles together, then the person.
-        let has = |o: &&Overwrite| o.id != g.id && mine.contains(&o.id);
-        let mut p = all;
-        for step in [
-            c.permission_overwrites.iter().filter(|o| o.id == g.id).collect::<Vec<_>>(),
-            c.permission_overwrites.iter().filter(has).collect(),
-            c.permission_overwrites.iter().filter(|o| o.id == self.me.id).collect(),
-        ] {
-            p &= !step.iter().fold(0, |a, o| a | o.deny);
-            p |= step.iter().fold(0, |a, o| a | o.allow);
-        }
-        Some(p)
+        Some(g.resolve(all, mine, Some(self.me.id), c.permission_overwrites.iter()))
     }
 
     pub fn can_in(&self, chan: Id, bit: u8) -> bool {
@@ -417,11 +407,11 @@ impl Data {
             ("Log", Page::Log(0, 0), AUDIT),
         ]
         .into_iter()
-        // Whoever may add stickers has a page for theirs.
+        // Creators may edit their own emoji and stickers.
         .filter(|p| {
             self.can(g, p.2)
                 || p.1 == Page::Members && self.judges(g)
-                || p.1 == Page::Stickers && self.can(g, crate::server::CREATE_EXPRESSIONS)
+                || matches!(p.1, Page::Emoji | Page::Stickers) && self.can(g, crate::server::CREATE_EXPRESSIONS)
         })
         .map(|p| (p.0, p.1))
         .collect()
@@ -451,7 +441,7 @@ pub fn data_url(file: &str, data: &[u8]) -> Result<String, String> {
 
 impl App {
     pub fn guild_items(&self, g: Id) -> Vec<(String, Act)> {
-        let mut v = Vec::new();
+        let mut v = vec![("Server info and privacy".into(), Act::Admin(g, Page::Info))];
         if let Some(p) = self.d.pages(g).first() {
             v.push(("Server settings".into(), Act::Admin(g, p.1)));
         }
@@ -478,7 +468,7 @@ impl App {
 
     pub fn channel_items(&self, id: Id) -> Vec<(String, Act)> {
         let Some(c) = self.d.channels.get(&id) else { return vec![] };
-        if c.is_thread() || !self.d.can(c.guild_id, CHANNELS) {
+        if c.is_thread() || c.guild_id == 0 || self.d.powers_in(id).is_none_or(|p| p & (1 << CHANNELS) == 0) {
             return self.d.age_items(c);
         }
         let edit = || req("PATCH", format!("/channels/{id}"), json!({}), "");
@@ -504,6 +494,9 @@ impl App {
                 "Change topic".into(),
                 ask(format!("Topic of {}", c.name), &c.topic, "Empty for none", "topic", edit()),
             ));
+        }
+        if self.d.edits_access(id) {
+            v.push(("Who can use it".into(), Act::Admin(c.guild_id, Page::Access(id, 0))));
         }
         v.extend(self.d.age_items(c));
         v.extend(self.calm_items(c));
@@ -557,15 +550,21 @@ impl App {
     }
 
     pub fn person_items(&self, u: Id) -> Vec<(String, Act)> {
-        let g = self.guild_of(self.chan);
+        // The settings can belong to a different server than the open chat.
+        let g = match &self.popup {
+            Some(Popup::Admin(a)) => a.guild,
+            _ => self.guild_of(self.chan),
+        };
         let me = u == self.d.me.id;
         let mut v: Vec<(String, Act)> = vec![("View profile".into(), Act::FullProfile(u))];
         if !me {
             v.push(("Message".into(), Act::Message(u)));
         }
-        v.extend(self.voice_items(u));
+        if g == self.guild_of(self.chan) {
+            v.extend(self.voice_items(u));
+            v.extend(self.d.group_person_items(self.chan, u));
+        }
         v.extend(self.bond_items(u));
-        v.extend(self.d.group_person_items(self.chan, u));
         let name = self.d.user_name(u, g);
         let above = g != 0 && self.d.outranks(g, u);
         v.push(gap());
@@ -590,7 +589,7 @@ impl App {
 
     /// Opens a settings page, fetching what only the server knows.
     pub fn admin(&mut self, guild: Id, page: Page) {
-        let same = matches!(&self.popup, Some(Popup::Admin(a)) if a.page == page);
+        let same = matches!(&self.popup, Some(Popup::Admin(a)) if a.guild == guild && a.page == page);
         if !same {
             self.under = None;
             self.popup = Some(Popup::Admin(Admin {
@@ -601,7 +600,7 @@ impl App {
                 picking: 0,
                 q: String::new(),
                 marked: vec![],
-                young: false,
+                members: Default::default(),
             }));
         }
         let bans = match page {
@@ -610,7 +609,8 @@ impl App {
             Page::Log(..) => return self.fetch_log(guild, false),
             Page::Members => return self.fetch_people(guild, false),
             Page::Webhooks(c) => return self.fetch_hooks(guild, c, page),
-            Page::Overview => return self.fetch_overview(guild, page),
+            Page::Info | Page::Overview => return self.fetch_overview(guild, page),
+            Page::Emoji => return self.own_emoji(guild),
             Page::Stickers => return self.fetch_stickers(guild, page),
             Page::Person(u) => return self.ask_member(guild, u),
             _ => return,
@@ -661,6 +661,8 @@ impl App {
             // A channel has been chosen: back to the list it was chosen for.
             if let Page::HookTo(_, back) = p {
                 p = Page::Webhooks(back);
+            } else if let Page::CopyAccess(c, role) = p {
+                p = Page::Access(c, role);
             } else if p == Page::SystemChannel {
                 p = Page::Overview;
             }
@@ -671,8 +673,8 @@ impl App {
 
     pub fn answer(&mut self) {
         let Some(Popup::Ask(a)) = &self.popup else { return };
-        let mut r = a.req.clone();
         let q = a.q.trim();
+        let mut r = a.req.clone();
         if a.field == "jump_date" {
             const FORMAT: &str = "Write a date as 2026-12-31, today or yesterday.";
             const EMPTY: &str = "No messages on that date.";
@@ -691,6 +693,9 @@ impl App {
         }
         if a.field == "filename" {
             return self.rename_file(r.path.parse().unwrap_or(0), q.to_string());
+        }
+        if let Err(e) = expressions::check_name(a.field, q) {
+            return self.say(e);
         }
         if a.field == "describe" {
             let (file, text) = (r.path.parse().unwrap_or(0), q.to_string());
@@ -728,29 +733,13 @@ impl App {
             _ if q.is_empty() => return,
             _ => json!(q),
         };
-        r.body[a.field] = v;
+        let field = match a.field {
+            "emoji_name" | "sticker_name" => "name",
+            key => key,
+        };
+        r.body[field] = v;
         self.request(r);
         self.all();
-    }
-
-    pub fn add_emoji(&mut self, file: String, data: Vec<u8>) {
-        let Some(Popup::Admin(Admin { guild, .. })) = &self.popup else { return };
-        let guild = *guild;
-        let stem = file.rsplit_once('.').map_or(file.as_str(), |f| f.0);
-        let mut name: String = stem.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).take(32).collect();
-        while name.len() < 2 {
-            name.push('_');
-        }
-        let image = match data_url(&file, &data) {
-            Ok(i) => i,
-            Err(e) => return self.say(e),
-        };
-        self.request(req(
-            "POST",
-            format!("/guilds/{guild}/emojis"),
-            json!({"name": name, "image": image}),
-            "Emoji added.",
-        ));
     }
 
     // ---- drawing ----
@@ -785,7 +774,8 @@ impl App {
                 let mine = r.position < rank;
                 let toggle = |b: Value| mine.then(|| Act::Do(Box::new(edit(b))));
                 let mut v = Vec::new();
-                let mut top = vec![("Back", Act::Admin(g, Page::Roles))];
+                let mut top =
+                    vec![("Back", Act::Admin(g, Page::Roles)), ("View as role", Act::Admin(g, Page::AsRole(id)))];
                 if id != g {
                     if mine {
                         top.push((
@@ -847,7 +837,12 @@ impl App {
                 let rows = roles.iter().filter(|r| r.id != g).map(|r| {
                     let on = has.contains(&r.id);
                     let path = format!("/guilds/{g}/members/{u}/roles/{}", r.id);
-                    let act = Act::Do(Box::new(req(if on { "DELETE" } else { "PUT" }, path, Value::Null, "")));
+                    let act = if on {
+                        let what = format!("Remove {} from {}?", r.name, self.d.user_name(u, g));
+                        sure(what, req("DELETE", path, Value::Null, ""))
+                    } else {
+                        Act::Do(Box::new(req("PUT", path, Value::Null, "")))
+                    };
                     Line {
                         text: r.name.clone(),
                         col: tint(r),
@@ -881,29 +876,18 @@ impl App {
                 });
                 ("Drag to change the order.".into(), vec![("New", Act::Order(Do::New(g)))], rows.collect())
             }
+            Page::AsRole(id) => self.as_role(guild, id),
+            Page::CopyAccess(chan, who) => self.copy_access(guild, chan, who),
             Page::Access(chan, who) => self.access_lines(a, chan, who),
             Page::Webhooks(chan) => self.hook_lines(a, chan),
             Page::HookTo(hook, back) => self.hook_targets(g, hook, back),
+            Page::Info => self.server_info(a),
+            Page::Follow(id) => self.follow_lines(id),
             Page::Overview => self.overview_lines(a),
             Page::SystemChannel => self.system_channels(g),
             Page::Stickers => self.sticker_lines(a),
             Page::Log(kind, by) => self.log_page(a, kind, by),
-            Page::Emoji => {
-                let rows = guild.emojis.iter().map(|e| {
-                    let path = format!("/guilds/{g}/emojis/{}", e.id);
-                    let name = ask(
-                        format!("Rename {}", e.name),
-                        &e.name,
-                        "Letters, digits and _",
-                        "name",
-                        req("PATCH", path.clone(), json!({}), ""),
-                    );
-                    let del = sure(format!("Delete {} for everyone", e.name), req("DELETE", path, Value::Null, ""));
-                    let acts = vec![("Rename", name), ("Delete", del)];
-                    Line { text: e.name.clone(), emoji: Some(e.clone()), acts, ..Default::default() }
-                });
-                (String::new(), vec![("Add emoji", Act::PickEmoji)], rows.collect())
-            }
+            Page::Emoji => self.emoji_lines(a, guild),
             Page::Members => self.people_lines(a),
             Page::Bans => self.ban_lines(a),
             Page::Invites => {
@@ -1185,14 +1169,22 @@ impl App {
         let name = self.d.guild(a.guild).map(|g| g.name.clone()).unwrap_or_default();
         let tabs = self.d.pages(a.guild).into_iter().map(|(s, page)| {
             let on = page == a.page
-                || page == Page::Roles && matches!(a.page, Page::Role(_))
-                || page == Page::Channels && matches!(a.page, Page::Access(..))
+                || page == Page::Roles && matches!(a.page, Page::Role(_) | Page::AsRole(_))
+                || page == Page::Channels && matches!(a.page, Page::Access(..) | Page::CopyAccess(..))
                 || page == Page::Overview && a.page == Page::SystemChannel
                 || matches!((page, a.page), (Page::Log(..), Page::Log(..)))
                 || page == Page::Webhooks(0) && matches!(a.page, Page::Webhooks(_) | Page::HookTo(..));
             (s, Act::Admin(a.guild, page), on)
         });
-        let mut area = self.shell(cv, &name, tabs.collect());
+        let mut area = if matches!(a.page, Page::Follow(_)) {
+            self.shell(cv, "Follow announcements", vec![])
+        } else if a.page == Page::Info {
+            let mut r = self.shell(cv, "Server info and privacy", vec![]);
+            self.info_header(cv, a, &mut r);
+            r
+        } else {
+            self.shell(cv, &name, tabs.collect())
+        };
         if a.page.searches() {
             let h = self.px(36.0);
             let hint = if a.page == Page::Bans { "Name, reason or ID" } else { "Find someone" };

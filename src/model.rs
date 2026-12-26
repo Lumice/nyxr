@@ -134,6 +134,8 @@ pub struct Channel {
     #[serde(deserialize_with = "nul")]
     pub topic: String,
     pub nsfw_override: Option<bool>,
+    #[serde(deserialize_with = "oid")]
+    pub content_warning_level: u64,
     #[serde(deserialize_with = "nul")]
     pub icon: String,
     pub position: i32,
@@ -304,6 +306,8 @@ impl PartialEq for Emoji {
 #[derive(Deserialize, Clone, Default)]
 #[serde(default)]
 pub struct GuildProps {
+    #[serde(deserialize_with = "oid")]
+    pub content_warning_level: u64,
     pub nsfw: Option<bool>,
     #[serde(deserialize_with = "nul")]
     pub name: String,
@@ -701,6 +705,8 @@ pub struct GuildSettings {
     pub suppress_everyone: bool,
     pub suppress_roles: bool,
     pub mobile_push: Option<bool>,
+    #[serde(deserialize_with = "nul")]
+    pub hide_muted_channels: bool,
     #[serde(deserialize_with = "crate::notify::level")]
     pub unread_badges: Option<i32>,
     #[serde(deserialize_with = "nul")]
@@ -1139,6 +1145,8 @@ pub struct ThreadPerson {
 pub struct Guild {
     pub member_dms_disabled: bool,
     pub features: Vec<String>,
+    pub warning: u64,
+    pub announcements_off: bool,
     pub nsfw: bool,
     pub id: Id,
     pub owner: Id,

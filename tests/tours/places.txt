@@ -40,6 +40,19 @@ press Servers(Tab(Discover))
 wait 900
 check discover
 shot places-discover.png
+press Servers(Filter(Sort))
+press Servers(Sort(Online))
+wait 600
+press Servers(Filter(Language))
+press Servers(Language("en-US"))
+wait 600
+press Servers(Filter(Tag))
+press Servers(Tag("art & games"))
+wait 600
+theme page
+shot places-filtered.png
+check filtered
+theme wired
 wheel -3
 wait 300
 press Servers(Categories)

@@ -478,7 +478,8 @@ def search_members(g, b):
                 "role_ids": x["roles"], "joined_at": int(time.time() - (600 + 30 * i if new else 86400 * (3 + i) + 3600)), "is_bot": bool(u.get("bot"))}
     young = b.get("user_created_at_gte")
     v = [x for x in g["members"] if (b.get("query") or "").lower() in (x["user"]["username"] + (x["nick"] or "")).lower() and (not young or x["user"] in RAID)]
-    v = sorted((one(i, x) for i, x in enumerate(v)), key=lambda m: -m["joined_at"])
+    v = [one(i, x) for i, x in enumerate(v) if set(b.get("role_ids", [])) <= set(x["roles"])]
+    v.sort(key=lambda m: m["joined_at"], reverse=b.get("sort_order") != "asc")
     at = b.get("offset", 0)
     return {"guild_id": g["id"], "members": v[at:at + b["limit"]], "total_result_count": len(v), "page_result_count": len(v), "indexing": False}
 
@@ -1044,6 +1045,7 @@ class H(BaseHTTPRequestHandler):
         if a := self.bonds(method, path, b):
             return self.out(*a)
         if m := re.fullmatch(r"/guilds/(\d+)/audit-logs", path):
+            LOG.append([method, path, q])
             v = [e for e in AUDIT if q.get("action_type") in (None, str(e["action_type"])) and q.get("user_id") in (None, e["user_id"])]
             v = [e for e in v if int(e["id"]) < int(q.get("before", 1 << 63))][:int(q["limit"])]
             return self.out({"audit_log_entries": v, "users": USERS, "webhooks": []})
@@ -1242,7 +1244,8 @@ class H(BaseHTTPRequestHandler):
         g = next(g for g in GUILDS if g["id"] == m[1])
         if not m[2]:
             general = next(c["id"] for c in g["channels"] if c["name"] == "general")
-            return ({"id": g["id"], **g["properties"], "system_channel_id": general, "system_channel_flags": 0, "default_message_notifications": 0,
+            rules = next((c["id"] for c in g["channels"] if c["name"] == "welcome"), None)
+            return ({"id": g["id"], **g["properties"], "rules_channel_id": rules, "banner": "relay", "system_channel_id": general, "system_channel_flags": 0, "default_message_notifications": 0,
                      "verification_level": 1, "explicit_content_filter": 0, "features": ["VANITY_URL", "CHANNEL_THREADS"], **SETUP.get(g["id"], {})},)
         if m[2] == "/vanity-url":
             if method == "PATCH":
@@ -1268,6 +1271,14 @@ class H(BaseHTTPRequestHandler):
                  "type": 1, "token": f"s3cr3t-{len(WEBHOOKS)}", "user": ME}
             WEBHOOKS.append(w)
             return w
+        if m := re.fullmatch(r"/channels/(\d+)/followers", path):
+            assert method == "POST"
+            target = b["webhook_channel_id"]
+            assert any(c["id"] == target and c["type"] == 0 for c in G0["channels"])
+            assert any(c["id"] == m[1] and c["type"] == 5 for c in G0["channels"])
+            w = made(target, "Night Relay news")
+            w.update(type=2, token=None)
+            return ({"channel_id": m[1], "webhook_id": w["id"]},)
         if not WEBHOOKS and GUILDS:
             made(next(c["id"] for c in GUILDS[0]["channels"] if c["name"] == "general"), "Trail reports")
         if m := re.fullmatch(r"/(guilds|channels)/(\d+)/webhooks", path):
@@ -1402,8 +1413,15 @@ class H(BaseHTTPRequestHandler):
             r.update(b)
             emit("GUILD_ROLE_UPDATE", {"guild_id": g["id"], "role": r})
         elif kind == "emojis":
-            e = next(e for e in g["emojis"] if e["id"] == i)
-            g["emojis"].remove(e) if method == "DELETE" else e.update(b)
+            if method == "GET":
+                return ([{**e, "user": ME} for e in g["emojis"]],)
+            if method == "POST":
+                assert b["image"].startswith("data:image/png;base64,")
+                e = {"id": snow(), "name": b["name"], "animated": False}
+                g["emojis"].append(e)
+            else:
+                e = next(e for e in g["emojis"] if e["id"] == i)
+                g["emojis"].remove(e) if method == "DELETE" else e.update(b)
             emit("GUILD_EMOJIS_UPDATE", {"guild_id": g["id"], "emojis": g["emojis"]})
         elif kind == "members":
             x = next((x for x in g["members"] if x["user"]["id"] == (ME["id"] if i == "@me" else i)), None)

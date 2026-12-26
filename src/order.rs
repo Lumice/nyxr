@@ -1,6 +1,6 @@
 //! Where channels and roles stand, and who may use a channel.
 
-use crate::admin::{ask, gap, heading, req, sure, Admin, Line, Listing, Page, PERMS, ROLES};
+use crate::admin::{ask, gap, heading, req, sure, Admin, Line, Listing, Page, PERMS};
 use crate::app::*;
 use crate::haul::Old;
 use crate::model::*;
@@ -214,12 +214,8 @@ impl App {
                 return self.move_role(g, id, if up { at.saturating_sub(1) } else { at + 1 });
             }
             Do::Channel(id) => {
-                let g = self.guild_of(id);
                 let mut v = self.channel_items(id);
                 let last = v.pop();
-                if self.d.can_in(id, ROLES) {
-                    v.push(("Who can use it".into(), Act::Admin(g, Page::Access(id, 0))));
-                }
                 v.extend(self.hook_items(id));
                 v.push(gap());
                 v.extend(self.step_items(id));
@@ -284,6 +280,9 @@ impl App {
         let gone = || ("This channel is gone.".into(), vec![], vec![]);
         let (Some(c), Some(guild)) = (self.d.channels.get(&chan), self.d.guild(a.guild)) else { return gone() };
         let g = guild.id;
+        if c.guild_id != g || !self.d.edits_access(chan) {
+            return ("You can't manage permissions here.".into(), vec![], vec![]);
+        }
         let over = |id: Id| c.permission_overwrites.iter().find(|o| o.id == id);
         if who == 0 {
             let mut roles: Vec<&Role> = guild.roles.values().collect();
@@ -312,11 +311,19 @@ impl App {
         let path = format!("/channels/{chan}/permissions/{who}");
         let mut top = vec![("Back", Act::Admin(g, Page::Access(chan, 0)))];
         let now = over(who);
-        if now.is_some() {
-            top.push(("Reset", Act::Do(Box::new(req("DELETE", path.clone(), Value::Null, "")))));
+        if role.is_some() {
+            top.push(("Copy from", Act::Admin(g, Page::CopyAccess(chan, who))));
         }
+        if now.is_some() && self.d.may_replace(c, &Overwrite { id: who, ..Default::default() }) {
+            let what = format!("Reset {name} in {}{}", c.mark(), c.name);
+            top.push(("Reset", sure(what, req("DELETE", path.clone(), Value::Null, ""))));
+        }
+        let outcome = guild.outcome(c, who);
         let (allow, deny) = now.map_or((0, 0), |o| (o.allow, o.deny));
         let put = |allow: u64, deny: u64| {
+            if !self.d.may_replace(c, &Overwrite { id: who, allow, deny }) {
+                return Act::Block;
+            }
             let kind = u8::from(role.is_none());
             let b = json!({"type": kind, "allow": allow.to_string(), "deny": deny.to_string()});
             Act::Do(Box::new(req("PUT", path.clone(), b, "")))
@@ -341,7 +348,8 @@ impl App {
                     acts.push((label, if may { act } else { Act::Block }));
                 }
                 let on = [Some(false), None, Some(true)].iter().position(|w| *w == is);
-                rows.push(Line { text: (*text).into(), acts, chosen: on, ..Default::default() });
+                let sub = outcome.map(|p| crate::admin::access::result(p, *bit)).unwrap_or("Unknown");
+                rows.push(Line { text: (*text).into(), sub: sub.into(), acts, chosen: on, ..Default::default() });
             }
         }
         (format!("{name} in {}{}", c.mark(), c.name), top, rows)
@@ -351,7 +359,7 @@ impl App {
 /// Whether a permission means anything in one channel.
 fn applies(c: &Channel, bit: u8) -> bool {
     use crate::admin::*;
-    let server = matches!(bit, ADMIN | KICK | BAN | GUILD | AUDIT | NICKS | OWN_NICK | TIMEOUT | EXPRESSIONS);
+    let server = matches!(bit, ADMIN | KICK | BAN | GUILD | AUDIT | NICKS | OWN_NICK | TIMEOUT | EXPRESSIONS | 43);
     let voice = matches!(bit, 8 | 9 | 20..=25);
     let stage = matches!(bit, 32 | 55);
     !server

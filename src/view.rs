@@ -25,6 +25,7 @@ use std::time::{Duration, Instant};
 mod blocks;
 pub mod display;
 mod embeds;
+mod sidebar;
 mod topic;
 
 /// A folder's square in the server list, or the mark beside a server in an
@@ -3775,13 +3776,16 @@ impl App {
         if items.iter().any(|(_, a)| matches!(a, Act::Volume(_))) {
             w = w.max(self.px(220.0));
         }
-        let w = w.min(self.px(360.0)).min(self.size.0 - 2 * p);
+        // Confirmations often name both a source and a destination.
+        let asks = items.len() == 2 && matches!(items[1].1, Act::Close);
+        if !asks {
+            w = w.min(self.px(360.0));
+        }
+        let w = w.min(self.size.0 - 2 * p);
         let total = items.iter().map(|(_, a)| tall(a)).sum::<i32>();
         let h = (total + 2 * p).min(self.size.1 - 2 * p);
         let r = Rect::new(x.min(self.size.0 - w - p).max(0), y.min(self.size.1 - h - p).max(0), w, h);
         self.panel(cv, r);
-        // A question: the thing to confirm, then the way out.
-        let asks = items.len() == 2 && matches!(items[1].1, Act::Close);
         let view = r.inset(p);
         self.menu_scroll = self.menu_scroll.min((total - view.h).max(0) as f32);
         let mut y = view.y - self.menu_scroll as i32;

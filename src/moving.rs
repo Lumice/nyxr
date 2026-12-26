@@ -22,7 +22,10 @@ impl App {
                 self.d.prefs.channels.iter().map(|f| f.channel).filter(|c| ch.contains_key(c)).collect()
             }
             Place::Dms => self.d.dms(),
-            Place::Guild(g) => crate::view::guild_rows(&self.d, g, &self.cfg.collapsed, self.chan),
+            Place::Guild(g) => {
+                let call = self.voice.call.as_ref().map_or(0, |c| c.chan);
+                self.d.sidebar_rows(g, &self.cfg.collapsed, self.chan, call)
+            }
         }
     }
 

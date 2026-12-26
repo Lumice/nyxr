@@ -8,11 +8,15 @@ use crate::net::Ev;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+mod follow;
+
 pub const WEBHOOKS: u8 = 29;
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct Webhook {
+    #[serde(rename = "type", deserialize_with = "oid")]
+    kind: u64,
     #[serde(deserialize_with = "oid")]
     id: Id,
     #[serde(deserialize_with = "oid")]
@@ -123,10 +127,13 @@ impl App {
                     sub += u.display();
                 }
                 let mut acts = Vec::new();
-                if !w.token.is_empty() {
+                if w.kind != 2 && !w.token.is_empty() {
                     acts.push(("Copy address", Act::HookCopy(w.id)));
                 }
-                if self.d.can_in(w.channel_id, WEBHOOKS) {
+                if w.kind == 2 && self.d.can_in(w.channel_id, WEBHOOKS) {
+                    let del = req("DELETE", path, Value::Null, "No longer following announcements.");
+                    acts.push(("Unfollow", sure(format!("Stop following {}", w.name), del)));
+                } else if self.d.can_in(w.channel_id, WEBHOOKS) {
                     let rename = req("PATCH", path.clone(), json!({}), "");
                     let title = format!("Rename {}", w.name);
                     let del = req("DELETE", path, Value::Null, "");

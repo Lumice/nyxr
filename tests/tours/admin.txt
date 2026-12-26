@@ -11,6 +11,7 @@ wait 100
 shot person.png
 press Admin(*Person
 wait 200
+press Sure("Remove Operators
 press Do(*DELETE
 wait 400
 press Do(*PUT*8001
@@ -69,6 +70,22 @@ press Admin(*Emoji
 wait 700
 shot emoji.png
 check emoji
+press PickEmoji
+wait 200
+key ctrl+back
+type night sky
+key enter
+shot emoji-name.png
+key ctrl+back
+key ctrl+back
+type sky
+key enter
+wait 700
+press Ask(*Rename sky
+type _blue
+key enter
+wait 600
+hover Ask(*Rename sky_blue
 key esc
 press-right Profile(1003
 wait 100
