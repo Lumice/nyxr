@@ -254,6 +254,7 @@ pub enum Act {
     Do(Box<Req>),
     /// Asks before doing it, saying what it is.
     Sure(String, Box<Req>),
+    RevokeApp(Id, bool),
     Ask(Box<Ask>),
     Answer,
     EditNote(Id),
@@ -981,6 +982,7 @@ pub struct App {
     pub binding: Option<crate::keys::Cmd>,
     /// Where the account is signed in, as last asked.
     pub devices: Option<Result<Vec<crate::devices::Device>, String>>,
+    pub grants: Option<Result<Vec<me::apps::Grant>, String>>,
     pub people: Option<People>,
     pub search: Option<Search>,
     /// The open forum, kept while one of its posts is open.
@@ -1236,6 +1238,7 @@ impl App {
             people: None,
             binding: None,
             devices: None,
+            grants: None,
             search: None,
             forum: None,
             sel: None,
@@ -2629,6 +2632,12 @@ impl App {
             Ev::MemberList(e) => self.people_came(*e),
             Ev::Counts(c) => self.people_counted(c),
             Ev::Done(r) => self.done(r),
+            Ev::Apps(r) => {
+                if matches!(self.popup, Some(Popup::Settings { page: me::Page::Apps, .. })) {
+                    self.grants = Some(r);
+                    self.all();
+                }
+            }
             Ev::SignedIn(r) => {
                 self.devices = Some(r);
                 self.all();
@@ -3573,6 +3582,7 @@ impl App {
             Act::Switcher => self.popup = Some(Popup::Switcher { q: String::new(), sel: 0 }),
             Act::Close => self.close(),
             Act::Do(r) => self.request(*r),
+            Act::RevokeApp(id, confirmed) => self.revoke_app(id, confirmed),
             Act::Sure(what, r) => {
                 let (x, y) = self.mouse;
                 let items = vec![(what, Act::Do(r)), ("Cancel".into(), Act::Close)];
@@ -3836,6 +3846,9 @@ impl App {
     fn close(&mut self) {
         if self.leave_maker() {
             return;
+        }
+        if matches!(self.popup, Some(Popup::Settings { page: me::Page::Apps, .. })) {
+            self.grants = None;
         }
         if let Some(Popup::Picker { .. }) = self.popup.take() {
             // The grids hold hundreds of glyphs and previews.

@@ -413,6 +413,8 @@ def pb(no, data):
 
 prefs = pb(20, b"".join(pb(2, s) for s in ["unicode:thumbsup", "unicode:heart", f"custom:{G0['id']}:{E[1]['id']}"])) + \
     pb(40, pb(1, pb(1, RELAY["id"]) + pb(2, G0["id"])) + pb(1, pb(1, DMS[0]["id"]) + pb(2, "@me")))
+GRANTS = [{"application": {"id": "42", "name": "Orbit"}, "scopes": ["identify", "guilds", "email"], "authorized_at": "2026-03-19T13:00:00Z"},
+          {"application": {"id": 43, "name": "Night watch"}, "scopes": ["connections", "bot"], "authorized_at": None}]
 SETTINGS = {"status": "online", "custom_status": None, "profile_privacy": 0, "friend_source_flags": 4, "default_guilds_restricted": False,
             "bot_default_guilds_restricted": False, "restricted_guilds": [], "guild_folders": [], "synced_preferences": base64.b64encode(prefs).decode()}
 
@@ -1015,6 +1017,12 @@ class H(BaseHTTPRequestHandler):
             else:
                 NOTES.pop(m[1], None)
             emit("USER_NOTE_UPDATE", {"id": m[1], "note": b["note"] or ""})
+            return self.out(b"", 204)
+        if method == "GET" and path == "/oauth2/@me/authorizations":
+            LOG.append([method, path, {"remaining": len(GRANTS)}])
+            return self.out(GRANTS)
+        if method == "POST" and path == "/oauth2/@me/authorizations/revoke":
+            GRANTS[:] = [g for g in GRANTS if str(g["application"]["id"]) not in b["application_ids"]]
             return self.out(b"", 204)
         if path == "/auth/sessions":
             def seen_on(browser, os, city, ip, days, current=False):

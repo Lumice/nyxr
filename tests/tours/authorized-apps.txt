@@ -1,0 +1,33 @@
+size 1100 760
+wait 300
+press Login
+wait 1000
+key ctrl+,
+press Settings(Account)
+press Settings(Apps)
+hover RevokeApp(42, false)
+shot authorized-wired.png
+press RevokeApp(42, false)
+key esc
+theme dusk
+wait 200
+press RevokeApp(42, false)
+shot authorized-confirm.png
+press RevokeApp(42, true)
+wait 600
+theme page
+wait 250
+check updated
+shot authorized-page.png
+press RevokeApp(43, false)
+press RevokeApp(43, true)
+wait 600
+check empty
+shot authorized-empty.png
+press Settings(Privacy)
+press Flip(Streamer)
+press Settings(Account)
+press Settings(Apps)
+wait 300
+check hidden
+shot authorized-hidden.png

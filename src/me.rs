@@ -13,6 +13,7 @@ use crate::view::Face;
 use cosmic_text::{Action, Attrs, Buffer, Edit, Editor, Family, Metrics, Motion, Shaping, Wrap};
 use serde_json::{json, Value};
 
+pub mod apps;
 mod status;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -25,6 +26,7 @@ pub enum Page {
     Keys,
     Privacy,
     Account,
+    Apps,
     About,
     /// The own profile in one server.
     Here(Id),
@@ -237,6 +239,10 @@ impl App {
         }
         if page == Page::Voice {
             self.find_devices();
+        }
+        self.grants = None;
+        if page == Page::Apps && !self.cfg.streamer {
+            self.fetch_apps();
         }
         if page == Page::Account {
             self.devices = None;
@@ -637,6 +643,7 @@ impl App {
                     v.push(line);
                 }
             }
+            Page::Apps => return self.apps_listing(),
             Page::Account => {
                 let id = self.d.me.id.to_string();
                 let web = self.net.http.web.clone();
@@ -658,6 +665,11 @@ impl App {
                     acts: vec![("Open Fluxer", Act::Url(web))],
                     ..Default::default()
                 });
+                v.push(Line {
+                    text: "Authorized apps".into(),
+                    acts: vec![("Manage", Act::Settings(Page::Apps))],
+                    ..Default::default()
+                });
                 v.extend(self.device_lines());
                 v.push(Line {
                     text: "This device".into(),
@@ -672,7 +684,9 @@ impl App {
     // ---- drawing ----
 
     pub fn settings_view(&mut self, cv: &mut Canvas, page: Page, scroll: f32) -> f32 {
-        let on = |p| p == page || p == Page::Profile && matches!(page, Page::Here(_));
+        let on = |p| {
+            p == page || p == Page::Profile && matches!(page, Page::Here(_)) || p == Page::Account && page == Page::Apps
+        };
         let tabs = PAGES.iter().map(|&(s, p)| (s, Act::Settings(p), on(p))).collect();
         let area = self.shell(cv, "Settings", tabs);
         if !matches!(page, Page::Profile | Page::Here(_)) {
