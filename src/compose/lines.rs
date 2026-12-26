@@ -12,7 +12,7 @@ fn continuation(line: &str, at: usize) -> Option<(usize, String)> {
         body = rest.trim_start_matches([' ', '\t']);
     }
     let indent = left.len() - body.len();
-    let (start, end, next) = if ["- ", "* ", "+ "].iter().any(|&p| body.starts_with(p)) {
+    let (start, end, next) = if ["- ", "* "].iter().any(|&p| body.starts_with(p)) {
         (indent, indent + 2, left[..indent + 2].to_owned())
     } else if let Some((n, _)) =
         body.split_once(". ").filter(|(n, _)| !n.is_empty() && n.len() <= 9 && n.bytes().all(|c| c.is_ascii_digit()))

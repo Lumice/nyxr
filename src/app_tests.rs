@@ -1910,6 +1910,8 @@ fn writing_continues_lists_and_quotes_except_in_code() {
         ("> hello", "> hello\n> "),
         ("* one\n* ", "* one\n"),
         ("not - a", "not - a\n"),
+        ("+ ", "+ \n"),
+        ("+ one", "+ one\n"),
         ("```\n- a", "```\n- a\n"),
     ] {
         d.a.set_editor(before);
