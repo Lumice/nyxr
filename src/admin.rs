@@ -184,6 +184,10 @@ pub enum Page {
     /// Where to make a webhook (0) or move one, and the page to go back to.
     HookTo(Id, Id),
     Info,
+    Choices,
+    Sections,
+    Advanced,
+    Appearance,
     Follow(Id),
     Overview,
     /// Choosing where joins are announced.
@@ -445,6 +449,9 @@ pub fn data_url(file: &str, data: &[u8]) -> Result<String, String> {
 impl App {
     pub fn guild_items(&self, g: Id) -> Vec<(String, Act)> {
         let mut v = vec![("Server info and privacy".into(), Act::Admin(g, Page::Info))];
+        if self.d.guild(g).is_some_and(|guild| guild.features.iter().any(|f| f == "SELF_ASSIGNABLE_ROLES_ENABLED")) {
+            v.push(("Choose your roles".into(), Act::Admin(g, Page::Choices)));
+        }
         if let Some(p) = self.d.pages(g).first() {
             v.push(("Server settings".into(), Act::Admin(g, p.1)));
         }
@@ -563,11 +570,14 @@ impl App {
         if !me {
             v.push(("Message".into(), Act::Message(u)));
         }
-        if g == self.guild_of(self.chan) {
+        let here = g == self.guild_of(self.chan);
+        if here {
             v.extend(self.voice_items(u));
-            v.extend(self.d.group_person_items(self.chan, u));
         }
         v.extend(self.bond_items(u));
+        if here {
+            v.extend(self.d.group_person_items(self.chan, u));
+        }
         let name = self.d.user_name(u, g);
         let above = g != 0 && self.d.outranks(g, u);
         v.push(gap());
@@ -612,7 +622,9 @@ impl App {
             Page::Log(..) => return self.fetch_log(guild, false),
             Page::Members => return self.fetch_people(guild, false),
             Page::Webhooks(c) => return self.fetch_hooks(guild, c, page),
-            Page::Info | Page::Overview => return self.fetch_overview(guild, page),
+            Page::Info | Page::Choices | Page::Sections | Page::Advanced | Page::Appearance | Page::Overview => {
+                return self.fetch_overview(guild, page)
+            }
             Page::Emoji => return self.own_emoji(guild),
             Page::Stickers => return self.fetch_stickers(guild, page),
             Page::Person(u) => return self.ask_member(guild, u),
@@ -678,6 +690,15 @@ impl App {
         let Some(Popup::Ask(a)) = &self.popup else { return };
         let q = a.q.trim();
         let mut r = a.req.clone();
+        if a.field == "message_history_cutoff" {
+            return self.share_history(r, q.to_string());
+        }
+        if a.field == "content_warning_text" && q.encode_utf16().count() > 200 {
+            return self.say("Shorten the warning to 200 characters.");
+        }
+        if a.field.starts_with("section_") {
+            return self.section_answer(a.field, r.path.parse().unwrap_or_default(), q.to_string());
+        }
         if a.field == "jump_date" {
             const FORMAT: &str = "Write a date as 2026-12-31, today or yesterday.";
             const EMPTY: &str = "No messages on that date.";
@@ -730,7 +751,9 @@ impl App {
                 Some(c) => json!(c),
                 None => return self.say("Write a colour like #9cbfae."),
             },
-            "nick" | "nickname" | "topic" | "note" | "description" if q.is_empty() => Value::Null,
+            "nick" | "nickname" | "topic" | "note" | "description" | "content_warning_text" if q.is_empty() => {
+                Value::Null
+            }
             "tags" => json!(crate::server::tags(q)),
             "custom_status" => CustomStatus { text: q.into(), ..self.d.set.custom_status.clone() }.patch(),
             _ if q.is_empty() => return,
@@ -885,6 +908,10 @@ impl App {
             Page::Webhooks(chan) => self.hook_lines(a, chan),
             Page::HookTo(hook, back) => self.hook_targets(g, hook, back),
             Page::Info => self.server_info(a),
+            Page::Choices => self.choice_lines(a, guild),
+            Page::Sections => self.section_lines(a, guild),
+            Page::Advanced => self.advanced_lines(a, guild),
+            Page::Appearance => self.art_lines(a, guild),
             Page::Follow(id) => self.follow_lines(id),
             Page::Overview => self.overview_lines(a),
             Page::SystemChannel => self.system_channels(g),
@@ -1198,13 +1225,15 @@ impl App {
             let on = page == a.page
                 || page == Page::Roles && matches!(a.page, Page::Role(_) | Page::AsRole(_))
                 || page == Page::Channels && matches!(a.page, Page::Access(..) | Page::CopyAccess(..))
-                || page == Page::Overview && a.page == Page::SystemChannel
+                || page == Page::Overview && matches!(a.page, Page::SystemChannel | Page::Advanced | Page::Appearance)
                 || matches!((page, a.page), (Page::Log(..), Page::Log(..)))
                 || page == Page::Webhooks(0) && matches!(a.page, Page::Webhooks(_) | Page::HookTo(..));
             (s, Act::Admin(a.guild, page), on)
         });
         let mut area = if matches!(a.page, Page::Follow(_)) {
             self.shell(cv, "Follow announcements", vec![])
+        } else if matches!(a.page, Page::Choices | Page::Sections) {
+            self.shell(cv, &name, vec![])
         } else if a.page == Page::Info {
             let mut r = self.shell(cv, "Server info and privacy", vec![]);
             self.info_header(cv, a, &mut r);
@@ -1212,6 +1241,9 @@ impl App {
         } else {
             self.shell(cv, &name, tabs.collect())
         };
+        if a.page == Page::Appearance {
+            self.art_header(cv, a, &mut area);
+        }
         if a.page.searches() {
             let h = self.px(36.0);
             let hint = if a.page == Page::Bans { "Name, reason or ID" } else { "Find someone" };

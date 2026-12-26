@@ -1,0 +1,51 @@
+size 1180 760
+wait 300
+press Login
+wait 3000
+right 30 182
+press Admin(*Overview)
+press Admin(*Advanced)
+wait 600
+shot advanced-wired.png
+press More(*INVITES_DISABLED
+press GuildFeature(*INVITES_DISABLED
+wait 700
+press More(*MEMBER_DMS_DISABLED
+press GuildFeature(*MEMBER_DMS_DISABLED
+wait 700
+press Sure("Restrict this server
+key esc
+press Sure("Show a content warning
+press Do(*content_warning_level
+wait 700
+press Ask(*Content warning
+type Flashing lights
+key enter
+wait 700
+press Ask(*Share history
+type yesterday
+key enter
+shot advanced-date.png
+press Do(*message_history_cutoff
+wait 700
+theme dusk
+shot advanced-dusk.png
+press Sure("Hide all history
+press Do(*message_history_cutoff
+wait 700
+wheel -3000
+press More(*TEXT_CHANNEL_FLEXIBLE_NAMES
+press GuildFeature(*TEXT_CHANNEL_FLEXIBLE_NAMES
+wait 700
+press More(*HIDE_OWNER_CROWN
+press GuildFeature(*HIDE_OWNER_CROWN
+wait 700
+press More(*CLONE_EMOJI_ENABLED
+press GuildFeature(*CLONE_EMOJI_ENABLED
+wait 700
+press More(*CLONE_STICKER_ENABLED
+press GuildFeature(*CLONE_STICKER_ENABLED
+wait 700
+theme page
+shot advanced-page.png
+check advanced

@@ -9,6 +9,11 @@ use crate::net::Ev;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+mod advanced;
+mod appearance;
+pub(crate) use appearance::Art;
+mod choices;
+pub(crate) use choices::Edit;
 mod info;
 
 /// The permission to add stickers, and to change one's own.
@@ -18,7 +23,29 @@ pub const CREATE_EXPRESSIONS: u8 = 43;
 #[serde(default)]
 pub struct Overview {
     #[serde(deserialize_with = "nul")]
+    self_assignable_role_sections: Vec<choices::Section>,
+    #[serde(deserialize_with = "oid")]
+    content_warning_level: u64,
+    #[serde(deserialize_with = "nul")]
+    content_warning_text: String,
+    #[serde(deserialize_with = "nul")]
+    message_history_cutoff: String,
+    #[serde(deserialize_with = "oid")]
+    mfa_level: u64,
+    #[serde(skip)]
+    draft: Option<choices::Section>,
+    #[serde(skip)]
+    problem: String,
+    #[serde(deserialize_with = "nul")]
     banner: String,
+    #[serde(deserialize_with = "nul")]
+    icon: String,
+    #[serde(deserialize_with = "nul")]
+    splash: String,
+    #[serde(deserialize_with = "nul")]
+    embed_splash: String,
+    #[serde(deserialize_with = "oid")]
+    splash_card_alignment: u64,
     #[serde(deserialize_with = "oid")]
     rules_channel_id: Id,
     #[serde(deserialize_with = "oid")]
@@ -70,7 +97,40 @@ const LEVELS: [&str; 4] = [
 
 const FILTERS: [&str; 3] = ["Scan nothing", "Scan what members without a role send", "Scan what everyone sends"];
 
+impl Overview {
+    fn feature_line(&self, g: Id, text: &str, feature: &'static str, enable: &str, disable: &str) -> Line {
+        let on = self.features.iter().any(|f| f == feature);
+        let question = if on { disable } else { enable };
+        let items = vec![(question.into(), Act::GuildFeature(g, feature, !on)), ("Cancel".into(), Act::Close)];
+        Line { text: text.into(), on: Some(on), main: Some(Act::More(items)), ..Default::default() }
+    }
+}
+
 impl App {
+    /// This endpoint replaces every feature. Read the current set on the
+    /// serial queue so two quick changes don't undo one another.
+    pub(crate) fn guild_feature(&self, g: Id, feature: &'static str, enabled: bool) {
+        if !self.d.can(g, GUILD) || feature == "SELF_ASSIGNABLE_ROLES_ENABLED" && !self.d.can(g, ROLES) {
+            return;
+        }
+        self.net.job(move |h| {
+            let path = format!("/guilds/{g}");
+            let update = h.get::<Overview>(&path).and_then(|o| {
+                let mut features = o.features;
+                if features.iter().any(|f| f == feature) == enabled {
+                    return Ok("");
+                }
+                if enabled {
+                    features.push(feature.into());
+                } else {
+                    features.retain(|f| f != feature);
+                }
+                h.call("PATCH", &path, Some(json!({"features":features}))).map(|_| "")
+            });
+            Some(Ev::Done(update))
+        });
+    }
+
     pub fn fetch_overview(&self, guild: Id, page: Page) {
         self.net.side(move |h| {
             let rows = h.get::<Overview>(&format!("/guilds/{guild}")).and_then(|mut o| {
@@ -130,8 +190,8 @@ impl App {
         }
         v.push(head("Explicit media"));
         for (n, name) in FILTERS.iter().enumerate() {
-            let on = usize::from(o.explicit_content_filter) == n;
-            v.push(switch(name, on, Some(edit(json!({"explicit_content_filter": n})))));
+            let on = if found { n == 2 } else { usize::from(o.explicit_content_filter) == n };
+            v.push(switch(name, on, (!found).then(|| edit(json!({"explicit_content_filter": n})))));
         }
         if o.features.iter().any(|f| f == "VANITY_URL") {
             v.push(head("The server's own invite link"));
@@ -155,7 +215,12 @@ impl App {
             }
             v.push(Line { text, acts, ..Default::default() });
         }
-        (String::new(), vec![], v)
+        let mut top =
+            vec![("Appearance", Act::Admin(g, Page::Appearance)), ("Advanced", Act::Admin(g, Page::Advanced))];
+        if o.sections_allowed(&self.d, g) {
+            top.push(("Role sections", Act::Admin(g, Page::Sections)));
+        }
+        (String::new(), top, v)
     }
 
     /// Where joins can be announced.

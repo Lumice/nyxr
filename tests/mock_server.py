@@ -152,7 +152,8 @@ for g in range(opt.guilds):
     roles = [{"id": str(8000 + g * 10), "name": "Operators", "color": 0x9cbfae, "position": 2, "permissions": "268435462", "hoist": True},
              {"id": str(8001 + g * 10), "name": "Listeners", "color": 0xe0907c, "position": 1, "permissions": "0"},
              {"id": gid, "name": "@everyone", "color": 0, "position": 0, "permissions": "70368745245760"}]
-    GUILDS.append({"id": gid, "properties": {"features": ["MEMBER_DMS_DISABLED"] if g == 1 else [],
+    features = ["VANITY_URL", "CHANNEL_THREADS", "SELF_ASSIGNABLE_ROLES", "SELF_ASSIGNABLE_ROLES_ENABLED", "BANNER", "INVITE_SPLASH"]
+    GUILDS.append({"id": gid, "properties": {"features": features + (["MEMBER_DMS_DISABLED"] if g == 1 else []),
                    "name": ["Night Relay", "Tiny Museum", "Kernel Garden", "Rain Club"][g % 4] + (f" {g}" if g > 3 else ""),
                    "icon": f"g{g}" if g % 2 == 0 else None, "owner_id": "1000" if g == 0 else "1002"}, "roles": roles, "channels": chans, "joined_at": "2025-03-04T10:00:00Z", "emojis": emo, "stickers": stk,
                    "members": [{"user": u, "nick": None, "avatar": "own" if i == 6 else None, "joined_at": "2025-03-04T10:00:00Z", "roles": [roles[i % 2]["id"]]} for i, u in enumerate(USERS)]})
@@ -1288,17 +1289,31 @@ class H(BaseHTTPRequestHandler):
 
     def guild_setup(self, method, path, b):
         """A server's own settings and stickers."""
+        if m := re.fullmatch(r"/guilds/(\d+)/self-assignable-roles", path):
+            assert method == "PUT" and len(b["sections"]) <= 10
+            sections = [{**s, "id": s.get("id", str(3100 + i))} for i, s in enumerate(b["sections"])]
+            assert all(1 <= len(s["roles"]) <= 25 for s in sections)
+            SETUP.setdefault(m[1], {})["self_assignable_role_sections"] = sections
+            return (sections,)
         m = re.fullmatch(r"/guilds/(\d+)(/vanity-url|/stickers(?:/(\d+))?)?", path)
         if not m or (method != "GET" and not m[2]):
             if m and method == "PATCH":
-                SETUP.setdefault(m[1], {}).update({k: v for k, v in b.items() if k != "name"})
+                for k, v in b.items():
+                    if k in ("icon", "banner", "splash", "embed_splash") and v:
+                        assert v.startswith("data:image/png;base64,")
+                        v = "picture"
+                    if k != "name":
+                        SETUP.setdefault(m[1], {})[k] = v
             return None
         g = next(g for g in GUILDS if g["id"] == m[1])
         if not m[2]:
             general = next(c["id"] for c in g["channels"] if c["name"] == "general")
+            roles = [{"id": "3000", "content": "**News**", "max_roles": None, "required_role_ids": [],
+                      "roles": [{"id": g["roles"][1]["id"], "description": "Hear about station events"}]}] if len(g["roles"]) > 1 else []
             rules = next((c["id"] for c in g["channels"] if c["name"] == "welcome"), None)
             return ({"id": g["id"], **g["properties"], "rules_channel_id": rules, "banner": "relay", "system_channel_id": general, "system_channel_flags": 0, "default_message_notifications": 0,
-                     "verification_level": 1, "explicit_content_filter": 0, "features": ["VANITY_URL", "CHANNEL_THREADS"], **SETUP.get(g["id"], {})},)
+                     "verification_level": 1, "explicit_content_filter": 0,
+                     "self_assignable_role_sections": roles, **SETUP.get(g["id"], {})},)
         if m[2] == "/vanity-url":
             if method == "PATCH":
                 VANITY[g["id"]] = b["code"]
@@ -1431,7 +1446,7 @@ class H(BaseHTTPRequestHandler):
         g = next(g for g in GUILDS if g["id"] == m[1])
         kind, i, rid = m[2], m[3], m[4]
         if not kind:
-            g["properties"].update(b)
+            g["properties"].update({k: SETUP.get(g["id"], {}).get(k, v) for k, v in b.items()})
             emit("GUILD_UPDATE", {"id": g["id"], **g["properties"]})
         elif kind == "invites":
             return (INVITES,)
