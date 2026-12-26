@@ -82,6 +82,7 @@ pub struct Notice {
     /// Zero for a call.
     pub message: Id,
     pub read: bool,
+    pub can_reply: bool,
 }
 
 impl App {
@@ -99,6 +100,51 @@ impl App {
         {
             self.cue(crate::voice::Cue::Message);
         }
+    }
+
+    pub fn can_reply_from_notice(&self, chan: Id) -> bool {
+        self.d.sees(chan)
+            && self.d.channels.get(&chan).is_some_and(|c| {
+                c.has_text() && !c.archived() && !(c.kind == 1 && c.recipients.iter().any(|u| self.d.blocked(u.id)))
+            })
+            && self.d.gate(chan).is_none()
+            && self.d.silenced(chan).is_none()
+            && self.slow_left(chan) == 0
+    }
+
+    /// The composer may belong to a different chat. Queue a plain reply
+    /// directly, without running commands or borrowing its files or mentions.
+    pub fn reply_notice(&mut self, n: Notice, text: String) {
+        if self.screen != Screen::Main
+            || self.d.me.id != n.account
+            || n.message == 0
+            || !n.can_reply
+            || text.trim().is_empty()
+        {
+            return;
+        }
+        if !self.can_reply_from_notice(n.chan) || text.chars().count() as u64 > self.d.max_message {
+            self.tell("Reply not sent", "Open the conversation to reply.");
+            return;
+        }
+        self.nonce += 1;
+        let nonce = self.nonce.to_string();
+        let body = json!({"content":text, "nonce":nonce, "message_reference":{"message_id":n.message.to_string()},
+            "allowed_mentions":{"parse":[],"replied_user":false}});
+        self.queue(crate::compose::Pending {
+            nonce,
+            channel: n.chan,
+            text,
+            body,
+            picked: vec![],
+            reply: Some(crate::reply::Reply::Plain(n.message)),
+            edit: None,
+            files: Default::default(),
+            cancel: None,
+            gone: 0,
+            error: None,
+        });
+        self.all();
     }
 
     pub fn clicked_notice(&mut self, n: Notice) {

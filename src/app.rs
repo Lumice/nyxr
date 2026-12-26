@@ -2888,6 +2888,7 @@ impl App {
             }
             Ev::Notice(n) => self.clicked_notice(n),
             Ev::MessageCue(n) => self.message_cue(n),
+            Ev::ReplyNotice(n, text) => self.reply_notice(n, text),
             Ev::Launch(link) => {
                 if !link.is_empty() && self.screen == Screen::Main {
                     self.follow_link(&link);
@@ -3378,7 +3379,8 @@ impl App {
         let tx: Tx = self.net.tx.clone();
         // While it waits for a click it takes a process and a thread. With many, the
         // rest is only shown.
-        let notice = crate::notify::Notice { account: self.d.me.id, chan, message, read: false };
+        let can_reply = message != 0 && self.can_reply_from_notice(chan);
+        let notice = crate::notify::Notice { account: self.d.me.id, chan, message, read: false, can_reply };
         let waits = Waits::new();
         crate::net::spawn("notify", move || {
             if crate::os::quiet() {
@@ -3389,8 +3391,8 @@ impl App {
             }
             let clicked = crate::os::notify(&title, &body, notice, waits.is_some(), sound);
             drop(waits);
-            if let Some(n) = clicked.filter(|n| n.chan != 0) {
-                tx(Ev::Notice(n));
+            if let Some(event) = clicked.filter(|_| chan != 0) {
+                tx(event);
             }
         });
     }

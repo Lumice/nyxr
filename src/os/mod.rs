@@ -7,6 +7,8 @@ pub const SYSTEM_SOUND: bool = cfg!(target_os = "macos");
 mod badge;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod bus;
+#[cfg(all(unix, not(target_os = "macos")))]
+mod inline;
 pub mod instance;
 #[cfg(windows)]
 mod registry;

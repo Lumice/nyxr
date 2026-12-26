@@ -366,7 +366,7 @@ pub fn quiet() -> bool {
 
 /// Shows a notification until it is gone. Windows only shows
 /// them for programs with an icon next to the clock, so there is one meanwhile.
-pub fn notify(title: &str, body: &str, notice: Notice, _click: bool, _: bool) -> Option<Notice> {
+pub fn notify(title: &str, body: &str, notice: Notice, _click: bool, _: bool) -> Option<crate::net::Ev> {
     let win = Hidden::new()?;
     // SAFETY: plain data, a window of this thread, and a message loop for it.
     unsafe {
@@ -398,7 +398,7 @@ pub fn notify(title: &str, body: &str, notice: Notice, _click: bool, _: bool) ->
             }
         }
         Shell_NotifyIconW(NIM_DELETE, &n);
-        (GetWindowLongPtrW(win.0, GWLP_USERDATA) == 1).then_some(notice)
+        (GetWindowLongPtrW(win.0, GWLP_USERDATA) == 1).then_some(crate::net::Ev::Notice(notice))
     }
 }
 

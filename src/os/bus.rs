@@ -39,6 +39,10 @@ pub(super) struct Bus {
     subscribe: unsafe extern "C" fn(P, *mut P, S, Option<Handler>, P) -> i32,
     path: unsafe extern "C" fn(P) -> S,
     member: unsafe extern "C" fn(P) -> S,
+    sender: unsafe extern "C" fn(P) -> S,
+    interface: unsafe extern "C" fn(P) -> S,
+    pub enter: unsafe extern "C" fn(P, c_char, S) -> i32,
+    pub sleep: unsafe extern "C" fn(P, u64) -> i32,
     kind: unsafe extern "C" fn(P, *mut u8) -> i32,
     pub call: unsafe extern "C" fn(P, S, S, S, S, P, *mut P, S, ...) -> i32,
     pub read: unsafe extern "C" fn(P, S, ...) -> i32,
@@ -73,6 +77,12 @@ impl Drop for Message<'_> {
 impl Message<'_> {
     pub fn path(&self) -> &[u8] {
         self.field(self.1.path)
+    }
+    pub fn sender(&self) -> &[u8] {
+        self.field(self.1.sender)
+    }
+    pub fn interface(&self) -> &[u8] {
+        self.field(self.1.interface)
     }
     pub fn member(&self) -> &[u8] {
         self.field(self.1.member)
@@ -122,6 +132,10 @@ impl Bus {
                 subscribe: f!("add_match"),
                 path: f!("message_get_path"),
                 member: f!("message_get_member"),
+                sender: f!("message_get_sender"),
+                interface: f!("message_get_interface"),
+                enter: f!("message_enter_container"),
+                sleep: f!("wait"),
                 kind: f!("message_get_type"),
                 call: f!("call_method"),
                 read: f!("message_read"),

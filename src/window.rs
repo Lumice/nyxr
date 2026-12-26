@@ -51,6 +51,7 @@ struct Win {
     app: App,
     placement: placement::Placement,
     notice: Option<crate::notify::Notice>,
+    replies: Vec<(crate::notify::Notice, String)>,
     link: String,
     win: Option<(Rc<Window>, Surface)>,
     #[cfg(target_os = "macos")]
@@ -103,6 +104,7 @@ pub fn run(link: String, login: bool) {
         app,
         placement: placement::Placement::load(),
         notice: None,
+        replies: vec![],
         link,
         win: None,
         #[cfg(target_os = "macos")]
@@ -339,6 +341,10 @@ impl ApplicationHandler<Ev> for Win {
         // A notification or a launch from another program can precede READY.
         if self.app.screen != crate::app::Screen::Main {
             match e {
+                Ev::ReplyNotice(n, text) => {
+                    self.replies.push((n, text));
+                    return;
+                }
                 Ev::Notice(n) => {
                     self.notice = Some(n);
                     return;
@@ -357,6 +363,9 @@ impl ApplicationHandler<Ev> for Win {
         if ready {
             if !self.link.is_empty() {
                 self.app.follow_link(&std::mem::take(&mut self.link));
+            }
+            for (n, text) in self.replies.drain(..) {
+                self.app.on_ev(Ev::ReplyNotice(n, text));
             }
             if let Some(n) = self.notice.take() {
                 self.app.clicked_notice(n);

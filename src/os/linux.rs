@@ -163,11 +163,16 @@ pub fn quiet() -> bool {
         .unwrap_or(false)
 }
 
-pub fn notify(title: &str, body: &str, n: Notice, click: bool, _: bool) -> Option<Notice> {
+pub fn notify(title: &str, body: &str, n: Notice, click: bool, _: bool) -> Option<Ev> {
+    if n.can_reply && click {
+        if let Ok(action) = super::inline::show(title, body, n) {
+            return action;
+        }
+    }
     let out = banner(title, body, n, click).output().ok()?;
     match std::str::from_utf8(&out.stdout).ok()?.trim() {
-        "default" => Some(n),
-        "read" => Some(Notice { read: true, ..n }),
+        "default" => Some(Ev::Notice(n)),
+        "read" => Some(Ev::Notice(Notice { read: true, ..n })),
         _ => None,
     }
 }
@@ -246,7 +251,7 @@ mod tests {
 
     #[test]
     fn notice_actions_and_groups_are_for_messages_only() {
-        let n = Notice { account: 1, chan: 2, message: 3, read: false };
+        let n = Notice { account: 1, chan: 2, message: 3, read: false, can_reply: true };
         let args = |n, click| {
             banner("-title", "<text>", n, click).get_args().map(|s| s.to_str().unwrap().to_string()).collect::<Vec<_>>()
         };

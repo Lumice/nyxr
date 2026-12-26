@@ -1424,7 +1424,7 @@ fn composing_at_the_cursor_keeps_unfinished_text_out_of_drafts() {
 fn notice_opens_the_exact_message_for_its_account() {
     let mut d = desk();
     d.open(GENERAL, 990..1001);
-    let n = crate::notify::Notice { account: ME, chan: RANDOM, message: 989, read: false };
+    let n = crate::notify::Notice { account: ME, chan: RANDOM, message: 989, read: false, can_reply: true };
     d.on(Ev::Notice(crate::notify::Notice { account: MIRA, ..n }));
     assert_eq!(d.a.chan, GENERAL);
     d.on(Ev::Notice(n));
@@ -1440,7 +1440,7 @@ fn notice_marks_read_without_opening_or_clearing_newer_messages() {
     d.open(GENERAL, 990..1001);
     d.said(1001, RANDOM, MIRA);
     d.said(1002, RANDOM, MIRA);
-    let n = crate::notify::Notice { account: ME, chan: RANDOM, message: 1001, read: true };
+    let n = crate::notify::Notice { account: ME, chan: RANDOM, message: 1001, read: true, can_reply: false };
     d.on(Ev::Notice(n));
     assert_eq!(d.a.d.read_to(RANDOM), 1000);
     d.on(Ev::Notice(crate::notify::Notice { message: 1002, ..n }));
@@ -1481,7 +1481,7 @@ fn the_notification_menu_explains_what_will_be_inherited() {
 fn a_delayed_message_cue_cannot_outlive_a_change_to_quiet_or_another_account() {
     let mut d = desk();
     d.a.cfg.notify = true;
-    let n = crate::notify::Notice { account: ME, chan: RANDOM, message: 1001, read: false };
+    let n = crate::notify::Notice { account: ME, chan: RANDOM, message: 1001, read: false, can_reply: true };
     d.a.d.set.status = "dnd".into();
     d.on(Ev::MessageCue(n));
     d.a.d.set.status = "online".into();
@@ -1489,4 +1489,25 @@ fn a_delayed_message_cue_cannot_outlive_a_change_to_quiet_or_another_account() {
     assert!(d.a.sounds.made.is_empty());
     d.on(Ev::MessageCue(n));
     assert_eq!(d.a.sounds.made, [crate::voice::Cue::Message]);
+}
+
+#[test]
+fn inline_reply_uses_the_notified_message_and_leaves_the_composer_alone() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.typed("Draft in general");
+    let n = crate::notify::Notice { account: ME, chan: RANDOM, message: 984, read: false, can_reply: true };
+    d.on(Ev::ReplyNotice(crate::notify::Notice { account: MIRA, ..n }, "wrong account".into()));
+    d.on(Ev::ReplyNotice(crate::notify::Notice { chan: 999, ..n }, "gone".into()));
+    d.on(Ev::ReplyNotice(n, "   ".into()));
+    assert!(d.a.pending.is_empty());
+    d.on(Ev::ReplyNotice(n, "/ban is just text".into()));
+    assert_eq!(d.a.pending.len(), 1);
+    let p = &d.a.pending[0];
+    assert_eq!(p.channel, RANDOM);
+    assert_eq!(p.body["content"], "/ban is just text");
+    assert_eq!(p.body["message_reference"]["message_id"], "984");
+    assert_eq!(p.body["allowed_mentions"]["replied_user"], false);
+    assert_eq!(d.a.chan, GENERAL);
+    assert_eq!(d.a.ed_string(), "Draft in general");
 }

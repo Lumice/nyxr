@@ -20,7 +20,8 @@ use objc2_user_notifications::{
     UNAuthorizationOptions, UNMutableNotificationContent, UNNotification, UNNotificationAction,
     UNNotificationActionOptions, UNNotificationCategory, UNNotificationCategoryOptions,
     UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse, UNNotificationSound,
-    UNUserNotificationCenter, UNUserNotificationCenterDelegate,
+    UNTextInputNotificationAction, UNTextInputNotificationResponse, UNUserNotificationCenter,
+    UNUserNotificationCenterDelegate,
 };
 use std::ffi::c_void;
 use std::path::PathBuf;
@@ -160,8 +161,15 @@ define_class!(
             if let Some((account, message)) = id.split_once('/') {
                 let chan = request.content().threadIdentifier().to_string();
                 if let (Ok(account), Ok(chan), Ok(message)) = (account.parse(), chan.parse(), message.parse()) {
-                    let read = r.actionIdentifier().to_string() == "read";
-                    (self.ivars())(Ev::Notice(Notice { account, chan, message, read }));
+                    let action=r.actionIdentifier().to_string();
+                    let n=Notice {account,chan,message,read:action=="read",can_reply:action=="reply"};
+                    if n.can_reply {
+                        if let Some(input)=r.downcast_ref::<UNTextInputNotificationResponse>() {
+                            (self.ivars())(Ev::ReplyNotice(n,input.userText().to_string()));
+                        }
+                    } else {
+                        (self.ivars())(Ev::Notice(n));
+                    }
                 }
             }
             done.call(());
@@ -193,13 +201,27 @@ pub fn hear_clicks(tx: Tx) {
         &NSString::from_str("Mark as read"),
         UNNotificationActionOptions::AuthenticationRequired,
     );
+    let reply =
+        UNTextInputNotificationAction::actionWithIdentifier_title_options_textInputButtonTitle_textInputPlaceholder(
+            &NSString::from_str("reply"),
+            &NSString::from_str("Reply"),
+            UNNotificationActionOptions::AuthenticationRequired,
+            &NSString::from_str("Send"),
+            &NSString::from_str("Write a reply"),
+        );
+    let writable = UNNotificationCategory::categoryWithIdentifier_actions_intentIdentifiers_options(
+        &NSString::from_str("writable"),
+        &NSArray::<UNNotificationAction>::from_slice(&[&reply, &read]),
+        &NSArray::new(),
+        UNNotificationCategoryOptions::empty(),
+    );
     let chat = UNNotificationCategory::categoryWithIdentifier_actions_intentIdentifiers_options(
         &NSString::from_str("message"),
         &NSArray::from_retained_slice(&[read]),
         &NSArray::new(),
         UNNotificationCategoryOptions::empty(),
     );
-    centre.setNotificationCategories(&NSSet::from_retained_slice(&[chat]));
+    centre.setNotificationCategories(&NSSet::from_retained_slice(&[chat, writable]));
     // The centre doesn't keep it alive.
     std::mem::forget(me);
 }
@@ -212,7 +234,7 @@ pub fn quiet() -> bool {
 
 /// Shows a notification and returns at once. The first one asks whether we may.
 /// Clicks go to where `hear_clicks` says, also after hours.
-pub fn notify(title: &str, body: &str, n: Notice, _: bool, sound: bool) -> Option<Notice> {
+pub fn notify(title: &str, body: &str, n: Notice, _: bool, sound: bool) -> Option<Ev> {
     if !in_app() {
         notice(title, body);
         return None;
@@ -242,7 +264,7 @@ fn show(title: &str, body: &str, n: Notice, sound: bool) {
         c.setThreadIdentifier(&NSString::from_str(&n.chan.to_string()));
     }
     if n.message != 0 {
-        c.setCategoryIdentifier(&NSString::from_str("message"));
+        c.setCategoryIdentifier(&NSString::from_str(if n.can_reply { "writable" } else { "message" }));
     }
     let id = if n.chan == 0 {
         NSUUID::UUID().UUIDString()
