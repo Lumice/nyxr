@@ -2847,8 +2847,9 @@ impl App {
             let all = chan.recipients.iter().map(|u| u.id).chain([self.d.me.id]);
             for (i, u) in all.enumerate().skip(first).take((area.h / rh) as usize + 2) {
                 let mark = Some(self.d.mark(u)).filter(|m| *m != Mark::Away);
-                let label = if chan.owner_id == u { "Group owner" } else { "" };
-                rows.push((i, MemberRow::Person(u, mark, label.into())));
+                let status =
+                    if chan.owner_id == u { "Group owner".into() } else { self.d.friend_status(u).unwrap_or_default() };
+                rows.push((i, MemberRow::Person(u, mark, status)));
             }
         } else {
             let same = self.people.as_ref().is_some_and(|p| p.chan == self.chan);
@@ -2925,6 +2926,7 @@ impl App {
                         self.txt(cv, &name, tx, mid, tw, Face::Name, col);
                     } else {
                         self.txt(cv, &name, tx, mid - self.px(8.0), tw, Face::Name, col);
+                        let status = self.veil(&status);
                         self.txt(cv, &status, tx, mid + self.px(8.0), tw, Face::Small, c.muted);
                     }
                 }
@@ -3242,6 +3244,13 @@ impl App {
         }
         out.push(Part { r: Rect::new(ix, y, iw, line), k: Pk::Label(under, Face::Small, c.muted), act: None });
         y += line;
+        if !preview {
+            if let Some(status) = self.d.friend_status(user) {
+                let s = self.veil(&status).into_owned();
+                out.push(Part { r: Rect::new(ix, y, iw, line), k: Pk::Label(s, Face::Ui, c.text), act: None });
+                y += line;
+            }
+        }
         let badges: Vec<&str> = full
             .map_or(vec![], |p| p.profile_badges.iter().map(|b| b.label.as_str()).filter(|l| !l.is_empty()).collect());
         if !badges.is_empty() {

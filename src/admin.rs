@@ -255,6 +255,8 @@ pub struct Line {
     pub emoji: Option<Emoji>,
     /// Whose picture leads the row.
     pub face: Option<User>,
+    /// Look up the picture and presence only when the row is visible.
+    pub friend: Option<Id>,
     /// The picture is a sticker's.
     pub sticker: bool,
     /// Present for a switch.
@@ -1056,9 +1058,14 @@ impl App {
                 self.sample(cv, r, s);
                 x = r.right() + self.px(12.0);
             }
-            if let Some(u) = &l.face {
+            let friend = l.friend.and_then(|id| self.d.users.get(&id)).cloned();
+            if let Some(u) = l.face.as_ref().or(friend.as_ref()) {
                 let s = self.px(24.0);
-                self.avatar(cv, Rect::new(x, mid - s / 2, s, s), u, 0);
+                let av = Rect::new(x, mid - s / 2, s, s);
+                self.avatar(cv, av, u, 0);
+                if friend.is_some() && self.d.friends.get(&u.id).is_some_and(|r| r.kind == 1) {
+                    self.mark_view(cv, av, self.d.mark(u.id), if hot { c.hover } else { c.raised });
+                }
                 x += s + self.px(10.0);
             }
             let mut right = row.right() - pad / 2;
