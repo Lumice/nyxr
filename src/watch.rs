@@ -1,6 +1,8 @@
 //! Watching someone's screen: where it is shown, and drawing it at the size there
 //! is room for. How it gets here is in voice/.
 
+mod people;
+
 use crate::app::{Act, App, Hit};
 use crate::canvas::{with_alpha, Canvas, Rect};
 use crate::icons::Sign;
@@ -21,6 +23,7 @@ pub struct Watch {
     // The chosen picture and, in grid mode, up to four visible at once.
     pub tiles: Vec<Arc<Screen>>,
     grid: bool,
+    pub everyone: bool,
     page: usize,
     visible: Vec<(Arc<Screen>, u8)>,
     painted: bool,
@@ -121,11 +124,12 @@ impl App {
         if let Some(w) = &self.watch {
             tiles.extend(w.tiles.iter().filter(|t| t.camera).cloned());
         }
-        self.open_video(screen, tiles, false);
+        let everyone = self.watch.as_ref().is_some_and(|w| w.everyone);
+        self.open_video(screen, tiles, false, everyone);
         self.toast = None;
     }
 
-    fn open_video(&mut self, screen: Arc<Screen>, tiles: Vec<Arc<Screen>>, grid: bool) {
+    fn open_video(&mut self, screen: Arc<Screen>, tiles: Vec<Arc<Screen>>, grid: bool, everyone: bool) {
         if let Some(old) = self.watch.take() {
             for (tile, _) in old.visible {
                 tile.hide();
@@ -135,6 +139,7 @@ impl App {
             screen,
             tiles,
             grid,
+            everyone,
             page: 0,
             visible: vec![],
             painted: false,
@@ -163,20 +168,25 @@ impl App {
         {
             return self.say("Watching cameras needs libavcodec 61, 62 or 63 with VP8 or H.264.");
         }
-        let tiles = self.camera_tiles();
+        self.show_grid(false);
+    }
+
+    fn show_grid(&mut self, everyone: bool) {
+        let tiles = self.camera_tiles(everyone);
         if tiles.is_empty() {
             return;
         }
         if let Some(w) = &mut self.watch {
+            w.everyone = everyone;
             w.tiles = tiles;
             let page = w.tiles.iter().position(|t| Arc::ptr_eq(t, &w.screen)).unwrap_or(0) / 4;
             self.camera_page(page);
         } else {
-            self.open_video(tiles[0].clone(), tiles, true);
+            self.open_video(tiles[0].clone(), tiles, true, everyone);
         }
     }
 
-    fn camera_tiles(&self) -> Vec<Arc<Screen>> {
+    fn camera_tiles(&self, everyone: bool) -> Vec<Arc<Screen>> {
         let Some(c) = &self.voice.call else { return vec![] };
         let old = self.watch.as_ref().map_or(&[][..], |w| w.tiles.as_slice());
         let mut tiles = vec![];
@@ -188,8 +198,15 @@ impl App {
         }
         tiles.extend(c.preview.clone());
         for v in self.d.in_voice(c.chan).into_iter().filter(|v| v.self_video && v.connection_id != c.conn) {
-            let existing = old.iter().find(|t| t.camera && t.conn == v.connection_id && t.user == v.user_id);
+            if everyone && tiles.iter().any(|t| t.camera && t.user == v.user_id) {
+                continue;
+            }
+            let existing =
+                old.iter().find(|t| t.camera && !t.portrait && t.conn == v.connection_id && t.user == v.user_id);
             tiles.push(existing.cloned().unwrap_or_else(|| Screen::camera(&v.connection_id, v.user_id)));
+        }
+        if everyone {
+            self.include_people(&mut tiles, old);
         }
         tiles
     }
@@ -262,7 +279,7 @@ impl App {
             }
             return;
         }
-        let tiles = self.camera_tiles();
+        let tiles = self.camera_tiles(w.everyone);
         if tiles.is_empty() {
             return self.stop_watching();
         }
@@ -352,7 +369,9 @@ impl App {
     pub fn watch_down(&mut self) -> bool {
         let Some(hold) = self.watch_at() else { return false };
         let (x, y) = self.mouse;
-        let button = self.hit(x, y).is_some_and(|h| h.alt.is_none() && !matches!(h.act, Act::Block));
+        let button = self
+            .hit(x, y)
+            .is_some_and(|h| matches!(h.act, Act::Tile(_)) || h.alt.is_none() && !matches!(h.act, Act::Block));
         if button && matches!(hold, Hold::Move(..)) {
             return false;
         }
@@ -464,7 +483,7 @@ impl App {
     pub fn watch_wheel(&mut self, dy: f32) -> bool {
         let ((x, y), k) = (self.mouse, 1.25f32.powf(dy / (60.0 * self.scale)));
         let Some(w) = self.watch.as_mut().filter(|w| w.area.contains(x, y)) else { return false };
-        if w.grid {
+        if w.grid || w.screen.portrait {
             return true;
         }
         let to = (w.zoom * k).clamp(1.0, MOST);
@@ -495,7 +514,7 @@ impl App {
         if w.grid {
             // A new frame should cost only its own tile.
             for (s, r) in w.shown().iter().zip(&w.cells) {
-                if s.fresh() || s.state() != State::Playing {
+                if !s.portrait && (s.fresh() || s.state() != State::Playing) {
                     self.dirty = self.dirty.union(r);
                 }
             }
@@ -541,7 +560,14 @@ impl App {
             items.splice(..0, self.stream_controls(screen.user));
         }
         if !w.grid && w.tiles.iter().any(|t| t.camera) {
-            items.insert(0, ("Watch cameras".into(), Act::Cameras));
+            items.insert(
+                0,
+                if w.everyone {
+                    ("Show everyone".into(), Act::CallGrid)
+                } else {
+                    ("Watch cameras".into(), Act::Cameras)
+                },
+            );
         }
         items
     }
@@ -645,7 +671,7 @@ impl App {
             signs.push((if up { Sign::Dock } else { Sign::Float }, Act::WatchFloat(!up)));
         }
         if !w.grid && w.tiles.iter().any(|t| t.camera) {
-            signs.push((Sign::Cameras, Act::Cameras));
+            signs.push(self.grid_act(w.everyone));
         }
         for (s, act) in signs {
             let sw = self.sign_w(s);
@@ -714,6 +740,11 @@ impl App {
             self.draw_tiles(cv, w, room);
             return;
         }
+        if w.screen.portrait {
+            self.person_tile(cv, room, &w.screen);
+            self.tile_fade(cv, w);
+            return;
+        }
         let title = if w.screen.camera { name } else { format!("{name}'s screen") };
         self.txt(cv, &title, x, mid, right - x, Face::Small, c.muted);
 
@@ -727,6 +758,9 @@ impl App {
                     s.seen();
                 }
             }
+        }
+        if w.everyone && w.screen.camera {
+            self.person_tile(cv, room, &w.screen);
         }
         if state != State::Playing {
             #[cfg(windows)]
@@ -766,7 +800,7 @@ impl App {
             w.shown().iter().enumerate().filter_map(|(i, t)| {
                 let area = if w.grid { w.cells[i] } else { w.area };
                 let r = area.intersect(&window);
-                if self.voice.hidden || !w.painted || r.empty() || r.intersect(&covered) == r {
+                if t.portrait || self.voice.hidden || !w.painted || r.empty() || r.intersect(&covered) == r {
                     return None;
                 }
                 let size = if w.grid { area } else { w.pic };
@@ -821,8 +855,13 @@ impl App {
             };
             let r = Rect::new(x, room.y + i as i32 / cols * (height + gap), width, height);
             cells[i] = r;
-            self.on(r, Act::Tile(w.page * 4 + i));
+            let alt = if s.camera { Act::PersonMenu(s.user) } else { Act::WatchMenu };
+            self.hits.push(Hit { r, act: Act::Tile(w.page * 4 + i), alt: Some(alt) });
             if !cv.visible(&r) {
+                continue;
+            }
+            if s.portrait {
+                self.person_tile(cv, r, s);
                 continue;
             }
             let name = self.d.user_name(s.user, self.voice.call.as_ref().map_or(0, |c| c.guild));
@@ -848,6 +887,10 @@ impl App {
                 if let Some(call) = self.sound() {
                     call.seen();
                 }
+            }
+            if w.everyone && s.camera {
+                self.person_tile(cv, r, s);
+                continue;
             }
             let h = self.px(24.);
             let label = Rect::new(

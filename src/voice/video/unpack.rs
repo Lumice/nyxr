@@ -80,7 +80,7 @@ mod tests {
     fn encrypted_vp8_round_trip() {
         let key = Secret::new("test");
         for bgr in [true, false] {
-            let mut encoder = Encoder::new((321, 241, bgr)).unwrap();
+            let mut encoder = Encoder::new((321, 241, bgr), Default::default()).unwrap();
             let mut decoder = Decoder::new(Codec::Vp8).unwrap();
             assert_eq!(decoder.codec, Codec::Vp8);
             let mut picture = Picture::default();

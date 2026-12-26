@@ -1,0 +1,35 @@
+size 1180 820
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 1200
+press Voice(
+wait 900
+talking 1003
+press ShareScreen
+shot quality.png
+press ShareHeight(
+shot resolution.png
+press ShareHeight(*, 480)
+press ShareRate(
+press ShareRate(*, 15)
+shot low.png
+press StartShare(true
+wait 300
+theme dusk
+press ShareScreen
+shot live.png
+press ShareHeight(
+press ShareHeight(*, 720)
+check changed
+theme page
+shot live-light.png
+press ShareRate(
+press ShareRate(*, 30)
+key esc
+press StopScreenSound
+press StopSharing
+press Leave

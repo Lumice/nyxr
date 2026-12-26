@@ -325,6 +325,7 @@ fn failed(e: i32) -> String {
 pub fn capture(
     picker: Picker,
     stop: &Arc<AtomicBool>,
+    quality: &std::sync::Mutex<crate::voice::Quality>,
     mut take: impl FnMut(Option<Desktop>) -> Result<(), String>,
 ) -> Result<(), String> {
     let _runtime = Runtime::start(1).map_err(failed)?;
@@ -387,7 +388,8 @@ pub fn capture(
             if !seen && began.elapsed() > Duration::from_secs(10) {
                 return Err("Windows didn't send a picture. Choose another screen or window.".into());
             }
-            std::thread::sleep(Duration::from_secs_f64(1.0 / 30.0).saturating_sub(now.elapsed()));
+            let interval = quality.lock().unwrap().interval();
+            std::thread::sleep(interval.saturating_sub(now.elapsed()));
         }
     }
     Ok(())

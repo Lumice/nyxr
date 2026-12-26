@@ -131,6 +131,7 @@ pub use mac_screen::capture;
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn capture(
     _: &std::sync::atomic::AtomicBool,
+    _: &std::sync::Mutex<crate::voice::Quality>,
     _: impl FnMut(Option<Desktop>) -> Result<(), String>,
 ) -> Result<(), String> {
     Err("nyxr can't share a screen on this system yet.".into())

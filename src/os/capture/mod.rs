@@ -194,7 +194,11 @@ impl Pipe {
     }
 }
 
-pub fn capture(stop: &AtomicBool, mut take: impl FnMut(Option<Desktop>) -> Res<()>) -> Res<()> {
+pub fn capture(
+    stop: &AtomicBool,
+    quality: &std::sync::Mutex<crate::voice::Quality>,
+    mut take: impl FnMut(Option<Desktop>) -> Res<()>,
+) -> Res<()> {
     let l = library(&["libpipewire-0.3.so.0"], "PipeWire")?;
     let (selected, mut hook) = (Selected::new(None), [0usize; 8]);
     // SAFETY: signatures from PipeWire's headers. The hook (six pointers)
@@ -272,7 +276,7 @@ pub fn capture(stop: &AtomicBool, mut take: impl FnMut(Option<Desktop>) -> Res<(
             let now = Instant::now();
             if now >= due && pipe.picture(selected.get(), &mut take)? {
                 seen = true;
-                due = now + Duration::from_secs_f64(1.0 / 30.0);
+                due = now + quality.lock().unwrap().interval();
             }
             if !seen && began.elapsed() > Duration::from_secs(10) {
                 return Err(FAILED.into());

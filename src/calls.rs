@@ -3,6 +3,8 @@
 //! in voice/.
 
 mod playback;
+pub mod quality;
+mod ringing;
 mod viewers;
 
 use crate::admin::req;
@@ -55,9 +57,12 @@ pub struct Way {
 pub struct Ringing {
     #[serde(deserialize_with = "oid")]
     pub channel_id: Id,
+    #[serde(deserialize_with = "oid")]
+    pub message_id: Id,
     #[serde(deserialize_with = "ids")]
     pub ringing: Vec<Id>,
     pub voice_states: Option<Vec<VoiceState>>,
+    #[serde(deserialize_with = "nul")]
     pub unavailable: bool,
 }
 
@@ -70,6 +75,7 @@ pub struct InCall {
     /// Which call this is, so that news from an earlier one is told apart.
     no: u64,
     sound: Option<voice::Call>,
+    invites: ringing::Invitations,
     /// Whether sound goes through.
     pub live: bool,
     broken: bool,
@@ -82,6 +88,7 @@ pub struct InCall {
     /// Our screen as the others see it, and where the window shows it.
     own: Option<Arc<voice::Screen>>,
     own_at: Rect,
+    quality_label: String,
     pub screen_sound: bool,
     camera: Option<u64>,
     pub preview: Option<Arc<voice::Screen>>,
@@ -155,6 +162,9 @@ impl InCall {
             ("Turn on camera".into(), Act::Camera)
         }
     }
+    pub fn sharing(&self) -> bool {
+        self.sending
+    }
     pub fn share_item(&self) -> (String, Act) {
         if self.share.is_some() {
             ("Stop sharing".into(), Act::StopSharing)
@@ -183,7 +193,9 @@ pub struct Voices {
     pub talking: Vec<Id>,
     /// A call that rings here, until when, and its sound.
     pub ring: Option<(Id, Instant, Option<voice::Chime>)>,
+    alerted: Option<(Id, Id)>,
     pub devices: Vec<Device>,
+    pub traits: Vec<String>,
     /// Someone who is being dragged to another channel.
     pub carry: Option<Carry>,
     /// The people in the sidebar and where they are, for picking them up.
@@ -370,19 +382,23 @@ impl App {
         if !c.live || self.offline.is_some() {
             return self.say("Wait for the call to connect.");
         }
-        if !cfg!(any(windows, target_os = "linux")) && !self.headless {
-            return self.share_screen(false, c.chan, c.no);
+        let Some(q) = self.share_quality() else {
+            return self.say("Screen sharing is unavailable with this server's limits.");
+        };
+        let mut items = Vec::from(Self::quality_rows(c.no, q));
+        if c.share.is_none() {
+            #[cfg(windows)]
+            let sound = self.headless || crate::os::can_share_sound();
+            #[cfg(not(windows))]
+            let sound = self.headless || cfg!(target_os = "linux");
+            items.push(crate::admin::gap());
+            items.push(("Screen only".into(), Act::StartShare(false, c.chan, c.no)));
+            if sound {
+                items.push(("Include sound from other apps".into(), Act::StartShare(true, c.chan, c.no)));
+            }
+        } else {
+            items.push(("Stop sharing".into(), Act::StopSharing));
         }
-        #[cfg(windows)]
-        if !self.headless && !crate::os::can_share_sound() {
-            let (chan, no) = (c.chan, c.no);
-            self.say("Sound is off because Windows can't leave the call out.");
-            return self.share_screen(false, chan, no);
-        }
-        let items = vec![
-            ("Screen only".into(), Act::StartShare(false, c.chan, c.no)),
-            ("Include sound from other apps".into(), Act::StartShare(true, c.chan, c.no)),
-        ];
         self.popup = Some(crate::app::Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
     }
 
@@ -403,6 +419,9 @@ impl App {
         if !self.may_share() {
             return self.say("You can't share a screen here.");
         }
+        let Some(quality) = self.share_quality() else {
+            return self.say("Screen sharing is unavailable with this server's limits.");
+        };
         let Some(c) = &mut self.voice.call else { return };
         if !c.live || self.offline.is_some() {
             return self.say("Wait for the call to connect.");
@@ -417,6 +436,7 @@ impl App {
         c.own = Some(own.clone());
         c.screen_sound = sound;
         c.share_seen = false;
+        c.apply_quality(quality);
         if self.headless {
             let no = c.no;
             own.show(voice::Picture::sample(480, 270));
@@ -469,6 +489,7 @@ impl App {
                     conn: String::new(),
                     no: self.voice.count,
                     sound: None,
+                    invites: Default::default(),
                     live: false,
                     broken: false,
                     moved: false,
@@ -477,6 +498,7 @@ impl App {
                     viewers: vec![],
                     own: None,
                     own_at: Rect::default(),
+                    quality_label: String::new(),
                     screen_sound: false,
                     camera: None,
                     preview: None,
@@ -503,13 +525,16 @@ impl App {
 
     /// Starts a call in a direct message, which rings for the others.
     pub fn call(&mut self, chan: Id) {
-        let empty = self.d.in_voice(chan).is_empty();
-        self.join(chan);
-        if empty {
-            self.net.job(move |h| {
-                h.call("POST", &format!("/channels/{chan}/call/ring"), Some(json!({}))).err().map(Ev::Failed)
-            });
+        let Some(ch) = self.d.channels.get(&chan).filter(|c| matches!(c.kind, 1 | 3)) else { return };
+        if self.voice.call.as_ref().is_some_and(|c| c.chan == chan) {
+            return;
         }
+        let users: Vec<_> = ch.recipients.iter().map(|u| u.id).filter(|&u| self.can_ring(chan, u)).collect();
+        if users.is_empty() || self.d.voices.values().any(|v| v.channel_id == chan) {
+            return self.join(chan);
+        }
+        self.join(chan);
+        self.invite_to_call(chan, users);
     }
 
     pub fn leave(&mut self) {
@@ -522,6 +547,7 @@ impl App {
     fn quit(&mut self) -> bool {
         let Some(c) = self.voice.call.take() else { return false };
         self.watch = None;
+        self.stop_invites(&c);
         let conn = (!c.conn.is_empty()).then_some(&c.conn);
         let guild = (c.guild != 0).then(|| c.guild.to_string());
         self.net.gateway(4, json!({"guild_id": guild, "channel_id": null, "connection_id": conn}));
@@ -641,7 +667,10 @@ impl App {
                 if (minutes, ms) != (c.minutes, c.ping) {
                     (c.minutes, c.ping) = (minutes, ms);
                     if !self.voice.hidden {
-                        self.dirty = self.dirty.union(&self.area_side);
+                        // The channel list ends where the call bar begins.
+                        let list = self.area_side;
+                        let bars = Rect::new(list.x, list.bottom(), list.w, self.bars_height(list.w));
+                        self.dirty = self.dirty.union(&bars);
                     }
                 }
                 return;
@@ -652,7 +681,11 @@ impl App {
                 }
                 if on {
                     c.video = true;
-                    self.show_cameras();
+                    if self.watch.as_ref().is_some_and(|w| w.everyone) {
+                        self.call_grid();
+                    } else {
+                        self.show_cameras();
+                    }
                 } else {
                     self.stop_camera();
                 }
@@ -705,6 +738,7 @@ impl App {
                 }
                 if who != self.voice.talking {
                     self.voice.talking = who;
+                    self.speakers_changed();
                     self.dirty = self.dirty.union(&self.area_side);
                 }
                 return;
@@ -794,20 +828,33 @@ impl App {
         if over || c.voice_states.is_some() {
             self.d.voices.retain(|_, v| v.channel_id != id);
         }
-        for v in c.voice_states.into_iter().flatten() {
-            self.d.heard_of(VoiceState { channel_id: id, ..v });
-        }
         if !over {
+            for v in c.voice_states.into_iter().flatten() {
+                self.d.heard_of(VoiceState { channel_id: id, ..v });
+            }
             self.compare(before);
         }
         self.viewers_changed();
         self.check_watch();
+        if over {
+            if let Some(call) = self.voice.call.as_mut().filter(|v| v.chan == id) {
+                call.invites = Default::default();
+            }
+        } else {
+            self.ringing_changed(id, &c.ringing);
+        }
         let rings = !over && c.ringing.contains(&self.d.me.id);
         let here = self.voice.call.as_ref().is_some_and(|c| c.chan == id);
+        // A late update must not start a declined or timed-out call again.
+        if !rings && self.voice.alerted.is_some_and(|(chan, _)| chan == id) {
+            self.voice.alerted = None;
+        }
+        let fresh = self.voice.alerted != Some((id, c.message_id));
         match &self.voice.ring {
             Some((r, ..)) if *r == id && !rings => self.voice.ring = None,
-            None if rings && !here && self.d.set.status != "dnd" => {
-                let quiet = self.headless || self.cfg.streamer;
+            None if fresh && rings && !here && self.d.set.status != "dnd" => {
+                self.voice.alerted = Some((id, c.message_id));
+                let quiet = self.headless || self.cfg.streamer || !self.cfg.call_sounds || self.cfg.sound_volume == 0;
                 let sound = if quiet { None } else { voice::Chime::ring(&self.cfg.out) };
                 self.voice.ring = Some((id, Instant::now() + RING, sound));
                 let who = self.d.chan_name(id);
@@ -858,9 +905,10 @@ impl App {
         let a = self.voice.call.as_ref().and_then(|c| c.until);
         let b = self.voice.ring.as_ref().map(|r| r.1);
         let c = self.voice.call.as_ref().and_then(|c| c.queued);
-        a.into_iter().chain(b).chain(c).min()
+        a.into_iter().chain(b).chain(c).chain(self.voice.call.as_ref().and_then(InCall::ring_wake)).min()
     }
     pub fn voice_tick(&mut self, now: Instant) {
+        self.ring_tick(now);
         if let Some(crate::app::Popup::Menu { items, .. }) = &self.popup {
             if matches!(items.first(), Some((_, Act::Viewer(_))))
                 && !self.voice.call.as_ref().is_some_and(|c| c.sending)
@@ -1236,6 +1284,7 @@ impl App {
         let Some(c) = &mut self.voice.call else { return };
         let Some(own) = c.own.as_ref().filter(|_| !r.empty()) else { return };
         c.own_at = r;
+        self.hits.push(Hit { r, act: Act::ShareScreen, alt: Some(Act::ShareScreen) });
         if !cv.visible(&r) {
             return;
         }
@@ -1251,6 +1300,16 @@ impl App {
         // While nobody looks at the window, the last picture stays.
         if awake {
             own.drawn();
+        }
+        let label = c.quality_label.clone();
+        let t = self.theme.clone();
+        let pad = self.px(6.);
+        let h = self.px(22.);
+        let w = (self.tw(&label, Face::Small) + 2 * pad).min(r.w - 2 * pad);
+        let b = Rect::new(r.x + pad, r.bottom() - h - pad, w, h);
+        if r.h > h + 2 * pad {
+            cv.rrect(b, self.px(t.shape.radius as f32), t.colors.sidebar);
+            self.centre(cv, &label, b, Face::Small, if self.hot(&r) { t.colors.accent } else { t.colors.bright });
         }
         cv.fill(Rect { h: self.px(1.0), ..r }, border);
     }
@@ -1285,6 +1344,7 @@ impl App {
         let part = self.my_part().filter(|p| *p != crate::stage::Part::Speaks);
         let (word, stage) = part.map(|p| self.stage_bar(p)).unwrap_or_default();
         let state = match (live, broken) {
+            _ if c.ringing() && !c.sending => "ringing".into(),
             (true, _) if c.sending && !c.viewers.is_empty() => format!("{} watching", c.viewers.len()),
             (true, _) if c.sending => "sharing".into(),
             (true, _) if c.share.is_some() => "choosing".into(),
@@ -1307,6 +1367,14 @@ impl App {
             if part.is_some() { stage } else { vec![(if m { Sign::Unmute } else { Sign::Mute }, Act::Mute, m)] };
         acts.push((if d { Sign::Undeafen } else { Sign::Deafen }, Act::Deafen, d));
         acts.push((Sign::CallSound, Act::CallSound, self.cfg.output != 100));
+        if c.guild == 0
+            && self.d.channels.get(&id).is_some_and(|ch| ch.recipients.iter().any(|u| self.can_ring(id, u.id)))
+        {
+            acts.push((Sign::Ring, Act::RingMenu(id), c.ringing()));
+        }
+        if live {
+            acts.push((Sign::CallGrid, Act::CallGrid, self.watch.as_ref().is_some_and(|w| w.everyone)));
+        }
         if self.has_cameras() {
             acts.push((Sign::Cameras, Act::Cameras, false));
         }
@@ -1418,6 +1486,11 @@ impl App {
         if ours && v.user_id != self.d.me.id && self.volume(v.user_id) == 0 {
             let w = self.sign_w(Sign::MutedHere) - self.px(12.);
             self.sign(cv, Sign::MutedHere, Rect::new(right - w, r.y, w, r.h), Face::Small, c.accent);
+            right -= w + self.px(8.);
+        }
+        if v.self_video {
+            let w = self.sign_w(Sign::VideoOn) - self.px(12.);
+            self.sign(cv, Sign::VideoOn, Rect::new(right - w, r.y, w, r.h), Face::Small, c.accent);
             right -= w + self.px(8.);
         }
         let mut watch = None;
@@ -1541,7 +1614,10 @@ mod tests {
         let no = c.no;
         assert_eq!(c.connection(), "<1 min");
         c.since = Some(Instant::now() - Duration::from_secs(65 * 60));
+        a.area_side = Rect::new(60, 48, 232, 500);
+        a.dirty = Rect::default();
         a.voice_news(no, News::Latency(Some(Duration::from_millis(32))));
+        assert!(a.dirty.contains(250, a.area_side.bottom() + a.bars_height(232) - 48));
         assert_eq!(a.voice.call.as_ref().unwrap().connection(), "1h 05m · 32 ms");
         a.voice_news(no, News::Again);
         a.voice_news(no, News::Live);
@@ -1646,6 +1722,20 @@ mod tests {
         a.voice_state(state("here", 1, 7));
         let c = a.voice.call.as_ref().unwrap();
         assert!(!c.video && !c.sending);
+    }
+
+    #[test]
+    fn before_joining_both_camera_and_screen_are_visible_without_subscribing() {
+        let (net, _, sent) = crate::net::fake("http://127.0.0.1:1".into());
+        let mut a = App::new(net, crate::app::Config::load(), 1.);
+        a.headless = true;
+        a.d.heard_of(VoiceState { self_stream: true, self_video: true, ..state("peer", 7, 1) });
+        let r = Rect::new(0, 0, 232, 28);
+        let mut buf = vec![0; 232 * 28];
+        a.voice_row(&mut Canvas { buf: &mut buf, w: 232, clip: r }, r, r, "peer");
+        assert!(a.signs.iter().any(|(_, s)| *s == Sign::VideoOn));
+        assert!(a.hits.iter().any(|h| matches!(&h.act, Act::Watch(c) if c == "peer")));
+        assert!(a.watch.is_none() && a.voice.call.is_none() && sent.try_recv().is_err());
     }
 
     #[test]
