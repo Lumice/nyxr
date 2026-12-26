@@ -98,23 +98,31 @@ pub fn copy(s: &str) {
     }
 }
 
+// File managers can offer both files and their names as plain text.
+fn preferred(has: impl Fn(u32) -> bool) -> Option<u32> {
+    [FILES, TEXT].into_iter().find(|f| has(*f))
+}
+
 pub fn paste(tx: &Tx) {
     let Some(open) = Open::new() else {
         return tx(Ev::Failed("Another program is using the clipboard. Try again.".into()));
     };
     // SAFETY: asking for a format has no preconditions.
     let has = |f| unsafe { IsClipboardFormatAvailable(f) } != 0;
-    if has(TEXT) {
-        if let Some(b) = open.get(TEXT) {
-            tx(Ev::Clipboard(Clip::Text(said(&b))));
+    match preferred(has) {
+        Some(FILES) => {
+            let files = open.files();
+            // Reading them may take a while.
+            drop(open);
+            return crate::attach::read_files(&files, tx, crate::attach::attached);
         }
-        return;
-    }
-    if has(FILES) {
-        let files = open.files();
-        // Reading them may take a while.
-        drop(open);
-        return crate::attach::read_files(&files, tx, crate::attach::attached);
+        Some(TEXT) => {
+            if let Some(b) = open.get(TEXT) {
+                tx(Ev::Clipboard(Clip::Text(said(&b))));
+            }
+            return;
+        }
+        _ => {}
     }
     // Browsers and drawing programs add the picture the way it is in a file.
     for (format, name) in [("PNG", "image.png"), ("JFIF", "image.jpg"), ("GIF", "image.gif")] {
@@ -152,6 +160,13 @@ fn png(dib: &[u8]) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copied_files_come_before_their_names() {
+        assert_eq!(preferred(|f| [TEXT, FILES, PICTURE].contains(&f)), Some(FILES));
+        assert_eq!(preferred(|f| [TEXT, PICTURE].contains(&f)), Some(TEXT));
+        assert_eq!(preferred(|f| f == PICTURE), None);
+    }
 
     /// A picture of 2 by 2: red and green over blue and white.
     fn dib(bits: u16, masks: bool) -> Vec<u8> {

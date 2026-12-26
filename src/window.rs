@@ -182,7 +182,11 @@ impl ApplicationHandler<Ev> for Win {
             .with_title("nyxr")
             .with_inner_size(winit::dpi::LogicalSize::new(1100.0, 740.0))
             .with_min_inner_size(winit::dpi::LogicalSize::new(380.0, 300.0));
-        let win = Rc::new(el.create_window(crate::os::dress(attrs)).expect("could not open a window"));
+        #[cfg(windows)]
+        let attrs = crate::os::dress(attrs, self.app.theme.dark());
+        #[cfg(not(windows))]
+        let attrs = crate::os::dress(attrs);
+        let win = Rc::new(el.create_window(attrs).expect("could not open a window"));
         win.set_ime_allowed(true);
         #[cfg(target_os = "macos")]
         {

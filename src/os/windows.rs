@@ -404,10 +404,13 @@ pub fn complain(msg: &str) {
 const ICON: u16 = 1;
 
 /// What only this system knows about a window.
-pub fn dress(a: winit::window::WindowAttributes) -> winit::window::WindowAttributes {
+pub fn dress(a: winit::window::WindowAttributes, dark: bool) -> winit::window::WindowAttributes {
     use winit::platform::windows::{IconExtWindows, WindowAttributesExtWindows};
     let icon = |size: u32| winit::window::Icon::from_resource(ICON, Some((size, size).into())).ok();
-    a.with_window_icon(icon(32)).with_taskbar_icon(icon(256)).with_drag_and_drop(true)
+    // An explicit choice at creation keeps WM_SETTINGCHANGE from replacing
+    // the app's title bar theme with the system preference.
+    let theme = if dark { winit::window::Theme::Dark } else { winit::window::Theme::Light };
+    a.with_theme(Some(theme)).with_window_icon(icon(32)).with_taskbar_icon(icon(256)).with_drag_and_drop(true)
 }
 /// Brings the window to the front, also when it is put away.
 pub fn raise(w: &winit::window::Window) {
@@ -499,6 +502,10 @@ pub fn readers(path: &Path) -> Vec<String> {
 #[test]
 fn the_window_accepts_files_from_explorer() {
     // winit keeps the platform options private. Inspect them without creating a window.
-    let attrs = dress(winit::window::Window::default_attributes());
-    assert!(format!("{attrs:?}").contains("drag_and_drop: true"));
+    use winit::window::{Theme, Window};
+    for (dark, theme) in [(true, Theme::Dark), (false, Theme::Light)] {
+        let attrs = dress(Window::default_attributes(), dark);
+        assert!(format!("{attrs:?}").contains("drag_and_drop: true"));
+        assert_eq!(attrs.preferred_theme, Some(theme));
+    }
 }
