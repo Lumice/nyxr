@@ -57,6 +57,18 @@ def invite(code):
 
 def groups(method, path, b):
     """Direct messages and groups."""
+    if m := re.fullmatch(r"/channels/(\d+)/invites", path):
+        c = next((c for c in S.DMS if c["id"] == m[1] and c["type"] == 3), None)
+        if c and method == "POST":
+            assert b == {"max_age": 86400}
+            i = {"code": "daypass", "type": 1, "inviter": S.ME, "channel": c, "uses": 0, "max_uses": 0,
+                 "expires_at": "2027-01-01T14:00:00Z"}
+            S.INVITES.append(i)
+            return i, 200
+        if c and method == "GET":
+            assert c["owner_id"] == S.ME["id"]
+            S.LOG.append([method, path, {}])
+            return [i for i in S.INVITES if i["channel"]["id"] == c["id"]], 200
     if m := re.fullmatch(r"/users/@me/channels/(\d+)/pin", path):
         assert any(c["id"] == m[1] and c["type"] in (1, 3) for c in S.DMS)
         if method == "PUT":

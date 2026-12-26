@@ -44,6 +44,17 @@ impl Data {
     }
 }
 
+impl crate::net::Http {
+    pub(crate) fn invite_link(&self, chan: Id, body: Value) -> Result<String, String> {
+        let data = self.call("POST", &format!("/channels/{chan}/invites"), Some(body))?;
+        let i: Invite = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
+        if i.code.is_empty() {
+            return Err("The server returned no invite code.".into());
+        }
+        Ok(format!("{}/{}", self.invite, i.code))
+    }
+}
+
 impl App {
     pub fn invite_channel(&self, guild: Id) -> Option<Id> {
         let rows = crate::view::guild_rows(&self.d, guild, &Default::default(), self.chan);
@@ -161,14 +172,7 @@ impl App {
         }
         let known = user.and_then(|u| self.d.dm_with(u));
         self.net.job(move |h| {
-            let create = || -> Result<String, String> {
-                let b = h.call("POST", &format!("/channels/{chan}/invites"), Some(body))?;
-                let i: Invite = serde_json::from_slice(&b).map_err(|e| e.to_string())?;
-                if i.code.is_empty() {
-                    return Err("The server returned no invite code.".into());
-                }
-                Ok(format!("{}/{}", h.invite, i.code))
-            };
+            let create = || h.invite_link(chan, body);
             let Some(user) = user else { return Some(create().map_or_else(Ev::Failed, Ev::Invited)) };
             let result = create().and_then(|link| h.send_dm(user, known, me, nonce, link));
             Some(Ev::InviteReply(crate::direct::send::Reply { user, nonce, result }))

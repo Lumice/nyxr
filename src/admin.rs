@@ -909,13 +909,17 @@ impl App {
         }
     }
 
-    fn invite_line(&self, i: &Invite) -> Line {
-        let mut sub = format!("#{}, used {}", i.channel.name, i.uses);
+    pub(crate) fn invite_line(&self, i: &Invite) -> Line {
+        let mut sub = if i.channel.kind == 3 {
+            format!("Used {}", i.uses)
+        } else {
+            format!("#{}, used {}", i.channel.name, i.uses)
+        };
         if i.max_uses > 0 {
             sub += &format!(" of {}", i.max_uses);
         }
         if let Some(u) = &i.inviter {
-            sub += &format!(", by {}", u.display());
+            sub += &format!(", by {}", if i.channel.kind == 3 { self.d.direct_name(u) } else { u.display() });
         }
         if let Some(t) = iso_secs(&i.expires_at) {
             sub += &format!(", until {}", crate::full_time(t));

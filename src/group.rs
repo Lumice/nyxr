@@ -19,6 +19,8 @@ pub enum Do {
     Toggle(Id),
     Go,
     Picture(Id),
+    Link(Id),
+    Invites(Id),
     /// Group, omit the notice, remove my messages.
     Leave(Id, bool, bool),
 }
@@ -29,6 +31,7 @@ pub struct Pick {
     chan: Id,
     chosen: Vec<Id>,
     pub q: String,
+    pub links: Option<Result<Vec<crate::admin::Invite>, String>>,
     pub scroll: f32,
 }
 
@@ -45,6 +48,7 @@ pub enum Reply {
     Joined(Box<Change>),
     Left(Box<Change>),
     Picture(String, Vec<u8>),
+    Invites(Id, Result<Vec<crate::admin::Invite>, String>),
 }
 
 impl App {
@@ -63,6 +67,25 @@ impl App {
             }
             Do::Go => return self.group_go(),
             Do::Leave(chan, quiet, erase) => self.group_leave(chan, quiet, erase),
+            Do::Link(chan) => {
+                if self.d.group_room(chan) == 0 || self.cfg.streamer {
+                    return;
+                }
+                self.net.side(move |h| {
+                    let result = h.invite_link(chan, json!({"max_age": 86400}));
+                    Some(result.map_or_else(Ev::Failed, Ev::Invited))
+                });
+            }
+            Do::Invites(chan) => {
+                if !self.d.owns_group(chan) {
+                    return;
+                }
+                self.over(Popup::Group(Pick { chan, links: Some(Err("Loading".into())), ..Default::default() }));
+                self.net.side(move |h| {
+                    let links = h.get(&format!("/channels/{chan}/invites"));
+                    Some(Ev::Groups(Reply::Invites(chan, links)))
+                });
+            }
             Do::Picture(chan) => {
                 self.picture_for = chan;
                 return self.pick(false, |n, d| Ev::Groups(Reply::Picture(n, d)));
@@ -113,6 +136,13 @@ impl App {
                     c.recipients.retain(|u| u.id != x.user.id);
                 }
             }
+            Reply::Invites(chan, links) => {
+                if let Some(Popup::Group(p)) = &mut self.popup {
+                    if p.chan == chan && p.links.is_some() {
+                        p.links = Some(links);
+                    }
+                }
+            }
             Reply::Picture(file, data) => {
                 let chan = self.picture_for;
                 match crate::admin::data_url(&file, &data) {
@@ -139,6 +169,12 @@ impl App {
         let mut v = Vec::new();
         if self.d.group_room(chan) > 0 {
             v.push(("Add people".into(), Act::Group(Do::Pick(chan))));
+            if !self.cfg.streamer {
+                v.push(("Copy one-day invite".into(), Act::Group(Do::Link(chan))));
+            }
+        }
+        if self.d.owns_group(chan) {
+            v.push(("Manage invites".into(), Act::Group(Do::Invites(chan))));
         }
         let rename = req("PATCH", path.clone(), json!({"type": 3}), "");
         let ask = ask(format!("Rename {name}"), &c.name, "Group name", "name", rename);
@@ -211,6 +247,17 @@ impl App {
     }
 
     pub fn group_view(&mut self, cv: &mut Canvas, p: &mut Pick) {
+        if let Some(links) = &p.links {
+            let area = self.shell(cv, "Group invites", vec![]);
+            let (note, rows) = match links {
+                _ if !self.d.owns_group(p.chan) => ("Only the owner can manage invites.", vec![]),
+                Err(e) => (e.as_str(), vec![]),
+                Ok(v) if v.is_empty() => ("There are no invites.", vec![]),
+                Ok(v) => ("", v.iter().map(|i| self.invite_line(i)).collect()),
+            };
+            p.scroll = self.rows_view(cv, area, (note.into(), vec![], rows), p.scroll);
+            return;
+        }
         let title = if p.chan == 0 { "New group" } else { "Add people" };
         let area = self.shell(cv, title, vec![]);
         let h = self.px(36.0);
@@ -225,6 +272,10 @@ impl App {
 }
 
 impl Data {
+    fn owns_group(&self, chan: Id) -> bool {
+        self.channels.get(&chan).is_some_and(|c| c.kind == 3 && c.owner_id == self.me.id)
+    }
+
     fn group_room(&self, chan: Id) -> usize {
         let others = if chan == 0 {
             0

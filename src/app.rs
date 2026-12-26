@@ -453,7 +453,7 @@ impl Popup {
                 | Popup::Inbox(_)
                 | Popup::News { .. }
                 | Popup::Places(_)
-                | Popup::Group(_)
+                | Popup::Group(crate::group::Pick { links: None, .. })
                 | Popup::Profile(Sheet { full: true, .. })
         )
     }
