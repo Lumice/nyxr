@@ -763,6 +763,12 @@ impl App {
             "emoji_name" | "sticker_name" => "name",
             key => key,
         };
+        if r.method == "PATCH" && r.path.contains("/stickers/") {
+            if field == "description" && q.encode_utf16().count() > 500 {
+                return self.say("Shorten the description to 500 characters.");
+            }
+            return self.edit_sticker(r, field, v);
+        }
         r.body[field] = v;
         self.request(r);
         self.all();

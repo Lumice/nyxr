@@ -97,6 +97,23 @@ const LEVELS: [&str; 4] = [
 
 const FILTERS: [&str; 3] = ["Scan nothing", "Scan what members without a role send", "Scan what everyone sends"];
 
+impl Sticker {
+    // Fluxer clears missing descriptions and tags, even on PATCH.
+    fn fields(&self) -> Value {
+        json!({"name":self.name, "description":(!self.description.is_empty()).then_some(&self.description),
+            "tags":self.tags})
+    }
+
+    fn changed(&self, before: &Value, field: &str, value: Value) -> Result<Value, String> {
+        let mut current = self.fields();
+        if current[field] != before[field] {
+            return Err("The sticker changed elsewhere. Check it and try again.".into());
+        }
+        current[field] = value;
+        Ok(current)
+    }
+}
+
 impl Overview {
     fn feature_line(&self, g: Id, text: &str, feature: &'static str, enable: &str, disable: &str) -> Line {
         let on = self.features.iter().any(|f| f == feature);
@@ -237,6 +254,24 @@ impl App {
         ("Where are new members announced?".into(), vec![("Back", Act::Admin(g, Page::Overview))], rows)
     }
 
+    pub(crate) fn edit_sticker(&mut self, r: Req, field: &'static str, value: Value) {
+        self.popup = self.under.take().map(|p| *p);
+        self.all();
+        if r.body[field] == value {
+            return;
+        }
+        self.net.job(move |h| {
+            let (path, id) = r.path.rsplit_once('/')?;
+            let id = id.parse::<Id>().ok()?;
+            let result = h.get::<Vec<Sticker>>(path).and_then(|list| {
+                let current = list.iter().find(|s| s.id == id).ok_or("This sticker was deleted.")?;
+                let body = current.changed(&r.body, field, value)?;
+                h.call("PATCH", &r.path, Some(body)).map(|_| "")
+            });
+            Some(Ev::Done(result))
+        });
+    }
+
     pub fn sticker_lines(&self, a: &Admin) -> Listing {
         let g = a.guild;
         let mut top = Vec::new();
@@ -256,10 +291,7 @@ impl App {
                 let mut acts = Vec::new();
                 if may {
                     let path = format!("/guilds/{g}/stickers/{}", s.id);
-                    // Fluxer takes all three, so what isn't asked for goes as it is.
-                    let now = json!({"name": s.name, "description": (!s.description.is_empty()).then_some(&s.description),
-                        "tags": s.tags});
-                    let edit = || req("PATCH", path.clone(), now.clone(), "");
+                    let edit = || req("PATCH", path.clone(), s.fields(), "");
                     let title = |what: &str| format!("{what} {}", s.name);
                     acts.push(("Rename", ask(title("Rename"), &s.name, "Sticker name", "sticker_name", edit())));
                     let about = ask(title("Describe"), &s.description, "Empty for none", "description", edit());
@@ -288,6 +320,20 @@ pub fn tags(s: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn sticker_rename_keeps_new_tags_and_detects_a_concurrent_rename() {
+        use super::*;
+        let mut s = Sticker { name: "First".into(), ..Default::default() };
+        let before = s.fields();
+        s.tags.push("new".into());
+        assert_eq!(
+            s.changed(&before, "name", json!("Second")).unwrap(),
+            json!({"name":"Second", "description":null, "tags":["new"]})
+        );
+        s.name = "Third".into();
+        assert!(s.changed(&before, "name", json!("Second")).is_err());
+    }
+
     #[test]
     fn tags_are_split_and_cut() {
         assert_eq!(super::tags(" wave, ,hello there,"), ["wave", "hello there"]);
