@@ -407,8 +407,7 @@ const ICON: u16 = 1;
 pub fn dress(a: winit::window::WindowAttributes) -> winit::window::WindowAttributes {
     use winit::platform::windows::{IconExtWindows, WindowAttributesExtWindows};
     let icon = |size: u32| winit::window::Icon::from_resource(ICON, Some((size, size).into())).ok();
-    // It takes no files that are dropped on it, so it shouldn't look as if it did.
-    a.with_window_icon(icon(32)).with_taskbar_icon(icon(256)).with_drag_and_drop(false)
+    a.with_window_icon(icon(32)).with_taskbar_icon(icon(256)).with_drag_and_drop(true)
 }
 /// Brings the window to the front, also when it is put away.
 pub fn raise(w: &winit::window::Window) {
@@ -495,4 +494,11 @@ pub fn readers(path: &Path) -> Vec<String> {
     let who = rules.split(')').filter_map(|r| r.rsplit_once(';')).map(|r| r.1.to_string());
     // Windows itself can read everything, and Wine always says so.
     who.filter(|w| w != "SY").collect()
+}
+
+#[test]
+fn the_window_accepts_files_from_explorer() {
+    // winit keeps the platform options private. Inspect them without creating a window.
+    let attrs = dress(winit::window::Window::default_attributes());
+    assert!(format!("{attrs:?}").contains("drag_and_drop: true"));
 }

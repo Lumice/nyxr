@@ -44,7 +44,7 @@ mod windows;
 #[cfg(windows)]
 pub use {
     clip::{copy, paste},
-    com::pick,
+    com::{pick, save_as},
     h264::{has_h264, H264},
     screencast::{capture, Picker},
     wasapi::{can_share_sound, devices, screen_sound, Sound},
