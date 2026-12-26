@@ -585,6 +585,8 @@ pub struct Data {
     pub global_emoji: bool,
     pub reads: HashMap<Id, (Id, u32)>,
     pub gset: HashMap<Id, GuildSettings>,
+    /// Hide private nicknames and activity in labels built without the view.
+    pub streamer: bool,
     /// Friends, open requests and blocked people.
     pub friends: HashMap<Id, Relationship>,
     pub pinned_dms: HashMap<Id, usize>,
@@ -3225,6 +3227,7 @@ impl App {
             &mut self.d,
             Data { me: r.user.clone(), max_file, max_message, max_group, global_emoji, ..Default::default() },
         );
+        self.d.streamer = self.cfg.streamer;
         if old.me.id != self.d.me.id {
             if old.me.id != 0 {
                 // A different account signed in after the session ended.

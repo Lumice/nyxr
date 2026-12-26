@@ -191,6 +191,22 @@ fn streamer_shortcut_repaints_and_removes_cached_confirmation_labels() {
 }
 
 #[test]
+fn streamer_mode_keeps_friend_aliases_and_activity_private_across_ready() {
+    let mut d = desk();
+    d.a.act(Act::Flip(me::Flip::Streamer));
+    d.on(Ev::Ready(Box::new(from(ready()))));
+    d.on(Ev::Bond(MIRA, Some(from(json!({"id": MIRA, "type": 1, "nickname": "private alias"})))));
+    d.a.d.here.insert(MIRA, from(json!({"status":"online", "custom_status":{"text":"reading"}})));
+    assert_eq!(d.a.d.user_name(MIRA, 0), "mira");
+    assert!(d.a.d.friend_status(MIRA).is_none());
+    assert!(!d.a.bond_items(MIRA).iter().any(|(label, _)| label == "Friend nickname"));
+    assert!(d.a.d.in_circle(crate::friends::Circle::Friends, "alias").is_empty());
+    d.a.act(Act::Flip(me::Flip::Streamer));
+    assert_eq!(d.a.d.user_name(MIRA, 0), "private alias");
+    assert_eq!(d.a.d.friend_status(MIRA).as_deref(), Some("reading"));
+}
+
+#[test]
 fn group_search_keeps_the_people_already_chosen() {
     use crate::group::Do;
     let mut d = desk();

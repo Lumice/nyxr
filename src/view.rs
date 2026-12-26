@@ -3200,7 +3200,9 @@ impl App {
                     }
                     let name = self.d.user_name(id, guild);
                     let mid = r.y + rh / 2;
-                    let status = if !self.cfg.streamer && status.is_empty() {
+                    let status = if self.cfg.streamer && guild != 0 {
+                        String::new()
+                    } else if !self.cfg.streamer && status.is_empty() {
                         self.d.activity(id, guild).map(|v| self.d.activity_label(v)).unwrap_or_default()
                     } else {
                         status
