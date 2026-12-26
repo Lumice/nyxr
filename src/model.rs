@@ -698,6 +698,7 @@ pub struct Ready {
     pub user: User,
     pub guilds: Vec<GuildIn>,
     pub private_channels: Vec<Channel>,
+    pub pinned_dms: crate::direct::Pins,
     pub relationships: Vec<Relationship>,
     #[serde(deserialize_with = "nul")]
     pub presences: Vec<Here>,

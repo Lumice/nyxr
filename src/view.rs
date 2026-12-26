@@ -1016,6 +1016,11 @@ impl App {
                 right -= w + self.px(8.0);
             }
             let mut name = self.d.chan_name(id);
+            if place == Place::Dms && self.d.pinned_dms.contains_key(&id) {
+                let w = self.sign_w(Sign::PinnedChat);
+                right -= w;
+                self.sign(cv, Sign::PinnedChat, Rect::new(right, r.y, w, r.h), Face::Small, col);
+            }
             if ch.is_dm() {
                 let s = self.px(28.0);
                 let av = Rect::new(x, cy - s / 2, s, s);

@@ -530,6 +530,7 @@ pub struct Data {
     pub gset: HashMap<Id, GuildSettings>,
     /// Friends, open requests and blocked people.
     pub friends: HashMap<Id, Relationship>,
+    pub pinned_dms: HashMap<Id, usize>,
     /// Which of them are here.
     pub here: HashMap<Id, Presence>,
     /// Everyone in voice, by connection.
@@ -548,12 +549,6 @@ pub struct Data {
 }
 
 impl Data {
-    /// Direct messages, the latest first.
-    pub fn dms(&self) -> Vec<Id> {
-        let mut v: Vec<&Channel> = self.channels.values().filter(|c| c.is_dm()).collect();
-        v.sort_by_key(|c| std::cmp::Reverse((c.last_message_id.max(1), c.id)));
-        v.iter().map(|c| c.id).collect()
-    }
     pub fn guild(&self, id: Id) -> Option<&Guild> {
         self.guilds.iter().find(|g| g.id == id)
     }
@@ -2424,6 +2419,10 @@ impl App {
                 self.all();
             }
             Ev::Bond(id, r) => self.bonded(id, r),
+            Ev::PinnedDms(pins) => {
+                self.d.set_pins(pins);
+                self.all();
+            }
             Ev::Here(h) => {
                 if self.d.friends.contains_key(&h.user.id) {
                     self.d.here.insert(h.user.id, h.presence);
@@ -2455,15 +2454,22 @@ impl App {
             }
             Ev::Posted(forum, res) => self.posted(forum, res),
             Ev::ChannelDel(id) => {
+                self.d.pinned_dms.remove(&id);
                 let gone = self.d.channels.remove(&id);
                 self.d.channels.retain(|_, c| !c.is_thread() || c.parent_id != id);
                 self.logs.remove(&id);
                 self.lay.forget(id);
                 if self.chan != 0 && !self.d.channels.contains_key(&self.chan) {
-                    // From a thread, back to where it was.
+                    // A closed chat can be reopened with its draft intact.
+                    let closed = gone.as_ref().is_some_and(|c| c.kind == 1);
                     let up = gone.filter(|c| c.is_thread()).map_or(0, |c| c.parent_id);
                     self.stop_audio();
-                    self.stash(0);
+                    self.stash(if closed { id } else { 0 });
+                    if closed {
+                        self.cfg.last = 0;
+                        self.cfg.been.remove(&0);
+                        self.cfg.save();
+                    }
                     if matches!(self.popup, Some(Popup::Topic { .. } | Popup::Pins(_))) {
                         (self.popup, self.under) = (None, None);
                     }
@@ -2921,6 +2927,7 @@ impl App {
                 }
             }
         }
+        self.d.set_pins(r.pinned_dms);
         for c in r.private_channels {
             for u in &c.recipients {
                 self.d.users.entry(u.id).or_insert_with(|| u.clone());
@@ -3455,6 +3462,7 @@ impl App {
                 items.extend(self.invite_items(id));
                 items.extend(self.quiet_items(id));
                 items.push(crate::admin::gap());
+                items.extend(self.d.direct_items(id));
                 items.extend(self.group_items(id));
                 items.extend(self.hook_items(id));
                 items.extend(self.channel_items(id));

@@ -228,6 +228,7 @@ pub enum Ev {
     Note(crate::notes::Note),
     /// A friend, a request or a block, or None when that is over.
     Bond(Id, Option<Relationship>),
+    PinnedDms(crate::direct::Pins),
     Here(Box<Here>),
     /// The active threads of a server, all of them at once.
     ThreadSync(Box<ThreadSync>),
@@ -1226,6 +1227,7 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
         "RELATIONSHIP_REMOVE" => p::<Relationship>(d).map(|r| Ev::Bond(r.id, None)),
         "PRESENCE_UPDATE" => p(d).map(|h| Ev::Here(Box::new(h))),
         "USER_UPDATE" => p(d).map(|u| Ev::UserUp(Box::new(u))),
+        "USER_PINNED_DMS_UPDATE" => p(d).map(Ev::PinnedDms),
         "USER_NOTE_UPDATE" => p(d).map(Ev::Note),
         "USER_SETTINGS_UPDATE" => p(d).map(|s| Ev::Settings(Box::new(s))),
         "USER_GUILD_SETTINGS_UPDATE" => p(d).map(|s| Ev::GuildSettings(Box::new(s))),
