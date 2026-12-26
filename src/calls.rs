@@ -667,10 +667,17 @@ impl App {
                 let ms = ping.map(|d| d.as_millis() as u64);
                 if (minutes, ms) != (c.minutes, c.ping) {
                     (c.minutes, c.ping) = (minutes, ms);
-                    if !self.voice.hidden {
-                        // The channel list ends where the call bar begins.
+                    if !self.voice.hidden && !self.watch_fills() {
                         let list = self.area_side;
-                        let bars = Rect::new(list.x, list.bottom(), list.w, self.bars_height(list.w));
+                        let bars = if list.w == 0 {
+                            // Without a sidebar the bar sits below the chat.
+                            let x = self.area_rail.right();
+                            let w = self.size.0 - x;
+                            let h = self.bars_height(w);
+                            Rect::new(x, self.size.1 - h, w, h)
+                        } else {
+                            Rect::new(list.x, list.bottom(), list.w, self.bars_height(list.w))
+                        };
                         self.dirty = self.dirty.union(&bars);
                     }
                 }
@@ -1634,6 +1641,19 @@ mod tests {
         a.local_mute(stream);
         assert_eq!(a.volume(stream), 100);
         assert!(sent.try_recv().is_err());
+    }
+
+    #[test]
+    fn latency_repaints_the_call_below_a_narrow_chat() {
+        let (mut a, _) = sharing();
+        a.stop_sharing();
+        a.size = (520, 640);
+        a.area_side = Rect::default();
+        a.dirty = Rect::default();
+        let no = a.voice.call.as_ref().unwrap().no;
+        a.voice_news(no, News::Latency(Some(Duration::from_millis(32))));
+        assert!(a.dirty.contains(465, 594));
+        assert!(!a.dirty.contains(465, 200));
     }
 
     #[test]
