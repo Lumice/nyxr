@@ -2,13 +2,15 @@
 //! calls that ring, and the bar at the bottom of the sidebar. The sound itself is
 //! in voice/.
 
+mod playback;
+
 use crate::admin::req;
 use crate::app::{Act, App, Data, Hit};
 use crate::canvas::{Canvas, Rect};
 use crate::icons::Sign;
 use crate::model::*;
 use crate::net::Ev;
-use crate::talk::{MIC, NOISE, SOUNDS};
+use crate::talk::{MIC, NOISE, OUTPUT, SOUNDS};
 use crate::view::Face;
 use crate::voice::{self, Choice, Cue, Grant, News, Ports};
 use serde::Deserialize;
@@ -552,6 +554,8 @@ impl App {
             echo: self.cfg.echo,
             push: self.must_hold(chan),
             gain: self.cfg.gain,
+            output: self.cfg.output,
+            lift: self.cfg.lift,
             bits: rate(self.d.channels.get(&chan).map_or(0, |c| c.bitrate)),
             // Scripts must never listen in on anyone.
             ports: if self.headless { Ports::test() } else { ports },
@@ -847,7 +851,11 @@ impl App {
 
     /// Takes another microphone or other speakers, also in the middle of a call.
     pub fn set_device(&mut self, d: Device) {
-        *(if d.mic { &mut self.cfg.mic } else { &mut self.cfg.out }) = d.id;
+        let current = if d.mic { &mut self.cfg.mic } else { &mut self.cfg.out };
+        if *current == d.id {
+            return;
+        }
+        *current = d.id;
         self.cfg.save();
         if let Some(s) = self.sound() {
             s.ports(self.choice(0).ports);
@@ -872,10 +880,17 @@ impl App {
             s.echo(self.cfg.echo);
         }
     }
-    /// How loud someone is, in percent. MIC, SOUNDS and NOISE stand for what is our own.
+    pub fn set_playback(&self) {
+        if let Some(s) = self.sound() {
+            s.playback(self.cfg.output, self.cfg.lift);
+        }
+    }
+
+    /// How loud someone is, in percent.
     pub fn volume(&self, u: Id) -> i32 {
         match u {
             MIC => self.cfg.gain,
+            OUTPUT => self.cfg.output,
             SOUNDS => self.cfg.sound_volume,
             NOISE => self.cfg.strength,
             _ if self.cfg.local_mutes.contains(&u) => 0,
@@ -926,6 +941,10 @@ impl App {
                 self.cfg.gain = v;
                 self.set_gain();
             }
+            OUTPUT => {
+                self.cfg.output = v;
+                self.set_playback();
+            }
             SOUNDS => self.cfg.sound_volume = v,
             NOISE => {
                 self.cfg.strength = v;
@@ -953,7 +972,12 @@ impl App {
         let line = self.track(&row);
         let (cy, now) = (row.y + self.px(15.0), format!("{v}%"));
         let w = self.tw(&now, Face::Small);
-        let what = if u & voice::SCREEN == 0 { "Volume" } else { "Stream volume" };
+        let what = match u {
+            OUTPUT => "Call volume",
+            MIC => "Microphone volume",
+            _ if u & voice::SCREEN != 0 => "Stream volume",
+            _ => "Volume",
+        };
         self.txt(cv, what, line.x, cy, line.w - w - self.px(8.0), Face::Ui, c.text);
         self.txt(cv, &now, line.right() - w, cy, w, Face::Small, c.muted);
         self.knob(cv, line, v, MAX);
@@ -1224,6 +1248,7 @@ impl App {
         let mut acts =
             if part.is_some() { stage } else { vec![(if m { Sign::Unmute } else { Sign::Mute }, Act::Mute, m)] };
         acts.push((if d { Sign::Undeafen } else { Sign::Deafen }, Act::Deafen, d));
+        acts.push((Sign::CallSound, Act::CallSound, self.cfg.output != 100));
         if self.has_cameras() {
             acts.push((Sign::Cameras, Act::Cameras, false));
         }
@@ -1239,6 +1264,12 @@ impl App {
             acts.push((Sign::StopSharing, Act::StopSharing, true));
         } else if self.may_share() {
             acts.push((Sign::ShareScreen, Act::ShareScreen, false));
+        }
+        // Words take more room than icons. Keep Leave in reach even in a narrow list.
+        let room = area.w - self.px(16.);
+        if !self.cfg.icons || room < (acts.len() + 1) as i32 * self.px(21.) {
+            let leave = self.sign_w(Sign::Leave);
+            self.fit_tools(&mut acts, room - leave);
         }
         acts.push((Sign::Leave, Act::Leave, false));
         let name = self.d.chan_name(id);
@@ -1260,7 +1291,7 @@ impl App {
         self.hits.push(Hit { r: top, act: Act::Open(id), alt: Some(Act::ChanMenu(id)) });
         // What shows of the first icon is below the name.
         let mut x = r.x + self.px(8.0);
-        let max_width = (r.w - self.px(16.)) / acts.len().max(1) as i32;
+        let max_width = if self.cfg.icons { (r.w - self.px(16.)) / acts.len().max(1) as i32 } else { r.w };
         for (s, act, on) in acts {
             let b = Rect::new(x, r.y + self.px(30.0), self.sign_w(s).min(max_width), self.px(28.0));
             let hot = self.hot(&b);
@@ -1273,7 +1304,12 @@ impl App {
                 _ => c.muted,
             };
             self.sign(cv, s, b, Face::Small, col);
-            self.on(b, act);
+            let alt = match act {
+                Act::Mute => Some(Act::PickDevice(true)),
+                Act::Deafen => Some(Act::PickDevice(false)),
+                _ => None,
+            };
+            self.hits.push(Hit { r: b, act, alt });
             x += b.w;
         }
     }
@@ -1381,7 +1417,7 @@ mod tests {
         }
     }
 
-    fn sharing() -> (App, std::sync::mpsc::Receiver<Value>) {
+    pub(super) fn sharing() -> (App, std::sync::mpsc::Receiver<Value>) {
         let (net, _, sent) = crate::net::fake("http://127.0.0.1:1".into());
         let mut a = App::new(net, crate::app::Config::load(), 1.);
         a.headless = true;

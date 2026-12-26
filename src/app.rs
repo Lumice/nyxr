@@ -329,6 +329,8 @@ pub enum Act {
     WatchMenu,
     WatchVolume,
     LocalMute(Id),
+    CallSound,
+    PickDevice(bool),
     /// How loud someone is, as a row to drag in.
     Volume(Id),
     Device(Box<crate::calls::Device>),
@@ -732,6 +734,8 @@ pub struct Config {
     pub smooth: bool,
     /// How loud the own voice is sent, in percent.
     pub gain: i32,
+    pub output: i32,
+    pub lift: bool,
     /// Whether a key has to be held to be heard, and which.
     pub push: bool,
     pub talk_key: String,
@@ -799,6 +803,8 @@ impl Config {
             },
             smooth: on("smooth"),
             gain: loud("microphone_volume"),
+            output: loud("call_volume"),
+            lift: t.get("lift_quiet_voices").and_then(|v| v.as_bool()).unwrap_or(false),
             push: t.get("push_to_talk").and_then(|v| v.as_bool()).unwrap_or(false),
             talk_key: s("talk_key").unwrap_or_else(|| "ControlRight".into()),
             call_sounds: on("call_sounds"),
@@ -871,6 +877,8 @@ impl Config {
         t.insert("smooth".into(), self.smooth.into());
         t.insert("auto_update".into(), self.auto_update.into());
         t.insert("microphone_volume".into(), i64::from(self.gain).into());
+        t.insert("call_volume".into(), i64::from(self.output).into());
+        t.insert("lift_quiet_voices".into(), self.lift.into());
         t.insert("push_to_talk".into(), self.push.into());
         t.insert("talk_key".into(), self.talk_key.clone().into());
         t.insert("call_sounds".into(), self.call_sounds.into());
@@ -2285,10 +2293,7 @@ impl App {
             Ev::Stage(e) => self.stage_ev(e),
             Ev::Voice(no, n) => self.voice_news(no, n),
             Ev::Level(l) => self.level(l),
-            Ev::Devices(d) => {
-                self.voice.devices = d;
-                self.all();
-            }
+            Ev::Devices(d) => self.devices_found(d),
             Ev::Update(mut p) => {
                 if let Some(text) = &p.content {
                     self.pending.retain(|q| q.edit != Some(p.id) || q.body["content"].as_str() != Some(text.as_str()));
@@ -3290,6 +3295,8 @@ impl App {
                 let items = self.watch_items();
                 self.popup = Some(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
             }
+            Act::CallSound => self.call_sound(),
+            Act::PickDevice(mic) => self.pick_device(mic),
             Act::Device(d) => self.set_device(*d),
             Act::Bookmark(a) => self.bookmark_act(a),
             Act::Inbox(d) => self.inbox_act(d),

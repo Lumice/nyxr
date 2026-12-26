@@ -1,0 +1,31 @@
+size 1120 820
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 1000
+press Voice(
+wait 900
+talking 1003
+press CallSound
+slide Volume(4 25
+release
+check lower
+shot call-output.png
+press PickDevice(false)
+press Device(
+press-right Mute
+press Device(
+theme page
+press CallSound
+shot call-output-light.png
+press Settings(Voice
+press Flip(Lift
+check lift
+shot call-voice-light.png
+theme dusk
+shot call-voice-dusk.png
+key esc
+press Leave

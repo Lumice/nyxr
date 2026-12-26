@@ -64,6 +64,8 @@ pub struct Choice {
     pub push: bool,
     /// How loud the own voice is sent, in percent.
     pub gain: i32,
+    pub output: i32,
+    pub lift: bool,
     pub bits: i32,
     pub ports: Ports,
 }
@@ -123,6 +125,8 @@ impl Call {
         shared.echo.store(choice.echo, Relaxed);
         shared.push.store(choice.push, Relaxed);
         shared.gain.store(choice.gain, Relaxed);
+        shared.output.store(choice.output, Relaxed);
+        shared.lift.store(choice.lift, Relaxed);
         shared.bits.store(choice.bits, Relaxed);
         let (orders, rx) = mpsc::channel();
         let (frames_tx, frames) = mpsc::channel();
@@ -194,6 +198,10 @@ impl Call {
     }
     pub fn gain(&self, percent: i32) {
         self.shared.gain.store(percent, Relaxed);
+    }
+    pub fn playback(&self, percent: i32, lift: bool) {
+        self.shared.output.store(percent, Relaxed);
+        self.shared.lift.store(lift, Relaxed);
     }
     pub fn bitrate(&self, bits: i32) {
         self.shared.bits.store(bits, Relaxed);
@@ -1324,7 +1332,8 @@ mod tests {
         let grant =
             Grant { endpoint: v[0].into(), token: v[1].into(), key: Some(v[2].to_string()).filter(|k| k != "-") };
         let ports = Ports { tone: Some(v[3].parse().unwrap()), file: v[5].into(), ..Ports::default() };
-        let choice = Choice { bits: 64000, gain: 100, push: v.get(7).is_some(), ports, ..Choice::default() };
+        let choice =
+            Choice { bits: 64000, gain: 100, output: 100, push: v.get(7).is_some(), ports, ..Choice::default() };
         let cues = Arc::new(Cues::default());
         cues.volume.store(100, Relaxed);
         let began = Instant::now();
