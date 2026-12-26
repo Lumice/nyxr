@@ -1,0 +1,62 @@
+size 1250 760
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type general night
+key enter
+wait 900
+type still writing
+move 130 154
+middle 1
+middle 0
+wait 800
+where second
+check two
+shot tabs-wired.png
+key ctrl+tab
+wait 300
+where first
+text draft
+key ctrl+shift+tab
+wait 300
+where reverse
+move 130 70
+middle 1
+middle 0
+wait 700
+theme dusk
+hold 765 66
+pull 540 66
+release
+wait 300
+check dragged
+shot tabs-dusk.png
+click 345 66
+key ctrl+tab
+wait 400
+where reordered
+restart
+wait 3500
+where restored
+key ctrl+shift+tab
+wait 700
+where neighbour
+theme page
+check restored
+shot tabs-page.png
+size 470 560
+wait 300
+check compact
+shot tabs-small.png
+size 1250 760
+wait 300
+move 350 66
+middle 1
+middle 0
+wait 500
+middle 1
+middle 0
+wait 500
+where remaining
+check closed

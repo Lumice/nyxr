@@ -1224,6 +1224,7 @@ impl App {
         self.hits.push(Hit { r: Rect::new(area.x, 0, area.w, hh), act: Act::Row, alt: Some(Act::ChanMenu(ch.id)) });
         self.hits.extend(tool_hits);
         let mut below = hh + self.px(1.0);
+        below += self.tabs_view(cv, Rect::new(area.x, below, area.w, area.h - below));
         below += self.watch_view(cv, Rect::new(area.x, below, area.w, area.h - below));
         if ch.is_forum() {
             let writing = self.forum.as_ref().is_some_and(|f| f.writing);

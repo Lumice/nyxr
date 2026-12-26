@@ -58,6 +58,7 @@ pub enum Flip {
     Echo,
     Lift,
     Icons,
+    TabBar,
     QuickReactions,
     Smooth,
     Streamer,
@@ -381,6 +382,7 @@ impl App {
                 self.set_playback();
             }
             Flip::Icons => self.cfg.icons = !self.cfg.icons,
+            Flip::TabBar => self.cfg.tab_bar = !self.cfg.tab_bar,
             Flip::QuickReactions => self.cfg.quick_reactions = !self.cfg.quick_reactions,
             Flip::Smooth => self.cfg.smooth = !self.cfg.smooth,
             Flip::Streamer => {
@@ -492,6 +494,7 @@ impl App {
                 v.extend(self.theme_lines());
                 v.push(head("Buttons"));
                 v.push(switch("Icons instead of words", self.cfg.icons, Act::Flip(Flip::Icons)));
+                v.push(switch("Always show channel tabs", self.cfg.tab_bar, Act::Flip(Flip::TabBar)));
                 v.push(switch(
                     "Quick reactions on messages",
                     self.cfg.quick_reactions,

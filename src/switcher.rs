@@ -30,7 +30,7 @@ fn keywords(page: Page) -> &'static str {
     match page {
         Page::Profile | Page::Here(_) => "avatar picture banner bio name pronouns",
         Page::Status => "away busy invisible online custom",
-        Page::Look => "theme colours colors appearance zoom size font text icons animation motion emoji reactions",
+        Page::Look => "theme colours colors appearance zoom size font text icons tabs animation motion emoji reactions",
         Page::Chat => {
             "display compact comfortable messages spacing time clock seconds font role colours colors dots links previews media"
         }

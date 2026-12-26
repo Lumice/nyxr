@@ -86,6 +86,8 @@ EXPECT = {
                 r'log session after: gone, pictures gone, ends'],
     "search-tools": [r'POST /search/messages .*"sort_by": "timestamp".*"sort_order": "asc"', r'POST /search/messages .*"sort_by": "timestamp".*"sort_order": "desc"',
                      r'POST /search/messages .*"sort_by": "relevance".*"sort_order": "desc"', r'POST /search/messages .*"author_id": \["1000"\].*"channel_ids": \["\d+"\]', r'log where opened: general'],
+    "tabs": [r'log where second: off-topic', r'log where first: general', r'log where reverse: off-topic', r'log where reordered: welcome',
+             r'log where restored: welcome', r'log where neighbour: general', r'log where remaining: off-topic', r'log composer draft: "still writing"'],
     "edges": [r'log where still: welcome', r'log where rail: welcome'],
     "shortcuts": [r'log composer closed: "back in chat"'],
     "travel": [r'log restored: \d+ messages, scroll [1-9]\d+', r'log where forwarded: off-topic', r'GET /channels/\d+/messages .*"around"'],

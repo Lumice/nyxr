@@ -132,6 +132,7 @@ pub enum Act {
     View(Place),
     Open(Id),
     Collapse(Id),
+    Tab(crate::tabs::Action),
     /// Scroll the server or channel list to an unread row.
     Reveal(bool, i32),
     Url(String),
@@ -781,6 +782,8 @@ pub struct Config {
     /// How wide the channel list and the member list are.
     pub lists: [i32; 2],
     pub keys: crate::keys::Keys,
+    pub tabs: Option<Box<crate::tabs::Tabs>>,
+    pub tab_bar: bool,
     /// Hides personal details and invite links, and keeps quiet.
     pub streamer: bool,
 }
@@ -855,6 +858,8 @@ impl Config {
                 .filter_map(|v| v.as_str().map(str::to_string))
                 .collect(),
             keys: crate::keys::Keys::load(t.get("keys").and_then(|v| v.as_table())),
+            tabs: crate::tabs::Tabs::load(&t),
+            tab_bar: t.get("tab_bar").and_then(|v| v.as_bool()).unwrap_or_default(),
             streamer: t.get("streamer").and_then(|v| v.as_bool()).unwrap_or(false),
             theme: s("theme").unwrap_or_else(|| "wired".into()),
             instance: s("instance").unwrap_or_else(|| "https://fluxer.com".into()),
@@ -883,6 +888,12 @@ impl Config {
         muted.sort();
         t.insert("local_mutes".into(), muted.into());
         t.insert("keys".into(), self.keys.save().into());
+        if let Some(tabs) = &self.tabs {
+            tabs.save(&mut t);
+        }
+        if self.tab_bar {
+            t.insert("tab_bar".into(), true.into());
+        }
         for (k, v) in [("microphone", &self.mic), ("speakers", &self.out)] {
             t.insert(k.into(), v.clone().into());
         }
@@ -1457,6 +1468,9 @@ impl App {
 
     pub fn focus(&mut self, on: bool) {
         self.focused = on;
+        if !on {
+            self.tab_interrupt();
+        }
         self.steer_end();
         if on {
             if !self.trying && theme_mtime(&self.cfg.theme) != self.theme_time {
@@ -1793,9 +1807,12 @@ impl App {
         if id == self.chan {
             return self.act(Act::Bottom);
         }
+        let tab = self.cfg.tabs.as_mut().is_some_and(|t| t.visit(self.chan, id));
         if self.trail.get(self.at).is_none_or(|v| v.chan != id) {
+            let reading =
+                if tab { self.trail.iter().rev().find(|v| v.chan == id).and_then(|v| v.reading) } else { None };
             self.trail.truncate(self.at + 1);
-            self.trail.push(Visit { chan: id, reading: None });
+            self.trail.push(Visit { chan: id, reading });
             if self.trail.len() > 50 {
                 self.trail.remove(0);
             }
@@ -2531,6 +2548,8 @@ impl App {
             Ev::ChannelDel(id) => {
                 let gone = self.d.channels.remove(&id);
                 self.d.channels.retain(|_, c| !c.is_thread() || c.parent_id != id);
+                let had_tabs = self.cfg.tabs.is_some();
+                self.check_tabs();
                 self.logs.remove(&id);
                 self.lay.forget(id);
                 if self.chan != 0 && !self.d.channels.contains_key(&self.chan) {
@@ -2542,7 +2561,9 @@ impl App {
                         (self.popup, self.under) = (None, None);
                     }
                     self.chan = 0;
-                    if self.d.channels.contains_key(&up) {
+                    if had_tabs && self.cfg.last != 0 {
+                        self.open(self.cfg.last);
+                    } else if self.d.channels.contains_key(&up) {
                         self.open(up);
                     }
                 }
@@ -2583,6 +2604,8 @@ impl App {
             Ev::GuildDel(id) => {
                 self.d.guilds.retain(|g| g.id != id);
                 self.d.channels.retain(|_, c| c.guild_id != id);
+                let had_tabs = self.cfg.tabs.is_some();
+                self.check_tabs();
                 if self.place == Place::Guild(id) {
                     self.place = Place::Dms;
                 }
@@ -2593,6 +2616,9 @@ impl App {
                         (self.popup, self.under) = (None, None);
                     }
                     self.chan = 0;
+                    if had_tabs && self.cfg.last != 0 {
+                        self.open(self.cfg.last);
+                    }
                 }
                 self.all();
             }
@@ -3030,6 +3056,7 @@ impl App {
         self.linked.clear();
         self.ask = Asker::default();
         self.lay.clear();
+        self.check_tabs();
         let want = if self.chan != 0 { self.chan } else { self.cfg.last };
         // Everything in the composer waits under its channel while that reopens.
         if self.chan != 0 {
@@ -3415,6 +3442,7 @@ impl App {
                 self.say("That channel is no longer available.");
             }
             Act::Open(c) => self.open(c),
+            Act::Tab(action) => self.tab_action(action),
             Act::Reveal(rail, dy) => {
                 let scroll = if rail { &mut self.rail_scroll } else { &mut self.side_scroll };
                 *scroll = (*scroll + dy as f32).max(0.0);
@@ -3522,6 +3550,13 @@ impl App {
             Act::ChanMenu(id) => {
                 let fav = self.d.prefs.channels.iter().any(|c| c.channel == id);
                 let mut items = Vec::new();
+                if self.chan != 0
+                    && id != self.chan
+                    && self.d.sees(id)
+                    && self.d.channels.get(&id).is_some_and(|c| c.has_text() || c.is_forum())
+                {
+                    items.push(("Open in new tab".into(), Act::Tab(crate::tabs::Action::Add(id))));
+                }
                 if self.d.channels.get(&id).is_some_and(|c| c.is_thread() || c.is_forum()) {
                     items.push(("Mark as read".into(), Act::MarkRead(id)));
                 } else if self.d.channels.get(&id).is_some_and(|c| c.has_text()) {
@@ -3751,6 +3786,9 @@ impl App {
                 let _ = std::fs::remove_file(token_path());
                 crate::compose::forget_saved();
                 crate::recent::forget();
+                if self.cfg.tabs.take().is_some() {
+                    self.cfg.save();
+                }
                 self.search = None;
                 self.drafts_read = false;
                 self.drafts_written.clear();
@@ -4282,7 +4320,7 @@ impl App {
         if matches!(self.hit(x, y).map(|h| &h.act), Some(Act::Reveal(..))) {
             return self.click(false);
         }
-        if self.watch_down() || self.pick_up() || self.haul_pick() {
+        if self.tab_down() || self.watch_down() || self.pick_up() || self.haul_pick() {
             return;
         }
         if self.picking() && self.popup.is_none() && self.area_msgs.contains(x, y) {
@@ -4324,7 +4362,7 @@ impl App {
         if self.voice.carry.is_some() {
             return self.carry_on();
         }
-        if self.watch_pull() || self.haul_on() {
+        if self.tab_pull() || self.watch_pull() || self.haul_on() {
             return;
         }
         let Some((x, y)) = self.press else { return };
@@ -4374,7 +4412,7 @@ impl App {
             }
             return self.cfg.save();
         }
-        if self.grab(None) || self.watch_up() || self.put_down() || self.haul_drop() {
+        if self.tab_up() || self.grab(None) || self.watch_up() || self.put_down() || self.haul_drop() {
             return;
         }
         let Some(at) = self.press.take() else { return };
@@ -4512,14 +4550,14 @@ impl App {
         if self.screen != Screen::Main {
             return false;
         }
-        if e.k == K::Esc && self.haul_cancel() {
+        if e.k == K::Esc && (self.tab_interrupt() || self.haul_cancel()) {
             return true;
         }
         if e.k == K::Esc && self.voice.carry.take().is_some() {
             self.all();
             return true;
         }
-        let used = self.capture_key(e) || self.shortcut(e);
+        let used = self.capture_key(e) || self.shortcut(e) || self.tab_key(e);
         if used && self.popup.is_some() {
             self.keyboard_start();
         }
