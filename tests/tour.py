@@ -123,6 +123,9 @@ EXPECT = {
                 r'WS 14 .*"member_list_channels": \{"\d+": \[\[0, 99\], \[100, 199\]\]', r'WS 14 .*"member_list_channels": \{"\d+": \[\]\}'],
     "writing": [r'POST /channels/\d+/messages .*hello \*\*there\*\* .*<@1001>', r'PATCH /channels/\d+/messages/\d+ .*to be edited now',
                 r'(PUT|DELETE) /channels/\d+/messages/\d+/reactions/', r'POST .*note\.txt', r'POST .*klipy\.com/gifs/', r'POST .*back again'],
+    "forum-upload": [r'POST /channels/\d+/attachments/abort .*job1', r'POST /channels/\d+/attachments/complete .*job2',
+                     r'POST /channels/\d+/threads .*"message": .*"upload_filename": "key0".*"upload_filename": "key1"',
+                     r'log composer retry: "Maps" .*files 2', r'log where posted: Atlas'],
     "uploads": [r'log composer waiting: .*files 2', r'POST /channels/\d+/attachments/abort .*job1',
                 r'PUT /store/2/0/11 .*1048576', r'POST /channels/\d+/attachments/complete .*job2',
                 r'POST /channels/\d+/messages .*"upload_filename": "key0".*"upload_filename": "key1"'],
@@ -297,7 +300,7 @@ def run(tour, binary, out, verbose=False, server_args=()):
         if tour.stem in ("drafts", "files"):
             sample_files(pathlib.Path(out or d))
         args = {"returning": ["--lose"], "first": ["--first"], "network": ["--faults"]}.get(tour.stem, [])
-        if tour.stem == "uploads":
+        if tour.stem in ("uploads", "forum-upload"):
             args = ["--uploads"]
             where = pathlib.Path(out or d)
             (where / "small.bin").write_bytes(b"note")

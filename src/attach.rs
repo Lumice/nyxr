@@ -224,9 +224,6 @@ impl App {
             Source::Disk(..) if !self.net.http.presigned => {
                 return self.say("This server has large uploads turned off.")
             }
-            Source::Disk(..) if self.in_forum() => {
-                return self.say("Send large files inside a post after creating it.")
-            }
             Source::Memory(bytes) if is_picture(bytes) => {
                 let (w, h) = (self.px(128.0), self.px(64.0));
                 decode(self.net.tx.clone(), id, bytes.clone(), w as u32, h as u32, false);

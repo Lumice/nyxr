@@ -59,7 +59,10 @@ def rest(path, body):
         else:
             assert attempt == 1
         return {"uploads": [{"upload_filename": "key0"}]}, 200
-    if path.endswith("/messages"):
+    if path.endswith("/threads"):
+        assert "_files" not in body
+        body = body["message"]
+    if path.endswith(("/messages", "/threads")):
         assert finished and "_files" not in body
         for i, a in enumerate(body["attachments"]):
             assert a["upload_filename"] == f"key{i}" and a["file_size"] == (101 << 20 if i == 0 else 4)

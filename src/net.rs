@@ -250,6 +250,7 @@ pub enum Ev {
         forum: Id,
         res: Res<Vec<Message>>,
     },
+    PostProgress(Id, u8),
     Posted(Id, Res<Box<Channel>>),
     /// A direct message channel that was asked for by name.
     Direct(Box<Channel>),

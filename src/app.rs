@@ -289,6 +289,7 @@ pub enum Act {
     MorePosts,
     /// Starts a post, or puts it aside.
     WritePost(bool),
+    CancelPost,
     PostTitle,
     Friends(Circle),
     OlderLog(Id),
@@ -985,6 +986,7 @@ pub struct App {
     pub search: Option<Search>,
     /// The open forum, kept while one of its posts is open.
     pub forum: Option<Forum>,
+    pub posting: HashMap<Id, threads::Sending>,
     /// Selected message text, from where the drag began to where it is.
     pub sel: Option<(Spot, Spot)>,
     /// The text on screen, for finding what the pointer is on.
@@ -1238,6 +1240,7 @@ impl App {
             devices: None,
             search: None,
             forum: None,
+            posting: HashMap::new(),
             sel: None,
             texts: Vec::new(),
             under: None,
@@ -2232,6 +2235,7 @@ impl App {
             }
             Ev::LoggedOut => {
                 self.net.disconnected();
+                self.posting.clear();
                 self.offline = None;
                 self.typing.clear();
                 self.status_at = None;
@@ -2453,6 +2457,7 @@ impl App {
                     self.all();
                 }
             }
+            Ev::PostProgress(forum, pct) => self.post_progress(forum, pct),
             Ev::Posted(forum, res) => self.posted(forum, res),
             Ev::ChannelDel(id) => {
                 let gone = self.d.channels.remove(&id);
@@ -2884,6 +2889,7 @@ impl App {
                 self.drafts_read = false;
                 self.drafts_written.clear();
                 self.pending.clear();
+                self.posting.clear();
                 self.polls = Default::default();
                 (self.popup, self.under) = (None, None);
                 (self.edits, self.devices) = (None, None);
@@ -3641,6 +3647,7 @@ impl App {
                 (self.popup, self.under) = (None, None);
                 self.stop_audio();
                 self.screen = Screen::Leaving;
+                self.posting.clear();
                 self.net.sign_out();
                 self.all();
             }
@@ -3758,6 +3765,7 @@ impl App {
             }
             Act::Friends(c) => self.open_friends(c),
             Act::OlderLog(g) => self.fetch_log(g, true),
+            Act::CancelPost => self.cancel_post(),
             Act::PostTitle => self.write_post(true),
             Act::ProfileTab(n) => {
                 if let Some(Popup::Profile(s)) = &mut self.popup {

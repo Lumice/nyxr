@@ -1,0 +1,32 @@
+size 1100 740
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type field
+key enter
+wait 1000
+press WritePost(true)
+type Atlas
+press Tag(9000, true)
+key enter
+type Maps
+drop large.bin|small.bin
+wait 500
+key enter
+hover CancelPost
+wait 450
+check uploading
+shot uploading.png
+press CancelPost
+wait 2500
+text retry
+check cancelled
+theme page
+key enter
+hover CancelPost
+wait 450
+shot retry.png
+wait 9000
+where posted
+check posted

@@ -8,7 +8,7 @@ use crate::canvas::{Canvas, Rect};
 use crate::model::{Id, Message, MessagePatch};
 use crate::net::Ev;
 use crate::reply::Reply;
-use crate::upload::{Cancel, Source};
+use crate::upload::{Cancel, Destination, Source};
 use crate::view::Face;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -308,7 +308,7 @@ impl App {
             self.net.side(move |h| {
                 let tell = |pct| tx(Ev::Progress { nonce: nonce.clone(), pct });
                 let res = match cancel {
-                    Some(c) => crate::upload::send(h, channel, body, &files, &c, &tell),
+                    Some(c) => crate::upload::send(h, Destination::Chat(channel), body, &files, &c, &tell),
                     None => h.upload(&path, body, &files, &tell),
                 }
                 .and_then(receipt);
