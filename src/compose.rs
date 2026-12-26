@@ -4,7 +4,9 @@
 
 mod history;
 mod lines;
+mod silent;
 pub use history::History;
+pub use silent::{silent_content, SUPPRESS_NOTIFICATIONS};
 
 use crate::app::{Act, App};
 use crate::attach::Waiting;

@@ -1545,6 +1545,15 @@ impl App {
             let more = self.d.group_mentions(self.chan, &word);
             items.truncate(8 - more.len().min(4));
             items.extend(more);
+            if c.line == 0
+                && before[..start].trim().is_empty()
+                && !word.is_empty()
+                && "silent".starts_with(&word)
+                && self.editing.is_none()
+                && !self.in_forum()
+            {
+                items.insert(0, ("@silent    Send without notifications".into(), "@silent ".into(), None));
+            }
         }
         items.truncate(8);
         if !items.is_empty() {
@@ -1651,16 +1660,25 @@ impl App {
             self.act(Act::CancelCtx);
             return self.queue(p);
         }
+        let quiet = crate::compose::silent_content(&content);
+        let content = quiet.unwrap_or(&content);
+        // Never post the arguments of a private command to this channel.
+        if quiet.is_some() && content.starts_with('/') {
+            return self.say("Remove @silent before using a slash command.");
+        }
         // Kept in the composer until the wait is over; the time left stands under it.
         if content.is_empty() && self.files.is_empty() || self.slow_left(self.chan) > 0 {
             return;
         }
         let mut body = if content.starts_with('/') {
-            let Some(body) = self.slash_body(&content) else { return };
+            let Some(body) = self.slash_body(content) else { return };
             body
         } else {
             json!({"content":content})
         };
+        if quiet.is_some() {
+            body["flags"] = crate::compose::SUPPRESS_NOTIFICATIONS.into();
+        }
         if !self.files.is_empty() {
             body["attachments"] = crate::attach::listed(&self.files).into();
         }

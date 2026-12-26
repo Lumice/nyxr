@@ -64,3 +64,13 @@ check reordered
 shot composing-files.png
 key enter
 wait 700
+type @sile
+key tab
+type quietly
+key enter
+wait 600
+type @silent /msg @nobody keep private
+key enter
+text guarded
+key ctrl+a
+key back
