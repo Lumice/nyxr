@@ -85,13 +85,17 @@ impl App {
             self.popup = self.under.take().map(|p| *p);
         }
         let Some(Popup::Admin(a)) = &mut self.popup else { return };
-        a.picking = id;
-        self.pick(false, |n, d| Ev::NewPicture("webhook", n, d));
+        self.nonce += 1;
+        let pick = self.nonce;
+        a.picking = pick;
+        self.pick(false, move |n, d| Ev::HookPicture(pick, id, n, d));
     }
 
-    pub fn hook_picked(&mut self, file: &str, data: &[u8]) {
+    pub fn hook_picked(&mut self, pick: u64, id: Id, file: &str, data: &[u8]) {
         let Some(Popup::Admin(a)) = self.popup.as_ref().filter(|p| p.stays()).or(self.under.as_deref()) else { return };
-        let id = a.picking;
+        if pick != a.picking || !self.hooks().iter().any(|w| w.id == id) {
+            return;
+        }
         match data_url(file, data) {
             Ok(i) => self.request(req("PATCH", format!("/webhooks/{id}"), json!({"avatar": i}), "Picture changed.")),
             Err(e) => self.say(e),

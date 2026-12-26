@@ -66,21 +66,17 @@ impl App {
 
     pub(crate) fn pick_expression(&mut self, sticker: bool, many: bool) {
         let Some(Popup::Admin(a)) = &mut self.popup else { return };
-        a.picking = a.guild;
-        if sticker {
-            self.pick(false, |n, d| Ev::NewPicture("sticker", n, d));
-        } else if many {
-            self.pick(true, Ev::NewEmoji);
-        } else {
-            self.pick(false, |n, d| Ev::NewPicture("emoji", n, d));
-        }
+        self.nonce += 1;
+        let pick = self.nonce;
+        a.picking = pick;
+        self.pick(many, move |n, d| Ev::Expression(pick, sticker, many, n, d));
     }
 
-    pub(crate) fn upload_expression(&mut self, file: &str, data: &[u8], sticker: bool, many: bool) {
+    pub(crate) fn upload_expression(&mut self, pick: u64, file: &str, data: &[u8], sticker: bool, many: bool) {
         let Some(Popup::Admin(a)) = &self.popup else { return };
         let g = a.guild;
         let page = if sticker { Page::Stickers } else { Page::Emoji };
-        if a.page != page || a.picking != g || !self.d.can(g, CREATE_EXPRESSIONS) {
+        if a.page != page || a.picking != pick || !self.d.can(g, CREATE_EXPRESSIONS) {
             return;
         }
         let stem = file.rsplit_once('.').map_or(file, |f| f.0);

@@ -2961,11 +2961,9 @@ impl App {
                 self.copy(&link);
                 self.done(Ok("Invite link copied."));
             }
-            Ev::ServerArt(which, name, data) => self.art_picked(which, name, data),
-            Ev::NewEmoji(name, data) => self.upload_expression(&name, &data, false, true),
-            Ev::NewPicture("emoji", name, data) => self.upload_expression(&name, &data, false, false),
-            Ev::NewPicture("sticker", name, data) => self.upload_expression(&name, &data, true, false),
-            Ev::NewPicture("webhook", name, data) => self.hook_picked(&name, &data),
+            Ev::ServerArt(pick, which, name, data) => self.art_picked(pick, which, name, data),
+            Ev::Expression(pick, sticker, many, name, data) => self.upload_expression(pick, &name, &data, sticker, many),
+            Ev::HookPicture(pick, id, name, data) => self.hook_picked(pick, id, &name, &data),
             Ev::NewPicture(which, name, data) => self.new_picture(which, &name, &data),
             Ev::Me(r, say) => self.me_came(r, say),
             Ev::MineHere(guild, r, say) => self.here_came(guild, r, say),
@@ -5152,13 +5150,13 @@ impl App {
     }
 
     /// Asks for files. Without a display it makes one up.
-    pub(crate) fn pick(&self, many: bool, to: fn(String, Vec<u8>) -> Ev) {
+    pub(crate) fn pick(&self, many: bool, to: impl Fn(String, Vec<u8>) -> Ev + Send + 'static) {
         if self.headless {
             let mut png = std::io::Cursor::new(Vec::new());
             let _ = image::DynamicImage::new_rgb8(2, 2).write_to(&mut png, image::ImageFormat::Png);
             return (self.net.tx)(to("picked.png".into(), png.into_inner()));
         }
-        crate::pick_files(self.net.tx.clone(), many, Some(to));
+        crate::pick_files(self.net.tx.clone(), many, Some(Box::new(to)));
     }
 
     pub fn typed(&mut self, s: &str) {

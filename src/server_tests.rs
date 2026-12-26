@@ -110,3 +110,21 @@ fn a_departing_member_cannot_be_edited_from_a_pending_role_dialog() {
     assert!(matches!(d.a.popup, Some(Popup::Admin(Admin { page: Page::Roles, .. }))));
     assert!(d.a.under.is_none());
 }
+
+#[test]
+fn a_delayed_emoji_picker_cannot_upload_into_another_server() {
+    let mut d = desk();
+    for g in &mut d.a.d.guilds {
+        g.owner = ME;
+    }
+    d.a.admin(TEA, Page::Emoji);
+    d.a.act(Act::PickEmoji);
+    d.a.admin(ROCKS, Page::Emoji);
+    d.a.act(Act::PickEmoji);
+    let mut files = d.ev.try_iter().filter(|e| matches!(e, Ev::Expression(..)));
+    d.a.on_ev(files.next().unwrap());
+    assert!(matches!(d.a.popup, Some(Popup::Admin(Admin { guild: ROCKS, .. }))));
+    d.a.on_ev(files.next().unwrap());
+    assert!(matches!(&d.a.popup, Some(Popup::Ask(a)) if a.title == "Name this emoji"));
+    assert!(matches!(d.a.under.as_deref(), Some(Popup::Admin(Admin { guild: ROCKS, .. }))));
+}

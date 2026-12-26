@@ -204,8 +204,8 @@ pub struct Admin {
     pub scroll: f32,
     /// Invites, bans or the log, which only exist on the server.
     pub rows: Option<Result<Rows, String>>,
-    /// The webhook or server a picture is being chosen for.
-    pub picking: Id,
+    /// Identifies the file picker opened on this page.
+    pub picking: u64,
     /// What is looked for among members or bans.
     pub q: String,
     /// Members selected for moderation and the current search filters.

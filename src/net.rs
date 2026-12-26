@@ -226,8 +226,9 @@ pub enum Ev {
         rows: Res<crate::admin::Rows>,
     },
     Invited(String),
-    NewEmoji(String, Vec<u8>),
-    ServerArt(crate::server::Art, String, Vec<u8>),
+    Expression(u64, bool, bool, String, Vec<u8>),
+    ServerArt(u64, crate::server::Art, String, Vec<u8>),
+    HookPicture(u64, Id, String, Vec<u8>),
     /// A picture chosen for the profile: which one, and the file.
     NewPicture(&'static str, String, Vec<u8>),
     /// Where the account is signed in.
