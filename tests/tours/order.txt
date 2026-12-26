@@ -7,13 +7,13 @@ type gen
 key enter
 wait 900
 press-right Profile(1004
-wait 100
+wait 400
 press Admin(*Person
-wait 200
+wait 400
 press Admin(*Roles
-wait 200
+wait 400
 press-right Order(Role(*8001
-wait 100
+wait 400
 shot rolemenu.png
 press Order(RoleStep(
 wait 400
