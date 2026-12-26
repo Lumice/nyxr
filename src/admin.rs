@@ -13,6 +13,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 pub(crate) mod access;
+mod changes;
+pub(crate) use changes::Change;
 mod expressions;
 pub mod invite;
 
@@ -125,10 +127,11 @@ pub struct Req {
     pub why: String,
     /// Whether the thread that comes back is opened.
     pub open: bool,
+    pub(crate) change: Option<Box<Change>>,
 }
 
 pub fn req(method: &'static str, path: String, body: Value, done: &'static str) -> Req {
-    Req { method, path, body, done, why: String::new(), open: false }
+    Req { method, path, body, done, why: String::new(), open: false, change: None }
 }
 
 /// A question with a one-line answer that completes a request.
@@ -677,10 +680,13 @@ impl App {
         self.popup = Some(p);
     }
 
-    pub fn request(&mut self, r: Req) {
+    pub fn request(&mut self, mut r: Req) {
         // Questions are answered now; a settings page stays.
         if !self.popup.as_ref().is_some_and(Popup::stays) {
             self.popup = self.under.take().map(|p| *p);
+        }
+        if let Some(change) = r.change.take() {
+            return self.net.job(move |h| Some(Ev::Done(change.send(r, h))));
         }
         let from = self.chan;
         self.net.side(move |h| {
@@ -878,14 +884,15 @@ impl App {
                 }
                 for (title, all) in PERMS {
                     v.push(heading(title));
-                    v.extend(all.iter().map(|&(bit, name)| {
-                        Line {
-                            text: name.into(),
-                            on: Some(r.permissions & (1 << bit) != 0),
-                            main: toggle(json!({"permissions": (r.permissions ^ (1 << bit)).to_string()}))
-                                .filter(|_| self.d.can(g, bit)),
-                            ..Default::default()
-                        }
+                    v.extend(all.iter().map(|&(bit, name)| Line {
+                        text: name.into(),
+                        on: Some(r.permissions & (1 << bit) != 0),
+                        main: (mine && self.d.can(g, bit)).then(|| {
+                            let next = r.permissions ^ (1 << bit);
+                            let change = Change::Role { guild: g, role: id, bit, on: next & (1 << bit) != 0 };
+                            Act::Do(Box::new(edit(json!({"permissions":next.to_string()})).changing(change)))
+                        }),
+                        ..Default::default()
                     }));
                 }
                 (if mine { r.name.clone() } else { format!("{} is above your own role.", r.name) }, top, v)

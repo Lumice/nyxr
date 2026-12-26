@@ -316,7 +316,7 @@ impl App {
         }
         if now.is_some() && self.d.may_replace(c, &Overwrite { id: who, ..Default::default() }) {
             let what = format!("Reset {name} in {}{}", c.mark(), c.name);
-            top.push(("Reset", sure(what, req("DELETE", path.clone(), Value::Null, ""))));
+            top.push(("Reset", sure(what, req("DELETE", path.clone(), Value::Null, "").overwrite(c, who))));
         }
         let outcome = guild.outcome(c, who);
         let (allow, deny) = now.map_or((0, 0), |o| (o.allow, o.deny));
@@ -326,7 +326,7 @@ impl App {
             }
             let kind = u8::from(role.is_none());
             let b = json!({"type": kind, "allow": allow.to_string(), "deny": deny.to_string()});
-            Act::Do(Box::new(req("PUT", path.clone(), b, "")))
+            Act::Do(Box::new(req("PUT", path.clone(), b, "").overwrite(c, who)))
         };
         let mut rows = Vec::new();
         for (title, all) in PERMS {

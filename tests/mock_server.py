@@ -1386,6 +1386,8 @@ class H(BaseHTTPRequestHandler):
             c = next((c for g in GUILDS for c in g["channels"] if c["id"] == m[1]), None)
             if not c:
                 return {"message": "Unknown channel"}, 404
+            if method == "GET":
+                return (c,)
             if method == "DELETE":
                 next(g for g in GUILDS if g["id"] == c["guild_id"])["channels"].remove(c)
                 emit("CHANNEL_DELETE", c)
@@ -1469,6 +1471,8 @@ class H(BaseHTTPRequestHandler):
             MSGS[c["id"]] = []
             emit("CHANNEL_CREATE", c)
         elif kind == "roles":
+            if method == "GET":
+                return (g["roles"],)
             r = next((r for r in g["roles"] if r["id"] == i), None)
             if method == "DELETE":
                 g["roles"].remove(r)

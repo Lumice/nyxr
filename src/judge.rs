@@ -261,7 +261,7 @@ impl App {
             let (allow, deny) = now.map_or((0, 0), |o| (o.allow, o.deny));
             let put = |allow: u64, deny: u64, done| {
                 let b = json!({"type": 0, "allow": allow.to_string(), "deny": deny.to_string()});
-                req("PUT", format!("/channels/{}/permissions/{g}", c.id), b, done)
+                req("PUT", format!("/channels/{}/permissions/{g}", c.id), b, done).overwrite(c, g)
             };
             v.push(if deny & 1 << admin::SEND != 0 {
                 (

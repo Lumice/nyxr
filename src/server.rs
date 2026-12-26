@@ -51,7 +51,7 @@ pub struct Overview {
     #[serde(deserialize_with = "oid")]
     system_channel_id: Id,
     #[serde(deserialize_with = "nul")]
-    system_channel_flags: u64,
+    pub(crate) system_channel_flags: u64,
     #[serde(deserialize_with = "nul")]
     default_message_notifications: u8,
     #[serde(deserialize_with = "nul")]
@@ -192,7 +192,8 @@ impl App {
         });
         let joins = o.system_channel_flags & 1 == 0;
         let flags = o.system_channel_flags ^ 1;
-        v.push(switch("Say when someone joins", joins, Some(edit(json!({"system_channel_flags": flags})))));
+        let set = req("PATCH", format!("/guilds/{g}"), json!({"system_channel_flags": flags}), "");
+        v.push(switch("Say when someone joins", joins, Some(Act::Do(Box::new(set.changing(Change::Joins(joins)))))));
         v.push(head("Notify members of"));
         for (n, name) in [(0, "All messages"), (1, "Only mentions")] {
             let on = o.default_message_notifications == n;

@@ -202,7 +202,7 @@ impl App {
                     from.mark(),
                     from.name
                 );
-                let main = Some(sure(what, req("PUT", path, body, "Permissions copied.")));
+                let main = Some(sure(what, req("PUT", path, body, "Permissions copied.").overwrite(c, who)));
                 let sub = format!("{} allowed, {} denied", rule.allow.count_ones(), rule.deny.count_ones());
                 Some(Line { text: format!("{}{}", from.mark(), from.name), sub, main, ..Default::default() })
             })
