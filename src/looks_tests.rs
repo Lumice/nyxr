@@ -288,3 +288,21 @@ fn editing_a_profile_makes_room_for_save_without_hiding_the_field() {
     assert!(bio(&d).bottom() < save.y);
     assert_eq!(before.h, bio(&d).h);
 }
+
+#[test]
+fn unread_banner_has_its_own_space_above_tall_posts() {
+    let mut d = desk();
+    d.a.resize(800, 600, 1.5);
+    d.open(GENERAL, 960..1001);
+    let log = d.a.log();
+    log.mark = 965;
+    log.told = false;
+    log.msgs.last_mut().unwrap().content = "a full line\n".repeat(17);
+    d.paint();
+    let banner = d.a.hits.iter().find(|h| matches!(h.act, Act::ToNew(_))).unwrap();
+    let row = d.a.hits.iter().find(|h| matches!(h.alt, Some(Act::MsgMenu(1000)))).unwrap();
+    assert!(row.r.y >= banner.r.bottom(), "{:?} {:?}", row.r, banner.r);
+    d.a.act(banner.act.clone());
+    d.paint();
+    assert!(!d.a.hits.iter().any(|h| matches!(h.act, Act::ToNew(_))));
+}

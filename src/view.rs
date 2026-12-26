@@ -1707,6 +1707,12 @@ impl App {
             let i = log.msgs.iter().position(|m| m.id == was)?;
             Some((i + 1..log.msgs.len()).map(|k| a.height(&log, k, area.w)).sum())
         });
+        let bottom = area.bottom() - pad - foot + log.scroll as i32;
+        self.new_seen(&mut log, area, bottom);
+        // Keep the bottom anchored and scroll posts under the edge of the banner.
+        let inset = self.new_bar(cv, &log, area);
+        self.area_msgs = Rect { y: area.y + inset, h: area.h - inset, ..area };
+        cv.push_clip(self.area_msgs);
         let down = foot - self.motion.rise as i32;
         let mut y = area.bottom() - pad - down + log.scroll as i32;
         let mut top_seen = log.msgs.is_empty();
@@ -1716,6 +1722,7 @@ impl App {
         for i in (0..log.msgs.len()).rev() {
             let h = self.height(&log, i, area.w);
             y -= h;
+            // The reading position must not move when the unread banner appears.
             if y < area.bottom() && y + h > area.y {
                 if log.scroll > 0.0 && self.motion.rise == 0.0 {
                     log.anchor = Some((log.msgs[i].id, y - area.y, log.scroll));
@@ -1723,6 +1730,8 @@ impl App {
                 if !still {
                     reading = Some((log.msgs[i].id, y - area.y));
                 }
+            }
+            if y < area.bottom() && y + h > self.area_msgs.y {
                 self.layout(&log, i, area.w);
                 let r = Rect::new(area.x, y, area.w, h);
                 if self.message_view(cv, &log.msgs[i], r, &t) {
@@ -1743,8 +1752,6 @@ impl App {
             let at = self.message_bar(cv, &log.msgs[i], r, &t);
             self.bar = Some((log.msgs[i].id, log.scroll, at));
         }
-        let bottom = area.bottom() - pad - foot + log.scroll as i32;
-        self.new_seen(&mut log, area, bottom);
         let fy = area.bottom() - pad - down + log.scroll as i32 + self.px(6.0);
         self.pending_view(cv, chan, area.x + self.px(TEXT), fy, area.w - self.px(TEXT + EDGE));
         let need = top_seen && log.more && !log.loading && log.error.is_none();
@@ -1754,7 +1761,7 @@ impl App {
             let w = self.px(210.0).min(area.w);
             let h = self.px(32.0);
             let y = match at {
-                At::Before(_) => area.y + self.px(8.0),
+                At::Before(_) => self.area_msgs.y + self.px(8.0),
                 At::After(_) => area.bottom() - h - self.px(8.0),
                 _ => area.y + (area.h - h) / 2,
             };
@@ -1776,7 +1783,8 @@ impl App {
             self.button(cv, r, "Jump to latest", Act::Bottom, false);
         }
         self.chat_fade(cv, area);
-        self.new_bar(cv, &log, area);
+        // Repaint the banner too when a scroll reaches the first unread post.
+        self.area_msgs = area;
         cv.clip = old;
         self.logs.insert(chan, log);
         if need && oldest != 0 {
@@ -1803,12 +1811,12 @@ impl App {
     }
 
     /// Says how much is new further up, and leads there.
-    fn new_bar(&mut self, cv: &mut Canvas, log: &Log, area: Rect) {
+    fn new_bar(&mut self, cv: &mut Canvas, log: &Log, area: Rect) -> i32 {
         if log.told || log.mark == 0 {
-            return;
+            return 0;
         }
         let mut news = log.msgs.iter().filter(|m| m.id > log.mark);
-        let Some(first) = news.next() else { return };
+        let Some(first) = news.next() else { return 0 };
         let n = 1 + news.count();
         let whole = first.id != log.msgs[0].id || !log.more;
         let over = if log.newer { "More than " } else { "" };
@@ -1825,9 +1833,12 @@ impl App {
         let t = self.theme.clone();
         let c = &t.colors;
         let w = (self.tw(&s, Face::Ui) + self.px(36.0)).min(area.w - self.px(16.0));
-        let r = Rect::new(area.x + (area.w - w) / 2, area.y + self.px(8.0), w, self.px(32.0));
+        let pad = self.px(4.0).min((area.h - self.px(64.0)).max(0) / 2);
+        let h = self.px(32.0).min(area.h / 2);
+        let r = Rect::new(area.x + (area.w - w) / 2, area.y + pad, w, h);
         cv.boxed(r, self.px(t.shape.radius as f32), self.px(1.0), c.danger, c.raised);
         self.button(cv, r, &s, Act::ToNew(to), false);
+        h + 2 * pad
     }
 
     /// Draws a message. Says whether the pointer is on it.
