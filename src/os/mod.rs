@@ -212,11 +212,13 @@ mod tests {
     }
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(target_os = "macos"))]
+#[cfg_attr(windows, path = "win_movie.rs")]
 mod movie;
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(any(windows, target_os = "macos", test))]
+mod movie_pixels;
+#[cfg(not(target_os = "macos"))]
 pub use movie::Movie;
-
 /// Timestamps in milliseconds. Samples are stereo at 48 kHz.
 #[derive(Debug)]
 pub enum Sample {
@@ -225,11 +227,11 @@ pub enum Sample {
     End,
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 pub struct Movie {
     pub duration: i64,
 }
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 impl Movie {
     pub fn open(_: crate::film::Source) -> Result<Self, ()> {
         Err(())
