@@ -667,7 +667,10 @@ impl App {
                 if (minutes, ms) != (c.minutes, c.ping) {
                     (c.minutes, c.ping) = (minutes, ms);
                     if !self.voice.hidden {
-                        self.dirty = self.dirty.union(&self.area_side);
+                        // The channel list ends where the call bar begins.
+                        let list = self.area_side;
+                        let bars = Rect::new(list.x, list.bottom(), list.w, self.bars_height(list.w));
+                        self.dirty = self.dirty.union(&bars);
                     }
                 }
                 return;
@@ -1611,7 +1614,10 @@ mod tests {
         let no = c.no;
         assert_eq!(c.connection(), "<1 min");
         c.since = Some(Instant::now() - Duration::from_secs(65 * 60));
+        a.area_side = Rect::new(60, 48, 232, 500);
+        a.dirty = Rect::default();
         a.voice_news(no, News::Latency(Some(Duration::from_millis(32))));
+        assert!(a.dirty.contains(250, a.area_side.bottom() + a.bars_height(232) - 48));
         assert_eq!(a.voice.call.as_ref().unwrap().connection(), "1h 05m · 32 ms");
         a.voice_news(no, News::Again);
         a.voice_news(no, News::Live);
