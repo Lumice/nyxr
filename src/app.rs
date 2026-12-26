@@ -999,6 +999,8 @@ pub struct App {
     pub grip: Option<maker::Grip>,
     /// The window shows a theme that isn't saved yet.
     pub trying: bool,
+    pub gallery: Option<Box<maker::Gallery>>,
+    pub trial: Option<Rc<Theme>>,
     /// The last click on a message: when, where, and which in a row.
     pub clicked: Option<(Instant, (i32, i32), u8)>,
     /// When a selection held at the edge scrolls on.
@@ -1253,6 +1255,8 @@ impl App {
             slide: None,
             grip: None,
             trying: false,
+            gallery: None,
+            trial: None,
             clicked: None,
             pull_at: None,
             area_right: Rect::default(),
@@ -1314,7 +1318,7 @@ impl App {
     // ---- looks ----
 
     /// Rebuilds everything that depends on fonts, colours or scale.
-    fn restyle(&mut self) {
+    pub(crate) fn restyle(&mut self) {
         self.lay.clear();
         self.fonts.trim();
         let th = self.theme.clone();
@@ -1333,6 +1337,7 @@ impl App {
         match theme::load(name) {
             Ok(t) => {
                 self.theme = Rc::new(self.dress(t));
+                self.trial = None;
                 self.cfg.theme = name.into();
                 self.cfg.save();
                 self.restyle();
@@ -1396,7 +1401,8 @@ impl App {
         self.focused = on;
         self.steer_end();
         if on {
-            if !self.trying && theme_mtime(&self.cfg.theme) != self.theme_time {
+            self.gallery = None;
+            if !self.trying && self.trial.is_none() && theme_mtime(&self.cfg.theme) != self.theme_time {
                 let n = self.cfg.theme.clone();
                 self.set_theme(&n);
             }
@@ -3568,7 +3574,7 @@ impl App {
                 let items = vec![(what.into(), Act::Logout), ("Stay".into(), Act::Close)];
                 self.over(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
             }
-            Act::Theme(n) => self.set_theme(&n),
+            Act::Theme(n) => self.preview_theme(&n),
             Act::Make(d) => self.make(d),
             Act::Switcher => self.popup = Some(Popup::Switcher { q: String::new(), sel: 0 }),
             Act::Close => self.close(),

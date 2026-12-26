@@ -124,6 +124,7 @@ shot refused.png
 paste # nyxr theme: ../../evil\n[colors]\ntext = "#100e18"
 theme-file shared
 press Theme("wired")
+press Make(Keep
 wait 100
 press Make(New
 press Make(Dark(false

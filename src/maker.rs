@@ -1,14 +1,16 @@
 //! Themes in the settings: the list with a sample of each, making one from
 //! three colours, and handing them on as text.
 
-use crate::admin::{ask, colour, req, Line};
+use crate::admin::colour;
 use crate::app::*;
 use crate::canvas::{Canvas, Color, Rect};
 use crate::theme::{self, Fonts, Theme};
 use crate::tint;
 use crate::view::Face;
-use serde_json::Value;
 use std::rc::Rc;
+
+mod gallery;
+pub use gallery::{Gallery, Sample};
 
 /// Where the pointer took hold of the colour picker.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -20,6 +22,8 @@ pub enum Grip {
 #[derive(Clone, Debug)]
 pub enum Do {
     New,
+    Keep,
+    Undo,
     Edit(String),
     Copy(String),
     Paste,
@@ -262,6 +266,7 @@ impl App {
 
     /// Puts the saved theme back when the maker was left in any way.
     pub fn stop_trying(&mut self) {
+        self.leave_gallery();
         let is = |p: &Popup| matches!(p, Popup::Maker(_));
         let open = self.popup.as_ref().is_some_and(|p| is(p) || self.under.as_ref().is_some_and(|u| is(u)));
         if self.trying && !open {
@@ -281,6 +286,7 @@ impl App {
     }
 
     fn open_maker(&mut self, file: Option<String>) {
+        self.undo_theme();
         let name = file.clone().unwrap_or_else(|| self.cfg.theme.clone());
         let t = match theme::load(&name) {
             Ok(t) => t,
@@ -307,6 +313,8 @@ impl App {
 
     pub fn make(&mut self, d: Do) {
         match d {
+            Do::Keep => self.set_theme(&self.theme.name.clone()),
+            Do::Undo => self.undo_theme(),
             Do::New => self.open_maker(None),
             Do::Edit(n) => self.open_maker(Some(n)),
             Do::Copy(n) => {
@@ -328,6 +336,8 @@ impl App {
                 if let Err(e) = gone.and_then(|p| std::fs::remove_file(p).map_err(|e| e.to_string())) {
                     return self.say(format!("Could not delete {n}: {e}"));
                 }
+                self.gallery = None;
+                self.undo_theme();
                 if self.cfg.theme == n {
                     self.set_theme(if theme::is_builtin(&n) { &n } else { "wired" });
                 }
@@ -407,6 +417,8 @@ impl App {
             if let Err(e) = std::fs::rename(from, to) {
                 return self.say(format!("Could not rename {old}: {e}"));
             }
+            self.gallery = None;
+            self.undo_theme();
             if self.cfg.theme == old {
                 self.set_theme(&new);
             }
@@ -423,6 +435,7 @@ impl App {
         });
         match done {
             Ok(n) => {
+                self.gallery = None;
                 self.set_theme(&n);
                 self.say(format!("Added {n}."));
             }
@@ -487,53 +500,6 @@ impl App {
     }
 
     // ---- drawing ----
-
-    /// The rows about themes in the settings.
-    pub fn theme_lines(&self) -> Vec<Line> {
-        let head = |s: &str| Line { text: s.into(), head: true, ..Default::default() };
-        let row = |n: String, own: bool| {
-            let t = theme::load(&n);
-            let mut acts = Vec::new();
-            if own && t.is_ok() {
-                acts.push(("Edit", Act::Make(Do::Edit(n.clone()))));
-            }
-            if t.is_ok() {
-                acts.push(("Copy", Act::Make(Do::Copy(n.clone()))));
-            }
-            if own {
-                // The path stands for the theme, as there is nothing to ask Fluxer.
-                let r = req("", n.clone(), Value::Null, "");
-                acts.push(("Rename", ask(format!("Rename {n}"), &n, "Name", "theme", r)));
-                acts.push(("Delete", Act::Make(Do::Delete(n.clone(), false))));
-            }
-            Line {
-                on: Some(n == self.cfg.theme),
-                main: Some(Act::Theme(n.clone())),
-                sub: if t.is_err() { "has a mistake".into() } else { String::new() },
-                sample: t.ok().map(Box::new),
-                text: n,
-                acts,
-                ..Default::default()
-            }
-        };
-        let mut v = vec![head("Your own themes")];
-        v.extend(theme::own().into_iter().map(|n| row(n, true)));
-        v.push(Line {
-            text: "Make one from three colours, or paste one you copied".into(),
-            col: Some(self.theme.colors.muted),
-            acts: vec![("Make", Act::Make(Do::New)), ("Paste", Act::Make(Do::Paste))],
-            ..Default::default()
-        });
-        v.push(Line {
-            text: "They are files in".into(),
-            sub: theme::dir().display().to_string(),
-            col: Some(self.theme.colors.muted),
-            ..Default::default()
-        });
-        v.push(head("Built in"));
-        v.extend(theme::builtin().into_iter().map(|n| row(n, false)));
-        v
-    }
 
     /// A tiny window in the colours and corners of a theme.
     pub fn sample(&self, cv: &mut Canvas, r: Rect, t: &Theme) {

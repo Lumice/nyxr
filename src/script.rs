@@ -288,7 +288,7 @@ pub fn run(path: &str) {
             "theme-file" => {
                 let s = crate::theme::read(arg);
                 let shown = if a.trying { "tries one" } else { &a.cfg.theme };
-                println!("log theme {arg}: {:?}, uses {shown}", s.as_deref().unwrap_or("none"));
+                println!("log theme {arg}: {:?}, uses {shown}, shows {}", s.as_deref().unwrap_or("none"), a.theme.name);
             }
             "theme-write" => {
                 // As a person would with an editor.

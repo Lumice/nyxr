@@ -1,0 +1,31 @@
+size 1100 740
+wait 300
+press Login
+wait 3000
+key ctrl+t
+wait 300
+press Theme("porcelain")
+wait 200
+shot picking-light.png
+check light trial
+theme-file trial
+press Make(Copy("porcelain")
+press Make(Undo
+wait 200
+theme-file undone
+press Theme("kiln")
+press Make(Keep
+wait 200
+theme-file kept
+shot picking-dark.png
+check kept
+press Theme("gelato")
+key esc
+wait 200
+theme-file escaped
+check escape
+size 450 530
+key ctrl+t
+wait 300
+shot picking-small.png
+check small
