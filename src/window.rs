@@ -394,7 +394,7 @@ impl ApplicationHandler<Ev> for Win {
         self.app.on_ev(e);
         if ready {
             if !self.link.is_empty() {
-                self.app.follow_link(&std::mem::take(&mut self.link));
+                self.app.on_ev(Ev::Launch(std::mem::take(&mut self.link)));
             }
             for (n, text) in self.replies.drain(..) {
                 self.app.on_ev(Ev::ReplyNotice(n, text));

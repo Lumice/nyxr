@@ -1699,12 +1699,27 @@ fn notice_marks_read_without_opening_or_clearing_newer_messages() {
 }
 
 #[test]
-fn desktop_launch_follows_the_link_or_only_raises_the_window() {
+fn desktop_launch_waits_for_confirmation_and_leaves_forms_alone() {
     let mut d = desk();
     d.open(GENERAL, 990..1001);
     d.on(Ev::Launch(String::new()));
     assert_eq!(d.a.chan, GENERAL);
-    d.on(Ev::Launch(format!("fluxer://channels/{TEA}/{RANDOM}/984")));
+    assert!(d.a.popup.is_none());
+    let link = format!("fluxer://channels/{TEA}/{RANDOM}/984");
+    d.a.ask_password();
+    d.on(Ev::Launch(link.clone()));
+    assert!(matches!(d.a.popup, Some(Popup::Verify(_))));
+    d.press_key(K::Esc, false);
+    d.on(Ev::Launch(link.clone()));
+    d.paint();
+    assert_eq!(d.a.chan, GENERAL);
+    d.press_key(K::Enter, false);
+    assert_eq!(d.a.chan, GENERAL);
+    assert!(d.a.popup.is_none());
+    d.on(Ev::Launch(link.clone()));
+    let Some(Popup::Menu { items, .. }) = &d.a.popup else { panic!() };
+    assert!(matches!(&items[0].1, Act::Url(u) if u == &link));
+    d.a.act(items[0].1.clone());
     assert_eq!(d.a.chan, RANDOM);
     assert_eq!(d.a.flash.map(|f| f.0), Some(984));
 }

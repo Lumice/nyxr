@@ -3096,9 +3096,18 @@ impl App {
             Ev::MessageCue(n) => self.message_cue(n),
             Ev::ReplyNotice(n, text) => self.reply_notice(n, text),
             Ev::Launch(link) => {
-                if !link.is_empty() && self.screen == Screen::Main {
-                    self.follow_link(&link);
+                if self.screen != Screen::Main || !crate::os::instance::link(&link) {
+                    return;
                 }
+                // A desktop launch must not replace a form or change where typing goes.
+                if self.popup.is_some() {
+                    return self.say("Close the dialog and open the link again.");
+                }
+                let items = vec![("Open this Fluxer link?".into(), Act::Url(link)), ("Cancel".into(), Act::Close)];
+                self.menu_scroll = 0.0;
+                self.popup = Some(Popup::Menu { x: self.size.0 / 3, y: self.size.1 / 3, items });
+                self.keyboard_start();
+                self.all();
             }
         }
     }
