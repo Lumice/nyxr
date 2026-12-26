@@ -735,7 +735,7 @@ impl App {
                     ..Default::default()
                 });
                 let top = vec![("New role", ask("New role".into(), "", "Role name", "name", new))];
-                let note = if mine.len() > 1 { "Drag to change the order. Higher roles come first." } else { "" };
+                let note = if mine.len() > 1 { "Drag to reorder. Highest first." } else { "" };
                 (note.into(), top, rows.collect())
             }
             Page::Role(id) => {

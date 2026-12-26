@@ -189,7 +189,7 @@ impl App {
         let note = match (rows.is_empty(), circle) {
             (false, _) => "",
             _ if !q.trim().is_empty() => "Nobody matches.",
-            (_, Circle::Friends) => "Ask a friend for their name and tag, like mira#0042.",
+            (_, Circle::Friends) => "Use a name and tag like mira#0042.",
             (_, Circle::Online) => "No friends online.",
             (_, Circle::Requests) => "No open requests.",
             _ => "Nobody is blocked.",

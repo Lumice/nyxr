@@ -568,13 +568,13 @@ impl App {
                 }
             }
             Page::Privacy => {
-                v.push(head("On this computer"));
-                let text = "Streamer mode: hide my details, notes and invite links, and stay quiet";
+                v.push(head("Streamer mode on this computer"));
+                let text = "Hide details, notes and invite links. Mute alerts.";
                 v.push(switch(text, self.cfg.streamer, Act::Flip(Flip::Streamer)));
                 v.push(head("Who sees your whole profile"));
                 for (n, name) in [
                     (0, "Friends and everyone you share a server with"),
-                    (1, "Friends and people from shared servers of up to 200 people"),
+                    (1, "Friends and people in shared servers of up to 200"),
                     (2, "Only friends"),
                 ] {
                     v.push(switch(name, s.profile_privacy == n, self.set(json!({"profile_privacy": n}))));
