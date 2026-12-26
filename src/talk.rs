@@ -88,6 +88,8 @@ impl App {
         if self.talk.choosing && down {
             self.talk.choosing = false;
             if can_hold(key) {
+                // The old key's release will no longer match.
+                self.let_go();
                 self.cfg.talk_key = key.into();
                 self.cfg.save();
             } else if key != "Escape" {
@@ -237,6 +239,23 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changing_the_talk_key_while_held_releases_the_microphone() {
+        let (net, _, _) = crate::net::fake("http://127.0.0.1:1".into());
+        let mut a = App::new(net, crate::app::Config::load(), 1.);
+        a.headless = true;
+        a.cfg.push = true;
+        a.open_settings(Page::Voice);
+        a.hold_key("ControlRight", true);
+        assert!(a.holding());
+        a.choose_key();
+        assert!(a.hold_key("F9", true));
+        a.hold_key("ControlRight", false);
+        assert!(!a.holding());
+        a.hold_key("F9", true);
+        assert!(a.holding());
+    }
 
     #[test]
     fn only_keys_that_do_nothing_else_can_be_held() {
