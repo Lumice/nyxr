@@ -97,6 +97,7 @@ pub fn run(link: String, login: bool) {
         Err(_) => None,
     };
     let cfg = Config::load();
+    crate::os::startup::init(cfg.autostart);
     let wait_tray = (login && cfg.autostart && cfg.tray && cfg.start_hidden)
         .then(|| Instant::now() + std::time::Duration::from_secs(3));
     let net = Net::opening(cfg.instance.clone(), tx);
