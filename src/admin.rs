@@ -828,6 +828,18 @@ impl App {
     fn lines(&self, a: &Admin) -> Listing {
         let g = a.guild;
         let Some(guild) = self.d.guild(g) else { return (String::new(), vec![], vec![]) };
+        let allowed = match a.page {
+            Page::Roles | Page::Role(_) | Page::Person(_) => self.d.can(g, ROLES),
+            Page::Overview | Page::SystemChannel | Page::Invites => self.d.can(g, GUILD),
+            Page::Channels => self.d.can(g, CHANNELS),
+            Page::Members => self.d.judges(g),
+            Page::Log(..) => self.d.can(g, AUDIT),
+            Page::Bans => self.d.can(g, BAN),
+            _ => true,
+        };
+        if !allowed {
+            return ("You no longer have access to this page.".into(), vec![], vec![]);
+        }
         let rank = self.d.rank(g, self.d.me.id);
         let mut roles: Vec<&Role> = guild.roles.values().collect();
         roles.sort_by_key(|r| (r.id == g, -r.position, r.id));

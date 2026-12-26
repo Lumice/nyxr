@@ -135,6 +135,9 @@ impl App {
     /// Puts a channel into a category, behind another channel there.
     pub fn move_channel(&mut self, id: Id, home: Id, before: Id) {
         let g = self.guild_of(id);
+        if !self.d.can(g, crate::admin::CHANNELS) {
+            return;
+        }
         let word = |id: Id| if id == 0 { Value::Null } else { json!(id.to_string()) };
         // Permissions stay as they are, so a move never opens a channel up.
         let b = json!([{"id": id.to_string(), "parent_id": word(home), "preceding_sibling_id": word(before),
@@ -145,6 +148,9 @@ impl App {
 
     /// The roles this account may move, highest first.
     pub fn my_roles(&self, g: Id) -> Vec<Id> {
+        if !self.d.can(g, crate::admin::ROLES) {
+            return vec![];
+        }
         let (Some(guild), rank) = (self.d.guild(g), self.d.rank(g, self.d.me.id)) else { return vec![] };
         let mut v: Vec<&Role> = guild.roles.values().filter(|r| r.id != g && r.rank() < rank).collect();
         v.sort_by_key(|r| (-r.position, r.id));
@@ -154,6 +160,9 @@ impl App {
     /// Makes a role number `n` of those this account may move.
     pub fn move_role(&mut self, g: Id, id: Id, n: usize) {
         let mut all = self.my_roles(g);
+        if !all.contains(&id) {
+            return;
+        }
         all.retain(|r| *r != id);
         all.insert(n.min(all.len()), id);
         let len = all.len();

@@ -76,3 +76,23 @@ fn losing_a_server_or_channel_closes_only_its_own_settings_and_dialog() {
     d.on(Ev::GuildDel(TEA));
     assert!(d.a.popup.is_none() && d.a.under.is_none());
 }
+
+#[test]
+fn losing_manage_roles_disables_the_open_page_and_an_unfinished_drag() {
+    let mut d = desk();
+    let g = d.a.d.guilds.iter_mut().find(|g| g.id == TEA).unwrap();
+    g.members.insert(ME, Mem { roles: vec![42], ..Default::default() });
+    for id in 40..=42 {
+        g.roles
+            .insert(id, Role { id, position: id as i32, permissions: 1 << crate::admin::ROLES, ..Default::default() });
+    }
+    d.a.act(Act::Admin(TEA, Page::Roles));
+    d.paint();
+    assert_eq!(d.a.my_roles(TEA), [41, 40]);
+    d.on(Ev::RoleUp { guild: TEA, role: Role { id: 42, position: 42, ..Default::default() } });
+    d.paint();
+    assert!(d.a.my_roles(TEA).is_empty());
+    assert!(!d.a.hits.iter().any(|h| matches!(h.act, Act::Ask(_))));
+    d.a.move_role(TEA, 40, 0);
+    assert_eq!(d.a.d.guild(TEA).unwrap().roles[&40].position, 40);
+}
