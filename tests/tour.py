@@ -21,6 +21,13 @@ EXPECT = {
                  r'POST /channels/\d+/messages .*"content": "bring the key"', r'log where private: Juniper', r'log composer invalid: "/msg @not-a-person a private note"'],
     "bookmarks": [r'POST /users/@me/saved-messages .*"channel_id": "\d+", "message_id": "\d+"', r'GET /users/@me/favorites .*"cursor": "next\+page"',
                   r'log where bookmarked: general', r'DELETE /users/@me/saved-messages/\d+ ', r'DELETE /users/@me/favorites/\d+ '],
+    "connections": [r'GET /users/@me/connections .*"remaining": 2', r'PATCH /users/@me/connections/domain/test.example \{"visibility_flags": 0\}',
+                    r'PATCH /users/@me/connections/domain/test.example \{"visibility_flags": 6\}', r'DELETE /users/@me/connections/bsky/did:sample ',
+                    r'GET /users/@me/connections .*"remaining": 1', r'opened http://127\.0\.0\.1:\d+$'],
+    "profile-badges": [r'POST /users/@me/profile-badges/preview \{\}', r'PATCH /users/@me \{"hidden_profile_badges": \["custom:99"\]\}',
+                       r'PATCH /users/@me \{"hidden_profile_badges": \["custom:99", "custom:81"\]\}'],
+    "time-zone": [r'PATCH /users/@me \{"timezone": "America/New_York", "timezone_privacy_flags": 2\}', r'PATCH /users/@me \{"timezone_privacy_flags": 0\}',
+                  r'PATCH /users/@me \{"timezone": "Europe/Paris"\}', r'PATCH /users/@me \{"timezone": null\}'],
     "privacy": [r'PATCH /users/@me/settings \{"group_dm_add_permission_flags": 16\}', r'PATCH /users/@me/settings \{"bot_restricted_guilds": \["\d+"\]\}',
                 r'PATCH /users/@me/settings \{"restricted_guilds": \["\d+"\]\}', r'PATCH /users/@me/settings \{"bot_restricted_guilds": \[\]\}',
                 r'PATCH /users/@me/settings \{"restricted_guilds": \[\]\}'],
@@ -332,6 +339,8 @@ def run(tour, binary, out, verbose=False, server_args=()):
         if tour.stem in ("drafts", "files"):
             sample_files(pathlib.Path(out or d))
         args = {"returning": ["--lose"], "first": ["--first"], "network": ["--faults"]}.get(tour.stem, [])
+        if tour.stem == "devices":
+            args = ["--devices"]
         if tour.stem in ("uploads", "forum-upload"):
             args = ["--uploads"]
             where = pathlib.Path(out or d)
@@ -354,6 +363,9 @@ def run(tour, binary, out, verbose=False, server_args=()):
             server.wait()
             if server.stdout:
                 server.stdout.close()
+        if tour.stem == "devices":
+            import mock_devices
+            bad += mock_devices.check(log, p.stdout + p.stderr, conf)
         if tour.stem == "updates":
             if "auto_update = false" not in (conf / "config.toml").read_text():
                 bad.append("automatic updates were not turned off")

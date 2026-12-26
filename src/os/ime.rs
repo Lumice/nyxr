@@ -29,7 +29,13 @@ impl Composition {
 impl App {
     pub fn compose_input(&mut self, event: Ime) {
         let had_text = !self.ime.text.is_empty();
+        // Nothing of a password may show while it is being composed, or stay in memory.
+        let private = matches!(self.popup, Some(crate::app::Popup::Verify(_)));
         match event {
+            Ime::Preedit(s, _) if private => {
+                drop(zeroize::Zeroizing::new(s));
+                self.ime = Composition::default();
+            }
             Ime::Preedit(s, selection) => {
                 self.ime.text = s;
                 self.ime.selection = selection;
@@ -37,7 +43,7 @@ impl App {
             Ime::Enabled | Ime::Disabled | Ime::Commit(_) => {
                 self.ime = Composition::default();
                 if let Ime::Commit(s) = event {
-                    self.typed(&s);
+                    self.typed(&zeroize::Zeroizing::new(s));
                 }
             }
         }

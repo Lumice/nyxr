@@ -15,6 +15,7 @@ use std::time::{Duration, Instant, SystemTime};
 use tungstenite::{protocol::WebSocketConfig, stream::MaybeTlsStream, Message as Ws, WebSocket};
 
 mod recovery;
+pub mod verify;
 
 pub type Tx = Arc<dyn Fn(Ev) + Send + Sync>;
 type Res<T> = Result<T, String>;
@@ -31,6 +32,8 @@ pub enum Ev {
     /// Connection problem to show, or None when it is over.
     Offline(Option<String>),
     LoggedOut,
+    Verified(Instant, verify::Reply),
+    Zone(crate::me::zone::Saved),
     Incompatible,
     /// Whether signing out reached Fluxer, or why not.
     SignedOut(Res<()>),
@@ -220,6 +223,8 @@ pub enum Ev {
     /// Where the account is signed in.
     SignedIn(Res<Vec<crate::devices::Device>>),
     Apps(Res<Vec<crate::me::apps::Grant>>),
+    ProfileBadges(Res<crate::me::badges::List>),
+    Connections(Res<Vec<crate::me::connections::Link>>),
     /// The own profile in a server, and what to say about it.
     MineHere(Id, Res<Box<crate::here::Mine>>, &'static str),
     HereSaved(Id, Res<&'static str>),
@@ -298,6 +303,7 @@ pub struct Http {
     pub(crate) agent: ureq::Agent,
     pub presigned: bool,
     pub dms_disabled: bool,
+    pub enforced: bool,
     pub api: String,
     pub media: String,
     pub gateway: String,
@@ -366,6 +372,7 @@ impl Http {
             limits: Value::Null,
             presigned: false,
             dms_disabled: false,
+            enforced: false,
             auth: Mutex::default(),
             expired: None,
             per_server: None,
@@ -399,6 +406,7 @@ impl Http {
             per_server: crate::here::gate(&v["limits"]),
             hosts: crate::jump::hosts(&v, instance),
             limits: v["limits"].clone(),
+            enforced: v["features"]["interaction_tier"] == "enforced",
             dms_disabled: v["community"]["direct_messages_disabled"] == true,
             presigned: v["features"]["presigned_attachment_uploads"] == true,
             auth: Mutex::default(),

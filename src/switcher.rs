@@ -28,7 +28,9 @@ impl Choice {
 
 fn keywords(page: Page) -> &'static str {
     match page {
-        Page::Profile | Page::Here(_) => "avatar picture banner bio name pronouns",
+        Page::Profile | Page::Here(_) | Page::ProfileBadges => {
+            "avatar picture banner bio name pronouns badges time zone local"
+        },
         Page::Status => "away busy invisible online custom",
         Page::Look => "theme colours colors appearance zoom size font text icons animation motion emoji reactions",
         Page::Chat => {
@@ -38,7 +40,9 @@ fn keywords(page: Page) -> &'static str {
         Page::Voice => "audio microphone mic speakers input output push to talk noise echo",
         Page::Keys => "keyboard shortcuts keybinds hotkeys",
         Page::Privacy => "streamer mode friend requests direct messages groups blocked people",
-        Page::Account | Page::Apps => "devices sessions sign out logout authorized apps access",
+        Page::Account | Page::Apps | Page::Connections => {
+            "devices sessions sign out logout authorized apps access linked accounts connections"
+        },
         Page::About => "version updates",
     }
 }

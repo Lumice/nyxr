@@ -1421,6 +1421,27 @@ fn composing_at_the_cursor_keeps_unfinished_text_out_of_drafts() {
 }
 
 #[test]
+fn a_password_never_shows_while_it_is_composed() {
+    use winit::event::Ime;
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.focus(true);
+    d.a.typed("tea");
+    d.paint();
+    d.a.ask_password();
+    d.a.all();
+    d.paint();
+    let before = d.px.clone();
+    d.a.compose_input(Ime::Preedit("geheim".into(), None));
+    d.a.all();
+    d.paint();
+    assert!(d.px == before);
+    d.a.compose_input(Ime::Commit("geheim".into()));
+    assert_eq!(d.a.typed_secret(), "geheim");
+    assert_eq!(d.a.ed_text, "tea");
+}
+
+#[test]
 fn notice_opens_the_exact_message_for_its_account() {
     let mut d = desk();
     d.open(GENERAL, 990..1001);

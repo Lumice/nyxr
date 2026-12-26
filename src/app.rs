@@ -268,6 +268,10 @@ pub enum Act {
     /// Asks before doing it, saying what it is.
     Sure(String, Box<Req>),
     RevokeApp(Id, bool),
+    ShowBadge(usize),
+    LinkAccount(me::connections::Action),
+    EndDevice(crate::devices::Action),
+    Zone(me::zone::Action),
     GuildDms {
         guild: Id,
         bots: bool,
@@ -407,6 +411,8 @@ pub enum Popup {
     Topic { scroll: f32 },
     Gate(Id, crate::age::Gate, Box<Act>),
     Ask(Ask),
+    Verify(Box<crate::devices::Confirm>),
+    Zone(me::zone::Panel),
     Note(Box<crate::notes::Form>),
     Way(crate::links::Way),
     Admin(Admin),
@@ -739,6 +745,7 @@ pub struct Config {
     pub display: crate::view::display::Display,
     pub theme: String,
     pub instance: String,
+    pub follow_zone: String,
     pub last: Id,
     /// The channel last open in each server.
     pub been: HashMap<Id, Id>,
@@ -818,6 +825,7 @@ impl Config {
         let loud = |k: &str| t.get(k).and_then(|v| v.as_integer()).unwrap_or(100).clamp(0, 200) as i32;
         Config {
             display: crate::view::display::Display::load(&t),
+            follow_zone: s("follow_zone").unwrap_or_default(),
             sizes: SIZES.map(|s| size(s.1)),
             people: on("people"),
             animate: on("animate"),
@@ -878,6 +886,9 @@ impl Config {
     pub fn save(&self) {
         let mut t = toml::Table::new();
         self.display.save(&mut t);
+        if !self.follow_zone.is_empty() {
+            t.insert("follow_zone".into(), self.follow_zone.clone().into());
+        }
         t.insert("theme".into(), self.theme.clone().into());
         t.insert("instance".into(), self.instance.clone().into());
         t.insert("last_channel".into(), self.last.to_string().into());
@@ -1044,7 +1055,11 @@ pub struct App {
     pub binding: Option<crate::keys::Cmd>,
     /// Where the account is signed in, as last asked.
     pub devices: Option<Result<Vec<crate::devices::Device>, String>>,
+    pub confirmed: Option<crate::net::verify::Pass>,
+    pub zone_pending: Option<Instant>,
     pub grants: Option<Result<Vec<me::apps::Grant>, String>>,
+    pub profile_badges: Option<Result<me::badges::List, String>>,
+    pub connections: Option<Result<Vec<me::connections::Link>, String>>,
     pub people: Option<People>,
     pub search: Option<Search>,
     /// The open forum, kept while one of its posts is open.
@@ -1312,7 +1327,11 @@ impl App {
             people: None,
             binding: None,
             devices: None,
+            confirmed: None,
+            zone_pending: None,
             grants: None,
+            profile_badges: None,
+            connections: None,
             search: None,
             forum: None,
             posting: HashMap::new(),
@@ -1486,6 +1505,7 @@ impl App {
         self.focused = on;
         self.steer_end();
         if on {
+            self.sync_zone();
             if !self.trying && theme_mtime(&self.cfg.theme) != self.theme_time {
                 let n = self.cfg.theme.clone();
                 self.set_theme(&n);
@@ -2366,7 +2386,15 @@ impl App {
                 self.screen = Screen::Incompatible;
                 self.all();
             }
+            Ev::Zone(saved) => self.zone_saved(saved),
+            Ev::Verified(at, result) => self.verified(at, result),
             Ev::LoggedOut => {
+                self.confirmed = None;
+                self.zone_pending = None;
+                self.devices = None;
+                self.grants = None;
+                self.profile_badges = None;
+                self.connections = None;
                 self.net.disconnected();
                 self.posting.clear();
                 self.listening = Default::default();
@@ -2769,6 +2797,21 @@ impl App {
             Ev::MemberList(e) => self.people_came(*e),
             Ev::Counts(c) => self.people_counted(c),
             Ev::Done(r) => self.done(r),
+            Ev::Connections(r) => {
+                if matches!(self.popup, Some(Popup::Settings { page: me::Page::Connections, .. })) && !self.cfg.streamer
+                {
+                    self.connections = Some(r);
+                    self.all();
+                }
+            }
+            Ev::ProfileBadges(r) => {
+                if matches!(self.popup, Some(Popup::Settings { page: me::Page::ProfileBadges, .. }))
+                    && !self.cfg.streamer
+                {
+                    self.profile_badges = Some(r);
+                    self.all();
+                }
+            }
             Ev::Apps(r) => {
                 if matches!(self.popup, Some(Popup::Settings { page: me::Page::Apps, .. })) {
                     self.grants = Some(r);
@@ -2905,6 +2948,7 @@ impl App {
                 let area = self.imgs.insert(key, img);
                 self.dirty = self.dirty.union(&area);
             }
+            Ev::Clipboard(_) if matches!(self.popup, Some(Popup::Verify(_))) => {}
             Ev::Clipboard(Clip::Text(t)) => self.pasted(&t),
             Ev::Clipboard(Clip::File { name, data }) => {
                 self.accept_file(name, crate::upload::Source::Memory(Arc::new(data)))
@@ -3050,6 +3094,9 @@ impl App {
                 self.polls = Default::default();
                 (self.popup, self.under) = (None, None);
                 (self.edits, self.devices) = (None, None);
+                (self.confirmed, self.grants, self.connections) = (None, None, None);
+                self.profile_badges = None;
+                self.zone_pending = None;
                 (self.favs, self.fav_next) = (Vec::new(), None);
                 (self.search, self.forum, self.sel, self.picks, self.comp, self.flash) =
                     (None, None, None, None, None, None);
@@ -3100,6 +3147,7 @@ impl App {
         self.settings(r.user_settings);
         self.d.hosts = self.net.http.hosts.clone();
         self.screen = Screen::Main;
+        self.sync_zone();
         // Messages may have been missed, so history is fetched again.
         self.logs.clear();
         self.refresh_bookmarks();
@@ -3804,6 +3852,10 @@ impl App {
             Act::Close => self.close(),
             Act::Do(r) => self.request(*r),
             Act::GuildDms { guild, bots, allow } => self.guild_dms(guild, bots, allow),
+            Act::EndDevice(action) => self.end_device(action),
+            Act::Zone(action) => self.edit_zone(action),
+            Act::LinkAccount(action) => self.link_account(action),
+            Act::ShowBadge(i) => self.profile_badges(Some(i)),
             Act::RevokeApp(id, confirmed) => self.revoke_app(id, confirmed),
             Act::Sure(what, r) => {
                 let (x, y) = self.mouse;
@@ -3864,6 +3916,12 @@ impl App {
                 self.net.login();
             }
             Act::Logout => {
+                self.confirmed = None;
+                self.zone_pending = None;
+                self.devices = None;
+                self.grants = None;
+                self.profile_badges = None;
+                self.connections = None;
                 let _ = std::fs::remove_file(token_path());
                 crate::compose::forget_saved();
                 crate::recent::forget();
@@ -4087,8 +4145,12 @@ impl App {
         if self.leave_maker() {
             return;
         }
-        if matches!(self.popup, Some(Popup::Settings { page: me::Page::Apps, .. })) {
+        if matches!(self.popup, Some(Popup::Settings { page: me::Page::Apps | me::Page::Connections, .. })) {
             self.grants = None;
+            self.connections = None;
+        }
+        if matches!(self.popup, Some(Popup::Settings { page: me::Page::ProfileBadges, .. })) {
+            self.profile_badges = None;
         }
         if let Some(Popup::Picker { .. }) = self.popup.take() {
             // The grids hold hundreds of glyphs and previews.
@@ -4565,6 +4627,7 @@ impl App {
             Some(
                 Popup::Picker { scroll, .. }
                 | Popup::Profile(Sheet { scroll, .. })
+                | Popup::Zone(me::zone::Panel { scroll, .. })
                 | Popup::Settings { scroll, .. }
                 | Popup::Threads(Threads { scroll, .. })
                 | Popup::Friends { scroll, .. }
@@ -4630,6 +4693,9 @@ impl App {
     }
 
     pub fn key(&mut self, e: KeyIn) {
+        if matches!(self.popup, Some(Popup::Verify(_))) {
+            return self.verify_key(e);
+        }
         if !self.hot_key(&e) {
             self.plain_key(e);
         }
@@ -4892,6 +4958,9 @@ impl App {
     }
 
     fn popup_key(&mut self, e: KeyIn) {
+        if matches!(self.popup, Some(Popup::Zone(_))) {
+            return self.zone_keypress(&e);
+        }
         if matches!(self.popup, Some(Popup::Polls(_))) {
             return self.poll_key(e);
         }
@@ -5027,6 +5096,7 @@ impl App {
     /// When `tick` next has something to do, if ever.
     pub fn next_wake(&mut self) -> Option<Instant> {
         let mut v = [
+            self.confirmed.as_ref().map(|p| p.until),
             self.toast.as_ref().map(|t| t.1),
             self.flash.map(|f| f.1),
             self.ack_at,
@@ -5080,6 +5150,9 @@ impl App {
 
     pub fn tick(&mut self) {
         let now = Instant::now();
+        if self.confirmed.as_ref().is_some_and(|p| p.until <= now) {
+            self.confirmed = None;
+        }
         if self.offline.is_none() {
             self.send_asks();
         }

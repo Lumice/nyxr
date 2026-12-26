@@ -12,6 +12,7 @@ ctr = "0.10"
 dimpl = { version = "0.9", default-features = false, features = ["rust-crypto"] }
 emojis = "0.9"
 flate2 = "1"
+iana-time-zone = "0.1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
@@ -24,6 +25,7 @@ unicode-script = "0.5"
 tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
 ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip", "json", "multipart"] }
 webpki-roots = "1"
+zeroize = "1"
 winit = { version = "0.30", default-features = false, features = ["rwh_06", "wayland", "wayland-dlopen", "wayland-csd-adwaita-notitle", "x11"] }
 
 [target.'cfg(unix)'.dependencies]

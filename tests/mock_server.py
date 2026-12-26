@@ -18,6 +18,7 @@ import mock_places
 ap = argparse.ArgumentParser()
 ap.add_argument("--port", type=int, default=8471)
 ap.add_argument("--guilds", type=int, default=4)
+ap.add_argument("--devices", action="store_true")
 ap.add_argument("--uploads", action="store_true")
 ap.add_argument("--first", action="store_true", help="two failed codes and a new account")
 ap.add_argument("--faults", action="store_true", help="drop connections and interrupt requests")
@@ -57,7 +58,7 @@ USERS[4]["bot"] = True
 USERS[3]["avatar"] = "a_3"
 ME = USERS[0]
 ME["nsfw_allowed"] = True
-MINE = {"bio": "Night shift at the relay.", "pronouns": None, "accent_color": 0x9cbfae, "banner": None, "traits": ["premium"]}
+MINE = {"hidden_profile_badges": ["custom:99", "partner"], "bio": "Night shift at the relay.", "pronouns": None, "accent_color": 0x9cbfae, "banner": None, "traits": ["premium"]}
 # The own profile in single servers.
 THERE = {}
 GUILDS, DMS, MSGS, READ = [], [], {}, {}
@@ -415,6 +416,8 @@ def pb(no, data):
 
 prefs = pb(20, b"".join(pb(2, s) for s in ["unicode:thumbsup", "unicode:heart", f"custom:{G0['id']}:{E[1]['id']}"])) + \
     pb(40, pb(1, pb(1, RELAY["id"]) + pb(2, G0["id"])) + pb(1, pb(1, DMS[0]["id"]) + pb(2, "@me")))
+LINKED_ACCOUNTS = [{"id": "test.example", "name": "test.example", "type": "domain", "verified": True, "visibility_flags": "1"},
+                   {"id": "did:sample", "name": "night.example", "type": "bsky", "verified": True, "visibility_flags": 2}]
 GRANTS = [{"application": {"id": "42", "name": "Orbit"}, "scopes": ["identify", "guilds", "email"], "authorized_at": "2026-03-19T13:00:00Z"},
           {"application": {"id": 43, "name": "Night watch"}, "scopes": ["connections", "bot"], "authorized_at": None}]
 SETTINGS = {"status": "online", "custom_status": None, "profile_privacy": 0, "friend_source_flags": 4, "default_guilds_restricted": False,
@@ -726,6 +729,10 @@ class H(BaseHTTPRequestHandler):
         path = path[7:]
         if self.headers.get("X-Fluxer-Features") != "channel_threads,polls,stage_channels":
             LOG.append("NO THREADS HEADER " + path)
+        if path in ("/auth/sessions/logout", "/users/@me/sudo/email-code") or opt.devices and path == "/auth/sessions":
+            import mock_devices
+            with lock:
+                return mock_devices.answer(self, path, b, LOG)
         if method != "GET":
             why = self.headers.get("X-Audit-Log-Reason")
             LOG.append([method, path, {**(b or {}), "!why": unquote(why)} if why else b])
@@ -1049,6 +1056,21 @@ class H(BaseHTTPRequestHandler):
                 NOTES.pop(m[1], None)
             emit("USER_NOTE_UPDATE", {"id": m[1], "note": b["note"] or ""})
             return self.out(b"", 204)
+        if method == "POST" and path == "/users/@me/profile-badges/preview":
+            badges = [("partner", "Partner"), ("custom:81", "Night watch"), ("bug_hunter", "Bug hunter")]
+            return self.out({"own_badges": [{"key": k, "label": label, "hidden": k in MINE["hidden_profile_badges"]} for k, label in badges]})
+        if method == "GET" and path == "/users/@me/connections":
+            LOG.append([method, path, {"remaining": len(LINKED_ACCOUNTS)}])
+            return self.out(LINKED_ACCOUNTS)
+        if path.startswith("/users/@me/connections/"):
+            for account in LINKED_ACCOUNTS:
+                if path == "/users/@me/connections/{type}/{id}".format(**account):
+                    if method == "PATCH":
+                        account.update(b)
+                    elif method == "DELETE":
+                        LINKED_ACCOUNTS.remove(account)
+                    return self.out(b"", 204)
+            return self.out({}, 404)
         if method == "GET" and path == "/oauth2/@me/authorizations":
             LOG.append([method, path, {"remaining": len(GRANTS)}])
             return self.out(GRANTS)

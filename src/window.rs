@@ -61,6 +61,7 @@ struct Win {
     badge: crate::os::Badge,
     /// Whether the frame of the window was asked to be dark.
     dark: Option<bool>,
+    private_input: bool,
     cursor: CursorIcon,
     down: bool,
     /// The left button counts as the right one until it is let go: Ctrl+click on a Mac.
@@ -106,6 +107,7 @@ pub fn run(link: String) {
         title: String::new(),
         badge: crate::os::Badge::default(),
         dark: None,
+        private_input: false,
         cursor: CursorIcon::Default,
         down: false,
         other: false,
@@ -175,6 +177,12 @@ impl Win {
             let m = &self.app.motion;
             if !self.app.dirty.empty() || m.paced && m.at.is_some() {
                 win.request_redraw();
+            }
+            let private = matches!(self.app.popup, Some(crate::app::Popup::Verify(_)));
+            if private != self.private_input {
+                use winit::window::ImePurpose;
+                win.set_ime_purpose(if private { ImePurpose::Password } else { ImePurpose::Normal });
+                self.private_input = private;
             }
             let dark = self.app.theme.dark();
             if self.dark != Some(dark) {
@@ -412,7 +420,7 @@ impl ApplicationHandler<Ev> for Win {
             #[cfg(any(windows, target_os = "macos"))]
             WindowEvent::Ime(event) => a.compose_input(event),
             #[cfg(not(any(windows, target_os = "macos")))]
-            WindowEvent::Ime(Ime::Commit(s)) => a.typed(&s),
+            WindowEvent::Ime(Ime::Commit(s)) => a.typed(&zeroize::Zeroizing::new(s)),
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. }
                 if matches!(event.physical_key, PhysicalKey::Code(k)
                     if !event.repeat && a.hold_key(&format!("{k:?}"), event.state == ElementState::Pressed)) => {}
@@ -447,6 +455,9 @@ impl ApplicationHandler<Ev> for Win {
                 };
                 if k != K::Char || !text.is_empty() && !text.chars().all(char::is_control) {
                     let e = KeyIn { k, text, ctrl, shift, alt };
+                    if matches!(a.popup, Some(crate::app::Popup::Verify(_))) {
+                        return a.verify_key(e);
+                    }
                     #[cfg(target_os = "macos")]
                     {
                         use cosmic_text::Edit;
