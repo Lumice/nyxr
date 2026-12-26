@@ -1,6 +1,8 @@
 //! The window: turns system events into `App` calls and copies what changed to
 //! the screen. It sleeps until something happens.
 
+mod placement;
+
 use crate::app::{App, Config, KeyIn, Sz, K};
 use crate::attach::Drag;
 use crate::canvas::{Canvas, Rect};
@@ -46,6 +48,9 @@ fn mac_key(mut e: KeyIn, cmd: bool) -> KeyIn {
 
 struct Win {
     app: App,
+    placement: placement::Placement,
+    notice: Option<crate::notify::Notice>,
+    link: String,
     win: Option<(Rc<Window>, Surface)>,
     #[cfg(target_os = "macos")]
     menu: Option<crate::os::mac_menu::Menu>,
@@ -53,6 +58,7 @@ struct Win {
     /// Damage of the previous frame, for buffers that are two frames old.
     last: Rect,
     title: String,
+    badge: crate::os::Badge,
     /// Whether the frame of the window was asked to be dark.
     dark: Option<bool>,
     cursor: CursorIcon,
@@ -68,26 +74,37 @@ struct Win {
     dnd: Option<crate::dnd::Dnd>,
 }
 
-pub fn run() {
-    let cfg = Config::load();
+pub fn run(link: String) {
     let Ok(el) = EventLoop::<Ev>::with_user_event().build() else {
         crate::os::complain("No display to open a window on.");
         std::process::exit(1);
     };
     let proxy = el.create_proxy();
-    let net = Net::opening(cfg.instance.clone(), Arc::new(move |e| drop(proxy.send_event(e))));
+    let tx: crate::net::Tx = Arc::new(move |e| drop(proxy.send_event(e)));
+    let _instance = match crate::os::instance::start(tx.clone(), &link) {
+        Ok(None) => return,
+        Ok(first) => first,
+        Err(e) if e.kind() == std::io::ErrorKind::TimedOut => return crate::os::complain(&e.to_string()),
+        Err(_) => None,
+    };
+    let cfg = Config::load();
+    let net = Net::opening(cfg.instance.clone(), tx);
     crate::net::spawn("prune", crate::images::prune_disk);
     crate::os::hear_clicks(net.tx.clone());
     let mut app = App::new(net, cfg, 1.0);
     app.updates = crate::updates::Updates::start(app.cfg.auto_update);
     let mut w = Win {
         app,
+        placement: placement::Placement::load(),
+        notice: None,
+        link,
         win: None,
         #[cfg(target_os = "macos")]
         menu: None,
         mods: ModifiersState::empty(),
         last: Rect::default(),
         title: String::new(),
+        badge: crate::os::Badge::default(),
         dark: None,
         cursor: CursorIcon::Default,
         down: false,
@@ -164,7 +181,8 @@ impl Win {
                 win.set_theme(Some(if dark { winit::window::Theme::Dark } else { winit::window::Theme::Light }));
                 self.dark = Some(dark);
             }
-            let t = self.app.title();
+            let (t, count) = self.app.title();
+            self.badge.update(win, count, &self.app.theme.colors);
             if t != self.title {
                 win.set_title(&t);
                 self.title = t;
@@ -179,10 +197,7 @@ impl ApplicationHandler<Ev> for Win {
         if self.win.is_some() {
             return;
         }
-        let attrs = Window::default_attributes()
-            .with_title("nyxr")
-            .with_inner_size(winit::dpi::LogicalSize::new(1100.0, 740.0))
-            .with_min_inner_size(winit::dpi::LogicalSize::new(380.0, 300.0));
+        let attrs = self.placement.attributes(el);
         #[cfg(windows)]
         let attrs = crate::os::dress(attrs, self.app.theme.dark());
         #[cfg(not(windows))]
@@ -215,6 +230,9 @@ impl ApplicationHandler<Ev> for Win {
         #[cfg(windows)]
         crate::updates::exiting();
         self.app.save_drafts();
+        if let Some((win, _)) = &self.win {
+            let _ = self.placement.save(win);
+        }
         // It reads from the connection, which closes with the event loop.
         #[cfg(target_os = "linux")]
         if let Some(d) = self.dnd.take() {
@@ -233,18 +251,37 @@ impl ApplicationHandler<Ev> for Win {
     }
 
     fn user_event(&mut self, _: &ActiveEventLoop, e: Ev) {
-        if let Ev::OpenChannel(c) = &e {
+        if matches!(&e, Ev::Launch(_) | Ev::Notice(crate::notify::Notice { read: false, .. })) {
             if let Some((w, _)) = &self.win {
                 crate::os::raise(w);
             }
-            if self.app.d.channels.is_empty() {
-                // The click started us. Once connected we go where we last were, so
-                // make that the place.
-                self.app.cfg.last = *c;
-                return;
+        }
+        // A notification or a launch from another program can precede READY.
+        if self.app.screen != crate::app::Screen::Main {
+            match e {
+                Ev::Notice(n) => {
+                    self.notice = Some(n);
+                    return;
+                }
+                Ev::Launch(link) => {
+                    if !link.is_empty() {
+                        self.link = link;
+                    }
+                    return;
+                }
+                _ => {}
             }
         }
+        let ready = matches!(e, Ev::Ready(_));
         self.app.on_ev(e);
+        if ready {
+            if !self.link.is_empty() {
+                self.app.follow_link(&std::mem::take(&mut self.link));
+            }
+            if let Some(n) = self.notice.take() {
+                self.app.clicked_notice(n);
+            }
+        }
     }
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {

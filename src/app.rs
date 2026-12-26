@@ -14,7 +14,6 @@ use crate::me;
 use crate::model::*;
 use crate::net::{enc, At, Clip, Ev, Net, Tx};
 use crate::prefs::{self, Prefs};
-use crate::system;
 use crate::text::{self, Fonts, Span};
 use crate::theme::{self, Theme};
 use crate::threads::{self, Forum, Threads};
@@ -711,7 +710,7 @@ impl Data {
     }
 
     /// 0 all messages, 1 only mentions, 2 nothing.
-    fn level(&self, c: &Channel) -> i32 {
+    pub(crate) fn level(&self, c: &Channel) -> i32 {
         if c.is_thread() {
             return match (c.member.map_or(0, |m| m.flags), self.channels.get(&c.parent_id)) {
                 (f, _) if f & 2 != 0 => 0,
@@ -744,6 +743,7 @@ pub struct Config {
     pub animate: bool,
     pub auto_update: bool,
     pub notify: bool,
+    pub app_badge: bool,
     /// Whether notifications show the message itself.
     pub preview: bool,
     /// The microphone and speakers for calls. Empty for the system's own choice.
@@ -817,6 +817,7 @@ impl Config {
             animate: on("animate"),
             auto_update: on("auto_update"),
             notify: on("notify"),
+            app_badge: on("app_badge"),
             preview: on("notify_text"),
             mic: s("microphone").unwrap_or_default(),
             out: s("speakers").unwrap_or_default(),
@@ -897,6 +898,7 @@ impl Config {
         t.insert("noise_removal".into(), self.clean.into());
         t.insert("noise_strength".into(), i64::from(self.strength).into());
         t.insert("streamer".into(), self.streamer.into());
+        t.insert("app_badge".into(), self.app_badge.into());
         t.insert("echo_removal".into(), self.echo.into());
         t.insert("icons".into(), self.icons.into());
         t.insert("quick_reactions".into(), self.quick_reactions.into());
@@ -2182,7 +2184,7 @@ impl App {
         }
     }
 
-    fn ack(&mut self, chan: Id) {
+    pub(crate) fn ack(&mut self, chan: Id) {
         let Some(last) = self.d.channels.get(&chan).map(|c| c.last_message_id).filter(|l| *l != 0) else { return };
         self.save_read(chan, (last, 0), false);
         // Reading the only new post of a forum leaves nothing new there.
@@ -2862,7 +2864,12 @@ impl App {
             Ev::Preview { id, got, large } => self.previewed(id, got, large),
             #[cfg(target_os = "macos")]
             Ev::MacEdit(key) => self.key(KeyIn { k: K::Char, text: key.into(), ctrl: true, shift: false, alt: false }),
-            Ev::OpenChannel(c) => self.open(c),
+            Ev::Notice(n) => self.clicked_notice(n),
+            Ev::Launch(link) => {
+                if !link.is_empty() && self.screen == Screen::Main {
+                    self.follow_link(&link);
+                }
+            }
         }
     }
 
@@ -3252,13 +3259,20 @@ impl App {
                     1 => ping,
                     _ => false,
                 };
-        if !mine && !looking && !muted && loud && !blocked && m.flags & (1 << 12) == 0 && self.d.set.status != "dnd" {
-            if self.d.gate(chan).is_none() {
+        let alerts = self.cfg.notify && !self.cfg.streamer && self.d.set.status != "dnd";
+        if alerts
+            && !mine
+            && !looking
+            && !muted
+            && loud
+            && !blocked
+            && m.flags & (1 << 12) == 0
+            && self.d.gate(chan).is_none()
+        {
+            if !self.headless {
                 self.notify(&m, &c);
             }
-            if self.cfg.notify && !self.cfg.streamer {
-                self.cue(crate::voice::Cue::Message);
-            }
+            self.cue(crate::voice::Cue::Message);
         }
         let mut back = false;
         if let Some(log) = self.logs.get_mut(&chan).filter(|l| l.loaded || l.loading || mine) {
@@ -3307,7 +3321,7 @@ impl App {
     /// Tells about something that is not a message.
     pub fn tell(&self, title: &str, body: &str) {
         if self.d.set.status != "dnd" {
-            self.toast(title.into(), body, 0);
+            self.toast(title.into(), body, 0, 0);
         }
     }
 
@@ -3318,29 +3332,17 @@ impl App {
             None if c.kind == 3 => format!("{who} in {}", self.d.chan_name(c.id)),
             None => who,
         };
-        let mut body = if let Some(b) = crate::polls::brief(m) {
-            b
-        } else if system::is(m.kind) {
-            system::line(m, &self.d, m.guild_id).into_iter().map(|r| r.text).collect()
-        } else {
-            text::plain(m.displayed(), &|s| self.d.mention(s, m.guild_id).0)
-        };
-        if !self.cfg.preview {
-            body = "Sent a message".into();
-        }
-        if body.is_empty() {
-            body = if m.stickers.is_empty() { "Sent an attachment" } else { "Sent a sticker" }.into();
-        }
-        self.toast(title, &body, c.id);
+        let body = crate::notify::preview(&self.d, m, self.cfg.preview);
+        self.toast(title, &body, c.id, m.id);
     }
 
     /// Tells about a call that rings.
     pub fn ring_notice(&self, who: &str, chan: Id) {
-        self.toast(format!("{who} is calling"), "", chan);
+        self.toast(format!("{who} is calling"), "", chan, 0);
     }
 
-    /// A desktop notification. A click opens the channel, if there is one.
-    fn toast(&self, title: String, body: &str, chan: Id) {
+    /// A desktop notification. A click opens the message or the call.
+    fn toast(&self, title: String, body: &str, chan: Id, message: Id) {
         if self.headless || !self.cfg.notify || self.cfg.streamer {
             return;
         }
@@ -3349,12 +3351,13 @@ impl App {
         let tx: Tx = self.net.tx.clone();
         // While it waits for a click it takes a process and a thread. With many, the
         // rest is only shown.
+        let notice = crate::notify::Notice { account: self.d.me.id, chan, message, read: false };
         let waits = Waits::new();
         crate::net::spawn("notify", move || {
-            let clicked = crate::os::notify(&title, &body, chan, waits.is_some());
+            let clicked = crate::os::notify(&title, &body, notice, waits.is_some());
             drop(waits);
-            if clicked && chan != 0 {
-                tx(Ev::OpenChannel(chan));
+            if let Some(n) = clicked.filter(|n| n.chan != 0) {
+                tx(Ev::Notice(n));
             }
         });
     }
@@ -3883,6 +3886,10 @@ impl App {
                         items.push((format!("Notify for {name}"), a));
                     }
                 }
+                if level != 3 {
+                    let reset = Act::Notify(g, 0, crate::notify::Change::Level(3));
+                    items.push(("Use server default".into(), reset));
+                }
                 items.push(("Unread badges".into(), Act::BadgeMenu(g, 0)));
                 items.push(("Mentions and mobile alerts".into(), Act::ServerAlerts(g)));
                 items.push(crate::admin::gap());
@@ -4142,8 +4149,8 @@ impl App {
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()
             .join("\n");
-        if system::is(m.kind) && m.kind != crate::polls::RESULT {
-            let text = system::line(&m, &self.d, guild).into_iter().map(|r| r.text).collect();
+        if crate::system::is(m.kind) && m.kind != crate::polls::RESULT {
+            let text = crate::system::line(&m, &self.d, guild).into_iter().map(|r| r.text).collect();
             items.push(("Copy text".into(), Act::CopyText(text)));
         } else if !source.is_empty() {
             let text =
@@ -5065,15 +5072,19 @@ impl App {
         }
     }
 
-    pub fn title(&self) -> String {
+    /// The window title and the matching count on the app icon.
+    pub fn title(&self) -> (String, u32) {
+        if self.cfg.streamer || self.screen != Screen::Main {
+            return ("nyxr".into(), 0);
+        }
         let d = &self.d;
         let pings = d.reads.iter().filter(|(c, r)| r.1 > 0 && d.badge_allows(**c, r.1) && !d.muted(**c));
-        let n: u32 = pings.map(|(_, r)| r.1).sum();
+        let n = pings.fold(0u32, |sum, (_, r)| sum.saturating_add(r.1));
         let base = if self.chan == 0 { "nyxr".into() } else { format!("{} - nyxr", self.d.chan_name(self.chan)) };
         if n > 0 {
-            format!("({n}) {base}")
+            (format!("({n}) {base}"), if self.cfg.app_badge { n } else { 0 })
         } else {
-            base
+            (base, 0)
         }
     }
 }

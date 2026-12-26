@@ -657,11 +657,17 @@ fn the_title_counts_what_can_be_seen() {
     };
     d.on(me(1001, GENERAL));
     d.on(me(1001, QUARTZ));
-    assert!(d.a.title().starts_with("(2) "));
+    assert_eq!(d.a.title(), ("(2) nyxr".into(), 2));
+    d.a.flip(crate::me::Flip::AppBadge);
+    assert_eq!(d.a.title(), ("(2) nyxr".into(), 0));
+    d.a.flip(crate::me::Flip::AppBadge);
     d.on(Ev::GuildSettings(Box::new(from(json!({"guild_id": "20", "muted": true})))));
-    assert!(d.a.title().starts_with("(1) "));
+    assert_eq!(d.a.title(), ("(1) nyxr".into(), 1));
+    d.a.cfg.streamer = true;
+    assert_eq!(d.a.title(), ("nyxr".into(), 0));
+    d.a.cfg.streamer = false;
     d.on(Ev::ChannelDel(GENERAL));
-    assert_eq!(d.a.title(), "nyxr");
+    assert_eq!(d.a.title(), ("nyxr".into(), 0));
 }
 
 #[test]
@@ -1412,4 +1418,61 @@ fn composing_at_the_cursor_keeps_unfinished_text_out_of_drafts() {
     d.a.compose_input(Ime::Preedit("´".into(), None));
     d.a.compose_input(Ime::Commit("é".into()));
     assert_eq!(d.a.ed_text, "tea é");
+}
+
+#[test]
+fn notice_opens_the_exact_message_for_its_account() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let n = crate::notify::Notice { account: ME, chan: RANDOM, message: 989, read: false };
+    d.on(Ev::Notice(crate::notify::Notice { account: MIRA, ..n }));
+    assert_eq!(d.a.chan, GENERAL);
+    d.on(Ev::Notice(n));
+    assert_eq!(d.a.chan, RANDOM);
+    assert_eq!(d.a.flash.map(|f| f.0), Some(989));
+    d.page(At::Around(989), 980..1001);
+    assert_eq!(d.a.lay.jump, Some((989, None)));
+}
+
+#[test]
+fn notice_marks_read_without_opening_or_clearing_newer_messages() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.said(1001, RANDOM, MIRA);
+    d.said(1002, RANDOM, MIRA);
+    let n = crate::notify::Notice { account: ME, chan: RANDOM, message: 1001, read: true };
+    d.on(Ev::Notice(n));
+    assert_eq!(d.a.d.read_to(RANDOM), 1000);
+    d.on(Ev::Notice(crate::notify::Notice { message: 1002, ..n }));
+    assert_eq!(d.a.d.read_to(RANDOM), 1002);
+    assert_eq!(d.a.chan, GENERAL);
+}
+
+#[test]
+fn desktop_launch_follows_the_link_or_only_raises_the_window() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.on(Ev::Launch(String::new()));
+    assert_eq!(d.a.chan, GENERAL);
+    d.on(Ev::Launch(format!("fluxer://channels/{TEA}/{RANDOM}/984")));
+    assert_eq!(d.a.chan, RANDOM);
+    assert_eq!(d.a.flash.map(|f| f.0), Some(984));
+}
+
+#[test]
+fn the_notification_menu_explains_what_will_be_inherited() {
+    let mut d = desk();
+    d.a.d.channels.get_mut(&GENERAL).unwrap().parent_id = 55;
+    d.a.d.channels.insert(55, Channel { id: 55, guild_id: TEA, kind: 4, ..Default::default() });
+    d.on(Ev::GuildSettings(Box::new(from(json!({
+        "guild_id": "10", "message_notifications": 0,
+        "channel_overrides": {"55": {"message_notifications": 1}, "100": {"message_notifications": 2}}
+    })))));
+    d.a.level_menu(GENERAL);
+    let Some(Popup::Menu { items, .. }) = &d.a.popup else { panic!() };
+    assert!(items.iter().any(|(s, _)| s == "Nothing (current)"));
+    assert!(items.iter().any(|(s, _)| s == "Category · Only mentions"));
+    d.a.act(Act::GuildMenu(TEA));
+    let Some(Popup::Menu { items, .. }) = &d.a.popup else { panic!() };
+    assert!(items.iter().any(|(_, a)| matches!(a, Act::Notify(TEA, 0, crate::notify::Change::Level(3)))));
 }
