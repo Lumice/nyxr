@@ -103,6 +103,7 @@ pub struct Form {
     /// Where the text of each field is on screen.
     at: [Rect; 4],
     on: usize,
+    reveal: bool,
     /// What was sent and isn't answered yet.
     sent: Option<[String; 4]>,
     /// The server this is the profile for, or 0 for everywhere.
@@ -155,6 +156,7 @@ impl Form {
     pub fn insert(&mut self, s: &str) {
         let s = if self.on == BIO { s.to_string() } else { s.replace('\n', " ") };
         self.eds[self.on].insert_string(&s, None);
+        self.reveal = true;
     }
 }
 
@@ -180,7 +182,18 @@ impl App {
             ed
         });
         let base = was.clone();
-        Form { was, eds, at: Default::default(), on: 0, sent: None, guild: 0, base, may: [true; 4], banner: true }
+        Form {
+            was,
+            eds,
+            at: Default::default(),
+            on: 0,
+            reveal: false,
+            sent: None,
+            guild: 0,
+            base,
+            may: [true; 4],
+            banner: true,
+        }
     }
 
     /// The same form, with other values in it.
@@ -442,6 +455,7 @@ impl App {
 
     pub fn form_key(&mut self, e: KeyIn) {
         let Some(f) = self.edits.as_mut() else { return };
+        f.reveal = true;
         match e.k {
             K::Tab => {
                 f.on = f.step(if e.shift { 3 } else { 1 });
@@ -810,7 +824,8 @@ impl App {
         let t = self.theme.clone();
         let c = &t.colors;
         let pad = self.px(14.0);
-        let foot = self.px(44.0);
+        let footer = f.sent.is_some() || f.changed();
+        let foot = if footer { self.px(44.0) } else { 0 };
         let view = Rect::new(area.x, area.y, area.w, area.h - foot);
         let card = self.px(300.0);
         let wide = area.w > card + self.px(320.0);
@@ -823,8 +838,17 @@ impl App {
         let local = f.guild == 0 && !self.cfg.streamer && f.was.may_customize(self);
         let pics = (1 + i32::from(f.banner) + i32::from(local)) * self.px(34.0) + gap;
         let title = if f.guild == 0 { 0 } else { self.px(58.0) };
-        let fields = (0..4).filter(|i| f.may[*i]).map(|i| label + gap + if i == BIO { bio_h } else { one });
-        let total = title + pics + fields.sum::<i32>();
+        let mut total = title + pics;
+        let mut scroll = scroll;
+        for i in (0..4).filter(|i| f.may[*i]) {
+            let top = total;
+            total += label + gap + if i == BIO { bio_h } else { one };
+            // Typing can bring up Save over the very field being edited.
+            if f.reveal && f.on == i {
+                scroll = scroll.min(top as f32).max((total - view.h) as f32);
+            }
+        }
+        f.reveal = false;
         let scroll = scroll.min((total - view.h).max(0) as f32);
         let old = cv.push_clip(view);
         let mut y = view.y - scroll as i32;
@@ -900,9 +924,11 @@ impl App {
         let h = self.px(32.0);
         if f.sent.is_some() {
             self.txt(cv, "Saving", area.x, y + h / 2, fw, Face::Ui, c.muted);
-        } else if f.changed() {
-            self.txt(cv, "Not saved yet", area.x, y + h / 2, fw, Face::Ui, c.muted);
-            let w = self.px(90.0);
+        } else if footer {
+            let w = self.px(90.0).min(area.w / 2);
+            if area.w - 2 * w > self.tw("Not saved yet", Face::Ui) {
+                self.txt(cv, "Not saved yet", area.x, y + h / 2, area.w - 2 * w, Face::Ui, c.muted);
+            }
             self.button(cv, Rect::new(area.right() - w, y, w, h), "Save", Act::SaveProfile, true);
             self.button(cv, Rect::new(area.right() - 2 * w, y, w, h), "Undo", Act::UndoProfile, false);
         }

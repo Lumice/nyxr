@@ -269,3 +269,22 @@ fn profile_message_has_room_for_both_lines_and_a_send_button() {
         }
     }
 }
+
+#[test]
+fn editing_a_profile_makes_room_for_save_without_hiding_the_field() {
+    let mut d = desk();
+    d.a.resize(800, 600, 1.5);
+    d.a.popup = Some(Popup::Settings { page: me::Page::Profile, scroll: 10000.0, q: String::new() });
+    d.a.edits = Some(d.a.form_for(Account::default()));
+    d.paint();
+    let bio = |d: &Desk| d.a.hits.iter().find(|h| matches!(h.act, Act::Field(3))).unwrap().r;
+    let before = bio(&d);
+    assert!(d.a.size.1 - before.bottom() < d.a.px(40.0));
+    d.a.pointer(before.x + 10, before.y + 10);
+    d.a.click(false);
+    d.a.typed("Hello");
+    d.paint();
+    let save = d.a.hits.iter().find(|h| matches!(h.act, Act::SaveProfile)).unwrap().r;
+    assert!(bio(&d).bottom() < save.y);
+    assert_eq!(before.h, bio(&d).h);
+}
