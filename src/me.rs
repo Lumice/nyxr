@@ -428,7 +428,15 @@ impl App {
             Flip::Reduce(choice) => self.set_motion(choice),
             Flip::Streamer => {
                 self.cfg.streamer = !self.cfg.streamer;
+                if self.cfg.streamer {
+                    // A menu can still contain an app, account or invite name from before the shortcut.
+                    if matches!(self.popup, Some(Popup::Menu { .. })) {
+                        self.act(Act::Close);
+                    }
+                    self.motion.forget_popup();
+                }
                 self.offer();
+                self.all();
                 self.lay.clear();
             }
             Flip::Push => self.set_push(),

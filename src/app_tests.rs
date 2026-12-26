@@ -177,6 +177,20 @@ fn the_end_of_a_group_is_reachable_without_a_server_subscription() {
 }
 
 #[test]
+fn streamer_shortcut_repaints_and_removes_cached_confirmation_labels() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.paint();
+    d.a.run_command(crate::keys::Cmd::Streamer);
+    assert_eq!(d.a.dirty, Rect::new(0, 0, 1100, 740));
+    d.a.run_command(crate::keys::Cmd::Streamer);
+    d.a.act(Act::More(vec![("Remove private account?".into(), Act::Close)]));
+    d.paint();
+    d.a.run_command(crate::keys::Cmd::Streamer);
+    assert!(d.a.popup.is_none());
+}
+
+#[test]
 fn group_search_keeps_the_people_already_chosen() {
     use crate::group::Do;
     let mut d = desk();
