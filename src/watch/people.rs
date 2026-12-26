@@ -106,6 +106,37 @@ mod tests {
     use crate::model::{Channel, VoiceState};
 
     #[test]
+    fn camera_grid_keeps_following_cameras_when_only_a_screen_is_left() {
+        let (net, _, _) = crate::net::fake("http://127.0.0.1:1".into());
+        let mut a = App::new(net, crate::app::Config::load(), 1.);
+        a.headless = true;
+        a.d.me.id = 42;
+        a.d.channels.insert(7, Channel { id: 7, kind: 1, ..Default::default() });
+        a.join(7);
+        a.pretend(vec![]);
+        let peer = |video| VoiceState {
+            user_id: 43,
+            channel_id: 7,
+            self_stream: true,
+            self_video: video,
+            connection_id: "peer".into(),
+            ..Default::default()
+        };
+        a.voice_state(peer(false));
+        a.watch("peer");
+        a.voice_state(peer(true));
+        assert!(!a.watch.as_ref().unwrap().grid);
+        a.show_cameras();
+        assert_eq!(a.watch.as_ref().unwrap().tiles.len(), 2);
+        a.voice_state(peer(false));
+        assert_eq!(a.watch.as_ref().unwrap().tiles.len(), 1);
+        a.voice_state(peer(true));
+        let w = a.watch.as_ref().unwrap();
+        assert!(w.grid && w.tiles.len() == 2);
+        assert_eq!(a.watch_keys(), serde_json::json!(["dm:7:peer"]));
+    }
+
+    #[test]
     fn portraits_need_no_decoder_and_follow_camera_changes() {
         let (net, _, _) = crate::net::fake("http://127.0.0.1:1".into());
         let mut a = App::new(net, crate::app::Config::load(), 1.);

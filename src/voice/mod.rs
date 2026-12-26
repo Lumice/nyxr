@@ -151,10 +151,10 @@ impl Call {
             let sh = all.clone();
             sound::start("speakers", all.clone(), trouble, move |turn| sound::play(&sh, turn));
         });
-        sound();
-
+        // No fallible setup after starting the sound workers. Only Call can stop them.
         let sh = shared.clone();
         let nudge = wake.again().map_err(|e| e.to_string())?;
+        sound();
         spawn("call", move || {
             let talking = (vec![], false);
             let mut run = Run {

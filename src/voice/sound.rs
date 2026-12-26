@@ -508,7 +508,7 @@ pub fn start(
 pub struct Chime(Arc<AtomicBool>);
 
 impl Chime {
-    pub fn ring(device: &str) -> Option<Chime> {
+    pub fn ring(device: &str, volume: i32) -> Option<Chime> {
         let over = Arc::new(AtomicBool::new(false));
         let (stop, device) = (over.clone(), device.to_string());
         crate::net::spawn("ring", move || {
@@ -518,7 +518,7 @@ impl Chime {
                 if stop.load(Relaxed) {
                     return;
                 }
-                if !out.write(&note(i % 300)) {
+                if !out.write(&note(i % 300, volume)) {
                     return;
                 }
             }
@@ -528,15 +528,16 @@ impl Chime {
 }
 
 /// 10 ms of the ringing sound, `step` steps after it began.
-fn note(step: u64) -> [f32; 2 * STEP] {
+fn note(step: u64, volume: i32) -> [f32; 2 * STEP] {
     let mut out = [0.0; 2 * STEP];
+    let gain = 0.12 * (volume as f32 / 100.);
     for (at, pitch) in [(0, 523.25), (18, 783.99), (60, 523.25), (78, 783.99)] {
         if step < at {
             continue;
         }
         for (i, f) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
             let t = ((step - at) as usize * STEP + i) as f32 / 48000.0;
-            let x = (t * pitch * std::f32::consts::TAU).sin() * (t * 200.0).min(1.0) * (-t * 5.0).exp() * 0.12;
+            let x = (t * pitch * std::f32::consts::TAU).sin() * (t * 200.0).min(1.0) * (-t * 5.0).exp() * gain;
             f[0] += x;
             f[1] += x;
         }
@@ -553,6 +554,14 @@ impl Drop for Chime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn incoming_ringing_follows_the_sound_volume() {
+        let normal = note(3, 100);
+        assert!(rms(&normal) > 0.01);
+        assert_eq!(note(3, 25), normal.map(|s| s * 0.25));
+        assert_eq!(note(3, 200), normal.map(|s| s * 2.));
+    }
 
     #[test]
     fn push_to_talk_ends_with_silence_on_the_wire() {

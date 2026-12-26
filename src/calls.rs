@@ -667,10 +667,17 @@ impl App {
                 let ms = ping.map(|d| d.as_millis() as u64);
                 if (minutes, ms) != (c.minutes, c.ping) {
                     (c.minutes, c.ping) = (minutes, ms);
-                    if !self.voice.hidden {
-                        // The channel list ends where the call bar begins.
+                    if !self.voice.hidden && !self.watch_fills() {
                         let list = self.area_side;
-                        let bars = Rect::new(list.x, list.bottom(), list.w, self.bars_height(list.w));
+                        let bars = if list.w == 0 {
+                            // Without a sidebar the bar sits below the chat.
+                            let x = self.area_rail.right();
+                            let w = self.size.0 - x;
+                            let h = self.bars_height(w);
+                            Rect::new(x, self.size.1 - h, w, h)
+                        } else {
+                            Rect::new(list.x, list.bottom(), list.w, self.bars_height(list.w))
+                        };
                         self.dirty = self.dirty.union(&bars);
                     }
                 }
@@ -856,7 +863,7 @@ impl App {
             None if fresh && rings && !here && self.d.set.status != "dnd" => {
                 self.voice.alerted = Some((id, c.message_id));
                 let quiet = self.headless || self.cfg.streamer || !self.cfg.call_sounds || self.cfg.sound_volume == 0;
-                let sound = if quiet { None } else { voice::Chime::ring(&self.cfg.out) };
+                let sound = if quiet { None } else { voice::Chime::ring(&self.cfg.out, self.cfg.sound_volume) };
                 self.voice.ring = Some((id, Instant::now() + RING, sound));
                 let who = self.d.chan_name(id);
                 self.ring_notice(&who, id);
@@ -1170,7 +1177,7 @@ impl App {
             v.push((s.into(), to(json!({"mute": !at.mute}), say)));
         }
         if self.d.can_in(chan, MOVE) {
-            if let Some(c) = self.voice.call.as_ref().filter(|c| c.guild == g && c.chan != chan) {
+            if let Some(c) = self.voice.call.as_ref().filter(|c| c.guild == g && self.may_carry(u, chan, c.chan)) {
                 let to_us = to(json!({"channel_id": c.chan.to_string()}), "Moved.");
                 v.push(("Bring to my channel".into(), to_us));
             }
@@ -1597,6 +1604,23 @@ mod tests {
     }
 
     #[test]
+    fn bring_to_my_channel_checks_the_destination_like_dragging() {
+        let (mut a, _) = sharing();
+        a.d.me.id = 5;
+        let mut guild = Guild { id: 3, ..Default::default() };
+        guild.members.insert(5, Mem::default());
+        guild.roles.insert(3, Role { id: 3, permissions: (1 << CONNECT) | (1 << MOVE), ..Default::default() });
+        a.d.guilds.push(guild);
+        a.voice_state(VoiceState { guild_id: 3, user_id: 6, ..state("peer", 2, 1) });
+        let offered = |a: &App| a.voice_items(6).iter().any(|(label, _)| label == "Bring to my channel");
+        assert!(offered(&a) && a.may_carry(6, 2, 1));
+        let rule = Overwrite { id: 3, deny: 1 << MOVE, ..Default::default() };
+        a.d.channels.get_mut(&1).unwrap().permission_overwrites.push(rule);
+        assert!(!a.may_carry(6, 2, 1));
+        assert!(!offered(&a));
+    }
+
+    #[test]
     fn local_mutes_restore_each_level_and_never_tell_the_channel() {
         let (mut a, sent) = sharing();
         let stream = 5 | voice::SCREEN;
@@ -1617,6 +1641,19 @@ mod tests {
         a.local_mute(stream);
         assert_eq!(a.volume(stream), 100);
         assert!(sent.try_recv().is_err());
+    }
+
+    #[test]
+    fn latency_repaints_the_call_below_a_narrow_chat() {
+        let (mut a, _) = sharing();
+        a.stop_sharing();
+        a.size = (520, 640);
+        a.area_side = Rect::default();
+        a.dirty = Rect::default();
+        let no = a.voice.call.as_ref().unwrap().no;
+        a.voice_news(no, News::Latency(Some(Duration::from_millis(32))));
+        assert!(a.dirty.contains(465, 594));
+        assert!(!a.dirty.contains(465, 200));
     }
 
     #[test]

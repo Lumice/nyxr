@@ -204,10 +204,14 @@ impl Sound {
                 "" => usual(&all, mic)?,
                 w => Obj::got(|p| all.at::<With<*const u16, Any>>(5)(all.ptr(), wide(w).as_ptr(), p))?,
             };
+            // Locals drop in reverse order if GetService or id fails.
+            let bell = Bell(CreateEventW(null(), 0, 0, null()));
+            if bell.0.is_null() {
+                return Err(-1);
+            }
             let client = Obj::got(|p| device.at::<Activate>(3)(device.ptr(), &I_CLIENT, IN_PROCESS, null(), p))?;
             let long = if mic { 100 * MS } else { 40 * MS };
             ok(client.at::<Initialize>(3)(client.ptr(), 0, HOW, long, 0, &format, null()))?;
-            let bell = Bell(CreateEventW(null(), 0, 0, null()));
             ok(client.at::<Set<HANDLE>>(13)(client.ptr(), bell.0))?;
             let kind = if mic { &I_CAPTURE } else { &I_OUT };
             let port = Obj::got(|p| client.at::<With<*const GUID, Any>>(14)(client.ptr(), kind, p))?;

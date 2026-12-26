@@ -152,3 +152,25 @@ fn late_screen_audio_never_becomes_a_microphone() {
     assert_eq!(listener(s.people.get("a"), &sound, &s.subs), None);
     assert_eq!(listener(None, &sound, &s.subs), None);
 }
+
+#[test]
+fn dropping_a_call_releases_its_audio_workers_and_buffers() {
+    if Opus::load().is_err() {
+        return;
+    }
+    let grant = Grant { endpoint: "ws://127.0.0.1:1".into(), ..Grant::default() };
+    let ports = Ports { tone: Some(440), ..Default::default() };
+    let choice = Choice { bits: 64000, ports: ports.clone(), ..Choice::default() };
+    let cues = Arc::new(Cues::default());
+    let weak = Arc::downgrade(&cues);
+    let call = Call::start(grant, choice, HashMap::new(), cues, |_| {});
+    if let Ok(call) = call {
+        call.ports(ports);
+        drop(call);
+    }
+    let until = Instant::now() + Duration::from_secs(2);
+    while weak.strong_count() > 0 && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(weak.strong_count(), 0);
+}
