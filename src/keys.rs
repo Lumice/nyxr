@@ -22,6 +22,7 @@ pub enum Cmd {
     MarkUnread,
     PrevServer,
     NextServer,
+    Shortcuts,
     Settings,
     Themes,
     Emoji,
@@ -42,7 +43,7 @@ pub enum Cmd {
     Spoiler,
 }
 
-const N: usize = 32;
+const N: usize = 33;
 
 /// On a Mac, "ctrl" stands for Command, and Option with an arrow moves by a word.
 const MAC: bool = cfg!(target_os = "macos");
@@ -63,6 +64,7 @@ const CMDS: [(Cmd, &str, &str, &str); N] = [
     (Cmd::MarkUnread, "mark_unread", "Mark focused message unread", "alt+enter"),
     (Cmd::PrevServer, "prev_server", "Previous server", "ctrl+alt+up"),
     (Cmd::NextServer, "next_server", "Next server", "ctrl+alt+down"),
+    (Cmd::Shortcuts, "shortcuts", "Keyboard shortcuts", "ctrl+/"),
     (Cmd::Settings, "settings", "Settings", "ctrl+,"),
     (Cmd::Themes, "themes", "Themes", "ctrl+t"),
     (Cmd::Emoji, "emoji", "Emoji", "ctrl+e"),
@@ -292,6 +294,7 @@ impl App {
             | Cmd::Inbox
             | Cmd::Search
             | Cmd::People
+            | Cmd::Shortcuts
             | Cmd::Settings
             | Cmd::Themes
             | Cmd::Emoji
@@ -326,6 +329,10 @@ impl App {
             Cmd::People => self.act(Act::People),
             Cmd::Back => self.travel(-1),
             Cmd::Forward => self.travel(1),
+            Cmd::Shortcuts if matches!(self.popup, Some(Popup::Settings { page: me::Page::Keys, .. })) => {
+                self.act(Act::Close)
+            }
+            Cmd::Shortcuts => self.act(Act::Settings(me::Page::Keys)),
             Cmd::Settings => self.act(Act::Settings(me::Page::Profile)),
             Cmd::Themes => self.act(Act::Settings(me::Page::Look)),
             Cmd::Emoji => self.act(Act::Picker(Tab::Emoji, None)),
@@ -395,7 +402,7 @@ impl App {
         }
     }
 
-    pub fn key_lines(&self) -> Listing {
+    pub fn key_lines(&self, q: &str) -> Listing {
         let was = shipped();
         let rows = CMDS.iter().map(|&(cmd, _, text, _)| {
             let now = self.cfg.keys.of(cmd);
@@ -415,9 +422,39 @@ impl App {
             acts.push(("Change", Act::Rebind(cmd)));
             Line { text: text.into(), sub, acts, ..Default::default() }
         });
-        let changed = self.cfg.keys != Keys::default();
+        let mut rows: Vec<_> = rows.collect();
+        let mut fixed = |text: &str, sub: String| rows.push(Line { text: text.into(), sub, ..Default::default() });
+        fixed("Push to talk", crate::talk::key_name(&self.cfg.talk_key));
+        for (text, key) in [
+            ("Move between controls", "Tab, Shift+Tab"),
+            ("Focus messages from the composer", "Shift+Tab"),
+            ("Move in a list", "Arrow keys"),
+            ("Open the selected item", "Enter"),
+            ("Open its menu", "Shift+Enter"),
+            ("Scroll a page", "PageUp, PageDown"),
+            ("Leave form fields for buttons", "Ctrl+Tab"),
+            ("Close or cancel", "Esc"),
+            ("Edit your last message", "Up"),
+            ("New line", "Shift+Enter"),
+            ("Post a poll or forward messages", "Ctrl+Enter"),
+            ("Select all", "Ctrl+A"),
+            ("Copy", "Ctrl+C"),
+            ("Cut", "Ctrl+X"),
+            ("Paste", "Ctrl+V"),
+        ] {
+            fixed(text, if MAC { key.replace("Ctrl+", "Cmd+") } else { key.into() });
+        }
+        let query = q.trim().to_lowercase();
+        if !query.is_empty() {
+            rows.retain(|row| {
+                let both = format!("{} {}", row.text, row.sub).to_lowercase();
+                query.split_whitespace().all(|word| both.contains(word))
+            });
+        }
+        let note = if rows.is_empty() { "No matches. Try a key or a shorter name." } else { "" };
+        let changed = query.is_empty() && self.cfg.keys != Keys::default();
         let top = changed.then_some(("Reset all", Act::ResetKeys(None))).into_iter().collect();
-        (String::new(), top, rows.collect())
+        (note.into(), top, rows)
     }
 }
 
@@ -437,6 +474,7 @@ mod tests {
             assert_eq!(c.0 as usize, i);
             assert_eq!(keys.of(c.0).map_or(String::new(), |k| k.saved()), c.3);
         }
+        assert_eq!(ctrl("/", false), Some(Cmd::Shortcuts));
         assert_eq!(ctrl("k", false), Some(Cmd::Find));
         assert_eq!(ctrl("K", true), Some(Cmd::Find));
         assert_eq!(ctrl("+", true), Some(Cmd::ZoomIn));

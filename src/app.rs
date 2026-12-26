@@ -388,7 +388,7 @@ pub enum Popup {
     Zoom(Zoom),
     Movie,
     Profile(Sheet),
-    Settings { page: me::Page, scroll: f32 },
+    Settings { page: me::Page, scroll: f32, q: String },
     Maker(Box<Maker>),
     Inbox(crate::inbox::Inbox),
     News { all: bool, scroll: f32 },
@@ -4577,7 +4577,7 @@ impl App {
                 a.q += &line;
                 return self.admin_typed();
             }
-            Some(Popup::Friends { q, scroll, .. }) => {
+            Some(Popup::Settings { page: me::Page::Keys, q, scroll }) | Some(Popup::Friends { q, scroll, .. }) => {
                 *q += &line;
                 *scroll = 0.0;
             }
@@ -4702,7 +4702,7 @@ impl App {
                 }
                 edit_line(&mut a.q, &e);
             }
-            Some(Popup::Friends { q, scroll, .. }) => {
+            Some(Popup::Settings { page: me::Page::Keys, q, scroll }) | Some(Popup::Friends { q, scroll, .. }) => {
                 if edit_line(q, &e) {
                     *scroll = 0.0;
                 }

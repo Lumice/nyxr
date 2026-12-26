@@ -3112,7 +3112,7 @@ impl App {
             Popup::Way(w) => self.way_view(cv, w),
             Popup::Picker { tab, q, react, scroll } => *scroll = self.picker_view(cv, *tab, q, *react, *scroll),
             Popup::Profile(s) => s.scroll = self.profile_view(cv, s),
-            Popup::Settings { page, scroll } => *scroll = self.settings_view(cv, *page, *scroll),
+            Popup::Settings { page, scroll, q } => *scroll = self.settings_view(cv, *page, *scroll, q),
             Popup::Admin(a) => self.admin_view(cv, a),
             Popup::Case(c) => self.case_view(cv, c),
             Popup::Report(r) => self.report_view(cv, r),

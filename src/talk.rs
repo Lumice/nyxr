@@ -42,7 +42,7 @@ fn can_hold(key: &str) -> bool {
 }
 
 /// What people call such a key.
-fn key_name(key: &str) -> String {
+pub(crate) fn key_name(key: &str) -> String {
     for (end, side) in [("Left", "Left"), ("Right", "Right")] {
         if let Some(k) = key.strip_suffix(end) {
             let k = match k {
