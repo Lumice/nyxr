@@ -54,6 +54,12 @@ impl Section {
     }
 }
 
+impl Admin {
+    pub(crate) fn editing_section(&self) -> bool {
+        self.page == Page::Sections && matches!(&self.rows, Some(Ok(Rows::Overview(o))) if o.draft.is_some())
+    }
+}
+
 impl Overview {
     pub(crate) fn sections_allowed(&self, d: &Data, g: Id) -> bool {
         d.can(g, GUILD) && d.can(g, ROLES) && self.features.iter().any(|f| f == "SELF_ASSIGNABLE_ROLES")

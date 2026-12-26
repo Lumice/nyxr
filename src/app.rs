@@ -2936,7 +2936,7 @@ impl App {
             Ev::AdminRows { guild, page, rows } => {
                 let top = self.popup.as_mut().filter(|p| p.stays());
                 if let Some(Popup::Admin(a)) = top.or(self.under.as_deref_mut()) {
-                    if (a.guild, a.page) == (guild, page) {
+                    if (a.guild, a.page) == (guild, page) && !a.editing_section() {
                         a.rows = Some(match (a.rows.take(), rows) {
                             (Some(Ok(Rows::Log(old))), Ok(Rows::Log(new))) => Ok(Rows::Log(old.join(new))),
                             (_, rows) => rows,

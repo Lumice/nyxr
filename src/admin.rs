@@ -603,6 +603,9 @@ impl App {
     /// Opens a settings page, fetching what only the server knows.
     pub fn admin(&mut self, guild: Id, page: Page) {
         let same = matches!(&self.popup, Some(Popup::Admin(a)) if a.guild == guild && a.page == page);
+        if same && matches!(&self.popup, Some(Popup::Admin(a)) if a.editing_section()) {
+            return;
+        }
         if !same {
             self.under = None;
             self.popup = Some(Popup::Admin(Admin {
