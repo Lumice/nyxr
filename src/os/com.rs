@@ -123,8 +123,29 @@ fn file_path(item: &Obj) -> Res<PathBuf> {
     // SAFETY: IShellItem::GetDisplayName returns a string to free.
     unsafe {
         ok(item.at::<With<i32, *mut u16>>(5)(item.ptr(), SIGDN_FILESYSPATH, &mut s))?;
-        Ok(PathBuf::from(taken(s)))
+        let path = native_path(s);
+        CoTaskMemFree(s.cast());
+        path
     }
+}
+
+// Shell paths are sequences of UTF-16 code units. A lossy conversion can
+// change the destination after the dialog checked for an existing file.
+// SAFETY: null or a terminated path owned by the caller.
+unsafe fn native_path(s: *const u16) -> Res<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    if s.is_null() || *s == 0 {
+        return Err(windows_sys::Win32::Foundation::E_FAIL);
+    }
+    let n = (0..).take_while(|i| *s.add(*i) != 0).count();
+    Ok(std::ffi::OsString::from_wide(std::slice::from_raw_parts(s, n)).into())
+}
+
+#[test]
+fn shell_paths_round_trip_even_with_an_unpaired_surrogate() {
+    let name = [65, 0xd800, 66, 0];
+    // SAFETY: the name ends in a NUL and lives through the copy.
+    assert_eq!(wide(unsafe { native_path(name.as_ptr()) }.unwrap()), name);
 }
 
 // FOS_OVERWRITEPROMPT, FOS_NOCHANGEDIR, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST.

@@ -97,6 +97,7 @@ pub fn run(link: String, login: bool) {
         Err(_) => None,
     };
     let cfg = Config::load();
+    crate::os::startup::init(cfg.autostart);
     let wait_tray = (login && cfg.autostart && cfg.tray && cfg.start_hidden)
         .then(|| Instant::now() + std::time::Duration::from_secs(3));
     let net = Net::opening(cfg.instance.clone(), tx);
@@ -161,8 +162,12 @@ impl Win {
         #[cfg(target_os = "linux")]
         if self.app.motion.paced {
             if let Some(d) = self.dnd.take() {
-                if let Some(text) = d.stop() {
-                    crate::os::hand_over(&text);
+                if let Some(data) = d.stop() {
+                    crate::net::spawn("clipboard", move || {
+                        if let Some(mut child) = crate::os::hand_over(&data) {
+                            let _ = child.wait();
+                        }
+                    });
                 }
             }
             let _ = self.placement.save(win);

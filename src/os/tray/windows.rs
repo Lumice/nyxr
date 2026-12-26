@@ -1,18 +1,82 @@
 use super::{Command, Ev, State, Tx};
 use crate::os::wide;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::ptr::{null, null_mut};
 use std::rc::Rc;
+use std::sync::Arc;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows_sys::Win32::System::Threading::*;
 use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 const CLICK: u32 = WM_APP + 12;
 
+// TaskbarCreated announces a restart, but Explorer may exit without one.
+// Wake the event loop on process exit even if the hidden app is asleep.
+struct Shell {
+    process: OwnedHandle,
+    wait: PTP_WAIT,
+    _tx: Arc<Tx>,
+}
+
+impl Shell {
+    fn watch(tx: &Tx) -> Option<Self> {
+        // SAFETY: ask only for a waitable handle to the shell process.
+        unsafe {
+            let mut pid = 0;
+            if GetWindowThreadProcessId(GetShellWindow(), &mut pid) == 0 {
+                return None;
+            }
+            let handle = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+            if handle.is_null() {
+                return None;
+            }
+            Self::new(OwnedHandle::from_raw_handle(handle), tx)
+        }
+    }
+
+    fn new(process: OwnedHandle, tx: &Tx) -> Option<Self> {
+        unsafe extern "system" fn gone(_: PTP_CALLBACK_INSTANCE, data: *mut std::ffi::c_void, _: PTP_WAIT, _: u32) {
+            // SAFETY: Drop waits for this callback before releasing the sender.
+            let tx = &*data.cast::<Tx>();
+            tx(Ev::Tray(Command::Changed));
+        }
+        let sender = Arc::new(tx.clone());
+        // SAFETY: both the sender and process live until the wait is drained.
+        unsafe {
+            let wait = CreateThreadpoolWait(Some(gone), Arc::as_ptr(&sender).cast_mut().cast(), null());
+            if wait == 0 {
+                return None;
+            }
+            SetThreadpoolWait(wait, process.as_raw_handle(), null());
+            Some(Self { process, wait, _tx: sender })
+        }
+    }
+
+    fn alive(&self) -> bool {
+        // SAFETY: a zero timeout never blocks the window thread.
+        unsafe { WaitForSingleObject(self.process.as_raw_handle(), 0) == windows_sys::Win32::Foundation::WAIT_TIMEOUT }
+    }
+}
+
+impl Drop for Shell {
+    fn drop(&mut self) {
+        // SAFETY: disarm before cancelling queued callbacks. The worker
+        // only posts an event and never waits on the window thread.
+        unsafe {
+            SetThreadpoolWait(self.wait, null_mut(), null());
+            WaitForThreadpoolWaitCallbacks(self.wait, 1);
+            CloseThreadpoolWait(self.wait);
+        }
+    }
+}
+
 struct Context {
     tx: Tx,
     state: Cell<State>,
     restart: u32,
+    shell: RefCell<Option<Shell>>,
     ready: Cell<bool>,
 }
 
@@ -69,7 +133,10 @@ unsafe extern "system" fn hear(w: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
     Rc::increment_strong_count(ptr);
     let ctx = Rc::from_raw(ptr);
     if m == ctx.restart && m != 0 {
-        ctx.set_ready(ctx.install(w, NIM_ADD));
+        let shell = Shell::watch(&ctx.tx);
+        let watched = shell.is_some();
+        ctx.shell.replace(shell);
+        ctx.set_ready(watched && ctx.install(w, NIM_ADD));
         return 0;
     }
     if m == CLICK {
@@ -104,6 +171,7 @@ unsafe extern "system" fn hear(w: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
 
 impl Item {
     pub fn new(state: State, tx: Tx) -> Option<Self> {
+        let shell = RefCell::new(Some(Shell::watch(&tx)?));
         // SAFETY: this unshown top-level window receives TaskbarCreated
         // broadcasts, which a message-only window would miss.
         unsafe {
@@ -125,7 +193,7 @@ impl Item {
                 return None;
             }
             let restart = RegisterWindowMessageW(wide("TaskbarCreated").as_ptr());
-            let context = Rc::new(Context { tx, state: Cell::new(state), restart, ready: Cell::new(true) });
+            let context = Rc::new(Context { tx, state: Cell::new(state), restart, shell, ready: Cell::new(true) });
             let item = Self { window, context };
             SetWindowLongPtrW(window, GWLP_USERDATA, Rc::as_ptr(&item.context) as isize);
             if SetWindowLongPtrW(window, GWLP_WNDPROC, hear as *const () as isize) == 0
@@ -138,7 +206,7 @@ impl Item {
     }
 
     pub fn ready(&self) -> bool {
-        if !self.context.ready.get() {
+        if !self.context.ready.get() || !self.context.shell.borrow().as_ref().is_some_and(Shell::alive) {
             return false;
         }
         // The shell can be gone before its restart broadcast arrives.
@@ -169,5 +237,22 @@ impl Drop for Item {
             Shell_NotifyIconW(NIM_DELETE, &data(self.window));
             DestroyWindow(self.window);
         }
+    }
+}
+
+#[test]
+fn shell_exit_wakes_the_window_without_a_restart() {
+    use std::sync::mpsc;
+    let (send, events) = mpsc::channel();
+    let tx: Tx = Arc::new(move |e| drop(send.send(e)));
+    // A manual-reset event behaves like an exited process once signalled.
+    unsafe {
+        let handle = CreateEventW(null(), 1, 0, null());
+        assert!(!handle.is_null());
+        let shell = Shell::new(OwnedHandle::from_raw_handle(handle), &tx).unwrap();
+        assert!(shell.alive());
+        assert_ne!(SetEvent(handle), 0);
+        assert!(matches!(events.recv_timeout(std::time::Duration::from_secs(3)), Ok(Ev::Tray(Command::Changed))));
+        assert!(!shell.alive());
     }
 }

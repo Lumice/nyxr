@@ -1,6 +1,6 @@
 //! StatusNotifierItem and the small subset of DBusMenu needed by a flat menu.
 use super::{Command, Ev, State, Tx};
-use crate::os::bus::{check, Bus, Message, Result, S};
+use crate::os::bus::{check, Bus, Message, Peer, Result, S};
 use std::ffi::{c_char, CStr};
 use std::io::{Read, Write};
 use std::os::fd::AsRawFd;
@@ -73,25 +73,27 @@ fn serve(tx: &Tx, live: &AtomicBool, mut reader: UnixStream, latest: &Mutex<Stat
             ITEM.as_ptr(),
         ))?;
     }
+    let mut panel = None;
     let mut revision = 1u32;
     let mut state = *latest.lock().map_err(|_| ())?;
     loop {
         while let Some(m) = b.next()? {
             match (m.kind(), m.member()) {
                 (4, b"NameOwnerChanged" | b"StatusNotifierHostUnregistered") => return Ok(()),
-                (1, member) => {
-                    answer(&m, state, revision, tx)?;
-                    // A watcher alone cannot reopen us. Wait until a host
-                    // has actually requested the item's properties.
-                    if m.path() == ITEM.to_bytes()
-                        && matches!(member, b"GetAll" | b"Get")
-                        && !live.swap(true, Ordering::AcqRel)
-                    {
+                (1, _) => {
+                    // The panel may crash independently of the watcher.
+                    // Track the connection that asks for the icon itself.
+                    if answer(&m, state, revision, tx)? && panel.is_none() {
+                        panel = Some(m.follow()?);
+                        live.store(true, Ordering::Release);
                         tx(Ev::Tray(Command::Changed));
                     }
                 }
                 _ => {}
             }
+        }
+        if panel.as_ref().is_some_and(Peer::gone) {
+            return Ok(());
         }
         if b.wait(reader.as_raw_fd())? {
             if reader.read(&mut [0; 256]).map_err(|_| ())? == 0 {
@@ -212,7 +214,8 @@ impl Message<'_> {
     }
 }
 
-fn answer(m: &Message<'_>, state: State, revision: u32, tx: &Tx) -> Result<()> {
+fn answer(m: &Message<'_>, state: State, revision: u32, tx: &Tx) -> Result<bool> {
+    let mut icon = false;
     let b = m.1;
     let mut reply = Message(null_mut(), b);
     let menu = m.path() == MENU.to_bytes();
@@ -229,7 +232,7 @@ fn answer(m: &Message<'_>, state: State, revision: u32, tx: &Tx) -> Result<()> {
                 if all {
                     reply.open(b'a', c"{sv}")?;
                 } else if (b.read)(m.0, c"ss".as_ptr(), &mut interface as *mut S, &mut key as *mut S) <= 0 {
-                    return Ok(());
+                    return Ok(false);
                 }
                 let add = |name: &CStr, val: Value<'_>| {
                     if all || CStr::from_ptr(key) == name {
@@ -247,6 +250,7 @@ fn answer(m: &Message<'_>, state: State, revision: u32, tx: &Tx) -> Result<()> {
                     add(c"Title", Value::Text(c"nyxr"))?;
                     add(c"Status", Value::Text(c"Active"))?;
                     add(c"IconName", Value::Text(c""))?;
+                    icon = m.path() == ITEM.to_bytes() && (all || CStr::from_ptr(key) == c"IconPixmap");
                     add(c"IconPixmap", Value::Icon(state))?;
                     add(c"Menu", Value::Object(MENU))?;
                     add(c"ItemIsMenu", Value::Boolean(false))?;
@@ -258,7 +262,7 @@ fn answer(m: &Message<'_>, state: State, revision: u32, tx: &Tx) -> Result<()> {
             (true, b"GetLayout") => {
                 let mut parent = 0i32;
                 if (b.read)(m.0, c"i".as_ptr(), &mut parent as *mut i32) <= 0 {
-                    return Ok(());
+                    return Ok(false);
                 }
                 check((b.append)(r, c"u".as_ptr(), revision))?;
                 reply.layout(parent, state)?;
@@ -276,6 +280,32 @@ fn answer(m: &Message<'_>, state: State, revision: u32, tx: &Tx) -> Result<()> {
             (false, b"Activate" | b"SecondaryActivate") => state.click(1, tx),
             _ => {}
         }
-        check((b.send)(b.raw, r, null_mut()))
+        check((b.send)(b.raw, r, null_mut()))?;
+        Ok(icon)
+    }
+}
+
+#[test]
+#[ignore = "needs dbus-run-session, python3-dbus and python3-gi"]
+fn losing_the_panel_restores_the_window() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    if std::env::var_os("NYXR_TEST_TRAY").is_none() {
+        let status = std::process::Command::new("/usr/bin/python3")
+            .arg("tests/tray.py")
+            .arg(std::env::current_exe().unwrap())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    let (send, events) = mpsc::channel();
+    let tx: Tx = Arc::new(move |e| drop(send.send(e)));
+    let mut tray = super::Tray::default();
+    tray.update(Some(State::default()), &tx);
+    for ready in [true, false] {
+        assert!(matches!(events.recv_timeout(Duration::from_secs(5)), Ok(Ev::Tray(Command::Changed))));
+        assert_eq!(tray.can_hide(true), ready);
     }
 }

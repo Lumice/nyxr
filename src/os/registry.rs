@@ -49,3 +49,23 @@ pub fn write(path: &str, name: &str, value: Option<&str>) -> io::Result<()> {
         check(code)
     }
 }
+
+/// Only generated Run entries fit here, including the terminating NUL.
+pub fn read(path: &str, name: &str) -> Option<String> {
+    let mut text = [0u16; 260];
+    let mut size = size_of_val(&text) as u32;
+    // SAFETY: RegGetValueW checks the type and receives the buffer size in bytes.
+    unsafe {
+        check(RegGetValueW(
+            HKEY_CURRENT_USER,
+            wide(path).as_ptr(),
+            wide(name).as_ptr(),
+            RRF_RT_REG_SZ,
+            null_mut(),
+            text.as_mut_ptr().cast(),
+            &mut size,
+        ))
+        .ok()?;
+    }
+    String::from_utf16(text[..size as usize / 2].strip_suffix(&[0])?).ok()
+}
