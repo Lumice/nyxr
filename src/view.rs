@@ -22,6 +22,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+mod sidebar;
 mod topic;
 
 /// A folder's square in the server list, or the mark beside a server in an
@@ -876,7 +877,9 @@ impl App {
                 self.d.prefs.channels.iter().map(|f| f.channel).filter(|c| ch.contains_key(c)).collect()
             }
             Place::Dms => self.d.dms(),
-            Place::Guild(g) => guild_rows(&self.d, g, &self.cfg.collapsed, self.chan),
+            Place::Guild(g) => {
+                self.d.sidebar_rows(g, &self.cfg.collapsed, self.chan, self.voice.call.as_ref().map_or(0, |c| c.chan))
+            }
         };
         // People are listed below the voice channel they are in.
         let mut rows: Vec<(Id, Option<String>)> = Vec::new();

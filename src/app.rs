@@ -271,6 +271,7 @@ pub enum Act {
     Goto(Id, Id),
     GuildMenu(Id),
     MarkGuild(Id),
+    MarkCategory(Id),
     /// Changes how a guild notifies.
     /// A change to the notifications of a server (channel 0) or a channel.
     Notify(Id, Id, crate::notify::Change),
@@ -3419,7 +3420,9 @@ impl App {
             Act::ChanMenu(id) => {
                 let fav = self.d.prefs.channels.iter().any(|c| c.channel == id);
                 let mut items = Vec::new();
-                if self.d.channels.get(&id).is_some_and(|c| c.is_thread() || c.is_forum()) {
+                if self.d.channels.get(&id).is_some_and(|c| c.kind == 4) {
+                    items.push(("Mark category as read".into(), Act::MarkCategory(id)));
+                } else if self.d.channels.get(&id).is_some_and(|c| c.is_thread() || c.is_forum()) {
                     items.push(("Mark as read".into(), Act::MarkRead(id)));
                 } else if self.d.channels.get(&id).is_some_and(|c| c.has_text()) {
                     let l = if fav { "Remove from favourites" } else { "Add to favourites" };
@@ -3708,6 +3711,7 @@ impl App {
                 }
                 items.push(("Unread badges".into(), Act::BadgeMenu(g, 0)));
                 items.push(("Mentions and mobile alerts".into(), Act::ServerAlerts(g)));
+                items.push(self.d.hide_muted_item(g));
                 items.push(crate::admin::gap());
                 items.extend(self.move_items(crate::folders::What::Server(g)));
                 items.push(("Copy server ID".into(), Act::CopyText(g.to_string())));
@@ -3727,23 +3731,8 @@ impl App {
             Act::BadgeMenu(g, c) => self.badge_menu(g, c),
             Act::Levels(c) => self.level_menu(c),
             Act::ServerAlerts(g) => self.server_alerts(g),
-            Act::MarkGuild(g) => {
-                let all: Vec<(Id, Id)> = self
-                    .d
-                    .channels
-                    .values()
-                    .filter(|c| c.guild_id == g && (self.d.unread(c.id) || self.d.mentions(c.id) > 0))
-                    .map(|c| (c.id, c.last_message_id))
-                    .collect();
-                for part in all.chunks(100) {
-                    let v: Vec<Value> = part
-                        .iter()
-                        .map(|(c, m)| json!({"channel_id": c.to_string(), "message_id": m.to_string(), "mention_count": 0}))
-                        .collect();
-                    self.net.fire("POST", "/read-states/ack".into(), Some(json!({"read_states": v})));
-                }
-                self.d.reads.extend(all.into_iter().map(|(c, m)| (c, (m, 0))));
-            }
+            Act::MarkGuild(g) => self.ack_many(self.d.unread_in(g, None)),
+            Act::MarkCategory(id) => self.ack_many(self.d.unread_in(self.guild_of(id), Some(id))),
             Act::Size(s, by) => self.set_size(s, by),
             Act::Threads(c, tab) => self.open_threads(c, tab),
             Act::MoreThreads => self.more_threads(),

@@ -661,6 +661,8 @@ pub struct GuildSettings {
     pub suppress_roles: bool,
     pub mobile_push: Option<bool>,
     #[serde(deserialize_with = "nul")]
+    pub hide_muted_channels: bool,
+    #[serde(deserialize_with = "nul")]
     pub unread_badges: Option<i32>,
     #[serde(deserialize_with = "nul")]
     pub channel_overrides: HashMap<String, Override>,

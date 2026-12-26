@@ -283,7 +283,7 @@ impl App {
     }
 
     /// Marks several channels read, each up to a message.
-    fn ack_many(&mut self, all: Vec<(Id, Id)>) {
+    pub(crate) fn ack_many(&mut self, all: Vec<(Id, Id)>) {
         for part in all.chunks(100) {
             let v: Vec<Value> = part
                 .iter()
