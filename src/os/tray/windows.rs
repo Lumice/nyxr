@@ -3,7 +3,7 @@ use crate::os::wide;
 use std::cell::Cell;
 use std::ptr::{null, null_mut};
 use std::rc::Rc;
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -138,7 +138,18 @@ impl Item {
     }
 
     pub fn ready(&self) -> bool {
-        self.context.ready.get()
+        if !self.context.ready.get() {
+            return false;
+        }
+        // The shell can be gone before its restart broadcast arrives.
+        let id = NOTIFYICONIDENTIFIER {
+            cbSize: size_of::<NOTIFYICONIDENTIFIER>() as u32,
+            hWnd: self.window,
+            uID: 1,
+            ..Default::default()
+        };
+        // SAFETY: the live identifier and writable rectangle cover the call.
+        unsafe { Shell_NotifyIconGetRect(&id, &mut RECT::default()) >= 0 }
     }
 
     pub fn update(&self, s: State) {

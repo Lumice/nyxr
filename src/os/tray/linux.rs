@@ -73,15 +73,23 @@ fn serve(tx: &Tx, live: &AtomicBool, mut reader: UnixStream, latest: &Mutex<Stat
             ITEM.as_ptr(),
         ))?;
     }
-    live.store(true, Ordering::Release);
-    tx(Ev::Tray(Command::Changed));
     let mut revision = 1u32;
     let mut state = *latest.lock().map_err(|_| ())?;
     loop {
         while let Some(m) = b.next()? {
             match (m.kind(), m.member()) {
                 (4, b"NameOwnerChanged" | b"StatusNotifierHostUnregistered") => return Ok(()),
-                (1, _) => answer(&m, state, revision, tx)?,
+                (1, member) => {
+                    answer(&m, state, revision, tx)?;
+                    // A watcher alone cannot reopen us. Wait until a host
+                    // has actually requested the item's properties.
+                    if m.path() == ITEM.to_bytes()
+                        && matches!(member, b"GetAll" | b"Get")
+                        && !live.swap(true, Ordering::AcqRel)
+                    {
+                        tx(Ev::Tray(Command::Changed));
+                    }
+                }
                 _ => {}
             }
         }
