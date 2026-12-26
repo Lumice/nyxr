@@ -330,6 +330,13 @@ impl Anim {
 
     /// Decodes the following frame, starting over at the end.
     pub fn step(&mut self, now: Instant) {
+        if self.frames.is_none() {
+            // The worker already showed frame one for its full delay.
+            self.frames = frames(&self.file);
+            if let Some(all) = &mut self.frames {
+                let _ = all.by_ref().take(9).find_map(Result::ok);
+            }
+        }
         for _ in 0..2 {
             if let Some(Ok(f)) = self.frames.as_mut().and_then(|f| f.next()) {
                 // Being a little late must not add up.
@@ -453,7 +460,7 @@ impl Store {
                 }
             }
         }
-        let (full, n) = (full(self), self.running().count() as u32 + 1);
+        let (full, n) = (full(self), self.running().count() as u32 + u32::from(own != 0));
         let Some(a) = self.anim(key) else { return };
         if full {
             a.next = now + Duration::from_secs(5);
@@ -597,14 +604,13 @@ mod tests {
         let Some(Decoded::Anim(m)) = open(&gif(3), &req(4, 2, true)) else { panic!("it moves") };
         let mut a = Anim::new(m, 4, 2);
         let first = a.cur.px[0];
-        let now = Instant::now();
-        a.step(now);
-        assert_eq!(a.cur.px[0], first);
-        a.step(now);
+        let due = a.next;
+        a.step(due + Duration::from_millis(8));
         assert_ne!(a.cur.px[0], first);
-        assert_eq!(a.next, now + Duration::from_millis(50));
-        a.step(now);
-        a.step(now);
+        assert_eq!(a.next, due + Duration::from_millis(50));
+        a.step(a.next);
+        assert_ne!(a.cur.px[0], first);
+        a.step(a.next);
         assert_eq!((a.cur.px[0], a.cur.w, a.cur.h), (first, 4, 2));
     }
 
