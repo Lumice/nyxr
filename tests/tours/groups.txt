@@ -4,9 +4,14 @@ press Login
 wait 3000
 press Group(Pick(0))
 wait 500
+type @mira
 press Group(Toggle(1001))
+key ctrl+back
+paste Teddy
 press Group(Toggle(1002))
 check picking
+shot group-filter.png
+key ctrl+back
 shot groups-pick.png
 press Group(Go)
 wait 900
@@ -51,3 +56,5 @@ theme dusk
 press Group(Pick(0))
 wait 500
 shot groups-dusk.png
+theme page
+shot groups-page.png

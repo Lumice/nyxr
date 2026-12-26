@@ -524,6 +524,7 @@ pub struct Data {
     /// The largest file this account may send here, or 0 while not known.
     pub max_file: u64,
     pub max_message: u64,
+    pub max_group: usize,
     /// Whether emoji work outside the server they belong to.
     pub global_emoji: bool,
     pub reads: HashMap<Id, (Id, u32)>,
@@ -2874,13 +2875,14 @@ impl App {
         let limits = &self.net.http.limits;
         self.max_recording = crate::attach::limit(limits, &r.traits, "max_voice_message_duration", 1200);
         let max_file = crate::attach::max_size(limits, &r.traits);
+        let max_group = crate::attach::limit(limits, &r.traits, "max_group_dm_recipients", crate::group::MOST) as usize;
         let max_message = crate::attach::limit(limits, &r.traits, "max_message_length", 2000);
         // An instance that names no limits is taken to have none.
         let global_emoji =
             limits.is_null() || crate::attach::limit(limits, &r.traits, "feature_global_expressions", 0) > 0;
         let mut old = std::mem::replace(
             &mut self.d,
-            Data { me: r.user.clone(), max_file, max_message, global_emoji, ..Default::default() },
+            Data { me: r.user.clone(), max_file, max_message, max_group, global_emoji, ..Default::default() },
         );
         if old.me.id != self.d.me.id {
             if old.me.id != 0 {
@@ -4566,7 +4568,7 @@ impl App {
                 a.q += &line;
                 return self.admin_typed();
             }
-            Some(Popup::Friends { q, scroll, .. }) => {
+            Some(Popup::Friends { q, scroll, .. } | Popup::Group(crate::group::Pick { q, scroll, .. })) => {
                 *q += &line;
                 *scroll = 0.0;
             }
@@ -4694,7 +4696,7 @@ impl App {
                 }
                 edit_line(&mut a.q, &e);
             }
-            Some(Popup::Friends { q, scroll, .. }) => {
+            Some(Popup::Friends { q, scroll, .. } | Popup::Group(crate::group::Pick { q, scroll, .. })) => {
                 if edit_line(q, &e) {
                     *scroll = 0.0;
                 }

@@ -119,6 +119,26 @@ fn the_end_of_a_group_is_reachable_without_a_server_subscription() {
 }
 
 #[test]
+fn group_search_keeps_the_people_already_chosen() {
+    use crate::group::Do;
+    let mut d = desk();
+    for (id, nickname) in [(MIRA, "Mimi"), (3, "Teddy")] {
+        d.on(Ev::Bond(
+            id,
+            Some(from(json!({"id": id, "type": 1, "nickname": nickname,
+            "user": {"id": id, "username": nickname}}))),
+        ));
+    }
+    d.a.act(Act::Group(Do::Pick(0)));
+    d.a.act(Act::Group(Do::Toggle(MIRA)));
+    d.a.typed("ted");
+    d.paint();
+    let listed = |u| d.a.hits.iter().any(|h| matches!(h.act, Act::Group(Do::Toggle(id)) if id == u));
+    assert!(listed(3) && !listed(MIRA));
+    assert!(d.a.hits.iter().any(|h| matches!(h.act, Act::Group(Do::Go))));
+}
+
+#[test]
 fn subscriptions_come_back_after_a_dead_line() {
     let mut d = desk();
     d.open(GENERAL, 990..1001);
