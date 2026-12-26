@@ -145,6 +145,13 @@ impl Confirm {
 }
 
 impl App {
+    /// Closing to the tray keeps the app alive. Drop the field just as Cancel would.
+    pub fn close_verification(&mut self) {
+        if matches!(self.popup, Some(Popup::Verify(_))) {
+            self.act(Act::Close);
+        }
+    }
+
     pub fn verify_key(&mut self, e: KeyIn) {
         let Some(Popup::Verify(f)) = &mut self.popup else { return };
         match e.k {

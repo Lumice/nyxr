@@ -151,6 +151,7 @@ fn listen_for_drops(el: &ActiveEventLoop, win: &Window, tx: crate::net::Tx) -> O
 impl Win {
     fn hide(&mut self) {
         self.hidden = true;
+        self.app.close_verification();
         self.app.focus(false);
         self.app.video_hidden(true);
         self.down = false;

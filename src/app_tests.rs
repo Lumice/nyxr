@@ -1658,6 +1658,19 @@ fn password_paste_belongs_only_to_the_requesting_field() {
 }
 
 #[test]
+fn hiding_the_window_or_losing_the_gateway_drops_the_password_form() {
+    let mut d = desk();
+    d.a.ask_password();
+    d.a.typed("private");
+    d.a.close_verification();
+    assert!(d.a.popup.is_none());
+    d.a.ask_password();
+    d.a.typed("private");
+    d.on(Ev::Incompatible);
+    assert!(d.a.popup.is_none());
+}
+
+#[test]
 fn notice_opens_the_exact_message_for_its_account() {
     let mut d = desk();
     d.open(GENERAL, 990..1001);

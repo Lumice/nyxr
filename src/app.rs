@@ -2466,6 +2466,7 @@ impl App {
                 self.all();
             }
             Ev::Incompatible => {
+                self.close_verification();
                 self.screen = Screen::Incompatible;
                 self.all();
             }
