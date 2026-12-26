@@ -450,6 +450,10 @@ pub enum Popup {
     Pins(Search),
 }
 impl Popup {
+    pub(crate) fn private_form(&self) -> bool {
+        matches!(self, Popup::Note(_)) || matches!(self, Popup::Ask(a) if a.private())
+    }
+
     /// Whether it is still there after a menu or question on top of it.
     pub fn stays(&self) -> bool {
         matches!(
@@ -5102,6 +5106,9 @@ impl App {
 
     /// Text from the clipboard goes wherever typing goes.
     fn pasted(&mut self, t: &str) {
+        if self.cfg.streamer && self.popup.as_ref().is_some_and(Popup::private_form) {
+            return;
+        }
         let t = t.replace("\r\n", "\n");
         let line = t.replace('\n', " ");
         let soon = Some(Instant::now() + Duration::from_millis(350));
@@ -5181,6 +5188,9 @@ impl App {
         }
         if e.k == K::Esc {
             return self.close();
+        }
+        if self.cfg.streamer && self.popup.as_ref().is_some_and(Popup::private_form) {
+            return;
         }
         if e.ctrl && e.k == K::Char && e.text.eq_ignore_ascii_case("v") {
             return self.paste();

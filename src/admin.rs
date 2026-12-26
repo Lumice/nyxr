@@ -142,6 +142,10 @@ pub struct Ask {
 }
 
 impl Ask {
+    pub(crate) fn private(&self) -> bool {
+        self.field == "nickname"
+    }
+
     pub fn jump_to_date() -> (String, Act) {
         let title = "Jump to date";
         let action = ask(

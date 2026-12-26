@@ -740,6 +740,30 @@ fn profile_messages_are_private_and_stop_when_blocked() {
 }
 
 #[test]
+fn streamer_shortcut_hides_open_notes_and_nicknames_without_losing_edits() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.on(Ev::Bond(MIRA, Some(from(json!({"id": MIRA, "type": 1, "nickname": "alias"})))));
+    let nickname = d.a.bond_items(MIRA).into_iter().find(|(s, _)| s == "Friend nickname").unwrap().1;
+    for action in [Act::EditNote(MIRA), nickname] {
+        d.a.act(action);
+        d.a.typed("private");
+        d.paint();
+        let before = d.px.clone();
+        d.a.run_command(crate::keys::Cmd::Streamer);
+        d.paint();
+        assert!(!d.a.hits.iter().any(|h| matches!(h.act, Act::SaveNote | Act::Answer)));
+        d.a.typed("ignored");
+        d.a.pasted("ignored");
+        d.press_key(K::Enter, false);
+        d.a.run_command(crate::keys::Cmd::Streamer);
+        d.paint();
+        assert!(d.px == before);
+        d.a.act(Act::Close);
+    }
+}
+
+#[test]
 fn the_clock_of_a_profile_goes_on() {
     let mut d = desk();
     d.a.act(Act::FullProfile(MIRA));

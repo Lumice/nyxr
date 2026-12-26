@@ -3415,6 +3415,10 @@ impl App {
     }
 
     fn draw_popup(&mut self, cv: &mut Canvas, mut p: Popup) -> Popup {
+        if self.cfg.streamer && p.private_form() {
+            self.shell(cv, "Hidden in streamer mode", vec![]);
+            return p;
+        }
         match &mut p {
             Popup::Menu { x, y, items } => self.menu_view(cv, *x, *y, items),
             Popup::Switcher { q, sel, items } => self.switcher_view(cv, q, *sel, items),
