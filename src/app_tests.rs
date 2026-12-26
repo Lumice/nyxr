@@ -656,7 +656,7 @@ fn posts_that_failed_to_load_are_asked_for_again() {
 #[test]
 fn fetched_messages_fade_in_like_kept_ones() {
     let mut d = desk();
-    (d.a.motion.test, d.a.focused, d.a.cfg.smooth) = (true, true, true);
+    (d.a.motion.test, d.a.focused) = (true, true);
     d.open(GENERAL, 990..1001);
     d.open(QUARTZ, 990..1001);
     d.a.open(GENERAL);

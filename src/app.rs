@@ -735,8 +735,7 @@ pub struct Config {
     pub icons: bool,
     pub quick_reactions: bool,
     pub faces: Faces,
-    /// Whether things glide instead of jumping.
-    pub smooth: bool,
+    pub reduce: crate::motion::Reduce,
     /// How loud the own voice is sent, in percent.
     pub gain: i32,
     pub output: i32,
@@ -807,7 +806,7 @@ impl Config {
                 Some("square") => Faces::Square,
                 _ => Faces::Theme,
             },
-            smooth: on("smooth"),
+            reduce: crate::motion::Reduce::load(&t),
             gain: loud("microphone_volume"),
             output: loud("call_volume"),
             lift: t.get("lift_quiet_voices").and_then(|v| v.as_bool()).unwrap_or(false),
@@ -881,7 +880,7 @@ impl Config {
             Faces::Round => drop(t.insert("faces".into(), "round".into())),
             Faces::Square => drop(t.insert("faces".into(), "square".into())),
         }
-        t.insert("smooth".into(), self.smooth.into());
+        t.insert("reduce_motion".into(), self.reduce.name().into());
         t.insert("auto_update".into(), self.auto_update.into());
         t.insert("microphone_volume".into(), i64::from(self.gain).into());
         t.insert("call_volume".into(), i64::from(self.output).into());
@@ -1419,6 +1418,7 @@ impl App {
         self.focused = on;
         self.steer_end();
         if on {
+            self.ask_motion();
             if !self.trying && theme_mtime(&self.cfg.theme) != self.theme_time {
                 let n = self.cfg.theme.clone();
                 self.set_theme(&n);
@@ -2223,6 +2223,7 @@ impl App {
 
     pub fn on_ev(&mut self, ev: Ev) {
         match ev {
+            Ev::Reduced(answer) => self.system_motion(answer),
             Ev::Film => self.film_event(),
             Ev::Checked(r) => self.checked(r),
             Ev::Discovered(h) => {

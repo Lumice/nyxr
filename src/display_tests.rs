@@ -134,3 +134,33 @@ fn the_interface_font_survives_theme_changes_and_can_be_reset() {
     assert_eq!(d.a.theme.fonts.ui, d.a.fonts.pick(&fonts.ui));
     assert_eq!(d.a.theme.fonts.code, d.a.fonts.pick(&fonts.code));
 }
+
+#[test]
+fn reduced_motion_follows_the_desktop_and_stops_a_glide_immediately() {
+    use crate::motion::Reduce;
+    let mut d = desk();
+    d.a.motion.test = true;
+    assert!(d.a.moves());
+    d.a.notch(240.0);
+    assert!(d.a.motion.at.is_some());
+    d.on(Ev::Reduced(Some(true)));
+    assert!(!d.a.moves());
+    assert!(d.a.motion.at.is_none());
+    d.on(Ev::Reduced(None));
+    assert!(!d.a.moves());
+    d.a.act(Act::Flip(me::Flip::Reduce(Reduce::Off)));
+    d.on(Ev::Reduced(Some(true)));
+    assert!(d.a.moves());
+    d.a.act(Act::Flip(me::Flip::Reduce(Reduce::On)));
+    d.on(Ev::Reduced(Some(false)));
+    assert!(!d.a.moves());
+    d.a.act(Act::Flip(me::Flip::Reduce(Reduce::System)));
+    assert!(d.a.moves());
+    let mut t = toml::Table::new();
+    t.insert("smooth".into(), false.into());
+    assert_eq!(Reduce::load(&t), Reduce::On);
+    for choice in [Reduce::Off, Reduce::On, Reduce::System] {
+        t.insert("reduce_motion".into(), choice.name().into());
+        assert_eq!(Reduce::load(&t), choice);
+    }
+}

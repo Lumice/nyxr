@@ -37,6 +37,12 @@ pub fn cache_dir() -> PathBuf {
 
 // ---- the desktop ----
 
+pub fn reduced_motion() -> Option<bool> {
+    objc2::rc::autoreleasepool(|_| {
+        Some(objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion())
+    })
+}
+
 pub fn open_url(u: &str) {
     let mut c = Command::new("open");
     c.arg(u);

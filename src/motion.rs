@@ -18,7 +18,37 @@ const PULL: f32 = 0.055;
 /// This near to where the middle button was pressed nothing scrolls, in points.
 const REST: f32 = 12.0;
 
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub enum Reduce {
+    #[default]
+    System,
+    On,
+    Off,
+}
+
+impl Reduce {
+    pub fn load(t: &toml::Table) -> Self {
+        match t.get("reduce_motion").and_then(|v| v.as_str()) {
+            Some("on") => Self::On,
+            Some("off") => Self::Off,
+            // Older versions only saved whether gliding was enabled.
+            None if t.get("smooth").and_then(|v| v.as_bool()) == Some(false) => Self::On,
+            _ => Self::System,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::On => "on",
+            Self::Off => "off",
+        }
+    }
+}
+
 pub struct Motion {
+    reduced: bool,
+    pending: bool,
     /// For scripts, where nothing moves unless asked to.
     pub test: bool,
     /// The screen asks for every picture, so each one it shows is a step. Without
@@ -63,6 +93,8 @@ pub struct Motion {
 impl Default for Motion {
     fn default() -> Motion {
         Motion {
+            reduced: false,
+            pending: false,
             test: false,
             paced: false,
             step: Duration::from_millis(8),
@@ -132,7 +164,64 @@ fn lay_over(cv: &mut Canvas, r: &Rect, was: &[u32], a: u32) {
 
 impl App {
     pub fn moves(&self) -> bool {
-        self.cfg.smooth && (!self.headless || self.motion.test)
+        let reduced = match self.cfg.reduce {
+            Reduce::System => self.motion.reduced,
+            Reduce::On => true,
+            Reduce::Off => false,
+        };
+        !reduced && (!self.headless || self.motion.test)
+    }
+
+    /// Check at startup and on return to the window. Never wait for the desktop.
+    pub fn ask_motion(&mut self) {
+        if self.headless || self.cfg.reduce != Reduce::System || self.motion.pending {
+            return;
+        }
+        let tx = self.net.tx.clone();
+        self.motion.pending = std::thread::Builder::new()
+            .name("motion".into())
+            .stack_size(crate::os::STACK)
+            .spawn(move || tx(crate::net::Ev::Reduced(crate::os::reduced_motion())))
+            .is_ok();
+    }
+
+    pub fn system_motion(&mut self, answer: Option<bool>) {
+        self.motion.pending = false;
+        if let Some(reduced) = answer {
+            self.motion.reduced = reduced;
+            if self.cfg.reduce == Reduce::System {
+                self.finish_motion();
+            }
+        }
+    }
+
+    pub fn set_motion(&mut self, choice: Reduce) {
+        self.cfg.reduce = choice;
+        self.ask_motion();
+        self.finish_motion();
+    }
+
+    /// Stop transitions in progress without interrupting manual scrolling.
+    fn finish_motion(&mut self) {
+        if self.moves() {
+            return;
+        }
+        let m = &mut self.motion;
+        m.wheel = 0.0;
+        m.rise = 0.0;
+        m.bars.clear();
+        m.chan = None;
+        m.popup = None;
+        m.going = None;
+        m.covered = None;
+        m.filled = None;
+        if let Some(w) = &mut self.watch {
+            w.changed = None;
+        }
+        if self.steer_speed() == 0.0 {
+            self.motion.at = None;
+        }
+        self.all();
     }
 
     pub(crate) fn move_on(&mut self) {

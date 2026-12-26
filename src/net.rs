@@ -20,6 +20,7 @@ pub type Tx = Arc<dyn Fn(Ev) + Send + Sync>;
 type Res<T> = Result<T, String>;
 
 pub enum Ev {
+    Reduced(Option<bool>),
     Film,
     LargeFile(String, crate::upload::Source),
     ReportFlow(Instant, Result<Value, String>),
