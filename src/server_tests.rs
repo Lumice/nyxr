@@ -13,7 +13,7 @@ fn a_late_refresh_cannot_discard_a_role_section_draft() {
     };
     d.on(response());
     d.a.act(Act::Sections(crate::server::Edit::Section(0)));
-    d.on(Ev::Done(Ok("")));
+    d.on(Ev::Done(Some((TEA, Page::Sections)), Ok("")));
     d.on(response());
     assert!(matches!(&d.a.popup, Some(Popup::Admin(a)) if a.editing_section()));
 }
@@ -127,4 +127,24 @@ fn a_delayed_emoji_picker_cannot_upload_into_another_server() {
     d.a.on_ev(files.next().unwrap());
     assert!(matches!(&d.a.popup, Some(Popup::Ask(a)) if a.title == "Name this emoji"));
     assert!(matches!(d.a.under.as_deref(), Some(Popup::Admin(Admin { guild: ROCKS, .. }))));
+}
+
+#[test]
+fn a_reply_from_another_page_cannot_make_a_permission_choice() {
+    let mut d = desk();
+    let page = Page::CopyAccess(GENERAL, TEA);
+    d.a.admin(TEA, page);
+    d.on(Ev::Done(Some((ROCKS, page)), Ok("")));
+    d.on(Ev::Done(Some((TEA, Page::Role(TEA))), Ok("")));
+    assert_eq!(d.a.admin_page(), Some((TEA, page)));
+    d.on(Ev::Done(Some((TEA, page)), Ok("")));
+    assert_eq!(d.a.admin_page(), Some((TEA, Page::Access(GENERAL, TEA))));
+}
+
+#[test]
+fn a_menu_action_still_belongs_to_the_settings_page_underneath() {
+    let mut d = desk();
+    d.a.admin(TEA, Page::Sections);
+    d.a.under = d.a.popup.take().map(Box::new);
+    assert_eq!(d.a.admin_page(), Some((TEA, Page::Sections)));
 }

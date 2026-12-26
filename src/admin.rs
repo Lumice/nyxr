@@ -695,13 +695,22 @@ impl App {
         self.popup = Some(p);
     }
 
+    pub(crate) fn admin_page(&self) -> Option<(Id, Page)> {
+        // A menu closes before its action runs. Its page is still underneath.
+        match self.popup.as_ref().or(self.under.as_deref()) {
+            Some(Popup::Admin(a)) => Some((a.guild, a.page)),
+            _ => None,
+        }
+    }
+
     pub fn request(&mut self, mut r: Req) {
         // Questions are answered now; a settings page stays.
         if !self.popup.as_ref().is_some_and(Popup::stays) {
             self.popup = self.under.take().map(|p| *p);
         }
+        let page = self.admin_page();
         if let Some(change) = r.change.take() {
-            return self.net.job(move |h| Some(Ev::Done(change.send(r, h))));
+            return self.net.job(move |h| Some(Ev::Done(page, change.send(r, h))));
         }
         let from = self.chan;
         self.net.side(move |h| {
@@ -710,18 +719,17 @@ impl App {
             if let (true, Ok(c)) = (r.open, res.as_ref().map(|b| serde_json::from_slice(b).unwrap_or_default())) {
                 return Some(Ev::Fetched(Box::new(c), 0, from));
             }
-            Some(Ev::Done(res.map(|_| r.done)))
+            Some(Ev::Done(page, res.map(|_| r.done)))
         });
     }
 
-    pub fn done(&mut self, r: Result<&'static str, String>) {
+    pub fn done(&mut self, page: Option<(Id, Page)>, r: Result<&'static str, String>) {
         match r {
             Ok(s) if !s.is_empty() => self.say(s),
             Ok(_) => {}
             Err(e) => self.say(e),
         }
-        if let Some(Popup::Admin(a)) = &self.popup {
-            let (g, mut p) = (a.guild, a.page);
+        if let Some((g, mut p)) = page.filter(|p| Some(*p) == self.admin_page()) {
             // A channel has been chosen: back to the list it was chosen for.
             if let Page::HookTo(_, back) = p {
                 p = Page::Webhooks(back);

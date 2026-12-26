@@ -491,7 +491,7 @@ impl App {
     }
 
     pub fn judged(&mut self, text: String, undo: Vec<Req>) {
-        self.done(Ok(""));
+        self.done(self.admin_page().filter(|(_, p)| matches!(p, Page::Members | Page::Bans)), Ok(""));
         self.say(text);
         if !undo.is_empty() {
             self.undo = undo;

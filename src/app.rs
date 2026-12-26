@@ -2912,7 +2912,7 @@ impl App {
             Ev::Messages { request, channel, at, res } => self.messages(request, channel, at, res),
             Ev::MemberList(e) => self.people_came(*e),
             Ev::Counts(c) => self.people_counted(c),
-            Ev::Done(r) => self.done(r),
+            Ev::Done(page, r) => self.done(page, r),
             Ev::Connections(r) => {
                 if matches!(self.popup, Some(Popup::Settings { page: me::Page::Connections, .. })) && !self.cfg.streamer
                 {
@@ -2959,10 +2959,12 @@ impl App {
             Ev::InviteReply(r) => self.invite_reply(r),
             Ev::Invited(link) => {
                 self.copy(&link);
-                self.done(Ok("Invite link copied."));
+                self.done(self.admin_page().filter(|(_, p)| *p == Page::Invites), Ok("Invite link copied."));
             }
             Ev::ServerArt(pick, which, name, data) => self.art_picked(pick, which, name, data),
-            Ev::Expression(pick, sticker, many, name, data) => self.upload_expression(pick, &name, &data, sticker, many),
+            Ev::Expression(pick, sticker, many, name, data) => {
+                self.upload_expression(pick, &name, &data, sticker, many)
+            }
             Ev::HookPicture(pick, id, name, data) => self.hook_picked(pick, id, &name, &data),
             Ev::NewPicture(which, name, data) => self.new_picture(which, &name, &data),
             Ev::Me(r, say) => self.me_came(r, say),

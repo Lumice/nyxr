@@ -202,7 +202,7 @@ pub enum Ev {
         res: Res<Box<Found>>,
     },
     /// A change that was asked for went through, with something to say, or not.
-    Done(Res<&'static str>),
+    Done(Option<(Id, crate::admin::Page)>, Res<&'static str>),
     /// What is known about someone a moderator looks at.
     Case {
         guild: Id,

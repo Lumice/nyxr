@@ -130,6 +130,7 @@ impl App {
         if !self.d.can(g, GUILD) || feature == "SELF_ASSIGNABLE_ROLES_ENABLED" && !self.d.can(g, ROLES) {
             return;
         }
+        let page = self.admin_page();
         self.net.job(move |h| {
             let path = format!("/guilds/{g}");
             let update = h.get::<Overview>(&path).and_then(|o| {
@@ -144,7 +145,7 @@ impl App {
                 }
                 h.call("PATCH", &path, Some(json!({"features":features}))).map(|_| "")
             });
-            Some(Ev::Done(update))
+            Some(Ev::Done(page, update))
         });
     }
 
@@ -262,6 +263,7 @@ impl App {
         if r.body[field] == value {
             return;
         }
+        let page = self.admin_page();
         self.net.job(move |h| {
             let (path, id) = r.path.rsplit_once('/')?;
             let id = id.parse::<Id>().ok()?;
@@ -270,7 +272,7 @@ impl App {
                 let body = current.changed(&r.body, field, value)?;
                 h.call("PATCH", &r.path, Some(body)).map(|_| "")
             });
-            Some(Ev::Done(result))
+            Some(Ev::Done(page, result))
         });
     }
 
