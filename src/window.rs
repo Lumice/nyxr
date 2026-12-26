@@ -162,8 +162,12 @@ impl Win {
         #[cfg(target_os = "linux")]
         if self.app.motion.paced {
             if let Some(d) = self.dnd.take() {
-                if let Some(text) = d.stop() {
-                    crate::os::hand_over(&text);
+                if let Some(data) = d.stop() {
+                    crate::net::spawn("clipboard", move || {
+                        if let Some(mut child) = crate::os::hand_over(&data) {
+                            let _ = child.wait();
+                        }
+                    });
                 }
             }
             let _ = self.placement.save(win);

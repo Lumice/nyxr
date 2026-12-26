@@ -106,9 +106,18 @@ fn share(data: Selection) -> Result<(), &'static str> {
 }
 
 fn supply(mut cmd: Command, data: &Selection) -> Option<std::process::Child> {
-    let mut c = cmd.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok()?;
-    c.stdin.take()?.write_all(data.bytes()).ok()?;
-    Some(c)
+    let c = cmd.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok()?;
+    feed(c, data)
+}
+
+fn feed(mut child: std::process::Child, data: &Selection) -> Option<std::process::Child> {
+    if child.stdin.take().is_some_and(|mut pipe| pipe.write_all(data.bytes()).is_ok()) {
+        return Some(child);
+    }
+    // A clipboard helper can exit before it has read an entire picture.
+    let _ = child.kill();
+    let _ = child.wait();
+    None
 }
 
 /// Leaves the selection with wl-copy when the Wayland window closes.
@@ -330,6 +339,16 @@ pub fn devices() -> Vec<Device> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_clipboard_transfer_reaps_the_helper() {
+        let child = Command::new("false").stdin(Stdio::piped()).spawn().unwrap();
+        let pid = child.id() as i32;
+        assert!(feed(child, &Selection::Png(Arc::new(vec![0; 2 << 20]))).is_none());
+        // SAFETY: check only this child's pid, without blocking.
+        assert_eq!(unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) }, -1);
+        assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(libc::ECHILD));
+    }
 
     #[test]
     fn notice_actions_and_groups_are_for_messages_only() {
