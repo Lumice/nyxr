@@ -8,7 +8,7 @@ use cosmic_text::Edit;
 impl App {
     fn reaction_name(&self, token: &str) -> Option<Emoji> {
         if let Some((name, _)) = text::shortcode(token).filter(|(_, n)| *n == token.len()) {
-            return Some(Emoji { name: name.into(), ..Default::default() });
+            return Some(Emoji { name: self.d.prefs.toned(name).into(), ..Default::default() });
         }
         let name = token.strip_prefix(':')?.strip_suffix(':')?;
         if name.len() < 2 || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"_+~-".contains(&b)) {

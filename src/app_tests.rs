@@ -1588,6 +1588,23 @@ fn quick_reactions_use_available_favourites_without_moving_reply() {
 }
 
 #[test]
+fn quick_and_typed_reactions_use_the_picker_tone_unless_given_one() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.d.prefs.tone = 5;
+    d.a.d.prefs.emoji = vec!["unicode:wave".into()];
+    let quick = d.a.quick_reactions(1);
+    let wave = emojis::get_by_shortcode("wave").unwrap();
+    let dark = wave.with_skin_tone(emojis::SkinTone::Dark).unwrap().as_str();
+    assert_eq!(quick[0].name, dark);
+    assert!(d.a.shorthand("+:wave:"));
+    assert!(d.a.shorthand("+:wave::skin-tone-3:"));
+    let reactions = &d.a.log().msgs.last().unwrap().reactions;
+    assert_eq!(reactions[0].emoji.name, dark);
+    assert_eq!(reactions[1].emoji.name, wave.with_skin_tone(emojis::SkinTone::Medium).unwrap().as_str());
+}
+
+#[test]
 fn reaction_shorthand_adds_once_and_prefers_a_reply() {
     let mut d = desk();
     d.open(GENERAL, 990..1001);
