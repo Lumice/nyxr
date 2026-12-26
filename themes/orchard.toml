@@ -1,0 +1,51 @@
+# Orchard — Green fruit crates with blackberry labels.
+[colors]
+bg = "#eff8cf"
+sidebar = "#ddecaf"
+rail = "#cce099"
+raised = "#faffea"
+input = "#f9ffde"
+hover = "#38560018"
+selected = "#415c12"
+selected_text = "#f7ffcf"
+border = "#728e39"
+bright = "#192700"
+text = "#25330a"
+muted = "#394e1c"
+faint = "#546735"
+accent = "#66254d"
+on_accent = "#fff7df"
+link = "#194814"
+mention = "#6c124e"
+mention_bg = "#c627701c"
+code_bg = "#e2efb9"
+code_text = "#25330a"
+code_keyword = "#70225b"
+code_string = "#254710"
+code_number = "#753000"
+code_comment = "#4e602b"
+danger = "#901b23"
+on_danger = "#fff7df"
+online = "#006236"
+idle = "#773d00"
+avatar_text = "#ffffe8"
+avatars = ["#4c6116", "#77274c", "#85500b", "#236045", "#78221b", "#4d4b28"]
+
+[fonts]
+ui = "Fira Sans, Trebuchet MS, Ubuntu, Noto Sans"
+names = "Bitter, Rockwell, DejaVu Serif, Georgia"
+code = "Fira Code, Cascadia Mono, Menlo, Liberation Mono"
+size = 14.5
+name_size = 15.5
+
+[shape]
+radius = 9
+avatar_radius = 12
+border = 2
+rule = "single"
+message_gap = 10
+author_prefix = ""
+author_suffix = ""
+lowercase_categories = true
+bold_names = true
+contrast = 4.5

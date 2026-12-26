@@ -249,6 +249,11 @@ pub fn run(path: &str) {
             }
             "travel" => a.travel(n[0] as isize),
             "theme" => a.set_theme(arg),
+            "scheme" => a.on_ev(Ev::Scheme(match arg.as_str() {
+                "dark" => Some(true),
+                "light" => Some(false),
+                _ => None,
+            })),
             "focus" => a.focus(arg == "1"),
             "shot" => {
                 a.all();
@@ -291,7 +296,7 @@ pub fn run(path: &str) {
             "theme-file" => {
                 let s = crate::theme::read(arg);
                 let shown = if a.trying { "tries one" } else { &a.cfg.theme };
-                println!("log theme {arg}: {:?}, uses {shown}", s.as_deref().unwrap_or("none"));
+                println!("log theme {arg}: {:?}, uses {shown}, shows {}", s.as_deref().unwrap_or("none"), a.theme.name);
             }
             "theme-write" => {
                 // As a person would with an editor.

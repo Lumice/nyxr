@@ -1,0 +1,51 @@
+# Phosphor — A green terminal with reverse video and amber warnings.
+[colors]
+bg = "#031108"
+sidebar = "#04170b"
+rail = "#010a04"
+raised = "#082212"
+input = "#011008"
+hover = "#76ff9720"
+selected = "#8fffa5"
+selected_text = "#031108"
+border = "#3a9d57"
+bright = "#d8ffdf"
+text = "#98ffac"
+muted = "#78d58e"
+faint = "#60b57b"
+accent = "#7dff89"
+on_accent = "#031108"
+link = "#b4ffd2"
+mention = "#ffd987"
+mention_bg = "#ffbe4a20"
+code_bg = "#010a04"
+code_text = "#99fda6"
+code_keyword = "#deffe3"
+code_string = "#6de5af"
+code_number = "#ffd176"
+code_comment = "#74ba80"
+danger = "#ffa57d"
+on_danger = "#100500"
+online = "#82ff96"
+idle = "#ffd275"
+avatar_text = "#001a08"
+avatars = ["#8bffac", "#6dd78b", "#bcffc8", "#7fe4ac", "#ffd480", "#c8f386"]
+
+[fonts]
+ui = "Terminus, Fixedsys Excelsior 3.01, Lucida Console, DejaVu Sans Mono, Menlo"
+names = "Terminus, Lucida Console, DejaVu Sans Mono, Menlo"
+code = "Terminus, Consolas, DejaVu Sans Mono, Menlo"
+size = 14.0
+name_size = 14.0
+
+[shape]
+radius = 0
+avatar_radius = 0
+border = 1
+rule = "single"
+message_gap = 5
+author_prefix = "> "
+author_suffix = "_"
+lowercase_categories = true
+bold_names = false
+contrast = 4.5

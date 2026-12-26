@@ -1,0 +1,51 @@
+# Soundings — A deep sea chart with cyan depth marks and orange buoys.
+[colors]
+bg = "#062550"
+sidebar = "#041b3a"
+rail = "#02132b"
+raised = "#0b315d"
+input = "#031b3d"
+hover = "#58e4ff20"
+selected = "#6deafa"
+selected_text = "#001d3e"
+border = "#3975a0"
+bright = "#f4ffff"
+text = "#d8f5ff"
+muted = "#a2ceed"
+faint = "#86b2d8"
+accent = "#61edff"
+on_accent = "#041630"
+link = "#90f4ff"
+mention = "#ffd392"
+mention_bg = "#ff870026"
+code_bg = "#011933"
+code_text = "#d8f5ff"
+code_keyword = "#6ae9ff"
+code_string = "#94edba"
+code_number = "#ffb579"
+code_comment = "#8aafd3"
+danger = "#ffae92"
+on_danger = "#061932"
+online = "#77eabc"
+idle = "#ffc165"
+avatar_text = "#02142f"
+avatars = ["#5deaff", "#ffb976", "#8dd6ff", "#67e6c6", "#ffa995", "#92baff"]
+
+[fonts]
+ui = "Barlow, Bahnschrift, Roboto, Liberation Sans, Noto Sans"
+names = "Space Mono, SF Mono, Consolas, DejaVu Sans Mono"
+code = "JetBrains Mono, Consolas, Menlo, Noto Sans Mono"
+size = 15.0
+name_size = 14.0
+
+[shape]
+radius = 2
+avatar_radius = 50
+border = 1
+rule = "single"
+message_gap = 8
+author_prefix = "["
+author_suffix = "]"
+lowercase_categories = false
+bold_names = true
+contrast = 4.5

@@ -22,6 +22,8 @@ type Res<T> = Result<T, String>;
 
 pub enum Ev {
     Reduced(Option<bool>),
+    /// The desktop prefers dark, light, or has no preference.
+    Scheme(Option<bool>),
     Film,
     LargeFile(String, crate::upload::Source),
     ReportFlow(Instant, Result<Value, String>),

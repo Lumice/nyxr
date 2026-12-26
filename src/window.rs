@@ -62,6 +62,9 @@ struct Win {
     /// Whether the frame of the window was asked to be dark.
     dark: Option<bool>,
     private_input: bool,
+    following: bool,
+    #[cfg(target_os = "linux")]
+    scheme: Option<crate::os::Wake>,
     cursor: CursorIcon,
     down: bool,
     /// The left button counts as the right one until it is let go: Ctrl+click on a Mac.
@@ -109,6 +112,9 @@ pub fn run(link: String) {
         badge: crate::os::Badge::default(),
         dark: None,
         private_input: false,
+        following: false,
+        #[cfg(target_os = "linux")]
+        scheme: None,
         cursor: CursorIcon::Default,
         down: false,
         other: false,
@@ -185,8 +191,24 @@ impl Win {
                 win.set_ime_purpose(if private { ImePurpose::Password } else { ImePurpose::Normal });
                 self.private_input = private;
             }
+            let follow = self.app.cfg.follow_system;
+            if follow != self.following {
+                self.following = follow;
+                #[cfg(target_os = "linux")]
+                {
+                    self.scheme = if follow { crate::os::watch_scheme(self.app.net.tx.clone()) } else { None };
+                }
+                if follow {
+                    self.dark = None;
+                    win.set_theme(None);
+                    if let Some(mode) = el.system_theme() {
+                        self.app.system_scheme(Some(mode == winit::window::Theme::Dark));
+                        win.request_redraw();
+                    }
+                }
+            }
             let dark = self.app.theme.dark();
-            if self.dark != Some(dark) {
+            if !follow && self.dark != Some(dark) {
                 win.set_theme(Some(if dark { winit::window::Theme::Dark } else { winit::window::Theme::Light }));
                 self.dark = Some(dark);
             }
@@ -342,6 +364,9 @@ impl ApplicationHandler<Ev> for Win {
                     a.compose_input(Ime::Disabled);
                 }
                 a.focus(on);
+            }
+            WindowEvent::ThemeChanged(mode) if a.cfg.follow_system => {
+                a.system_scheme(Some(mode == winit::window::Theme::Dark));
             }
             WindowEvent::ModifiersChanged(m) => {
                 self.mods = m.state();

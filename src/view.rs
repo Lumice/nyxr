@@ -1873,7 +1873,12 @@ impl App {
         let f = self.lay.lays.get(&id).map_or(0, |l| l.0);
         let line = if f & (DAY | NEW) != 0 { self.px(DAY_LINE) } else { 0 };
         // The same room above the picture as below it.
-        let h = line + if f & HEAD != 0 { self.px((self.cfg.display.gap() - 4.0).max(0.0)) } else { 0 };
+        let h = line
+            + if f & HEAD != 0 {
+                self.px((self.cfg.display.gap(self.theme.shape.message_gap) - 4.0).max(0.0))
+            } else {
+                0
+            };
         Rect::new(r.x, r.y + h, r.w, r.h - h)
     }
 
@@ -2633,7 +2638,7 @@ impl App {
         }
         let mut least = self.px(4.0);
         if f & HEAD != 0 {
-            y += self.px(self.cfg.display.gap());
+            y += self.px(self.cfg.display.gap(self.theme.shape.message_gap));
         }
         let when = if f & display::SAMPLE != 0 {
             self.cfg.display.time(15, 8, 23)

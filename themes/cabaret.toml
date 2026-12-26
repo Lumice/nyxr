@@ -1,0 +1,51 @@
+# Cabaret — Velvet curtains, gold leaf and the type on a theatre programme.
+[colors]
+bg = "#370c1c"
+sidebar = "#280816"
+rail = "#1c050d"
+raised = "#4b1124"
+input = "#280816"
+hover = "#ffd1bc19"
+selected = "#f7d58d"
+selected_text = "#350617"
+border = "#a8644c"
+bright = "#fff2cd"
+text = "#f5d6cd"
+muted = "#e7aea9"
+faint = "#cb9391"
+accent = "#fbd48a"
+on_accent = "#381025"
+link = "#ffe09b"
+mention = "#99f5db"
+mention_bg = "#50d9ac1c"
+code_bg = "#260712"
+code_text = "#f6dbb3"
+code_keyword = "#ff99ab"
+code_string = "#93e8cf"
+code_number = "#f9c075"
+code_comment = "#cd9c9d"
+danger = "#ff998d"
+on_danger = "#280816"
+online = "#8adbbb"
+idle = "#f3ba6c"
+avatar_text = "#300714"
+avatars = ["#e9ba86", "#f7d999", "#f397a4", "#a2d4c6", "#ffba99", "#d9a1af"]
+
+[fonts]
+ui = "Lato, Avenir, Segoe UI, Liberation Sans, Noto Sans"
+names = "Bodoni MT, Didot, Playfair Display, Georgia, Liberation Serif"
+code = "Courier Prime, Courier New, Liberation Mono, Menlo"
+size = 15.0
+name_size = 17.0
+
+[shape]
+radius = 1
+avatar_radius = 8
+border = 2
+rule = "double"
+message_gap = 17
+author_prefix = ""
+author_suffix = ""
+lowercase_categories = false
+bold_names = true
+contrast = 4.5

@@ -21,7 +21,7 @@ fn compact_names_share_the_line_and_spacing_only_separates_groups() {
     let c = line(&d, 1000);
     assert!(a.y > original.y);
     assert!(d.a.hits.iter().any(|h| matches!(h.act, Act::Profile(ME)) && h.r.right() <= a.x && h.r.y == a.y));
-    d.a.act(chat(Change::Gap(5)));
+    d.a.act(chat(Change::Gap(Some(5))));
     d.paint();
     assert_eq!(line(&d, 998).y, a.y - d.a.px(24.0));
     assert_eq!(line(&d, 999), b);

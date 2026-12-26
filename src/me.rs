@@ -245,6 +245,7 @@ impl App {
         self.under = None;
         self.binding = None;
         let fresh = !matches!(self.popup, Some(Popup::Settings { .. }));
+        self.gallery = None;
         self.popup = Some(Popup::Settings { page, scroll: 0.0, q: String::new() });
         if fresh && !self.edits.as_ref().is_some_and(|f| f.changed()) {
             self.edits = None;
@@ -502,7 +503,6 @@ impl App {
             Page::Keys => return self.key_lines(q),
             Page::Status => v = self.status_lines(),
             Page::Look => {
-                v.extend(self.theme_lines());
                 v.push(head("Buttons"));
                 v.push(switch("Icons instead of words", self.cfg.icons, Act::Flip(Flip::Icons)));
                 v.push(switch("Always show channel tabs", self.cfg.tab_bar, Act::Flip(Flip::TabBar)));
@@ -745,6 +745,7 @@ impl App {
         if !matches!(page, Page::Profile | Page::Here(_)) {
             let area = if page == Page::Chat { self.chat_sample(cv, area) } else { area };
             let list = self.listing(page, q);
+            let list = if page == Page::Look { self.look_list(area.w, list) } else { list };
             return self.rows_view(cv, area, list, scroll);
         }
         let c = self.theme.colors.clone();

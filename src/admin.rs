@@ -4,6 +4,7 @@
 use crate::app::*;
 use crate::canvas::{Canvas, Color, Rect};
 use crate::haul::{Load, Spot};
+use crate::maker::Sample;
 use crate::model::*;
 use crate::net::Ev;
 use crate::order::Do;
@@ -270,7 +271,7 @@ pub struct Line {
     pub col: Option<Color>,
     pub swatch: Vec<Color>,
     /// Shows what a theme looks like.
-    pub sample: Option<Box<crate::theme::Theme>>,
+    pub sample: Option<Sample>,
     pub emoji: Option<Emoji>,
     /// Whose picture leads the row.
     pub face: Option<User>,
@@ -1036,14 +1037,22 @@ impl App {
             y += self.px(38.0);
         }
         let view = Rect::new(area.x - pad / 2, y, area.w + pad, area.bottom() - y);
-        let scroll = scroll.min((rows.len() as i32 * rh - view.h).max(0) as f32);
+        let height = |l: &Line| if matches!(l.sample, Some(Sample::Row(..))) { 2 * rh } else { rh };
+        let total: i32 = rows.iter().map(height).sum();
+        let scroll = scroll.min((total - view.h).max(0) as f32);
         let inner = cv.push_clip(view);
         self.haul.page = view;
         self.haul.spots.clear();
-        for (i, l) in rows.into_iter().enumerate() {
-            let row = Rect::new(view.x, y + i as i32 * rh - scroll as i32, view.w, rh);
+        y -= scroll as i32;
+        for l in rows {
+            let row = Rect::new(view.x, y, view.w, height(&l));
+            y += row.h;
             let seen = row.intersect(&view);
             if seen.empty() {
+                continue;
+            }
+            if let Some(Sample::Row(start, columns)) = l.sample {
+                self.theme_row(cv, row, view, start, columns);
                 continue;
             }
             let load = l.load;
@@ -1078,7 +1087,7 @@ impl App {
                 self.pic(cv, Rect::new(x, mid - s / 2, s, s), &q, 0);
                 x += s + self.px(10.0);
             }
-            if let Some(s) = &l.sample {
+            if let Some(Sample::Own(s)) = &l.sample {
                 let r = Rect::new(x, row.y + self.px(4.0), self.px(92.0), rh - self.px(8.0));
                 self.sample(cv, r, s);
                 x = r.right() + self.px(12.0);

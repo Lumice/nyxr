@@ -2,7 +2,7 @@
 //! No default connection, and no search for other sources.
 
 mod portal;
-pub use portal::reduced_motion;
+pub use portal::{reduced_motion, watch_scheme};
 
 use super::{find, library, Desktop};
 use std::cell::Cell;

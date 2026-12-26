@@ -118,7 +118,7 @@ pub fn screen_sound(
 #[cfg(target_os = "linux")]
 mod capture;
 #[cfg(target_os = "linux")]
-pub use capture::{capture, reduced_motion};
+pub use capture::{capture, reduced_motion, watch_scheme};
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 pub fn reduced_motion() -> Option<bool> {
     None

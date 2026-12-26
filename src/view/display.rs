@@ -12,7 +12,8 @@ pub struct Display {
     pub compact: bool,
     pub font: String,
     pub saturation: i32,
-    gaps: [usize; 2],
+    /// What the reader chose, comfortable and compact.
+    gaps: [Option<usize>; 2],
     twelve: bool,
     seconds: bool,
     pub underline: bool,
@@ -31,7 +32,7 @@ pub enum Roles {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Change {
     Compact(bool),
-    Gap(usize),
+    Gap(Option<usize>),
     Twelve(bool),
     Seconds,
     Underline,
@@ -50,15 +51,15 @@ impl Default for Display {
 impl Display {
     pub fn load(t: &toml::Table) -> Self {
         let on = |key: &str| t.get(key).and_then(|v| v.as_bool()).unwrap_or(false);
-        let gap = |key: &str, default| {
+        let gap = |key: &str| {
             let px = t.get(key).and_then(|v| v.as_integer());
-            GAPS.iter().position(|&n| Some(i64::from(n)) == px).unwrap_or(default)
+            GAPS.iter().position(|&n| Some(i64::from(n)) == px)
         };
         Self {
             compact: on("compact"),
             saturation: t.get("saturation").and_then(|v| v.as_integer()).unwrap_or(100).clamp(0, 100) as i32,
             font: t.get("interface_font").and_then(|v| v.as_str()).unwrap_or_default().into(),
-            gaps: [gap("message_gap", 3), gap("compact_gap", 0)],
+            gaps: [gap("message_gap"), gap("compact_gap")],
             twelve: on("twelve_hour"),
             seconds: on("show_seconds"),
             underline: on("underline_links"),
@@ -78,8 +79,11 @@ impl Display {
         if !self.font.is_empty() {
             t.insert("interface_font".into(), self.font.clone().into());
         }
-        t.insert("message_gap".into(), GAPS[self.gaps[0]].into());
-        t.insert("compact_gap".into(), GAPS[self.gaps[1]].into());
+        for (key, gap) in ["message_gap", "compact_gap"].into_iter().zip(self.gaps) {
+            if let Some(i) = gap {
+                t.insert(key.into(), GAPS[i].into());
+            }
+        }
         t.insert("twelve_hour".into(), self.twelve.into());
         t.insert("show_seconds".into(), self.seconds.into());
         t.insert("underline_links".into(), self.underline.into());
@@ -107,8 +111,10 @@ impl Display {
         }
     }
 
-    pub fn gap(&self) -> f32 {
-        GAPS[self.gaps[self.compact as usize]] as f32
+    /// Room above a group of messages. `theme` is what the theme asks for.
+    pub fn gap(&self, theme: i32) -> f32 {
+        let auto = if self.compact { 0 } else { theme };
+        self.gaps[self.compact as usize].map_or(auto, |i| GAPS[i]) as f32
     }
 
     pub fn clock(&self, secs: i64) -> String {
@@ -148,7 +154,8 @@ impl Display {
                 ..Default::default()
             }
         };
-        let gaps = ["0", "4", "8", "12", "16", "24"].into_iter().enumerate().map(|(i, s)| (s, Gap(i))).collect();
+        let gaps = ["0", "4", "8", "12", "16", "24"].into_iter().enumerate().map(|(i, s)| (s, Gap(Some(i))));
+        let gaps = std::iter::once(("Auto", Gap(None))).chain(gaps).collect();
         let switch = |text: &str, on, change| Line {
             text: text.into(),
             on: Some(on),
@@ -163,7 +170,7 @@ impl Display {
             ),
             choice(
                 if narrow { "Gap (px)" } else { "Space between groups (px)" },
-                self.gaps[self.compact as usize],
+                self.gaps[self.compact as usize].map_or(0, |i| i + 1),
                 gaps,
             ),
             choice("Time", self.twelve as usize, vec![("24 hour", Twelve(false)), ("12 hour", Twelve(true))]),
@@ -283,10 +290,10 @@ mod tests {
     fn chat_clock_and_spacing_round_trip() {
         let mut d = Display::load(&toml::Table::new());
         assert_eq!(d.time(0, 3, 5), "00:03");
-        assert_eq!(d.gap(), 12.0);
+        assert_eq!(d.gap(14), 14.0);
         d.change(Change::Compact(true));
-        assert_eq!(d.gap(), 0.0);
-        d.change(Change::Gap(2));
+        assert_eq!(d.gap(14), 0.0);
+        d.change(Change::Gap(Some(2)));
         d.change(Change::Twelve(true));
         d.change(Change::Seconds);
         let mut t = toml::Table::new();
@@ -295,8 +302,8 @@ mod tests {
         assert_eq!(d.time(0, 3, 5), "12:03:05 AM");
         assert_eq!(d.time(12, 0, 0), "12:00:00 PM");
         assert_eq!(d.time(23, 59, 59), "11:59:59 PM");
-        assert_eq!(d.gap(), 8.0);
+        assert_eq!(d.gap(14), 8.0);
         d.change(Change::Compact(false));
-        assert_eq!(d.gap(), 12.0);
+        assert_eq!(d.gap(14), 14.0);
     }
 }

@@ -747,6 +747,9 @@ impl Data {
 pub struct Config {
     pub display: crate::view::display::Display,
     pub theme: String,
+    pub follow_system: bool,
+    /// Light, then dark.
+    pub themes: [String; 2],
     pub instance: String,
     pub follow_zone: String,
     pub last: Id,
@@ -881,6 +884,11 @@ impl Config {
             tabs: crate::tabs::Tabs::load(&t),
             tab_bar: t.get("tab_bar").and_then(|v| v.as_bool()).unwrap_or_default(),
             streamer: t.get("streamer").and_then(|v| v.as_bool()).unwrap_or(false),
+            follow_system: t.get("follow_system").and_then(|v| v.as_bool()).unwrap_or(false),
+            themes: [
+                s("theme_light").unwrap_or_else(|| "page".into()),
+                s("theme_dark").unwrap_or_else(|| "wired".into()),
+            ],
             theme: s("theme").unwrap_or_else(|| "wired".into()),
             instance: s("instance").unwrap_or_else(|| "https://fluxer.com".into()),
             last: s("last_channel").and_then(|s| s.parse().ok()).unwrap_or(0),
@@ -896,6 +904,9 @@ impl Config {
             t.insert("follow_zone".into(), self.follow_zone.clone().into());
         }
         t.insert("theme".into(), self.theme.clone().into());
+        t.insert("follow_system".into(), self.follow_system.into());
+        t.insert("theme_light".into(), self.themes[0].clone().into());
+        t.insert("theme_dark".into(), self.themes[1].clone().into());
         t.insert("instance".into(), self.instance.clone().into());
         t.insert("last_channel".into(), self.last.to_string().into());
         let mut c: Vec<String> = self.collapsed.iter().map(|i| i.to_string()).collect();
@@ -1091,6 +1102,9 @@ pub struct App {
     pub grip: Option<maker::Grip>,
     /// The window shows a theme that isn't saved yet.
     pub trying: bool,
+    pub gallery: Option<Box<maker::Gallery>>,
+    pub trial: Option<Rc<Theme>>,
+    pub system_dark: Option<bool>,
     /// The last click on a message: when, where, and which in a row.
     pub clicked: Option<(Instant, (i32, i32), u8)>,
     /// When a selection held at the edge scrolls on.
@@ -1363,6 +1377,9 @@ impl App {
             slide: None,
             grip: None,
             trying: false,
+            gallery: None,
+            trial: None,
+            system_dark: None,
             clicked: None,
             pull_at: None,
             area_right: Rect::default(),
@@ -1428,7 +1445,7 @@ impl App {
     // ---- looks ----
 
     /// Rebuilds everything that depends on fonts, colours or scale.
-    fn restyle(&mut self) {
+    pub(crate) fn restyle(&mut self) {
         self.lay.clear();
         self.fonts.trim();
         let th = self.theme.clone();
@@ -1450,6 +1467,7 @@ impl App {
         match theme::load(name) {
             Ok(t) => {
                 self.theme = Rc::new(self.dress(t));
+                self.trial = None;
                 self.cfg.theme = name.into();
                 self.cfg.save();
                 self.restyle();
@@ -1524,7 +1542,8 @@ impl App {
         if on {
             self.sync_zone();
             self.ask_motion();
-            if !self.trying && theme_mtime(&self.cfg.theme) != self.theme_time {
+            self.gallery = None;
+            if !self.trying && self.trial.is_none() && theme_mtime(&self.cfg.theme) != self.theme_time {
                 let n = self.cfg.theme.clone();
                 self.set_theme(&n);
             }
@@ -2381,6 +2400,7 @@ impl App {
     pub fn on_ev(&mut self, ev: Ev) {
         match ev {
             Ev::Reduced(answer) => self.system_motion(answer),
+            Ev::Scheme(dark) => self.system_scheme(dark),
             Ev::Film => self.film_event(),
             Ev::Checked(r) => self.checked(r),
             Ev::Discovered(h) => {
@@ -3907,7 +3927,7 @@ impl App {
                 let items = vec![(what.into(), Act::Logout), ("Stay".into(), Act::Close)];
                 self.over(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
             }
-            Act::Theme(n) => self.set_theme(&n),
+            Act::Theme(n) => self.preview_theme(&n),
             Act::ChooseFont => self.choose_font(),
             Act::Font(name) => {
                 self.cfg.display.font = name;
