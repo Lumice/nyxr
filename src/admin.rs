@@ -1164,8 +1164,18 @@ impl App {
             let col = l.col.unwrap_or(if dim { c.muted } else { c.text });
             let tw = self.txt(cv, &l.text, x, mid, right - x - pad / 2, Face::Ui, col);
             let sx = x + tw + pad;
-            if !l.sub.is_empty() && right - sx > self.px(40.0) {
-                self.txt(cv, &l.sub, sx, mid, right - sx - pad / 2, Face::Small, c.muted);
+            let activity = l
+                .friend
+                .filter(|id| {
+                    !self.cfg.streamer
+                        && matches!(l.main, Some(Act::FullProfile(_)))
+                        && self.d.friends.get(id).is_some_and(|r| r.kind == 1)
+                })
+                .and_then(|id| self.d.activity(id, 0))
+                .map(|v| self.d.activity_label(v));
+            let sub = activity.as_deref().unwrap_or(&l.sub);
+            if !sub.is_empty() && right - sx > self.px(40.0) {
+                self.txt(cv, sub, sx, mid, right - sx - pad / 2, Face::Small, c.muted);
             }
         }
         cv.clip = inner;

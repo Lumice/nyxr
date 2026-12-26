@@ -22,6 +22,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+mod activity;
 mod blocks;
 pub mod display;
 mod embeds;
@@ -3126,6 +3127,11 @@ impl App {
                     }
                     let name = self.d.user_name(id, guild);
                     let mid = r.y + rh / 2;
+                    let status = if !self.cfg.streamer && status.is_empty() {
+                        self.d.activity(id, guild).map(|v| self.d.activity_label(v)).unwrap_or_default()
+                    } else {
+                        status
+                    };
                     if status.is_empty() {
                         self.txt(cv, &name, tx, mid, tw, Face::Name, col);
                     } else {
@@ -3548,6 +3554,9 @@ impl App {
                 y += rh;
             }
             return (out, y);
+        }
+        if !preview && !pr.profile_limited {
+            y += self.profile_activity(&mut out, user, guild, Rect::new(ix, y, iw, 0));
         }
         let bio = pick(&own.bio, &base.bio);
         if !bio.is_empty() {

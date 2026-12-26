@@ -254,6 +254,7 @@ pub enum Act {
     ProfileTab(u8),
     /// Opens or creates the direct message with someone.
     Message(Id),
+    Activity(Id, Id),
     CardField,
     CardSend,
     Size(Sz, i32),
@@ -4110,6 +4111,15 @@ impl App {
                     path += &format!("&guild_id={guild}");
                 }
                 self.net.side(move |h| Some(Ev::Profile { user, guild, res: h.get(&path).map(Box::new) }));
+            }
+            Act::Activity(user, chan) => {
+                if !self.cfg.streamer
+                    && self.d.activity(user, self.guild_of(self.chan)).is_some_and(|v| v.channel_id == chan)
+                {
+                    self.open(chan);
+                } else {
+                    self.say("That call is no longer visible.");
+                }
             }
             Act::CardField => self.card_click(),
             Act::CardSend => self.card_send(),
