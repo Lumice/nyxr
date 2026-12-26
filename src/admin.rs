@@ -139,6 +139,18 @@ pub struct Ask {
 }
 
 impl Ask {
+    pub fn jump_to_date() -> (String, Act) {
+        let title = "Jump to date";
+        let action = ask(
+            title.into(),
+            "",
+            "YYYY-MM-DD, today or yesterday",
+            "jump_date",
+            req("", String::new(), Value::Null, ""),
+        );
+        (title.into(), action)
+    }
+
     /// For the description of a file that waits to be sent. Nothing is
     /// asked of Fluxer: `path` holds which file it is.
     pub fn describe(title: String, q: String, file: u64) -> Ask {
@@ -651,6 +663,17 @@ impl App {
         let Some(Popup::Ask(a)) = &self.popup else { return };
         let mut r = a.req.clone();
         let q = a.q.trim();
+        if a.field == "jump_date" {
+            let Some((start, end)) = crate::find::day(&q.to_lowercase()) else {
+                return self.say("Write a date as 2026-12-31, today or yesterday.");
+            };
+            if start > crate::now() || first_id(end) == 0 {
+                return self.say("No messages on that date.");
+            }
+            self.popup = None;
+            self.load(crate::net::At::Day(first_id(start), first_id(end)));
+            return self.all();
+        }
         if a.field == "describe" {
             let (file, text) = (r.path.parse().unwrap_or(0), q.to_string());
             self.popup = None;
@@ -1173,7 +1196,8 @@ impl App {
         self.field(cv, Rect::new(r.x + p, r.y + self.px(44.0), w - 2 * p, self.px(38.0)), &a.q, a.hint);
         let bw = self.px(90.0);
         let y = r.y + self.px(96.0);
-        self.button(cv, Rect::new(r.right() - p - bw, y, bw, self.px(32.0)), "Save", Act::Answer, true);
+        let label = if a.field == "jump_date" { "Jump" } else { "Save" };
+        self.button(cv, Rect::new(r.right() - p - bw, y, bw, self.px(32.0)), label, Act::Answer, true);
         self.button(
             cv,
             Rect::new(r.right() - p - 2 * bw - self.px(8.0), y, bw, self.px(32.0)),

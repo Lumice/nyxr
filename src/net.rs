@@ -277,6 +277,8 @@ pub enum At {
     Before(Id),
     After(Id),
     Around(Id),
+    /// From the first possible ID on this local day up to the next midnight.
+    Day(Id, Id),
 }
 
 pub enum Clip {

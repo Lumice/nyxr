@@ -1868,7 +1868,7 @@ impl App {
         let request = self.nonce;
         let log = self.log();
         // Jumping somewhere else replaces whatever was on its way.
-        if channel == 0 || log.loading && !matches!(at, At::Around(_)) {
+        if channel == 0 || log.loading && !matches!(at, At::Around(_) | At::Day(..)) {
             return;
         }
         log.loading = true;
@@ -1879,6 +1879,7 @@ impl App {
             At::Newest => {}
             At::Before(id) => path += &format!("&before={id}"),
             At::After(id) => path += &format!("&after={id}"),
+            At::Day(start, _) => path += &format!("&after={}", start.saturating_sub(1)),
             At::Around(id) => path += &format!("&around={id}"),
         }
         self.net.side(move |h| Some(Ev::Messages { request, channel, at, res: h.get(&path) }));
@@ -2981,6 +2982,14 @@ impl App {
                     log.error = Some(at);
                     return self.all();
                 }
+                if let At::Day(start, end) = at {
+                    if channel != self.chan {
+                        return;
+                    }
+                    if !v.first().is_some_and(|m| (start..end).contains(&m.id)) {
+                        return self.say("No messages on that date.");
+                    }
+                }
                 let mut log = std::mem::take(log);
                 self.take_threads(channel, v.iter_mut());
                 let full = v.len() >= PAGE;
@@ -3025,6 +3034,15 @@ impl App {
                             log.grew.extend(v.iter().map(|m| m.id));
                         }
                         log.msgs.append(&mut v);
+                    }
+                    At::Day(..) => {
+                        let first = v[0].id;
+                        self.lay.jump = Some(first);
+                        self.flash = Some((first, Instant::now() + Duration::from_secs(3)));
+                        log.grew.clear();
+                        log.more = true;
+                        log.newer = full || v.last().is_some_and(|m| m.id < end);
+                        log.msgs = v;
                     }
                     At::Around(id) => {
                         log.more = true;
@@ -3454,6 +3472,9 @@ impl App {
                     if self.has_cameras() {
                         items.insert(0, ("Watch cameras".into(), Act::Cameras));
                     }
+                }
+                if id == self.chan && self.d.channels.get(&id).is_some_and(Channel::has_text) {
+                    items.push(Ask::jump_to_date());
                 }
                 items.extend(self.stage_menu(id));
                 items.extend(self.thread_items(id));
@@ -3974,6 +3995,7 @@ impl App {
         }
         let g = if guild == 0 { "@me".into() } else { guild.to_string() };
         items.push(("Mark as unread".into(), Act::MarkUnread(id)));
+        items.push(Ask::jump_to_date());
         items.push(("Copy link".into(), Act::CopyText(format!("{web}/channels/{g}/{chan}/{id}"))));
         items.push(("Copy message ID".into(), Act::CopyText(id.to_string())));
         items.push(crate::admin::gap());

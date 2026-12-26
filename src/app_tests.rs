@@ -301,6 +301,21 @@ fn a_deleted_newest_message_is_looked_for_once() {
 }
 
 #[test]
+fn jump_to_date_keeps_the_old_page_if_the_day_was_empty() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let at = At::Day(300, 400);
+    d.a.load(at);
+    d.page(at, 400..425);
+    assert_eq!(d.ids(), (990..1001).collect::<Vec<_>>());
+    d.a.load(at);
+    d.page(at, 315..365);
+    assert_eq!(d.a.lay.jump, Some(315));
+    assert!(d.a.log().newer && d.a.log().more);
+    assert_eq!(d.ids(), (315..365).collect::<Vec<_>>());
+}
+
+#[test]
 fn history_has_no_hole() {
     let mut d = desk();
     d.open(GENERAL, 851..1001);
