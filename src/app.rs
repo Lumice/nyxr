@@ -148,6 +148,7 @@ pub enum Act {
     AskDelete(Id),
     Delete(Id),
     CopyText(String),
+    CopyCode(Rc<str>),
     /// Saves something or removes it, from a menu and from the star on it.
     Keep(Box<Keep>),
     Star(Box<Keep>),
@@ -3404,6 +3405,10 @@ impl App {
                 self.net.fire("DELETE", format!("/channels/{}/messages/{id}", self.chan), None);
             }
             Act::CopyText(t) => self.copy(&t),
+            Act::CopyCode(code) => {
+                self.copy(&code);
+                self.say("Code copied.");
+            }
             Act::Keep(k) => self.keep(*k, true),
             Act::Star(k) => match self.stars.find(&k) {
                 Some(id @ 1..) => self.act(Act::AskUnFav(id)),
@@ -3949,8 +3954,23 @@ impl App {
             }
             items.push((format!("Save {short}"), Act::Save(a.media.url.clone(), a.filename.clone())));
         }
-        if !m.content.is_empty() {
-            items.push(("Copy text".into(), Act::CopyText(m.content.clone())));
+        let source = std::iter::once(&m.content)
+            .chain(m.message_snapshots.iter().map(|s| &s.content))
+            .filter(|s| !s.is_empty())
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join("\n");
+        if system::is(m.kind) && m.kind != crate::polls::RESULT {
+            let text = system::line(&m, &self.d, guild).into_iter().map(|r| r.text).collect();
+            items.push(("Copy text".into(), Act::CopyText(text)));
+        } else if !source.is_empty() {
+            let text =
+                text::readable(&self.veil(&source), self.revealed.contains(&id), &|s| self.d.mention(s, guild).0);
+            let different = text != source;
+            items.push(("Copy text".into(), Act::CopyText(text)));
+            if different {
+                items.push(("Copy Markdown".into(), Act::CopyText(source)));
+            }
         }
         let g = if guild == 0 { "@me".into() } else { guild.to_string() };
         items.push(("Mark as unread".into(), Act::MarkUnread(id)));

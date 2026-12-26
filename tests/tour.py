@@ -12,6 +12,8 @@ import argparse, concurrent.futures, json, os, pathlib, re, socket, subprocess, 
 HERE = pathlib.Path(__file__).resolve().parent
 # Requests each tour has to make: a pattern for "METHOD path body".
 EXPECT = {
+    "copying": [r'copied "def add\(a, b\):\\n    return a \+ b"', r'copied "Remember this\\ndef add',
+                r'copied "\*\*Remember\*\* \[this\]\(https://example.org\)\\n```py'],
     "previews": [r'PATCH /channels/\d+/messages/\d+ \{"flags": 4\}', r'PATCH /channels/\d+/messages/\d+ \{"flags": 0\}'],
     "older": [r'GET /channels/\d+/messages/pins .*"before": "2026-01-02T00:00:00.000Z"'],
     "commands": [r'POST /channels/\d+/messages .*"content": "_opens the gate_"', r'POST /channels/\d+/messages .*"content": "\|\|the answer\|\|"',

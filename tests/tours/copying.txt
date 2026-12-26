@@ -1,0 +1,40 @@
+size 1200 800
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type gen
+key enter
+wait 1000
+type **Remember** [this](https://example.org)
+key shift+enter
+type ```py
+key shift+enter
+type def add(a, b):
+key shift+enter
+type     return a + b
+key shift+enter
+type ```
+key enter
+wait 900
+hover CopyCode("def add
+wait 600
+check copy
+shot copying-wired.png
+press CopyCode("def add
+wait 300
+theme page
+wait 300
+shot copying-page.png
+press-right MsgMenu($mine)
+wait 400
+shot copying-menu.png
+press CopyText("Remember this
+theme dusk
+wait 300
+press-right MsgMenu($mine)
+wait 400
+press CopyText("*Remember** [this]
+wait 300
+check menu
+shot copying-dusk.png

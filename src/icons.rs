@@ -70,6 +70,7 @@ pub enum Sign {
     React,
     Delete,
     Reply,
+    CopyCode,
     More,
 }
 
@@ -394,6 +395,15 @@ impl Sign {
             Sign::React => (":)", "React", None, SMILE),
             Sign::Delete => ("delete", "Delete without asking", None, BIN),
             Sign::Reply => ("reply", "Reply", None, REPLY),
+            Sign::CopyCode => (
+                "copy",
+                "Copy code",
+                None,
+                &[
+                    Line(&[(8., 8.), (20., 8.), (20., 21.), (8., 21.), (8., 8.)]),
+                    Line(&[(5., 16.), (3., 16.), (3., 3.), (15., 3.), (15., 5.)]),
+                ],
+            ),
             Sign::More => ("more", "More", None, DOTS),
         }
     }
@@ -606,7 +616,7 @@ impl App {
 mod tests {
     use super::*;
 
-    const ALL: [Sign; 59] = [
+    const ALL: [Sign; 60] = [
         Sign::Favourites,
         Sign::Messages,
         Sign::Add,
@@ -665,6 +675,7 @@ mod tests {
         Sign::React,
         Sign::Delete,
         Sign::Reply,
+        Sign::CopyCode,
         Sign::More,
     ];
 

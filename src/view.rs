@@ -69,6 +69,7 @@ pub(crate) enum Pk {
     Icon(Option<String>, String, Id),
     Label(String, Face, Color),
     Clock(String, i64),
+    CopyCode,
     Centre(String, Face, Color),
     /// The star on a picture, which shows while the pointer is there.
     Star(Box<Keep>),
@@ -1884,6 +1885,10 @@ impl App {
                     let rad = self.px(self.theme.shape.radius as f32);
                     self.icon(cv, pr, url.clone(), name, *id, rad)
                 }
+                Pk::CopyCode => {
+                    let col = if self.hot(&pr) { c.bright } else { c.muted };
+                    self.sign(cv, Sign::CopyCode, pr, Face::Small, col);
+                }
                 Pk::Clock(label, secs) => {
                     self.txt(cv, label, pr.x, pr.y + pr.h / 2, pr.w, Face::MsgSmall, c.muted);
                     self.signs.push((pr.intersect(&area), Caption::Time(*secs)));
@@ -2091,14 +2096,31 @@ impl App {
                 Kind::Code => (base * 0.94, c.code_text, self.px(10.0)),
                 Kind::Para => (base, c.text, 0),
             };
-            let tb = self.rich(&b.runs, size, col, w - 2 * dx, guild, big);
+            let copy = if b.kind == Kind::Code
+                && !b.runs.iter().any(|r| matches!(r.span, Some(Span::Hidden(_) | Span::Spoiler)))
+            {
+                self.sign_w(Sign::CopyCode).min((w - 2 * dx) / 2).max(0)
+            } else {
+                0
+            };
+            let tb = self.rich(&b.runs, size, col, w - 2 * dx - copy, guild, big);
             let (tw, th) = (tb.w, tb.h);
             match b.kind {
                 Kind::Code => {
                     let p = self.px(8.0);
-                    let r = Rect::new(x, y + gap / 2, w.min((tw + 2 * dx).max(self.px(120.0))), th + 2 * p);
+                    let r = Rect::new(x, y + gap / 2, w.min((tw + 2 * dx + copy).max(self.px(120.0))), th + 2 * p);
                     out.push(Part { r, k: Pk::Box(c.border, c.code_bg, self.px(t.shape.radius as f32)), act: None });
                     out.push(Part { r: Rect::new(x + dx, r.y + p, tw, th), k: Pk::Text(tb, col), act: None });
+                    if copy > 0 {
+                        let code: String = b.runs.iter().map(|r| r.text.as_str()).collect();
+                        let button =
+                            Rect::new(r.right() - copy - gap, r.y + gap, copy, self.px(28.0).min(r.h - 2 * gap));
+                        out.push(Part {
+                            r: button,
+                            k: Pk::CopyCode,
+                            act: Some(Act::CopyCode(text::clean(&code).as_ref().into())),
+                        });
+                    }
                     y = r.bottom() + gap;
                 }
                 Kind::Quote => {

@@ -385,12 +385,29 @@ pub fn parse(src: &str) -> Vec<Block> {
 
 /// One line of plain text for previews and notifications.
 pub fn plain(src: &str, name: &dyn Fn(&Span) -> String) -> String {
+    readable(src, false, name).replace('\n', " ").trim().into()
+}
+
+/// Keep paragraph breaks and code indentation when copying a message.
+pub fn readable(src: &str, shown: bool, name: &dyn Fn(&Span) -> String) -> String {
     let mut s = String::new();
-    for b in parse(src) {
+    for (i, b) in parse(src).into_iter().enumerate() {
+        if i > 0 {
+            s.push('\n');
+        }
+        let mut hidden = false;
         for r in b.runs {
-            match &r.span {
+            let span = r.span.as_ref().map(|sp| sp.visible(shown));
+            if !shown && span == Some(&Span::Spoiler) {
+                if !hidden {
+                    s += "▒▒▒";
+                }
+                hidden = true;
+                continue;
+            }
+            hidden = false;
+            match span {
                 Some(Span::Emoji(e)) => s += &format!(":{}:", e.name),
-                Some(Span::Spoiler | Span::Hidden(_)) => s += "▒▒▒",
                 Some(sp @ Span::Link(u)) if r.text == *u => {
                     let n = name(sp);
                     s += if n.is_empty() { u } else { &n };
@@ -399,9 +416,8 @@ pub fn plain(src: &str, name: &dyn Fn(&Span) -> String) -> String {
                 _ => s += &r.text,
             }
         }
-        s.push(' ');
     }
-    s.replace('\n', " ").trim().into()
+    s
 }
 
 /// True when a message is only a few emoji, which are then drawn large.
@@ -1250,6 +1266,15 @@ mod tests {
         assert!(spans().any(|s| matches!(s.visible(true), Span::User(12))));
         assert!(spans().any(|s| matches!(s.visible(true), Span::Emoji(_))));
         assert_eq!(spans().filter(|s| matches!(s.visible(true), Span::Link(_))).count(), 2);
+    }
+
+    #[test]
+    fn copied_text_keeps_breaks_and_names_without_markers() {
+        let s = "# A\n**Hi** <@12> <:nod:9> [here](https://a.b) ||secret||\n```py\nx\n  y\n```";
+        let names = |_: &Span| "@Ada".to_string();
+        assert_eq!(readable(s, false, &names), "A\nHi @Ada :nod: here ▒▒▒\nx\n  y");
+        assert_eq!(readable(s, true, &names), "A\nHi @Ada :nod: here secret\nx\n  y");
+        assert_eq!(plain(s, &names), "A Hi @Ada :nod: here ▒▒▒ x   y");
     }
 
     #[test]
