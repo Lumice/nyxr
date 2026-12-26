@@ -131,6 +131,7 @@ pub enum Act {
     Collapse(Id),
     Url(String),
     Play(String),
+    Film(String, String),
     Audio(String, Option<(i32, i32)>),
     Record(crate::audio::Record),
     /// Says where a link leads before it opens, and then opens it, always or once.
@@ -1023,6 +1024,7 @@ pub struct App {
     pub large: Option<crate::canvas::Img>,
     pub pending: Vec<Pending>,
     pub voice: crate::calls::Voices,
+    pub film: Option<Box<crate::film::Film>>,
     pub player: Option<Box<crate::audio::Player>>,
     pub recorder: Option<Box<crate::audio::Recorder>>,
     pub max_recording: u64,
@@ -1171,6 +1173,7 @@ impl App {
             large: None,
             pending: Vec::new(),
             voice: Default::default(),
+            film: None,
             player: None,
             recorder: None,
             max_recording: 0,
@@ -2190,6 +2193,7 @@ impl App {
 
     pub fn on_ev(&mut self, ev: Ev) {
         match ev {
+            Ev::Film => self.film_event(),
             Ev::Checked(r) => self.checked(r),
             Ev::Discovered(h) => {
                 self.net = Net::start(*h, self.net.tx.clone());
@@ -3280,6 +3284,7 @@ impl App {
             Act::Url(u) => crate::open_url(&u),
             Act::Record(a) => self.record_click(a),
             Act::Audio(url, bar) => self.audio_click(url, bar),
+            Act::Film(url, original) => self.start_film(url, original),
             Act::Play(u) => crate::play(&u),
             Act::Out(w) => self.over(Popup::Way(w)),
             Act::Go(w, always) => self.go(w, always),
@@ -3880,6 +3885,9 @@ impl App {
             let mut short: String = a.filename.chars().take(28).collect();
             if short.len() < a.filename.len() {
                 short.push_str("...");
+            }
+            if a.media.content_type.starts_with("video/") {
+                items.push(("Open in another app".into(), self.original(&a.media.url, &a.media.proxy_url, true)));
             }
             items.push((format!("Save {short}"), Act::Save(a.media.url.clone(), a.filename.clone())));
         }

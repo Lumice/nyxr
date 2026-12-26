@@ -155,11 +155,13 @@ fn clock(seconds: u64) -> String {
 
 impl App {
     pub fn stop_audio(&mut self) {
+        self.film = None;
         self.player = None;
         self.recorder = None;
     }
 
     pub fn audio_click(&mut self, url: String, bar: Option<(i32, i32)>) {
+        self.film = None;
         let take = self.recorder.as_ref().and_then(|r| r.preview());
         if self.recorder.is_some() && take.is_none() {
             return self.say("Stop recording before playing audio.");

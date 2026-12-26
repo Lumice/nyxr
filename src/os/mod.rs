@@ -211,3 +211,33 @@ mod tests {
             .collect()
     }
 }
+
+#[cfg(not(any(windows, target_os = "macos")))]
+mod movie;
+#[cfg(not(any(windows, target_os = "macos")))]
+pub use movie::Movie;
+
+/// Timestamps in milliseconds. Samples are stereo at 48 kHz.
+#[derive(Debug)]
+pub enum Sample {
+    Video(i64, f32),
+    Sound(i64),
+    End,
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+pub struct Movie {
+    pub duration: i64,
+}
+#[cfg(any(windows, target_os = "macos"))]
+impl Movie {
+    pub fn open(_: crate::film::Source) -> Result<Self, ()> {
+        Err(())
+    }
+    pub fn next(&mut self, _: &mut crate::voice::Picture, _: &mut Vec<f32>) -> Result<Sample, ()> {
+        Err(())
+    }
+    pub fn seek(&mut self, _: i64) -> Result<(), ()> {
+        Err(())
+    }
+}
