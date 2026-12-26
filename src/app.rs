@@ -130,6 +130,7 @@ pub enum Act {
     Row,
     View(Place),
     Open(Id),
+    Travel(isize),
     Collapse(Id),
     Tab(crate::tabs::Action),
     /// Scroll the server or channel list to an unread row.
@@ -1561,8 +1562,11 @@ impl App {
             i = n;
             let c = self.trail[i].chan;
             if c != self.chan && self.d.sees(c) {
-                self.at = i;
-                return self.open(c);
+                if !self.ask_entry(c, Act::Travel(by)) {
+                    self.at = i;
+                    self.open(c);
+                }
+                return;
             }
         }
     }
@@ -3713,6 +3717,7 @@ impl App {
                 self.say("That channel is no longer available.");
             }
             Act::Open(c) => self.open(c),
+            Act::Travel(by) => self.travel(by),
             Act::Tab(action) => self.tab_action(action),
             Act::Reveal(rail, dy) => {
                 let scroll = if rail { &mut self.rail_scroll } else { &mut self.side_scroll };

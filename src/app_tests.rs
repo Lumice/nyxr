@@ -433,6 +433,23 @@ fn tabs_open_by_modifier_and_use_one_navigation_history() {
 }
 
 #[test]
+fn cancelling_a_gate_keeps_the_current_history_position() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.open(RANDOM, 990..1001);
+    d.a.d.channels.get_mut(&GENERAL).unwrap().nsfw_override = Some(true);
+    d.a.travel(-1);
+    assert!(matches!(d.a.popup, Some(Popup::Gate(GENERAL, ..))));
+    d.a.act(Act::Close);
+    assert_eq!(d.a.trail[d.a.at].chan, RANDOM);
+    d.a.d.channels.get_mut(&GENERAL).unwrap().nsfw_override = None;
+    d.a.travel(-1);
+    assert_eq!(d.a.chan, GENERAL);
+    d.a.travel(1);
+    assert_eq!(d.a.chan, RANDOM);
+}
+
+#[test]
 fn travel_restores_the_message_and_offset_after_new_posts_and_eviction() {
     let mut d = desk();
     d.open(GENERAL, 951..1001);
