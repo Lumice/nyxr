@@ -11,6 +11,9 @@
 - Editing a message that someone deletes brings back what you were writing before
 - Deleting the open channel closes its topic and pins
 - Stickers and emoji that you can't use in a channel are no longer offered there
+- When a session ends, nyxr leaves the call and lets go of the microphone
+- Screen sharing is only offered once the call is connected, and where you may share
+- Nobody looks like they're talking while a call reconnects
 - Ctrl+Shift+E takes the marks off a selected block of code instead of adding more
 
 ## 0.5.0

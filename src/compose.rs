@@ -332,6 +332,7 @@ impl App {
             }
             p.error = Some("The session ended. Check the chat before retrying.".into());
         }
+        (self.voice.ring, self.talk.check) = (None, None);
         self.grid_busy = false;
         if let Some(s) = &mut self.search {
             s.busy = false;
