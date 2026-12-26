@@ -71,6 +71,8 @@ press Movie(Toggle
 move 10 10
 wait 300
 shot playing-page.png
+# The sample is short. Hold it before it ends on a slow computer.
+press Movie(Toggle
 hover Movie(Toggle
 shot hover-page.png
 press Movie(Large

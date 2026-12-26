@@ -12,7 +12,7 @@ press Admin(*Person
 wait 400
 press Admin(*Roles
 wait 400
-press-right Order(Role(*8001
+press-right Order(Role(*, 8001
 wait 400
 shot rolemenu.png
 press Order(RoleStep(
