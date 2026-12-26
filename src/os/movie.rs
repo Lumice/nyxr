@@ -260,7 +260,7 @@ impl Movie {
         check(!dec.is_null())?;
         t.ctx = (a.av.new)(dec);
         check(!t.ctx.is_null() && (a.params)(t.ctx, par) >= 0)?;
-        for (key, val) in [(c"threads", c"2"), (c"max_pixels", c"2228224"), (c"max_samples", c"65536")] {
+        for (key, val) in [(c"threads", c"1"), (c"max_pixels", c"2228224"), (c"max_samples", c"65536")] {
             check((a.av.set)(t.ctx, key.as_ptr(), val.as_ptr(), 0) >= 0)?;
         }
         check((a.av.open)(t.ctx, dec, nil()) >= 0)
@@ -440,6 +440,37 @@ mod tests {
             }
         }
     }
+    // FFmpeg testsrc2, four frames. The MP4 has 10-bit samples, twice-wide
+    // pixels and a 90 degree display matrix. The WebM has VP9 and Opus.
+    #[test]
+    fn phone_rotation_and_webm() {
+        for v in [61, 62, 63] {
+            let Ok(api) = (unsafe { Api::load(v) }) else { continue };
+            for (file, turned) in [
+                (include_bytes!("../../tests/turned.mp4").as_slice(), true),
+                (include_bytes!("../../tests/film.webm").as_slice(), false),
+            ] {
+                let mut m = Movie::start(api, Source::test(file)).unwrap();
+                let (mut p, mut a) = (Picture::default(), vec![]);
+                let mut frames = 0;
+                loop {
+                    match m.next(&mut p, &mut a).unwrap() {
+                        Sample::Video(_, aspect) => {
+                            frames += 1;
+                            assert_eq!((p.w, p.h), if turned { (64, 96) } else { (96, 64) });
+                            assert!((aspect - if turned { 1. / 3. } else { 1.5 }).abs() < 0.001, "{aspect}");
+                            assert!(p.planes[0].iter().any(|&v| v > 160));
+                        }
+                        Sample::Sound(_) => assert!(!turned),
+                        Sample::End => break,
+                    }
+                }
+                assert_eq!(frames, 4);
+                assert_eq!(a.is_empty(), turned);
+            }
+        }
+    }
+
     #[test]
     fn limits() {
         assert!(!size(0, 720));

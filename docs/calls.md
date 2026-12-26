@@ -47,6 +47,7 @@ nyxr loads these at run time, and only when they are needed:
 - Calls: `libopus` and the PulseAudio client library, with PipeWire or PulseAudio.
   `pactl` lists microphones and speakers.
 - Watching: FFmpeg's `libavcodec`, version 61, 62 or 63, with H.264 or VP8.
+- Videos in chat: the same FFmpeg version, including `libavformat`, `libavutil` and `libswresample`.
 - Sharing a screen: xdg-desktop-portal with a backend for your desktop, libsystemd,
   a PipeWire library with `pw_loop_iterate` and a source that offers shared memory.
 - Sending video: `libavcodec` with libvpx, and `libswscale`.
