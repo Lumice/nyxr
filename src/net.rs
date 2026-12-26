@@ -22,6 +22,7 @@ type Res<T> = Result<T, String>;
 pub enum Ev {
     Film,
     PictureCopied(Vec<u8>),
+    FileText(Id, Id, Option<crate::snippet::Preview>),
     LargeFile(String, crate::upload::Source),
     ReportFlow(Instant, Result<Value, String>),
     Reported(Instant, Result<(), (String, String)>),

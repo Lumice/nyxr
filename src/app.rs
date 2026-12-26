@@ -153,6 +153,7 @@ pub enum Act {
     Delete(Id),
     CopyText(String),
     CopyPicture(String),
+    ExpandText(Id, Id),
     /// Saves something or removes it, from a menu and from the star on it.
     Keep(Box<Keep>),
     Star(Box<Keep>),
@@ -1029,6 +1030,7 @@ pub struct App {
     /// The open forum, kept while one of its posts is open.
     pub forum: Option<Forum>,
     pub posting: HashMap<Id, threads::Sending>,
+    pub file_text: crate::snippet::Files,
     /// Selected message text, from where the drag began to where it is.
     pub sel: Option<(Spot, Spot)>,
     /// The text on screen, for finding what the pointer is on.
@@ -1286,6 +1288,7 @@ impl App {
             search: None,
             forum: None,
             posting: HashMap::new(),
+            file_text: Default::default(),
             sel: None,
             texts: Vec::new(),
             under: None,
@@ -1791,6 +1794,7 @@ impl App {
         self.stash(old);
         self.typed_at = None;
         self.leave_media();
+        self.file_text = Default::default();
         self.chan = id;
         if self.search.as_ref().is_some_and(|s| s.focus) {
             self.offer();
@@ -2249,6 +2253,7 @@ impl App {
     pub fn on_ev(&mut self, ev: Ev) {
         match ev {
             Ev::Film => self.film_event(),
+            Ev::FileText(msg, id, got) => self.received_text(msg, id, got),
             Ev::PictureCopied(data) => self.picture_ready(data),
             Ev::Checked(r) => self.checked(r),
             Ev::Discovered(h) => {
@@ -2282,6 +2287,7 @@ impl App {
             Ev::LoggedOut => {
                 self.net.disconnected();
                 self.posting.clear();
+                self.file_text = Default::default();
                 self.listening = Default::default();
                 self.offline = None;
                 self.typing.clear();
@@ -2943,6 +2949,7 @@ impl App {
                 self.drafts_written.clear();
                 self.pending.clear();
                 self.posting.clear();
+                self.file_text = Default::default();
                 self.listening = Default::default();
                 self.polls = Default::default();
                 (self.popup, self.under) = (None, None);
@@ -3470,6 +3477,7 @@ impl App {
                 self.net.fire("DELETE", format!("/channels/{}/messages/{id}", self.chan), None);
             }
             Act::CopyText(t) => self.copy(&t),
+            Act::ExpandText(msg, id) => self.expand_text(msg, id),
             Act::CopyPicture(url) => self.copy_picture(url),
             Act::Keep(k) => self.keep(*k, true),
             Act::Star(k) => match self.stars.find(&k) {
@@ -3717,6 +3725,7 @@ impl App {
                 self.stop_audio();
                 self.screen = Screen::Leaving;
                 self.posting.clear();
+                self.file_text = Default::default();
                 self.listening = Default::default();
                 self.net.sign_out();
                 self.all();

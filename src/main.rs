@@ -63,6 +63,7 @@ mod script;
 mod server;
 mod shorthand;
 mod slash;
+mod snippet;
 mod sounds;
 mod stage;
 mod stickers;

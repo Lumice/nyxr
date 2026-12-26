@@ -247,7 +247,7 @@ fn inline(s: &str, st: u8, span: Option<&Span>, depth: u8, out: &mut Vec<Run>) {
 }
 
 /// A code block as runs, the parts to colour on their own.
-fn tinted(lang: &str, code: &str) -> Vec<Run> {
+pub(crate) fn tinted(lang: &str, code: &str) -> Vec<Run> {
     let run = |text: &str, span| Run { text: text.into(), st: CODE, span };
     let mut out = Vec::new();
     let mut done = 0;

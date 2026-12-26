@@ -267,6 +267,14 @@ RELAY = next(c for c in G0["channels"] if c["name"] == "relay")
 E = G0["emojis"]
 
 
+TEXT_FILES = {
+    "sample.big.txt": b"a" * (128 * 1024 + 1),
+    "sample.hidden.txt": b"Spoiler",
+    "sample.txt": b"Bring a map and compass.\nRemember the spare battery.",
+    "sample.rs": b'fn main() {\n    // First, check the weather.\n    let x = 42;\n    if x > 10 {\n        println!("hello");\n    }\n    let y = x + 3;\n    println!("{y}");\n}',
+}
+
+
 def rich(cid):
     a = message(cid, USERS[1], f"Morning <:{E[1]['name']}:{E[1]['id']}> did the relay hold overnight, <@1000>? Notes are in <#{RELAY['id']}> and https://example.org/log/2026", 800, mentions=[ME])
     b = message(cid, USERS[2], "It did. Three things:\n- **bold**, *italic*, ~~gone~~ and `inline code`\n- a ||hidden ending|| here\n> quoted from the manual\n```sh\nsudo relayctl status --all\nuptime 14h\n```", 760, type=19, referenced_message=a)
@@ -690,6 +698,11 @@ class H(BaseHTTPRequestHandler):
                 if path.endswith(".sha256"):
                     data = (hashlib.sha256(data).hexdigest() + "  " + path.split("/")[-1][:-7] + "\n").encode()
                 return self.out(data, kind="application/octet-stream")
+            if path.startswith("/files/sample."):
+                if path.endswith(".big.txt") or path.endswith(".hidden.txt"):
+                    LOG.append("unexpected text attachment download")
+                LOG.append(["GET", path, {}])
+                return self.out(TEXT_FILES[path.split("/")[-1]], kind="text/plain")
             if path == "/files/test.mp4" and "format" not in q:
                 from pathlib import Path
                 data = Path(__file__).with_name("film.mp4").read_bytes()
@@ -866,6 +879,12 @@ class H(BaseHTTPRequestHandler):
             if text == "!role":
                 role = next(x for g in GUILDS if any(c["id"] == m[1] for c in g["channels"]) for x in g["members"] if x["user"] is ME)["roles"][0]
                 threading.Timer(.2, lambda: self.post(message(m[1], USERS[1], f"<@&{role}> the relay is down again, and this message is long enough that it takes more than one line in a window of this size", mention_roles=[role]))).start()
+            if text == "!text-files":
+                for name, data in TEXT_FILES.items():
+                    url = f"{BASE}/files/{name}"
+                    a = dict(id=snow(), filename=name, url=url, proxy_url=url, size=len(data),
+                             content_type="application/octet-stream", flags=8 if "hidden" in name else 0)
+                    self.post(message(m[1], USERS[1], "", attachments=[a]))
             if text == "!movie":
                 clip = dict(pic("test.mp4", 640, 360, "video/mp4"), id=snow(), filename="test.mp4", size=37865)
                 self.post(message(m[1], USERS[1], "Test card", attachments=[clip]))

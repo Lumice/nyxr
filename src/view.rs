@@ -71,6 +71,7 @@ pub(crate) enum Pk {
     /// The star on a picture, which shows while the pointer is there.
     Star(Box<Keep>),
     Audio(Box<crate::audio::Clip>),
+    LoadText(Id, String),
     /// The card for an invite code, drawn from what is known by then.
     Invite(String),
     /// The line from someone's picture up to what they answer.
@@ -1890,6 +1891,11 @@ impl App {
                     }
                 }
                 Pk::Centre(s, face, col) => self.centre(cv, s, pr, *face, *col),
+                Pk::LoadText(id, url) => {
+                    if !pr.intersect(&area).empty() && msg != 0 {
+                        self.fetch_text(msg, *id, url);
+                    }
+                }
                 Pk::Audio(clip) => self.audio_view(cv, pr, area, clip, msg),
                 Pk::Invite(code) => self.invite_card(cv, pr, code, area),
                 Pk::Text(b, col) => {
@@ -2375,7 +2381,7 @@ impl App {
                 out.push(Part { r: ir, k: Pk::Label(a.filename.clone(), Face::Ui, c.link), act: None });
                 let sr = Rect::new(ir.x, r.y + self.px(21.0), ir.w, self.px(18.0));
                 out.push(Part { r: sr, k: Pk::Label(bytes(a.size), Face::Small, c.muted), act: None });
-                y = r.bottom() + self.px(6.0);
+                y = self.file_preview(out, a, msg, r) + self.px(6.0);
             }
             if !a.description.is_empty() {
                 let h = self.px(20.0);
