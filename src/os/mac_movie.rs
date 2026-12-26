@@ -1,77 +1,54 @@
-//! AVFoundation reads a private resource supplied by nyxr. No file on disk,
-//! no URL from a message, and no permission to follow external references.
+//! AVFoundation reads a file that nyxr downloaded itself. No URL from a message,
+//! and no permission to follow external references.
 use super::{
     mac_pixels::Read,
     movie_pixels::{nv12, valid},
     Sample,
 };
 use crate::{film::Source, voice::Picture};
-use dispatch2::DispatchQueue;
 use objc2::{
-    define_class, msg_send,
     rc::{autoreleasepool, Retained},
-    runtime::{NSObject, NSObjectProtocol, ProtocolObject},
-    AnyThread, DefinedClass,
+    AnyThread,
 };
 use objc2_av_foundation::*;
 use objc2_core_media::{CMFormatDescription, CMSampleBuffer, CMTime, CMTimeRange};
 use objc2_core_video::*;
-use objc2_foundation::{NSData, NSDictionary, NSNumber, NSString, NSURL};
-use std::sync::Mutex;
+use objc2_foundation::{NSDictionary, NSNumber, NSString, NSURL};
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
-const URL: &str = "nyxr-film://local/clip.mp4";
+/// Bytes of a movie on disk.
+const MOST: usize = 1 << 30;
 const PIXELS: u32 = u32::from_be_bytes(*b"420v");
 
-define_class!(
-    #[unsafe(super(NSObject))]
-    #[name="NyxrMovieInput"]
-    #[ivars=Mutex<Source>]
-    struct Input;
-    unsafe impl NSObjectProtocol for Input{}
-    unsafe impl AVAssetResourceLoaderDelegate for Input{
-        #[unsafe(method(resourceLoader:shouldWaitForLoadingOfRequestedResource:))]
-        fn load(&self,_:&AVAssetResourceLoader,request:&AVAssetResourceLoadingRequest)->bool{
-            // The serial queue supplies exactly the requested span.
-            unsafe{self.serve(request).is_ok()}
-        }
+/// AVAssetReader only takes files, so the movie waits in one that goes with it.
+struct Local(PathBuf);
+impl Drop for Local {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
     }
-);
-
-impl Input {
-    unsafe fn serve(&self, r: &AVAssetResourceLoadingRequest) -> Result<(), ()> {
-        let url = r.request().URL().and_then(|u| u.absoluteString()).ok_or(())?;
-        if url.to_string() != URL {
-            return Err(());
-        }
-        let mut source = self.ivars().lock().unwrap();
-        let len = source.seek(0, 65536)?;
-        if let Some(info) = r.contentInformationRequest() {
-            info.setContentType(Some(&NSString::from_str("public.mpeg-4")));
-            info.setContentLength(len);
-            info.setByteRangeAccessSupported(true);
-        }
-        if let Some(d) = r.dataRequest() {
-            let mut at = source.seek(d.currentOffset(), 0)?;
-            let end = if d.requestsAllDataToEndOfResource() {
-                len
-            } else {
-                len.min(d.requestedOffset().saturating_add(d.requestedLength() as i64))
-            };
-            let mut buf = vec![0; 32768];
-            while at < end && !r.isCancelled() {
-                let size = buf.len().min((end - at) as usize);
-                let n = source.read(&mut buf[..size])?;
-                if n == 0 {
-                    return Err(());
-                }
-                d.respondWithData(&NSData::with_bytes(&buf[..n]));
-                at += n as i64;
+}
+impl Local {
+    fn save(source: &mut Source) -> std::io::Result<Self> {
+        use std::os::unix::fs::OpenOptionsExt;
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let name = format!("nyxr-{}-{}.mp4", std::process::id(), NEXT.fetch_add(1, Relaxed));
+        let path = std::env::temp_dir().join(name);
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path)?;
+        let local = Local(path);
+        let (mut buf, mut all) = (vec![0; 32768], 0);
+        loop {
+            let n = source.read(&mut buf).map_err(|()| std::io::ErrorKind::Other)?;
+            all += n;
+            if n == 0 {
+                return Ok(local);
             }
+            if all > MOST {
+                return Err(std::io::ErrorKind::FileTooLarge.into());
+            }
+            f.write_all(&buf[..n])?;
         }
-        if !r.isCancelled() {
-            r.finishLoading();
-        }
-        Ok(())
     }
 }
 
@@ -152,7 +129,7 @@ pub struct Movie {
     video: Retained<AVAssetTrack>,
     audio: Option<Retained<AVAssetTrack>>,
     asset: Retained<AVURLAsset>,
-    _input: Retained<Input>,
+    _file: Local,
     turn: u32,
     aspect: f32,
     pub duration: i64,
@@ -166,15 +143,14 @@ impl Movie {
         if !matches!(&h[4..], b"ftyp" | b"moov" | b"mdat" | b"wide") {
             return Err(());
         }
-        // SAFETY: the asset and its delegate outlive every reader.
+        let file = Local::save(&mut source).map_err(|_| ())?;
+        let path = NSString::from_str(file.0.to_str().ok_or(())?);
+        // SAFETY: the asset outlives every reader.
         autoreleasepool(|_| unsafe {
-            let url = NSURL::URLWithString(&NSString::from_str(URL)).ok_or(())?;
+            let url = NSURL::fileURLWithPath(&path);
             let forbid = NSNumber::new_u32(AVAssetReferenceRestrictions::ForbidAll.0 as u32);
             let options = NSDictionary::<NSString>::from_slices(&[AVURLAssetReferenceRestrictionsKey], &[&forbid]);
             let asset = AVURLAsset::initWithURL_options(AVURLAsset::alloc(), &url, Some(&options));
-            let input: Retained<Input> = msg_send![super(Input::alloc().set_ivars(Mutex::new(source))), init];
-            let queue = DispatchQueue::new("nyxr.movie", None);
-            asset.resourceLoader().setDelegate_queue(Some(ProtocolObject::from_ref(&*input)), Some(&queue));
             let tracks = asset.tracks();
             if tracks.len() > 8 {
                 return Err(());
@@ -222,7 +198,7 @@ impl Movie {
             if !(1..=86400000).contains(&duration) {
                 return Err(());
             }
-            let mut m = Self { reading: None, video, audio, asset, _input: input, turn, aspect, duration };
+            let mut m = Self { reading: None, video, audio, asset, _file: file, turn, aspect, duration };
             m.seek(0)?;
             Ok(m)
         })

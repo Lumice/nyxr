@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Videos play right in the chat, with sound, seeking, volume and a large view. Videos
+  above 1080p, and formats your system can't read, still open in another app
 - How many people are online and offline is shown under a server's name
 - One rare symbol, in the name of a channel for example, no longer keeps hundreds of font files in memory
 - A shorter README. The manual is now in `docs`

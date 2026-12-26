@@ -218,6 +218,8 @@ mod movie;
 #[cfg(any(windows, target_os = "macos", test))]
 mod movie_pixels;
 pub use movie::Movie;
+#[cfg(test)]
+mod movie_tests;
 /// Timestamps in milliseconds. Samples are stereo at 48 kHz.
 #[derive(Debug)]
 pub enum Sample {

@@ -193,6 +193,8 @@ pub struct Movie {
     audio: Option<u32>,
     ended: [bool; 2],
     size: (usize, usize),
+    /// Lines in the decoder's buffer, 1088 for a picture of 1080, and bytes in each.
+    lines: usize,
     stride: usize,
     turn: u32,
     aspect: f32,
@@ -239,6 +241,7 @@ impl Movie {
             audio: None,
             ended: [false; 2],
             size: (0, 0),
+            lines: 0,
             stride: 0,
             turn: 0,
             aspect: 1.,
@@ -302,11 +305,12 @@ impl Movie {
             }
             type SetType = unsafe extern "system" fn(P, u32, P, P) -> i32;
             ok(m.reader.at::<SetType>(7)(r, i, nil(), to.ptr()))?;
-            type Current = unsafe extern "system" fn(P, u32, *mut P) -> i32;
-            let ty = Obj::got(|p| m.reader.at::<Current>(6)(r, i, p))?;
             if video {
-                m.stride = get::<u32>(&ty, 7, &STRIDE).unwrap_or(m.size.0 as u32) as usize;
-            } else if get::<u32>(&ty, 7, &CHANNELS)? != 2 || get::<u32>(&ty, 7, &RATE)? != 48000 {
+                m.layout()?;
+                continue;
+            }
+            let ty = m.current(i)?;
+            if get::<u32>(&ty, 7, &CHANNELS)? != 2 || get::<u32>(&ty, 7, &RATE)? != 48000 {
                 return Err(BAD);
             }
         }
@@ -321,6 +325,22 @@ impl Movie {
         }
         m.duration = v.value / 10000;
         Ok(m)
+    }
+    unsafe fn current(&self, i: u32) -> Res<Obj> {
+        type Current = unsafe extern "system" fn(P, u32, *mut P) -> i32;
+        Obj::got(|p| self.reader.at::<Current>(6)(self.reader.ptr(), i, p))
+    }
+    /// How the decoder lays pictures out, which it may only know after the first one.
+    unsafe fn layout(&mut self) -> Res<()> {
+        let ty = self.current(self.video)?;
+        let pair = get::<u64>(&ty, 8, &SIZE)?;
+        let (w, h) = ((pair >> 32) as usize, pair as u32 as usize);
+        if w < self.size.0 || h < self.size.1 || w > 4096 || h > 4096 {
+            return Err(BAD);
+        }
+        self.lines = h;
+        self.stride = get::<u32>(&ty, 7, &STRIDE).unwrap_or(w as u32) as usize;
+        Ok(())
     }
     pub fn seek(&mut self, ms: i64) -> Result<(), ()> {
         type Position = unsafe extern "system" fn(P, *const GUID, *const Variant) -> i32;
@@ -340,7 +360,11 @@ impl Movie {
             ok(self.reader.at::<Read>(9)(self.reader.ptr(), ANY, 0, &mut i, &mut flags, &mut time, &mut raw))?;
             let sample = Obj::take(raw);
             let video = i == self.video;
-            if flags & 0x31 != 0 || !video && Some(i) != self.audio {
+            // MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED
+            if flags & 0x20 != 0 && video {
+                self.layout()?;
+            }
+            if flags & 0x11 != 0 || !video && Some(i) != self.audio {
                 return Err(BAD);
             }
             if flags & 2 != 0 {
@@ -362,7 +386,7 @@ impl Movie {
                 let slice = std::slice::from_raw_parts(data, n as usize);
                 if video {
                     let pitch = self.stride;
-                    let at = pitch.checked_mul(self.size.1).ok_or(BAD)?;
+                    let at = pitch.checked_mul(self.lines).ok_or(BAD)?;
                     let uv = slice.get(at..).ok_or(BAD)?;
                     nv12(pic, self.size, (slice, pitch), (uv, pitch), self.turn).ok_or(BAD)?;
                     Ok(Sample::Video(time / 10000, self.aspect))

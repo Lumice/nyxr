@@ -25,7 +25,7 @@ It uses these programs when you have them:
 | Program | For |
 | --- | --- |
 | `notify-send` | Notifications |
-| `mpv` | Videos |
+| `mpv` | Videos that nyxr can't play itself |
 | `kdialog` or `zenity` | Attaching and saving files |
 | `wl-clipboard` | Keeping what you copied after nyxr is closed |
 
@@ -48,8 +48,8 @@ What is different from Linux:
   `%LOCALAPPDATA%\nyxr`. Where these pages say `~/.config/nyxr`, read the first.
 - nyxr sends VP8 and can show VP8 and H.264. On Windows N, install the Media
   Feature Pack under Optional features and restart Windows to watch H.264.
-- It needs none of the programs above. Only `mpv` is still used for videos when it
-  is in your `PATH`.
+- It needs none of the programs above. Only `mpv` is still used, when it is in your
+  `PATH`, for videos that nyxr can't play itself.
 - The themes use fonts that come with Windows, Segoe UI and Consolas, unless you
   install the ones they name. Emoji look the way Windows draws them, but flat.
 - While a notification is on screen there is an icon next to the clock. A click on
@@ -77,8 +77,8 @@ What is different from Linux:
 - Settings, themes and the session are in `~/Library/Application Support/nyxr`,
   pictures in `~/Library/Caches/nyxr`. Where these pages say `~/.config/nyxr`, read
   the first.
-- It needs none of the programs above. Only `mpv` is still used for videos when it
-  is installed. Opus is inside the app.
+- It needs none of the programs above. Only `mpv` is still used, when it is
+  installed, for videos that nyxr can't play itself. Opus is inside the app.
 - Sharing a screen or window needs macOS 12.3 or later, and goes without its sound.
   From macOS 14 the system's own picker asks what to share.
 - nyxr tells you about a new version but doesn't install it: download it and replace
