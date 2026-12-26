@@ -103,6 +103,8 @@ theme dusk
 shot composing-tone-dusk.png
 key esc
 type :wave
+# The local server also has a custom wave. Choose the Unicode one.
+key down
 key tab
 key enter
 wait 500
