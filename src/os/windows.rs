@@ -32,6 +32,13 @@ pub const NAME: &str = "Windows";
 /// dialogs, which run on them, need more than we do.
 pub const STACK: usize = 2 << 20;
 
+pub fn reduced_motion() -> Option<bool> {
+    let mut enabled = 0i32;
+    // SAFETY: this query writes one BOOL into enabled.
+    let ok = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut enabled).cast(), 0) };
+    (ok != 0).then_some(enabled == 0)
+}
+
 /// Text the way Windows wants it.
 pub fn wide(s: impl AsRef<OsStr>) -> Vec<u16> {
     s.as_ref().encode_wide().chain([0]).collect()

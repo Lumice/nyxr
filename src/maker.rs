@@ -245,6 +245,7 @@ impl App {
     /// A theme with its fonts replaced by those that are installed.
     pub fn dress(&self, mut t: Theme) -> Theme {
         t.fonts = self.fitting(&t.fonts);
+        t.saturate(self.cfg.display.saturation);
         t
     }
 
@@ -276,7 +277,8 @@ impl App {
 
     fn try_theme(&mut self) {
         let Some(m) = self.maker() else { return };
-        let t = Theme { fonts: m.fonts.clone(), ..m.theme() };
+        let mut t = Theme { fonts: m.fonts.clone(), ..m.theme() };
+        t.saturate(self.cfg.display.saturation);
         self.theme = Rc::new(t);
         self.trying = true;
         self.lay.clear();

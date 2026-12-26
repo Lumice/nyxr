@@ -48,7 +48,15 @@ check settings
 move 600 400
 wheel -2000
 wait 100
-press Flip(Smooth
+press Flip(Reduce(Off
+press Flip(Reduce(System
+press Flip(Reduce(On
+wait 300
+shot reduced-wired.png
+theme page
+wait 200
+shot reduced-page.png
+theme wired
 wait 300
 moving off
 key esc

@@ -33,6 +33,14 @@ fn light(c: Color) -> f32 {
     0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
+/// Mix towards a grey of equal luminance, keeping transparency.
+pub fn saturate(c: Color, percent: i32) -> Color {
+    let y = light(c);
+    let grey = if y <= 0.0031308 { 12.92 * y } else { 1.055 * y.powf(1.0 / 2.4) - 0.055 };
+    let rgb = mix(join([grey * 255.0; 3]), c, percent as f32 / 100.0);
+    (c & 0xff00_0000) | (rgb & 0x00ff_ffff)
+}
+
 /// From 1, the same, to 21, black on white. As in WCAG.
 pub fn contrast(a: Color, b: Color) -> f32 {
     let (a, b) = (light(a), light(b));

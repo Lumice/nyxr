@@ -2698,7 +2698,7 @@ impl App {
                 out.push(Part { r: ar, k: Pk::Avatar(Box::new(m.author.clone())), act: who.clone() });
             }
             let (name, col) = if f & display::SAMPLE != 0 {
-                (m.author.display().to_string(), Some(c.accent))
+                (m.author.display().to_string(), Some(t.original_colours().accent))
             } else if m.webhook_id != 0 {
                 (m.author.display().to_string(), None)
             } else {

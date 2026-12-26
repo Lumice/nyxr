@@ -118,7 +118,11 @@ pub fn screen_sound(
 #[cfg(target_os = "linux")]
 mod capture;
 #[cfg(target_os = "linux")]
-pub use capture::capture;
+pub use capture::{capture, reduced_motion};
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+pub fn reduced_motion() -> Option<bool> {
+    None
+}
 
 /// SAFETY: `T` must be the function pointer type of `name` in the library.
 pub unsafe fn find<T: Copy>(lib: *mut std::ffi::c_void, name: &str) -> Result<T, String> {

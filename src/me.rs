@@ -65,7 +65,7 @@ pub enum Flip {
     Lift,
     Icons,
     QuickReactions,
-    Smooth,
+    Reduce(crate::motion::Reduce),
     Streamer,
     Push,
     CallSounds,
@@ -375,11 +375,7 @@ impl App {
 
     pub fn flip(&mut self, f: Flip) {
         match f {
-            Flip::Chat(change) => {
-                self.cfg.display.change(change);
-                self.sel = None;
-                self.lay.clear();
-            }
+            Flip::Chat(change) => self.chat_change(change),
             Flip::Animate => {
                 self.cfg.animate = !self.cfg.animate;
                 self.imgs.clear();
@@ -397,7 +393,7 @@ impl App {
             }
             Flip::Icons => self.cfg.icons = !self.cfg.icons,
             Flip::QuickReactions => self.cfg.quick_reactions = !self.cfg.quick_reactions,
-            Flip::Smooth => self.cfg.smooth = !self.cfg.smooth,
+            Flip::Reduce(choice) => self.set_motion(choice),
             Flip::Streamer => {
                 self.cfg.streamer = !self.cfg.streamer;
                 self.offer();
@@ -538,7 +534,18 @@ impl App {
                     });
                 }
                 v.push(head("Movement"));
-                v.push(switch("Glide instead of jumping", self.cfg.smooth, Act::Flip(Flip::Smooth)));
+                use crate::motion::Reduce;
+                let reduce = |v| Act::Flip(Flip::Reduce(v));
+                v.push(Line {
+                    text: "Reduce motion".into(),
+                    acts: vec![
+                        ("As the system", reduce(Reduce::System)),
+                        ("On", reduce(Reduce::On)),
+                        ("Off", reduce(Reduce::Off)),
+                    ],
+                    chosen: Some(self.cfg.reduce as usize),
+                    ..Default::default()
+                });
                 v.push(switch("Play GIFs, stickers and moving emoji", self.cfg.animate, Act::Flip(Flip::Animate)));
             }
             Page::Alerts => {

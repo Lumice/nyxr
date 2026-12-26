@@ -93,6 +93,7 @@ pub fn run(link: String) {
     crate::net::spawn("prune", crate::images::prune_disk);
     crate::os::hear_clicks(net.tx.clone());
     let mut app = App::new(net, cfg, 1.0);
+    app.ask_motion();
     app.updates = crate::updates::Updates::start(app.cfg.auto_update);
     let mut w = Win {
         app,
