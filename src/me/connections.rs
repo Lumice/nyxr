@@ -87,7 +87,11 @@ impl App {
                     rows.push(row);
                 }
                 if list.len() < 20 {
-                    rows.push(crate::admin::heading("To add an account, open Settings then Connections on Fluxer."));
+                    rows.push(Line {
+                        text: "In Fluxer, open Settings then Connections.".into(),
+                        col: Some(self.theme.colors.muted),
+                        ..Default::default()
+                    });
                 }
                 ""
             }

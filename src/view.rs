@@ -151,6 +151,8 @@ impl Cache {
 #[derive(Clone, Copy, PartialEq)]
 pub enum Face {
     Ui,
+    /// Keep the port or selection at the end of long device names.
+    Device,
     Small,
     Name,
     Big,
@@ -169,7 +171,7 @@ impl Face {
         let follows = matches!(self, Face::Msg | Face::MsgName | Face::MsgSmall | Face::MsgTag);
         let scale = if follows { scale * text } else { scale };
         let (f, s, b) = match self {
-            Face::Ui | Face::Msg => (&t.fonts.ui, t.fonts.size, false),
+            Face::Ui | Face::Device | Face::Msg => (&t.fonts.ui, t.fonts.size, false),
             Face::Tag | Face::MsgTag => (&t.fonts.ui, (t.fonts.size * 0.72).round(), true),
             Face::Small | Face::MsgSmall => (&t.fonts.ui, (t.fonts.size * 0.82).round(), false),
             Face::Name | Face::MsgName => (&t.fonts.names, t.fonts.name_size, t.shape.bold_names),
@@ -261,7 +263,7 @@ impl App {
             _ => (fam, size, bold),
         };
         let low = self.fonts.cap(lf, ls, lb) / 2;
-        self.fonts.text(cv, s, x, cy, low, w, fam, size, bold, c)
+        self.fonts.text(cv, s, x, cy, low, w, fam, size, bold, c, f == Face::Device)
     }
 
     /// The sign of a channel in the middle of its column, which is `r`.
@@ -282,7 +284,7 @@ impl App {
         let t = self.theme.clone();
         let (fam, size, bold) = f.get(&t, self.scale, self.cfg.size(Sz::Text));
         let low = self.fonts.cap(fam, size, bold) / 2;
-        self.fonts.text(cv, s, r.x + (r.w - w) / 2, r.y + r.h / 2, low, r.w, fam, size, bold, c);
+        self.fonts.text(cv, s, r.x + (r.w - w) / 2, r.y + r.h / 2, low, r.w, fam, size, bold, c, false);
     }
 
     /// Lights up something that is filled already.
@@ -1707,6 +1709,12 @@ impl App {
             let i = log.msgs.iter().position(|m| m.id == was)?;
             Some((i + 1..log.msgs.len()).map(|k| a.height(&log, k, area.w)).sum())
         });
+        let bottom = area.bottom() - pad - foot + log.scroll as i32;
+        self.new_seen(&mut log, area, bottom);
+        // Keep the bottom anchored and scroll posts under the edge of the banner.
+        let inset = self.new_bar(cv, &log, area);
+        self.area_msgs = Rect { y: area.y + inset, h: area.h - inset, ..area };
+        cv.push_clip(self.area_msgs);
         let down = foot - self.motion.rise as i32;
         let mut y = area.bottom() - pad - down + log.scroll as i32;
         let mut top_seen = log.msgs.is_empty();
@@ -1716,6 +1724,7 @@ impl App {
         for i in (0..log.msgs.len()).rev() {
             let h = self.height(&log, i, area.w);
             y -= h;
+            // The reading position must not move when the unread banner appears.
             if y < area.bottom() && y + h > area.y {
                 if log.scroll > 0.0 && self.motion.rise == 0.0 {
                     log.anchor = Some((log.msgs[i].id, y - area.y, log.scroll));
@@ -1723,6 +1732,8 @@ impl App {
                 if !still {
                     reading = Some((log.msgs[i].id, y - area.y));
                 }
+            }
+            if y < area.bottom() && y + h > self.area_msgs.y {
                 self.layout(&log, i, area.w);
                 let r = Rect::new(area.x, y, area.w, h);
                 if self.message_view(cv, &log.msgs[i], r, &t) {
@@ -1743,8 +1754,6 @@ impl App {
             let at = self.message_bar(cv, &log.msgs[i], r, &t);
             self.bar = Some((log.msgs[i].id, log.scroll, at));
         }
-        let bottom = area.bottom() - pad - foot + log.scroll as i32;
-        self.new_seen(&mut log, area, bottom);
         let fy = area.bottom() - pad - down + log.scroll as i32 + self.px(6.0);
         self.pending_view(cv, chan, area.x + self.px(TEXT), fy, area.w - self.px(TEXT + EDGE));
         let need = top_seen && log.more && !log.loading && log.error.is_none();
@@ -1754,7 +1763,7 @@ impl App {
             let w = self.px(210.0).min(area.w);
             let h = self.px(32.0);
             let y = match at {
-                At::Before(_) => area.y + self.px(8.0),
+                At::Before(_) => self.area_msgs.y + self.px(8.0),
                 At::After(_) => area.bottom() - h - self.px(8.0),
                 _ => area.y + (area.h - h) / 2,
             };
@@ -1776,7 +1785,8 @@ impl App {
             self.button(cv, r, "Jump to latest", Act::Bottom, false);
         }
         self.chat_fade(cv, area);
-        self.new_bar(cv, &log, area);
+        // Repaint the banner too when a scroll reaches the first unread post.
+        self.area_msgs = area;
         cv.clip = old;
         self.logs.insert(chan, log);
         if need && oldest != 0 {
@@ -1803,12 +1813,12 @@ impl App {
     }
 
     /// Says how much is new further up, and leads there.
-    fn new_bar(&mut self, cv: &mut Canvas, log: &Log, area: Rect) {
+    fn new_bar(&mut self, cv: &mut Canvas, log: &Log, area: Rect) -> i32 {
         if log.told || log.mark == 0 {
-            return;
+            return 0;
         }
         let mut news = log.msgs.iter().filter(|m| m.id > log.mark);
-        let Some(first) = news.next() else { return };
+        let Some(first) = news.next() else { return 0 };
         let n = 1 + news.count();
         let whole = first.id != log.msgs[0].id || !log.more;
         let over = if log.newer { "More than " } else { "" };
@@ -1825,9 +1835,12 @@ impl App {
         let t = self.theme.clone();
         let c = &t.colors;
         let w = (self.tw(&s, Face::Ui) + self.px(36.0)).min(area.w - self.px(16.0));
-        let r = Rect::new(area.x + (area.w - w) / 2, area.y + self.px(8.0), w, self.px(32.0));
+        let pad = self.px(4.0).min((area.h - self.px(64.0)).max(0) / 2);
+        let h = self.px(32.0).min(area.h / 2);
+        let r = Rect::new(area.x + (area.w - w) / 2, area.y + pad, w, h);
         cv.boxed(r, self.px(t.shape.radius as f32), self.px(1.0), c.danger, c.raised);
         self.button(cv, r, &s, Act::ToNew(to), false);
+        h + 2 * pad
     }
 
     /// Draws a message. Says whether the pointer is on it.
@@ -3475,7 +3488,8 @@ impl App {
         let edge = self.px(3.0);
         // Leave the name, tabs and first lines in view on a short screen.
         let bh = if s.full {
-            let room = (self.size.1 - self.px(300.0)).clamp(self.px(84.0), self.px(230.0));
+            let write = if self.can_write_card(user) { self.card_field_height() } else { 0 };
+            let room = (self.size.1 - self.px(300.0) - write).clamp(self.px(48.0), self.px(230.0));
             (w * 2 / 5).min(room)
         } else {
             self.px(96.0)
@@ -3760,8 +3774,7 @@ impl App {
         let y = y + self.px(8.0);
         let buttons = self.px(if s.full { 56.0 } else { 52.0 });
         let quick = self.can_write_card(user);
-        // Two lines to write in, or one in a short window so the tabs stay whole.
-        let write = self.px(if sh < self.px(480.0) { 48.0 } else { 60.0 });
+        let write = self.card_field_height() + m;
         let foot = buttons + if quick { write } else { 0 };
         let (at, full) = (s.at, s.full);
         // A page has a steady height, so switching tabs doesn't move it.
@@ -3817,7 +3830,8 @@ impl App {
             acts.push(("Edit profile", Act::Settings(crate::me::Page::Profile)));
         } else {
             if quick {
-                let field = Rect::new(r.x + 2 * m, r.bottom() - foot + m, r.w - 4 * m, foot - buttons - m);
+                let pad = self.px(if s.full { 24.0 } else { 16.0 });
+                let field = Rect::new(r.x + pad, r.bottom() - foot + m, r.w - 2 * pad, write - m);
                 self.card_field(cv, s, field);
             }
             acts.push(("Open chat", Act::Message(user)));
@@ -3907,13 +3921,8 @@ impl App {
         for (s, _) in &items {
             w = w.max(self.tw(s, Face::Ui) + self.px(34.0));
         }
-        let tall = |a: &Act| match a {
-            Act::Volume(_) => volume,
-            Act::Block => rh / 3,
-            _ => rh,
-        };
         if sliders > 0 {
-            w = w.max(self.px(220.0));
+            w = w.max(self.px(230.0));
         }
         // Confirmations often name both a source and a destination.
         let asks = items.len() == 2 && matches!(items[1].1, Act::Close);
@@ -3921,6 +3930,20 @@ impl App {
             w = w.min(self.px(360.0));
         }
         let w = w.min(self.size.0 - 2 * p);
+        let room = w - 2 * p - self.px(16.0);
+        let split = if asks && self.size.1 >= 3 * rh + 4 * p && self.tw(&items[0].0, Face::Ui) > room {
+            let question = &items[0].0;
+            question.match_indices(' ').min_by_key(|(i, _)| i.abs_diff(question.len() / 2)).map(|(i, _)| i)
+        } else {
+            None
+        };
+        let tall = |a: &Act| match a {
+            Act::Volume(_) => volume,
+            Act::Block => rh / 3,
+            Act::Close => rh,
+            _ if split.is_some() => 2 * rh,
+            _ => rh,
+        };
         let total = items.iter().map(|(_, a)| tall(a)).sum::<i32>();
         let h = (total + 2 * p).min(self.size.1 - 2 * p);
         let r = Rect::new(x.min(self.size.0 - w - p).max(0), y.min(self.size.1 - h - p).max(0), w, h);
@@ -3951,7 +3974,11 @@ impl App {
             if hot {
                 cv.rrect(row, self.px(t.shape.radius as f32), c.selected);
             }
-            let danger = asks && i == 0 || menu::danger(a) || matches!(a, Act::Report(_));
+            let danger = if matches!(items.last(), Some((_, Act::Close))) {
+                i + 2 == items.len()
+            } else {
+                menu::danger(a) || matches!(a, Act::Report(_))
+            };
             let col = if hot {
                 c.selected_text
             } else if danger {
@@ -3960,7 +3987,15 @@ impl App {
                 c.text
             };
             let s = if let Act::LocalMute(u) = a { self.local_label(*u) } else { s };
-            self.txt(cv, s, row.x + self.px(10.0), row.y + rh / 2, row.w - self.px(16.0), Face::Ui, col);
+            let face = if matches!(a, Act::Device(_)) { Face::Device } else { Face::Ui };
+            let x = row.x + self.px(10.0);
+            let cy = row.y + rh / 2;
+            if let Some(at) = split.filter(|_| i == 0) {
+                self.txt(cv, &s[..at], x, cy, room, face, col);
+                self.txt(cv, &s[at + 1..], x, cy + rh, room, face, col);
+            } else {
+                self.txt(cv, s, x, cy, room, face, col);
+            }
             self.on(seen, a.clone());
         }
         cv.clip = old;

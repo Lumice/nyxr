@@ -415,8 +415,6 @@ mod tests {
             for col in [c.accent, c.link, c.mention, c.danger] {
                 assert!(tint::least(col, &on) >= 4.5, "{n}: {col:x}");
             }
-            let dim = tint::mix(c.muted, c.sidebar, 0.35);
-            assert!(tint::contrast(dim, c.sidebar) >= 3.0, "{n}: muted channel");
             assert!(tint::least(c.faint, &on) >= 3.0, "{n}: hint");
             assert!(tint::contrast(c.code_comment, tint::over(c.code_bg, c.hover)) >= 4.5, "{n}: comment");
         }
@@ -454,5 +452,28 @@ mod tests {
         assert!(parse("x", "[colors]\naccnt = \"#ffffff\"").is_err());
         assert!(parse("x", "[colors]\naccent = \"red\"").is_err());
         assert!(parse("x", "base = \"nope\"").is_err());
+    }
+
+    #[test]
+    fn muted_channels_and_hints_stay_readable() {
+        for (n, src) in BUILTIN {
+            let c = parse(n, src).unwrap().colors;
+            let dim = tint::mix(c.muted, c.sidebar, 0.35);
+            let ratio = tint::contrast(dim, c.sidebar);
+            assert!(ratio >= 3.0 && ratio < tint::contrast(c.muted, c.sidebar), "{n}: muted channel {ratio}");
+            assert!(tint::least(c.faint, &[c.bg, c.sidebar, c.raised, c.input]) >= 3.0, "{n}: hint");
+        }
+    }
+
+    #[test]
+    fn serif_themes_use_book_faces_before_heavy_or_narrow_fallbacks() {
+        let fonts = crate::text::Fonts::new();
+        if fonts.families().any(|name| name == "Source Serif Pro") {
+            for name in ["porcelain", "orchard"] {
+                let t = load(name).unwrap();
+                assert_ne!(fonts.pick(&t.fonts.names), "DejaVu Serif", "{name}");
+            }
+            assert_ne!(fonts.pick(&load("kiln").unwrap().fonts.ui), "Liberation Serif");
+        }
     }
 }

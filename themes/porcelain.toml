@@ -33,7 +33,7 @@ avatars = ["#144391", "#8c3119", "#155a75", "#2d4d69", "#3d348c", "#006554"]
 
 [fonts]
 ui = "Source Sans 3, Segoe UI, Noto Sans, Liberation Sans"
-names = "Baskerville, Georgia, Noto Serif, DejaVu Serif"
+names = "Baskerville, Georgia, Source Serif 4, Source Serif Pro, Noto Serif, DejaVu Serif"
 code = "IBM Plex Mono, Menlo, Consolas, DejaVu Sans Mono"
 size = 15.0
 name_size = 16.0

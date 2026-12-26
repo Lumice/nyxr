@@ -152,7 +152,7 @@ impl App {
         let size = t.fonts.name_size.min(15.0) * self.scale;
         let bold = t.shape.bold_names;
         let low = self.fonts.cap(&t.fonts.names, size, bold) / 2;
-        self.fonts.text(cv, &t.name, x, mid - d / 2, low, right - x, &t.fonts.names, size, bold, c.bright);
+        self.fonts.text(cv, &t.name, x, mid - d / 2, low, right - x, &t.fonts.names, size, bold, c.bright, false);
         let y = mid + gap;
         cv.fill(Rect::new(x, y, (right - x) * 2 / 3, 3 * one), c.text);
         cv.fill(Rect::new(x, y + gap + one, (right - x) / 3, 3 * one), c.muted);

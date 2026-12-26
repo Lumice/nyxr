@@ -597,7 +597,7 @@ impl App {
         let (hint, label, act) = match p.tab {
             Tab::Join => ("Invite link or code", "Preview", Do::Preview),
             Tab::Create => ("Server name", "Create", Do::Create),
-            Tab::Discover => ("Search public servers", "Search", Do::Search),
+            Tab::Discover => ("Public servers", "Search", Do::Search),
         };
         area.y += gap;
         area.h -= gap;

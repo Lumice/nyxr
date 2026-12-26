@@ -1227,7 +1227,8 @@ impl App {
             let room = right - x - pad / 2;
             let name =
                 if shortcut { (area.w / 2).min(room - pad - self.tw(sub, Face::Small)).max(room / 3) } else { room };
-            let tw = self.txt(cv, &l.text, x, mid, name, Face::Ui, col);
+            let face = if matches!(l.main, Some(Act::Device(_))) { Face::Device } else { Face::Ui };
+            let tw = self.txt(cv, &l.text, x, mid, name, face, col);
             let sx = x + if shortcut { name } else { tw } + pad;
             if !sub.is_empty() && right - sx > self.px(40.0) {
                 self.txt(cv, sub, sx, mid, right - sx - pad / 2, Face::Small, c.muted);

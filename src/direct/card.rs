@@ -40,6 +40,11 @@ impl App {
         !self.cfg.streamer && user != 0 && user != self.d.me.id && !self.d.blocked(user) && !self.net.http.dms_disabled
     }
 
+    /// Two complete lines and an inset on either side.
+    pub(crate) fn card_field_height(&self) -> i32 {
+        (self.theme.fonts.size * self.scale * 2.5).ceil() as i32 + 2 * self.px(8.0)
+    }
+
     pub fn card_field(&mut self, cv: &mut Canvas, s: &mut Sheet, r: Rect) {
         let q = s.quick.get_or_insert_with(|| Box::new(Quick::new(self)));
         let t = self.theme.clone();
@@ -55,7 +60,8 @@ impl App {
         };
         let w = self.tw(label, Face::Ui) + 2 * pad;
         let field = Rect { w: r.w - w - pad, ..r };
-        let button = Rect::new(r.right() - w, r.y + pad, w, r.h - 2 * pad);
+        let h = self.px(32.0).min(r.h);
+        let button = Rect::new(r.right() - w, r.y + (r.h - h) / 2, w, h);
         let ready = q.sending.is_none();
         let empty = q.ed.with_buffer(|b| b.lines.len() == 1 && b.lines[0].text().is_empty());
         cv.boxed(field, self.px(t.shape.radius as f32), self.px(1.0), c.border, c.input);
