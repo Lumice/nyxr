@@ -173,6 +173,8 @@ pub struct Channel {
     /// 0 latest activity, 1 newest post.
     #[serde(deserialize_with = "nul")]
     pub default_sort_order: u32,
+    #[serde(deserialize_with = "oid")]
+    pub default_forum_layout: u64,
     #[serde(deserialize_with = "nul")]
     pub default_tag_setting: String,
 }
@@ -180,6 +182,8 @@ pub struct Channel {
 #[derive(Deserialize, Clone, Default)]
 #[serde(default)]
 pub struct ThreadMeta {
+    #[serde(deserialize_with = "oid")]
+    pub auto_archive_duration: u64,
     pub archived: bool,
     pub locked: bool,
     #[serde(deserialize_with = "nul")]
@@ -309,13 +313,15 @@ pub struct GuildProps {
     pub owner_id: Id,
     /// 0 for all messages, 1 for only mentions.
     pub default_message_notifications: Option<i32>,
-    #[serde(deserialize_with = "nul")]
-    pub features: Vec<String>,
+    pub features: Option<Vec<String>>,
 }
 impl GuildProps {
     /// Servers that notify only for mentions, whatever they chose.
     pub fn large(&self) -> bool {
-        self.features.iter().any(|f| f == "LARGE_GUILD_OVERRIDE" || f == "VERY_LARGE_GUILD")
+        self.features.iter().flatten().any(|f| f == "LARGE_GUILD_OVERRIDE" || f == "VERY_LARGE_GUILD")
+    }
+    pub fn member_dms_disabled(&self) -> Option<bool> {
+        self.features.as_ref().map(|v| v.iter().any(|f| f == "MEMBER_DMS_DISABLED"))
     }
 }
 
@@ -639,6 +645,10 @@ pub struct Settings {
     /// Servers whose members can't start a direct message.
     #[serde(deserialize_with = "ids")]
     pub restricted_guilds: Vec<Id>,
+    #[serde(deserialize_with = "ids")]
+    pub bot_restricted_guilds: Vec<Id>,
+    #[serde(deserialize_with = "crate::reply::flags")]
+    pub group_dm_add_permission_flags: Option<u8>,
     /// Sites that open without a question.
     #[serde(deserialize_with = "nul")]
     pub trusted_domains: Vec<String>,
@@ -758,6 +768,8 @@ pub struct VoiceState {
     pub self_mute: bool,
     pub self_deaf: bool,
     pub self_stream: bool,
+    #[serde(deserialize_with = "nul")]
+    pub viewer_stream_keys: Vec<String>,
     #[serde(deserialize_with = "nul")]
     pub self_video: bool,
     /// These two together say what someone does in a stage, see `part`.
@@ -1117,6 +1129,8 @@ pub struct ThreadPerson {
 
 #[derive(Default)]
 pub struct Guild {
+    pub member_dms_disabled: bool,
+    pub features: Vec<String>,
     pub nsfw: bool,
     pub id: Id,
     pub owner: Id,

@@ -1,0 +1,37 @@
+size 1100 460
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type general night
+key enter
+wait 900
+type half a thought
+key alt+down
+wait 500
+where next
+key alt+up
+wait 400
+where previous
+text back
+key shift+alt+down
+wait 500
+where unread
+check unread
+shot moving-wired.png
+key ctrl+alt+down
+wait 500
+where server
+key ctrl+alt+up
+wait 500
+where returned
+theme dusk
+key shift+alt+up
+wait 500
+check earlier
+shot moving-dusk.png
+theme page
+key alt+down
+wait 500
+check later
+shot moving-page.png

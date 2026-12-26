@@ -21,6 +21,12 @@ EXPECT = {
                  r'POST /channels/\d+/messages .*"content": "bring the key"', r'log where private: Juniper', r'log composer invalid: "/msg @not-a-person a private note"'],
     "bookmarks": [r'POST /users/@me/saved-messages .*"channel_id": "\d+", "message_id": "\d+"', r'GET /users/@me/favorites .*"cursor": "next\+page"',
                   r'log where bookmarked: general', r'DELETE /users/@me/saved-messages/\d+ ', r'DELETE /users/@me/favorites/\d+ '],
+    "privacy": [r'PATCH /users/@me/settings \{"group_dm_add_permission_flags": 16\}', r'PATCH /users/@me/settings \{"bot_restricted_guilds": \["\d+"\]\}',
+                r'PATCH /users/@me/settings \{"restricted_guilds": \["\d+"\]\}', r'PATCH /users/@me/settings \{"bot_restricted_guilds": \[\]\}',
+                r'PATCH /users/@me/settings \{"restricted_guilds": \[\]\}'],
+    "authorized-apps": [r'GET /oauth2/@me/authorizations .*"remaining": 2', r'POST /oauth2/@me/authorizations/revoke \{"application_ids": \["42"\]\}',
+                        r'GET /oauth2/@me/authorizations .*"remaining": 1', r'POST /oauth2/@me/authorizations/revoke \{"application_ids": \["43"\]\}',
+                        r'GET /oauth2/@me/authorizations .*"remaining": 0'],
     "age": [r'PATCH /channels/\d+ .*"nsfw_override": true', r'log where accepted: general', r'PATCH /channels/\d+ .*"nsfw_override": null'],
     "status": [r'PATCH /users/@me/settings .*"status": "dnd", "status_resets_at": "20.*"status_resets_to": "online"',
                r'PATCH /users/@me/settings .*"emoji_id": "5004".*"expires_at": "20.*"text": "watching"',
@@ -31,7 +37,7 @@ EXPECT = {
     "external": [r"opened .*/files/test.mp4"],
     "movie": [r"GET /files/test.mp4 .*bytes=0-", r"GET /files/test.mp4 .*bytes=16384-"],
     "audio": [r'GET /files/voice.wav', r'GET /files/test.wav', r'log audio halfway: [345] / 6',
-              r'log audio switched: [01] / 6', r'log audio gone: idle', r'opened .*/files/other.flac'],
+              r'log audio resumed: [345] / 6', r'log audio switched: [01] / 6', r'log audio gone: idle', r'opened .*/files/other.flac'],
     "keyboard": [r'log target login: Some\(\(Login', r'log target code: Some\(\(CopyText', r'copied "WXYZ-1234"',
                  r'log target start: Some\(\(View\(Favs', r'log target direct: Some\(\(View\(Dms', r'log where direct: .+',
                  r'log target older: .*MsgMenu', r'log target menu: Some\(\(Reply', r'log target forward: Some\(\(Forward',
@@ -80,6 +86,11 @@ EXPECT = {
     "selecting": [r'copied "Okonkwo: .*You: some code', r'copied "code"', r'copied "some code and plain words"', r'log scrolled: \d+ messages, scroll [1-9]\d\d'],
     "leaving": [r'POST /auth/logout ', r'log session before: there, pictures there, goes on', r'log session unheard: gone, pictures gone, goes on',
                 r'log session after: gone, pictures gone, ends'],
+    "shortcuts": [r'log composer closed: "back in chat"'],
+    "travel": [r'log restored: \d+ messages, scroll [1-9]\d+', r'log where forwarded: off-topic', r'GET /channels/\d+/messages .*"around"'],
+    "palette": [r'log where previous: general', r'log where direct: Mira'],
+    "moving": [r'log where next: off-topic', r'log where previous: general', r'log composer back: "half a thought"',
+               r'log where unread: relay', r'log where server: (welcome|Mira)', r'log where returned: relay'],
     "returning": [r'log where new: welcome', r'log where chosen: logs', r'log where away: Mira', r'log where back: logs',
                   r'log strangers asked again: 0', r'log strangers back: 0'],
     "strangers": [r'log lit first: (?!.*(logs|off-topic)).*antennas.*news', r'log lit later: (?!.*logs).*news.*off-topic', r'log typing now: Ines, Rafael, Mira, Theo', r'WS 8 .*"user_ids": \["\d+"\]'],
@@ -88,6 +99,13 @@ EXPECT = {
               r'log volumes held: now \{1001: [3-5]\d\}, saved \{\}', r'log volumes loud: now \{1001: 200\}, saved \{1001: 200\}',
               r'log volumes normal: now \{\}, saved \{\}', r'log volumes silent: now \{1001: 0\}, saved \{1001: 0\}',
               r'WS 4 .*"channel_id": null', r'RTC /rtc .*access_token', r'POST /channels/\d+/call/ring ', r'POST /channels/\d+/call/stop-ringing '],
+    "ringing": [r'POST /channels/\d+/call/ring .*"recipients": \["1001"\]',
+                r'POST /channels/\d+/call/ring .*"recipients": \["1005", "1006"\]',
+                r'POST /channels/\d+/call/stop-ringing .*"recipients": \["1005"\]',
+                r'POST /channels/\d+/call/ring .*"recipients": \["1005"\]',
+                r'POST /channels/\d+/call/stop-ringing .*"recipients": \["1006", "1005"\]',
+                r'log cues outgoing: .*Ring'],
+    "call-grid": [r'log feeds voices: \[\]', r'log tiles mixed: 5', r'log feeds mixed: \[0, 0, 0, 0\]'],
     "cameras": [r'log feeds grid: \[0, 0, 0, 0\]', r'log feeds hidden: \[\]', r'log feeds resumed: \[0, 0, 0, 0\]',
                 r'log feeds focus: \[1\]', r'log feeds next: \[0, 0\]', r'log tiles direct: 1', r'log watching left: nothing',
                 r'log tiles grid: 4', r'log tiles together: 6', r'WS 4 .*"self_stream": true.*"self_video": true',
@@ -125,6 +143,9 @@ EXPECT = {
                 r'WS 14 .*"member_list_channels": \{"\d+": \[\[0, 99\], \[100, 199\]\]', r'WS 14 .*"member_list_channels": \{"\d+": \[\]\}'],
     "writing": [r'POST /channels/\d+/messages .*hello \*\*there\*\* .*<@1001>', r'PATCH /channels/\d+/messages/\d+ .*to be edited now',
                 r'(PUT|DELETE) /channels/\d+/messages/\d+/reactions/', r'POST .*note\.txt', r'POST .*klipy\.com/gifs/', r'POST .*back again'],
+    "forum-upload": [r'POST /channels/\d+/attachments/abort .*job1', r'POST /channels/\d+/attachments/complete .*job2',
+                     r'POST /channels/\d+/threads .*"message": .*"upload_filename": "key0".*"upload_filename": "key1"',
+                     r'log composer retry: "Maps" .*files 2', r'log where posted: Atlas'],
     "uploads": [r'log composer waiting: .*files 2', r'POST /channels/\d+/attachments/abort .*job1',
                 r'PUT /store/2/0/11 .*1048576', r'POST /channels/\d+/attachments/complete .*job2',
                 r'POST /channels/\d+/messages .*"upload_filename": "key0".*"upload_filename": "key1"'],
@@ -149,7 +170,8 @@ EXPECT = {
               r'PUT /channels/\d+/permissions/\d+ .*"allow": "2048", "deny": "0"', r'DELETE /channels/\d+/permissions/\d+ '],
     "forums": [r'GET /channels/\d+/threads/search .*"name": "ridge"', r'POST /channels/\d+/threads .*"Hut roof".*note\.txt', r'PATCH /channels/\d+ .*"applied_tags": \["9000", "9001"\]',
                r'POST /channels/\d+/tags .*"solar"', r'PUT /channels/\d+/tags/9000 .*"moderated": true', r'POST /guilds/\d+/channels .*"trades", "type": 15'],
-    "threads": [r'WS 14 .*"thread_member_lists": \["\d+"\]', r'WS 14 .*"thread_member_lists": \[\]', r'POST /channels/\d+/messages/\d+/threads .*"Weather log"', r'PATCH /channels/\d+ .*"name": "Weather log 2"',
+    "threads": [r'PATCH /channels/\d+ .*"auto_archive_duration": 1440', r'PATCH /channels/\d+ .*"rate_limit_per_user": 15',
+                r'WS 14 .*"thread_member_lists": \["\d+"\]', r'WS 14 .*"thread_member_lists": \[\]', r'POST /channels/\d+/messages/\d+/threads .*"Weather log"', r'PATCH /channels/\d+ .*"name": "Weather log 2"',
                 r'PATCH /channels/\d+/thread-members/@me/settings .*"flags": 2', r'DELETE /channels/\d+/thread-members/@me ', r'PUT /channels/\d+/thread-members/@me ', r'DELETE /channels/\d+ ',
                 r'PATCH /channels/\d+ .*"archived": true', r'PATCH /channels/\d+ .*"archived": false', r'PATCH /channels/\d+ .*"locked": true', r'POST /channels/\d+/threads .*"type": 12'],
     "themes": [r'log theme my theme: ".*radius = 0.*, uses my theme', r'log theme moss: ".*accent = ..#8fa35f.*, uses moss', r'log theme gone: "none", uses wired',
@@ -299,7 +321,7 @@ def run(tour, binary, out, verbose=False, server_args=()):
         if tour.stem in ("drafts", "files"):
             sample_files(pathlib.Path(out or d))
         args = {"returning": ["--lose"], "first": ["--first"], "network": ["--faults"]}.get(tour.stem, [])
-        if tour.stem == "uploads":
+        if tour.stem in ("uploads", "forum-upload"):
             args = ["--uploads"]
             where = pathlib.Path(out or d)
             (where / "small.bin").write_bytes(b"note")
@@ -346,6 +368,11 @@ def run(tour, binary, out, verbose=False, server_args=()):
     sent += re.findall("^(?:copied |opened |log ).*", p.stdout, re.M)
     bad += [f"no request like {e}" for e in EXPECT.get(tour.stem, []) if not any(re.search(e, s) for s in sent)]
     bad += [f"must not be sent: {s}" for s in sent if any(re.search(n, s) for n in NEVER)]
+    if tour.stem == "authorized-apps":
+        if sum(s.startswith("POST /oauth2/@me/authorizations/revoke ") for s in sent) != 2:
+            bad.append("a cancelled revocation was submitted")
+        if sum(s.startswith("GET /oauth2/@me/authorizations ") for s in sent) != 3:
+            bad.append("unexpected app lookup, including while streaming")
     if tour.stem == "commands" and any('"content": "/msg' in s or "/bans/" in s for s in sent):
         bad.append("a private command went to chat or a cancelled ban was submitted")
     if tour.stem == "older" and sum(s.startswith("POST /search/messages ") and '"content": "weather"' in s for s in sent) != 2:

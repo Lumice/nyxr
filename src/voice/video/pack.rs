@@ -14,15 +14,12 @@ pub struct Encoder {
 }
 
 impl Encoder {
-    pub fn new(source: (i32, i32, bool)) -> Res<Self> {
+    pub fn new(source: (i32, i32, bool), quality: crate::voice::Quality) -> Res<Self> {
         let (w, h, _) = source;
         if !(1..=16384).contains(&w) || !(1..=16384).contains(&h) {
             return Err("Invalid screen size.".into());
         }
-        let factor = (1920.0 / w as f64).min(1080.0 / h as f64).min(1.0);
-        let even = |n| ((n as f64 * factor) as i32 & !1).max(2);
-        let (x, y) = (even(w), even(h));
-        Self::start(source, (x, y), 4_500_000)
+        Self::start(source, quality.fit(w, h), quality.fps, quality.bitrate)
     }
 
     #[cfg(any(windows, target_os = "macos"))]
@@ -30,11 +27,11 @@ impl Encoder {
         if !(32..=1280).contains(&w) || !(32..=720).contains(&h) || (w | h) & 1 != 0 {
             return Err("Unsupported camera size.".into());
         }
-        Self::start((w, h, cfg!(target_os = "macos")), (w, h), 1_700_000)
+        Self::start((w, h, cfg!(target_os = "macos")), (w, h), 30, 1_700_000)
     }
 
-    fn start(source: (i32, i32, bool), (x, y): (i32, i32), bitrate: u32) -> Res<Self> {
-        let config = EncoderConfig::new(x as u32, y as u32, 30, bitrate);
+    fn start(source: (i32, i32, bool), (x, y): (i32, i32), fps: u32, bitrate: u32) -> Res<Self> {
+        let config = EncoderConfig::new(x as u32, y as u32, fps, bitrate);
         Ok(Self {
             source,
             size: (x, y),
@@ -265,7 +262,7 @@ fn mac_camera_mirrors_only_the_preview() {
 #[test]
 fn a_small_copy_of_a_screen_keeps_its_colours() {
     // Red, in the order that Windows uses.
-    let mut encoder = Encoder::new((1920, 1080, true)).unwrap();
+    let mut encoder = Encoder::new((1920, 1080, true), Default::default()).unwrap();
     encoder.picture(&[0, 0, 255, 255].repeat(1920 * 1080), 1920 * 4).unwrap();
     let mut p = super::Picture::default();
     encoder.small(&mut p);

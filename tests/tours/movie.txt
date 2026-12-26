@@ -34,7 +34,37 @@ key left
 theme page
 wait 200
 shot large-page.png
+key home
+key m
+key f
+press Movie(Float
+wait 300
+check floating
+shot floating-page.png
+key ctrl+k
+type relay
+key enter
+wait 700
+theme dusk
+move 10 10
+wheel -3000
+wait 400
+check floated away
+shot floating-dusk.png
+press Movie(Large
+key k
+wait 200
+key k
 key esc
+press Movie(Stop
+key ctrl+k
+type gen
+key enter
+wait 900
+press Film(
+wait 350
+press Movie(Toggle
+theme page
 move 10 10
 shot paused-page.png
 press Movie(Toggle

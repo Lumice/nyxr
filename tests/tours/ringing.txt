@@ -1,0 +1,50 @@
+size 1160 800
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type mira
+key enter
+wait 1000
+press Call(
+wait 900
+cues outgoing
+press RingMenu(
+shot ring-direct.png
+press RingPerson(*, 1001, true)
+wait 600
+press RingMenu(
+press RingPerson(*, 1001, false)
+wait 600
+check ringing again
+press Leave
+wait 600
+type !callme
+key enter
+wait 800
+press Ignore
+wait 400
+type !missed
+key enter
+wait 1300
+check missed
+shot missed.png
+key ctrl+k
+type trip plan
+key enter
+wait 900
+press Call(
+wait 800
+theme dusk
+press RingMenu(
+shot ringing-group.png
+press RingPerson(*, 1005, true)
+wait 700
+theme page
+press RingMenu(
+check only one
+shot ringing-light.png
+press RingPerson(*, 1005, false)
+wait 600
+press Leave
+wait 600

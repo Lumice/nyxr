@@ -140,7 +140,9 @@ class Sharer(Peer):
 
         @self.lk.on("data_received")
         def _(d):
-            self.hellos.append((d.participant.identity, d.topic, json.loads(d.data)))
+            # A late data packet can outlive its sender.
+            if d.participant is not None:
+                self.hellos.append((d.participant.identity, d.topic, json.loads(d.data)))
 
         self.w, self.h = w, h
         self.film = rtc.VideoSource(self.w, self.h, is_screencast=True)
@@ -154,15 +156,20 @@ class Sharer(Peer):
         await self.lk.local_participant.publish_track(t, rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_SCREENSHARE_AUDIO))
         self.jobs = [asyncio.ensure_future(self.show()), asyncio.ensure_future(self.play())]
 
+    def send_picture(self, n, colour):
+        f = np.empty((self.h, self.w, 4), np.uint8)
+        f[:] = (*colour, 255)
+        # Something that moves, and something hard to pack.
+        f[300:340, n * 8 % 1200:][:, :40] = 255
+        f[:64] = np.random.randint(0, 255, (64, self.w, 1), np.uint8)
+        self.film.capture_frame(rtc.VideoFrame(self.w, self.h, rtc.VideoBufferType.RGBA, f.tobytes()))
+
     async def show(self):
+        # Four HD producers share this event loop with eight 10 ms audio
+        # sources. Never block the audio while making or submitting a picture.
         n = 0
         while True:
-            f = np.zeros((self.h, self.w, 4), np.uint8)
-            f[:] = (*self.colour, 255)
-            # Something that moves, and something hard to pack.
-            f[300:340, n * 8 % 1200:][:, :40] = 255
-            f[:64] = np.random.randint(0, 255, (64, self.w, 1), np.uint8)
-            self.film.capture_frame(rtc.VideoFrame(self.w, self.h, rtc.VideoBufferType.RGBA, f.tobytes()))
+            await asyncio.to_thread(self.send_picture, n, self.colour)
             n += 1
             await asyncio.sleep(1 / 30)
 
@@ -411,6 +418,19 @@ async def sending(exe, url, secret):
     left, right = share(samples[:, 0], 900), share(samples[:, 1], 1300)
     check(f"{name}: stereo, no voice in the screen", min(left, right) > 0.9, f"{left:.3f}, {right:.3f}")
     check(f"{name}: microphone stays separate", share(peer.since(time.time() - 1), 440) > 0.95)
+    n.say("lower quality")
+    await asyncio.sleep(1.5)
+    first, start = len(peer.pictures), time.monotonic()
+    await asyncio.sleep(2)
+    smaller = peer.pictures[first:]
+    check(f"{name}: live switch to 720p at up to 15 fps",
+          0 < len(smaller) <= (time.monotonic() - start) * 15 + 3 and
+          all(p[2:4] == (1280, 720) for p in smaller) and
+          all(t in tracks() and t in sharing and tracks()[t].sid == sharing[t].sid for t in (video, sound, mic)),
+          f"{len(smaller)} pictures, last {smaller[-1:]}")
+    n.say("normal quality")
+    await asyncio.sleep(1.5)
+    check(f"{name}: live switch back to 1080p", bool(peer.pictures) and peer.pictures[-1][2:4] == (1920, 1080))
     n.say("stop")
     await asyncio.sleep(2)
     after = Cost(n.p.pid)

@@ -1,0 +1,35 @@
+size 1150 740
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type general night
+key enter
+wait 700
+key ctrl+/
+wait 250
+check shortcuts
+shot shortcuts-wired.png
+type unread
+check filtered
+shot shortcuts-unread.png
+press Rebind(NextUnread
+key ctrl+j
+wait 200
+theme dusk
+key ctrl+back
+type +j
+press Rebind(NextUnread
+shot shortcuts-wait.png
+press Rebind(NextUnread
+key esc
+check remapped
+shot shortcuts-dusk.png
+theme page
+key ctrl+back
+type copy
+check fixed
+shot shortcuts-page.png
+key ctrl+/
+type back in chat
+text closed

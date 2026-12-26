@@ -39,17 +39,11 @@ pub struct Encoder {
     pts: i64,
 }
 
-fn fit(w: i32, h: i32) -> (i32, i32) {
-    let factor = (1920.0 / w as f64).min(1080.0 / h as f64).min(1.0);
-    let even = |n| ((n as f64 * factor) as i32 & !1).max(2);
-    (even(w), even(h))
-}
-
 impl Encoder {
-    pub fn new(source: (i32, i32, bool)) -> Res<Self> {
-        Self::start(source, false)
+    pub fn new(source: (i32, i32, bool), quality: crate::voice::Quality) -> Res<Self> {
+        Self::start(source, false, quality)
     }
-    fn start(source: (i32, i32, bool), camera: bool) -> Res<Self> {
+    fn start(source: (i32, i32, bool), camera: bool, quality: crate::voice::Quality) -> Res<Self> {
         let (w, h, bgr) = source;
         if !(1..=16384).contains(&w) || !(1..=16384).contains(&h) {
             return Err("Invalid screen size.".into());
@@ -59,7 +53,7 @@ impl Encoder {
         let l = library(&[&format!("libavcodec.so.{v}")], "libavcodec")?;
         let u = library(&[&format!("libavutil.so.{}", v - 2)], "libavutil")?;
         let s = library(&[&format!("libswscale.so.{}", v - 53)], "libswscale")?;
-        let size = fit(w, h);
+        let size = quality.fit(w, h);
         let (x, y) = size;
         // SAFETY: signatures from libavcodec, libavutil and libswscale. Drop owns
         // every allocation, including when a later step fails.
@@ -105,11 +99,13 @@ impl Encoder {
                 return Err("Could not make room for video.".into());
             }
             let dims = CString::new(format!("{x}x{y}")).unwrap();
+            let time = CString::new(format!("1/{}", quality.fps)).unwrap();
+            let bits = CString::new(quality.bitrate.to_string()).unwrap();
             for (k, val) in [
                 (c"video_size", &*dims),
                 (c"pixel_format", c"yuv420p"),
-                (c"time_base", c"1/30"),
-                (c"b", if camera { c"1700000" } else { c"4500000" }),
+                (c"time_base", &*time),
+                (c"b", if camera { c"1700000" } else { &*bits }),
                 (c"threads", c"1"),
                 (c"deadline", c"realtime"),
                 (c"cpu-used", c"16"),
@@ -184,7 +180,7 @@ impl Encoder {
         if !(32..=1280).contains(&w) || !(32..=720).contains(&h) || (w | h) & 1 != 0 {
             return Err("Unsupported camera size.".into());
         }
-        Self::start((w, h, false), true)
+        Self::start((w, h, false), true, Default::default())
     }
 
     pub fn convert(&mut self, pic: crate::os::CameraFrame) -> Res<()> {
@@ -301,13 +297,6 @@ mod tests {
     use super::super::{Codec, Decoder, Picture};
     use super::*;
 
-    #[test]
-    fn screen_size() {
-        assert_eq!(fit(3840, 2160), (1920, 1080));
-        assert_eq!(fit(1080, 1920), (606, 1080));
-        assert_eq!(fit(801, 601), (800, 600));
-    }
-
     #[cfg(target_os = "linux")]
     #[test]
     fn only_pixels_are_required_on_the_last_camera_row() {
@@ -378,7 +367,7 @@ mod tests {
     #[test]
     fn vp8_round_trip() {
         for bgr in [true, false] {
-            let Ok(mut e) = Encoder::new((320, 240, bgr)) else { return };
+            let Ok(mut e) = Encoder::new((320, 240, bgr), Default::default()) else { return };
             let mut d = Decoder::new(e.av, Codec::Vp8).unwrap();
             let stride = 320 * 4 + 32;
             let data = if bgr { [40, 40, 200, 255] } else { [200, 40, 40, 255] }.repeat(stride * 240 / 4);

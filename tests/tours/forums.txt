@@ -8,6 +8,24 @@ key enter
 wait 1500
 shot forum.png
 check forum
+press PostLayout
+wait 500
+check gallery
+shot gallery.png
+theme page
+wait 300
+shot gallery-page.png
+size 470 740
+wait 200
+check single column
+shot gallery-narrow.png
+size 1100 740
+theme dusk
+wait 200
+shot gallery-dusk.png
+press PostLayout
+theme wired
+wait 300
 press Tag(9001, false)
 wait 200
 check one tag

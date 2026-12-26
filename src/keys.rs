@@ -14,6 +14,15 @@ pub enum Cmd {
     People,
     Back,
     Forward,
+    PrevChannel,
+    NextChannel,
+    PrevUnread,
+    NextUnread,
+    FirstUnread,
+    MarkUnread,
+    PrevServer,
+    NextServer,
+    Shortcuts,
     Settings,
     Themes,
     Emoji,
@@ -34,19 +43,28 @@ pub enum Cmd {
     Spoiler,
 }
 
-const N: usize = 24;
+const N: usize = 33;
 
 /// On a Mac, "ctrl" stands for Command, and Option with an arrow moves by a word.
 const MAC: bool = cfg!(target_os = "macos");
 
 /// Each command: its name in config.toml, what it is called, and its keys as shipped.
 const CMDS: [(Cmd, &str, &str, &str); N] = [
-    (Cmd::Find, "find", "Find a channel", "ctrl+k"),
+    (Cmd::Find, "find", "Find channels and commands", "ctrl+k"),
     (Cmd::Inbox, "inbox", "Inbox", "ctrl+shift+i"),
     (Cmd::Search, "search", "Search messages", "ctrl+f"),
     (Cmd::People, "members", "Member list", "ctrl+shift+u"),
     (Cmd::Back, "back", "Back to where you were", if MAC { "ctrl+[" } else { "alt+left" }),
     (Cmd::Forward, "forward", "Forward again", if MAC { "ctrl+]" } else { "alt+right" }),
+    (Cmd::PrevChannel, "prev_channel", "Previous channel", "alt+up"),
+    (Cmd::NextChannel, "next_channel", "Next channel", "alt+down"),
+    (Cmd::PrevUnread, "prev_unread", "Previous unread channel", "shift+alt+up"),
+    (Cmd::NextUnread, "next_unread", "Next unread channel", "shift+alt+down"),
+    (Cmd::FirstUnread, "first_unread", "First unread message", "shift+pageup"),
+    (Cmd::MarkUnread, "mark_unread", "Mark focused message unread", "alt+enter"),
+    (Cmd::PrevServer, "prev_server", "Previous server", "ctrl+alt+up"),
+    (Cmd::NextServer, "next_server", "Next server", "ctrl+alt+down"),
+    (Cmd::Shortcuts, "shortcuts", "Keyboard shortcuts", "ctrl+/"),
     (Cmd::Settings, "settings", "Settings", "ctrl+,"),
     (Cmd::Themes, "themes", "Themes", "ctrl+t"),
     (Cmd::Emoji, "emoji", "Emoji", "ctrl+e"),
@@ -107,13 +125,12 @@ impl Combo {
         Combo { ctrl, shift, alt, k, ch: if k == K::Char { ch } else { '\0' } }
     }
 
-    /// What was pressed, if it can be a shortcut: without Ctrl or Alt it is typing,
-    /// and so is a character with only Option on a Mac.
+    /// Shift+PageUp is the one shortcut without Ctrl or Alt.
     pub fn of(e: &KeyIn) -> Option<Combo> {
         let ch = e.text.chars().next();
         let ch = if e.k == K::Char { ch? } else { '\0' };
         let alt = e.alt && !(MAC && e.k == K::Char);
-        (e.ctrl || alt).then(|| Combo::new(e.ctrl, e.shift, e.alt, e.k, ch))
+        (e.ctrl || alt || e.shift && e.k == K::PgUp).then(|| Combo::new(e.ctrl, e.shift, e.alt, e.k, ch))
     }
 
     /// Reads the form written to config.toml, such as `ctrl+shift+m`.
@@ -133,7 +150,7 @@ impl Combo {
                 (K::Char, c.next().filter(|_| c.next().is_none())?)
             }
         };
-        (held[0] || held[2]).then(|| Combo::new(held[0], held[1], held[2], k, ch))
+        (held[0] || held[2] || held[1] && k == K::PgUp).then(|| Combo::new(held[0], held[1], held[2], k, ch))
     }
 
     fn name(&self) -> String {
@@ -256,7 +273,7 @@ impl Keys {
     }
 }
 
-fn label(cmd: Cmd) -> &'static str {
+pub(crate) fn label(cmd: Cmd) -> &'static str {
     CMDS[cmd as usize].2
 }
 
@@ -264,6 +281,10 @@ impl App {
     /// Does what a shortcut asks for, and says whether the key was used up.
     pub fn shortcut(&mut self, e: &KeyIn) -> bool {
         let Some(cmd) = Combo::of(e).and_then(|c| self.cfg.keys.cmd(c)) else { return false };
+        self.run_command(cmd)
+    }
+
+    pub fn run_command(&mut self, cmd: Cmd) -> bool {
         match cmd {
             // Where they mean nothing, the keys are left to whatever has the focus.
             Cmd::Mute | Cmd::Deafen if self.voice.call.is_none() => return false,
@@ -273,6 +294,7 @@ impl App {
             | Cmd::Inbox
             | Cmd::Search
             | Cmd::People
+            | Cmd::Shortcuts
             | Cmd::Settings
             | Cmd::Themes
             | Cmd::Emoji
@@ -281,6 +303,24 @@ impl App {
             | Cmd::Back
             | Cmd::Forward
                 if matches!(self.popup, Some(Popup::Maker(_))) => {}
+            Cmd::PrevChannel
+            | Cmd::NextChannel
+            | Cmd::PrevUnread
+            | Cmd::NextUnread
+            | Cmd::FirstUnread
+            | Cmd::MarkUnread
+            | Cmd::PrevServer
+            | Cmd::NextServer
+                if self.popup.is_some() => {}
+            Cmd::FirstUnread => self.first_unread(),
+            Cmd::MarkUnread => {
+                if let Some(Act::MsgMenu(id)) = self.keyboard_hit().and_then(|h| h.alt.as_ref()) {
+                    self.act(Act::MarkUnread(*id));
+                }
+            }
+            Cmd::PrevChannel | Cmd::NextChannel => self.step_channel(cmd == Cmd::PrevChannel, false),
+            Cmd::PrevUnread | Cmd::NextUnread => self.step_channel(cmd == Cmd::PrevUnread, true),
+            Cmd::PrevServer | Cmd::NextServer => self.step_server(cmd == Cmd::PrevServer),
             Cmd::Mute => self.act(Act::Mute),
             Cmd::Deafen => self.act(Act::Deafen),
             Cmd::Find => self.act(Act::Switcher),
@@ -289,6 +329,10 @@ impl App {
             Cmd::People => self.act(Act::People),
             Cmd::Back => self.travel(-1),
             Cmd::Forward => self.travel(1),
+            Cmd::Shortcuts if matches!(self.popup, Some(Popup::Settings { page: me::Page::Keys, .. })) => {
+                self.act(Act::Close)
+            }
+            Cmd::Shortcuts => self.act(Act::Settings(me::Page::Keys)),
             Cmd::Settings => self.act(Act::Settings(me::Page::Profile)),
             Cmd::Themes => self.act(Act::Settings(me::Page::Look)),
             Cmd::Emoji => self.act(Act::Picker(Tab::Emoji, None)),
@@ -358,16 +402,11 @@ impl App {
         }
     }
 
-    pub fn key_lines(&self) -> Listing {
+    pub fn key_lines(&self, q: &str) -> Listing {
         let was = shipped();
         let rows = CMDS.iter().map(|&(cmd, _, text, _)| {
             let now = self.cfg.keys.of(cmd);
-            let waiting = self.binding == Some(cmd);
-            let sub = match now {
-                _ if waiting => "Press the new keys, or Esc".into(),
-                Some(c) => c.to_string(),
-                None => "no key".into(),
-            };
+            let sub = now.map_or_else(|| "no key".into(), |c| c.to_string());
             let mut acts = Vec::new();
             if now != was[cmd as usize] {
                 acts.push(("Reset", Act::ResetKeys(Some(cmd))));
@@ -378,9 +417,45 @@ impl App {
             acts.push(("Change", Act::Rebind(cmd)));
             Line { text: text.into(), sub, acts, ..Default::default() }
         });
-        let changed = self.cfg.keys != Keys::default();
+        let mut rows: Vec<_> = rows.collect();
+        let mut fixed = |text: &str, sub: String| rows.push(Line { text: text.into(), sub, ..Default::default() });
+        fixed("Push to talk", crate::talk::key_name(&self.cfg.talk_key));
+        for (text, key) in [
+            ("Move between controls", "Tab, Shift+Tab"),
+            ("Focus messages from the composer", "Shift+Tab"),
+            ("Move in a list", "Arrow keys"),
+            ("Open the selected item", "Enter"),
+            ("Open its menu", "Shift+Enter"),
+            ("Scroll a page", "PageUp, PageDown"),
+            ("Leave form fields for buttons", "Ctrl+Tab"),
+            ("Close or cancel", "Esc"),
+            ("Edit your last message", "Up"),
+            ("New line", "Shift+Enter"),
+            ("Post a poll or forward messages", "Ctrl+Enter"),
+            ("Select all", "Ctrl+A"),
+            ("Copy", "Ctrl+C"),
+            ("Cut", "Ctrl+X"),
+            ("Paste", "Ctrl+V"),
+        ] {
+            fixed(text, if MAC { key.replace("Ctrl+", "Cmd+") } else { key.into() });
+        }
+        let query = q.trim().to_lowercase();
+        if !query.is_empty() {
+            rows.retain(|row| {
+                let both = format!("{} {}", row.text, row.sub).to_lowercase();
+                query.split_whitespace().all(|word| both.contains(word))
+            });
+        }
+        // Filter on the key before replacing it with the prompt.
+        if let Some(cmd) = self.binding {
+            if let Some(row) = rows.iter_mut().find(|row| row.text == label(cmd)) {
+                row.sub = "Press the new keys, or Esc".into();
+            }
+        }
+        let note = if rows.is_empty() { "No matches. Try a key or a shorter name." } else { "" };
+        let changed = query.is_empty() && self.cfg.keys != Keys::default();
         let top = changed.then_some(("Reset all", Act::ResetKeys(None))).into_iter().collect();
-        (String::new(), top, rows.collect())
+        (note.into(), top, rows)
     }
 }
 
@@ -400,6 +475,7 @@ mod tests {
             assert_eq!(c.0 as usize, i);
             assert_eq!(keys.of(c.0).map_or(String::new(), |k| k.saved()), c.3);
         }
+        assert_eq!(ctrl("/", false), Some(Cmd::Shortcuts));
         assert_eq!(ctrl("k", false), Some(Cmd::Find));
         assert_eq!(ctrl("K", true), Some(Cmd::Find));
         assert_eq!(ctrl("+", true), Some(Cmd::ZoomIn));

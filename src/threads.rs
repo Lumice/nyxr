@@ -7,9 +7,11 @@ use crate::canvas::{Canvas, Rect};
 use crate::images::ImgReq;
 use crate::model::*;
 use crate::net::{enc, Ev};
+use crate::upload::{Cancel, Destination, Source};
 use crate::view::{fit, sized, Face};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const NEEDS_TAG: u32 = 1 << 4;
@@ -28,6 +30,8 @@ pub enum Tab {
     Active,
     Old,
     Private,
+    ArchiveAfter,
+    Slow,
     /// The tags of one post.
     Post,
     /// The tags a forum has.
@@ -54,6 +58,24 @@ struct Post {
     reactions: u32,
 }
 
+/// Stays with the draft when the user leaves the forum during an upload.
+pub struct Sending {
+    cancel: Option<Arc<Cancel>>,
+    pct: u8,
+    title: String,
+    tags: Vec<Id>,
+    text: String,
+    files: Vec<(u64, bool, String)>,
+}
+
+impl Drop for Sending {
+    fn drop(&mut self) {
+        if let Some(cancel) = &self.cancel {
+            cancel.stop();
+        }
+    }
+}
+
 /// The open forum.
 #[derive(Default)]
 pub struct Forum {
@@ -65,6 +87,7 @@ pub struct Forum {
     done: Option<String>,
     tags: Vec<Id>,
     by_age: bool,
+    gallery: bool,
     /// Posts not known otherwise: archived ones, or what was found.
     ids: Vec<Id>,
     asked_old: bool,
@@ -81,7 +104,6 @@ pub struct Forum {
     pub in_title: bool,
     title: String,
     picked: Vec<Id>,
-    sending: bool,
     pub area: Rect,
 }
 
@@ -93,6 +115,13 @@ impl Data {
     /// Whether this account may close, rename and delete other people's threads.
     pub fn runs_threads(&self, chan: Id) -> bool {
         self.quiet_until(chan) == 0 && self.can_in(chan, THREADS)
+    }
+
+    fn can_set_time(&self, c: &Channel, slow: bool) -> bool {
+        c.is_thread()
+            && !c.archived()
+            && self.quiet_until(c.id) == 0
+            && (self.runs_threads(c.id) || !slow && c.owner_id == self.me.id && !c.locked())
     }
 
     fn has_threads(&self, c: &Channel) -> bool {
@@ -288,6 +317,7 @@ impl App {
             if !old {
                 let edit = req("PATCH", format!("/channels/{id}"), json!({}), "");
                 v.push(("Rename".into(), ask(format!("Rename {}", c.name), &c.name, "Name", "name", edit)));
+                v.push(("Archive after inactivity".into(), Act::Threads(id, Tab::ArchiveAfter)));
                 if post && self.d.parent(c).is_some_and(|p| !p.available_tags.is_empty()) {
                     v.push(("Tags".into(), Act::Threads(id, Tab::Post)));
                 }
@@ -463,6 +493,31 @@ impl App {
                 };
                 (note, top, rows)
             }
+            Tab::ArchiveAfter | Tab::Slow => {
+                if !self.d.can_set_time(c, t.tab == Tab::Slow) {
+                    return ("You can no longer change this setting.".into(), vec![], vec![]);
+                }
+                let row = |text, on, body| Line {
+                    text,
+                    on: Some(on),
+                    main: (!on).then(|| self.patch(c.id, body)),
+                    ..Default::default()
+                };
+                if t.tab == Tab::Slow {
+                    let seconds = [0, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 21600];
+                    let rows = seconds.into_iter().map(|n| {
+                        let label = if n == 0 { "Off".into() } else { crate::view::span(n) };
+                        row(label, n == c.rate_limit_per_user, json!({"rate_limit_per_user": n}))
+                    });
+                    return ("Time between messages from the same person.".into(), vec![], rows.collect());
+                }
+                let after = c.thread_metadata.as_ref().map_or(0, |m| m.auto_archive_duration);
+                let choices = [(60, "1 hour"), (1440, "1 day"), (4320, "3 days"), (10080, "1 week")];
+                let rows = choices
+                    .into_iter()
+                    .map(|(n, label)| row(label.into(), n == after, json!({"auto_archive_duration":n})));
+                ("Archive after this long without a message.".into(), vec![], rows.collect())
+            }
             Tab::Post => {
                 let tags = self.d.parent(c).map(|p| p.available_tags.as_slice()).unwrap_or_default();
                 let has: Vec<Id> = c.applied_tags.iter().copied().filter(|i| tags.iter().any(|t| t.id == *i)).collect();
@@ -512,10 +567,17 @@ impl App {
         let Some(c) = self.d.channels.get(&t.chan) else { return };
         let (kind, name) = (c.kind, c.name.clone());
         let title = match t.tab {
+            Tab::ArchiveAfter | Tab::Slow => name.clone(),
             Tab::Post | Tab::Forum => format!("Tags of {name}"),
             _ => format!("Threads in #{name}"),
         };
         let mut tabs = Vec::new();
+        if matches!(t.tab, Tab::ArchiveAfter | Tab::Slow) {
+            tabs.push(("Auto-archive", Tab::ArchiveAfter));
+            if self.d.can_set_time(c, true) {
+                tabs.push(("Slow mode", Tab::Slow));
+            }
+        }
         if matches!(t.tab, Tab::Active | Tab::Old | Tab::Private) {
             tabs.extend([("Active", Tab::Active), ("Archived", Tab::Old)]);
             if kind == 0 {
@@ -535,7 +597,14 @@ impl App {
             Some(f) if f.id == id => f.mark = mark,
             f => {
                 let by_age = self.d.channels.get(&id).is_some_and(|c| c.default_sort_order == 1);
-                *f = Some(Forum { id, by_age, mark, ..Default::default() });
+                let gallery = self.d.channels.get(&id).is_some_and(|c| c.kind == 16 || c.default_forum_layout == 2);
+                let mut forum = Forum { id, by_age, gallery, mark, ..Default::default() };
+                if let Some(sent) = self.posting.get(&id) {
+                    forum.writing = true;
+                    forum.title.clone_from(&sent.title);
+                    forum.picked.clone_from(&sent.tags);
+                }
+                *f = Some(forum);
             }
         }
     }
@@ -640,6 +709,12 @@ impl App {
         }
     }
 
+    pub fn post_layout(&mut self) {
+        if let Some(f) = &mut self.forum {
+            (f.gallery, f.scroll) = (!f.gallery, 0.0);
+        }
+    }
+
     pub fn sort_posts(&mut self) {
         if let Some(f) = &mut self.forum {
             (f.by_age, f.scroll) = (!f.by_age, 0.0);
@@ -713,7 +788,7 @@ impl App {
             return self.say(why);
         }
         let empty = content.is_empty() && self.files.is_empty();
-        let Some(f) = self.forum.as_mut().filter(|f| f.writing && !f.sending) else { return };
+        let Some(f) = self.forum.as_mut().filter(|f| f.writing && !self.posting.contains_key(&f.id)) else { return };
         let title = f.title.trim().to_string();
         let problem = if title.is_empty() {
             f.in_title = true;
@@ -732,7 +807,6 @@ impl App {
         if !problem.is_empty() {
             return self.say(problem);
         }
-        f.sending = true;
         let id = f.id;
         let mut b = json!({"name": title, "message": {"content": content}});
         if !f.picked.is_empty() {
@@ -741,25 +815,77 @@ impl App {
         // Kept until it worked, so a refused post can be sent again.
         let files: Vec<_> = self.files.iter().map(|f| (f.name.clone(), f.data.clone())).collect();
         let list: Vec<Value> = crate::attach::listed(&self.files);
+        let cancel = files.iter().any(|f| matches!(f.1, Source::Disk(..))).then(|| Arc::new(Cancel::default()));
+        self.posting.insert(
+            id,
+            Sending {
+                cancel: cancel.clone(),
+                pct: 0,
+                title: f.title.clone(),
+                tags: f.picked.clone(),
+                text,
+                files: self.files.iter().map(|f| (f.id, f.spoiler, f.about.clone())).collect(),
+            },
+        );
+        let tx = self.net.tx.clone();
         self.net.side(move |h| {
             let path = format!("/channels/{id}/threads");
             let r = if files.is_empty() {
                 h.call("POST", &path, Some(b))
             } else {
                 b["message"]["attachments"] = list.into();
-                h.upload(&path, b, &files, &|_| {})
+                let tell = |pct| tx(Ev::PostProgress(id, pct));
+                match cancel {
+                    Some(c) => crate::upload::send(h, Destination::Forum(id), b, &files, &c, &tell),
+                    None => h.upload(&path, b, &files, &tell),
+                }
             };
             Some(Ev::Posted(id, r.and_then(|b| serde_json::from_slice(&b).map(Box::new).map_err(|e| e.to_string()))))
         });
         self.all();
     }
 
+    pub fn post_progress(&mut self, forum: Id, pct: u8) {
+        if let Some(p) = self.posting.get_mut(&forum) {
+            p.pct = pct;
+            if self.chan == forum {
+                self.all();
+            }
+        }
+    }
+
+    pub fn cancel_post(&self) {
+        if let Some(c) = self.posting.get(&self.chan).and_then(|p| p.cancel.as_ref()) {
+            c.stop();
+        }
+    }
+
     pub fn posted(&mut self, forum: Id, r: Result<Box<Channel>, String>) {
-        let f = self.forum.as_mut().filter(|f| f.id == forum);
+        let Some(sent) = self.posting.remove(&forum) else { return };
         match r {
             Ok(c) => {
+                // Don't erase new writing or attachments added while the upload ran.
+                let same = |text: &str, files: &[crate::attach::Waiting]| {
+                    text == sent.text
+                        && files.len() == sent.files.len()
+                        && files
+                            .iter()
+                            .zip(&sent.files)
+                            .all(|(f, (id, spoiler, about))| f.id == *id && f.spoiler == *spoiler && f.about == *about)
+                };
+                let unchanged = if self.chan == forum {
+                    same(&self.ed_string(), &self.files)
+                } else {
+                    self.drafts.get(&forum).is_none_or(|d| same(&d.text, &d.files))
+                };
+                let f = self.forum.as_mut().filter(|f| f.id == forum);
+                if !unchanged || f.as_ref().is_some_and(|f| f.title != sent.title || f.picked != sent.tags) {
+                    self.put_channel(*c);
+                    self.say("Posted. Your changes are still in the draft.");
+                    return self.all();
+                }
                 if let Some(f) = f {
-                    (f.writing, f.in_title, f.sending) = (false, false, false);
+                    (f.writing, f.in_title) = (false, false);
                     f.title.clear();
                     f.picked.clear();
                 }
@@ -773,9 +899,6 @@ impl App {
                 }
             }
             Err(e) => {
-                if let Some(f) = f {
-                    f.sending = false;
-                }
                 self.say(format!("Not posted: {e}"));
             }
         }
@@ -788,14 +911,31 @@ impl App {
             let guild = self.guild_of(self.chan);
             let text = crate::text::plain(&self.veil(&m.content), &|s| self.d.mention(s, guild).0);
             let mut text: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(220).collect();
-            let seen = |k: &Media| k.content_type.starts_with("image/") && !k.proxy_url.is_empty() && k.width > 0;
+            if m.webhook_id == 0 && self.d.blocked(m.author.id) {
+                continue;
+            }
+            let seen = |k: &Media| {
+                k.content_type.starts_with("image/")
+                    && !k.proxy_url.is_empty()
+                    && k.width > 0
+                    && k.height > 0
+                    && u64::from(k.flags) & crate::attach::SPOILER == 0
+            };
             let pic = m.attachments.iter().map(|a| &a.media).find(|k| seen(k)).cloned();
             let pic = pic.or_else(|| {
+                if m.previews_hidden() {
+                    return None;
+                }
                 let e = m.embeds.iter().find_map(|e| e.thumbnail.as_ref().or(e.image.as_ref()));
                 e.filter(|k| !k.proxy_url.is_empty() && k.width > 0 && k.height > 0).cloned()
             });
             if text.is_empty() {
-                text = m.attachments.first().map(|a| a.filename.clone()).unwrap_or_default();
+                text = m
+                    .attachments
+                    .iter()
+                    .find(|a| u64::from(a.media.flags) & crate::attach::SPOILER == 0)
+                    .map(|a| a.filename.clone())
+                    .unwrap_or_default();
             }
             let name = (m.webhook_id != 0).then(|| m.author.display().to_string());
             let reactions = m.reactions.iter().map(|r| r.count).sum();
@@ -918,11 +1058,24 @@ impl App {
         let top = bottom - th - fh - head - self.px(10.0);
         cv.fill(Rect::new(area.x, top, area.w, area.bottom() - top), c.bg);
         self.rule(cv, area.x, top, area.w);
-        let what = if f.sending { "Posting" } else { "New post" };
-        self.txt(cv, what, inner.x, top + self.px(4.0) + head / 2, inner.w, Face::Small, c.muted);
+        let sending = self.posting.get(&f.id);
+        let cancel = sending.and_then(|p| p.cancel.as_ref()).is_some_and(|c| c.available());
+        let what = match sending {
+            Some(p) if !p.files.is_empty() && p.pct < 100 => format!("Uploading {}%", p.pct),
+            Some(_) => "Posting".into(),
+            None => "New post".into(),
+        };
+        let row = Rect::new(inner.x, top + self.px(4.0), inner.w, head);
+        self.txt(cv, &what, row.x, row.y + head / 2, row.w, Face::Small, c.muted);
+        if cancel {
+            let w = self.tw("Cancel", Face::Small) + self.px(24.);
+            self.button(cv, Rect::new(row.right() - w, row.y, w, head), "Cancel", Act::CancelPost, false);
+        }
         let k = self.px(24.0);
         let x = Rect::new(inner.right() - k, top + self.px(4.0) + (head - k) / 2, k, k);
-        self.cross(cv, x, Act::WritePost(false));
+        if !cancel {
+            self.cross(cv, x, Act::WritePost(false));
+        }
         let r = Rect::new(inner.x, top + head + self.px(4.0), inner.w, fh);
         f.in_title &= f.writing;
         self.line_field(cv, r, &f.title, "Title", f.in_title);
@@ -963,7 +1116,21 @@ impl App {
         let w = self.tw("newest first", Face::Ui) + self.px(16.0);
         right -= w;
         self.button(cv, Rect::new(right, y, w, fh), s, Act::SortPosts, false);
-        let field = Rect::new(area.x + pad, y, (right - gap - area.x - pad).max(0), fh);
+        let left = area.x + pad;
+        if forum.kind != 16 {
+            let w = self.tw("Gallery", Face::Ui) + self.px(20.);
+            right -= w + gap;
+            self.button(
+                cv,
+                Rect::new(right, y, w, fh),
+                if f.gallery { "List" } else { "Gallery" },
+                Act::PostLayout,
+                false,
+            );
+        }
+        let (y, right) =
+            if right - left < self.px(110.) { (y + fh + gap, area.right() - pad + gap) } else { (y, right) };
+        let field = Rect::new(left, y, (right - gap - left).max(0), fh);
         let typing = !f.writing && self.popup.is_none() && !self.search.as_ref().is_some_and(|s| s.focus);
         self.line_field(cv, field, &f.q, "Find a post", typing);
         self.on(field, Act::WritePost(false));
@@ -974,23 +1141,28 @@ impl App {
         f.area = view;
 
         let ids = self.forum_ids(&f);
-        let ch = self.px(82.0);
+        let width = area.w - 2 * pad;
+        let columns = if f.gallery { ((width + gap) / (self.px(240.) + gap)).max(1) } else { 1 };
+        let rows = (ids.len() as i32 + columns - 1) / columns;
+        let ch = self.px(if f.gallery { 224. } else { 82. });
         let line = self.px(34.0);
         let tail = if f.more || f.busy || f.error.is_some() || ids.is_empty() { line + gap } else { 0 };
-        let total = ids.len() as i32 * (ch + gap) + tail + gap;
+        let total = rows * (ch + gap) + tail + gap;
         f.scroll = f.scroll.min((total - view.h).max(0) as f32);
         cv.push_clip(view);
         let top = view.y - f.scroll as i32;
         let mut seen = Vec::new();
         for (i, id) in ids.iter().enumerate() {
-            let r = Rect::new(area.x + pad, top + i as i32 * (ch + gap), area.w - 2 * pad, ch);
+            let (row, col) = (i as i32 / columns, i as i32 % columns);
+            let edge = |col| left + (width + gap) * col / columns;
+            let r = Rect::new(edge(col), top + row * (ch + gap), edge(col + 1) - edge(col) - gap, ch);
             let hit = r.intersect(&view);
             if !hit.empty() {
                 seen.push(*id);
                 self.card(cv, &f, &forum, *id, r, hit);
             }
         }
-        let end = Rect::new(area.x + pad, top + ids.len() as i32 * (ch + gap), area.w - 2 * pad, line);
+        let end = Rect::new(area.x + pad, top + rows * (ch + gap), area.w - 2 * pad, line);
         if !end.intersect(&view).empty() {
             if let Some(e) = f.error.clone() {
                 self.txt(cv, &e, end.x, end.y + line / 2, end.w, Face::Small, c.danger);
@@ -1013,6 +1185,26 @@ impl App {
         }
     }
 
+    fn post_preview(&mut self, cv: &mut Canvas, r: Rect, post: &Post, rad: i32) {
+        if !cv.visible(&r) {
+            return;
+        }
+        if let Some(m) = &post.pic {
+            let (w, h) = fit(m.width, m.height, r.w, r.h, self.scale);
+            let pr = Rect::new(r.x + (r.w - w) / 2, r.y + (r.h - h) / 2, w, h);
+            let req = ImgReq { url: sized(&m.proxy_url, w as u32, false), w: w as u32, h: h as u32, animate: false };
+            if self.pic(cv, pr, &req, rad) {
+                return;
+            }
+        }
+        let old = cv.push_clip(r);
+        let col = self.theme.colors.text;
+        let run = crate::text::Run { text: post.text.clone(), st: 0, span: None };
+        let b = self.rich(&[run], self.theme.fonts.size, col, r.w, 0, false);
+        self.fonts.draw(cv, &b.buf, r.x, r.y, col, &|_| true);
+        cv.clip = old;
+    }
+
     fn card(&mut self, cv: &mut Canvas, f: &Forum, forum: &Channel, id: Id, r: Rect, hit: Rect) {
         let t = self.theme.clone();
         let c = &t.colors;
@@ -1029,28 +1221,38 @@ impl App {
         }
         let first = f.posts.get(&id).and_then(|p| p.as_ref());
         let (x, mut right) = (r.x + self.px(12.0), r.right() - self.px(12.0));
-        if let Some(m) = first.and_then(|p| p.pic.as_ref()) {
+        if f.gallery {
+            let preview = Rect::new(x, r.y + self.px(34.), right - x, self.px(114.));
+            if let Some(post) = first {
+                self.post_preview(cv, preview, post, rad);
+            }
+        } else if let Some(m) = first.and_then(|p| p.pic.as_ref()) {
             let (w, h) = fit(m.width, m.height, self.px(104.0), r.h - self.px(16.0), self.scale);
             let pr = Rect::new(right - w, r.y + (r.h - h) / 2, w, h);
             let req = ImgReq { url: sized(&m.proxy_url, w as u32, false), w: w as u32, h: h as u32, animate: false };
             self.pic(cv, pr, &req, rad);
             right = pr.x - self.px(12.0);
         }
-        let mid = [17.0, 41.0, 65.0].map(|v| r.y + self.px(v));
+        let lines = if f.gallery { [17., 164., 186.] } else { [17., 41., 65.] };
+        let mid = lines.map(|v| r.y + self.px(v));
         let state: Vec<&str> = [(p.pinned(), "pinned"), (p.locked(), "locked"), (p.archived(), "archived")]
             .into_iter()
             .filter_map(|(on, s)| on.then_some(s))
             .collect();
         let state = state.join(", ");
-        let sw = self.tw(&state, Face::Small);
+        let sw = self.tw(&state, Face::Small).min(((right - x) / 2).max(0));
         self.txt(cv, &state, right - sw, mid[0], sw + 1, Face::Small, c.accent);
         let col = if news { c.bright } else { c.text };
         self.txt(cv, &p.name, x, mid[0], right - x - sw - self.px(10.0), Face::Name, col);
 
         let who = first.and_then(|p| p.name.clone()).unwrap_or_else(|| self.d.user_name(p.owner_id, p.guild_id));
-        let nw = self.txt(cv, &who, x, mid[1], (right - x) / 3, Face::Small, c.muted) + self.px(8.0);
+        let text_only = f.gallery && first.is_some_and(|p| p.pic.is_none());
+        let room = if text_only { right - x } else { (right - x) / 3 };
+        let nw = self.txt(cv, &who, x, mid[1], room, Face::Small, c.muted) + self.px(8.0);
         let text = first.map_or("", |p| p.text.as_str());
-        self.txt(cv, text, x + nw, mid[1], right - x - nw, Face::Small, c.text);
+        if !text_only {
+            self.txt(cv, text, x + nw, mid[1], right - x - nw, Face::Small, c.text);
+        }
 
         let mut foot = format!("{}, {}", count(p.message_count), crate::when(unix_secs(p.latest())));
         if let Some(n) = first.map(|p| p.reactions).filter(|n| *n > 0) {
@@ -1058,7 +1260,7 @@ impl App {
         }
         let fw = self.tw(&foot, Face::Small);
         self.txt(cv, &foot, x, mid[2], right - x, Face::Small, c.muted);
-        let mut tx = x + fw + self.px(12.0);
+        let (mut tx, ty) = if f.gallery { (x, r.bottom() - self.px(16.)) } else { (x + fw + self.px(12.0), mid[2]) };
         let h = self.px(18.0);
         for tag in forum.available_tags.iter().filter(|t| p.applied_tags.contains(&t.id)) {
             let s = tag_label(tag);
@@ -1066,7 +1268,7 @@ impl App {
             if tx + w > right {
                 break;
             }
-            let b = Rect::new(tx, mid[2] - h / 2, w, h);
+            let b = Rect::new(tx, ty - h / 2, w, h);
             cv.boxed(b, rad.min(h / 2), self.px(1.0), c.border, c.bg);
             self.centre(cv, &s, b, Face::Small, c.muted);
             tx += w + self.px(5.0);
@@ -1127,6 +1329,22 @@ mod tests {
 
     fn state(archived: bool, locked: bool) -> Option<Box<ThreadMeta>> {
         Some(Box::new(ThreadMeta { archived, locked, ..Default::default() }))
+    }
+
+    #[test]
+    fn only_moderators_set_slow_mode_and_archived_threads_keep_their_settings() {
+        let mut d = data(IN_THREADS);
+        d.channels.insert(20, Channel { owner_id: 1, ..thread(20, 5) });
+        let c = &d.channels[&20];
+        assert!(d.can_set_time(c, false));
+        assert!(!d.can_set_time(c, true));
+        let mut m = data(IN_THREADS | 1 << THREADS);
+        let mut c = thread(20, 5);
+        m.channels.insert(20, c.clone());
+        assert!(m.can_set_time(&c, true));
+        c.thread_metadata = state(true, false);
+        assert!(!m.can_set_time(&c, true));
+        assert!(!m.can_set_time(&c, false));
     }
 
     #[test]

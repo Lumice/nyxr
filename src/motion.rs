@@ -88,6 +88,25 @@ impl Default for Motion {
     }
 }
 
+impl Motion {
+    /// A window can move between screens without being resized.
+    pub fn refresh(&mut self, rate: Option<u32>) {
+        if let Some(hz) = rate.filter(|hz| (30_000..=1_000_000).contains(hz)) {
+            self.step = Duration::from_secs_f64(1000.0 / f64::from(hz));
+        }
+    }
+
+    /// The slide mixes rows of the whole panel. A picture arriving during it
+    /// must not leave one patch at the final position.
+    pub fn damage(&self, clip: Rect) -> Rect {
+        if self.popup.is_some() && !clip.intersect(&self.panel).empty() {
+            clip.union(&self.panel)
+        } else {
+            clip
+        }
+    }
+}
+
 /// How far along something is that began then: fast at first, and it comes to rest gently.
 pub(crate) fn along(since: Instant, takes: f32) -> f32 {
     1.0 - (1.0 - since.elapsed().as_secs_f32() / takes).max(0.0).powi(3)
@@ -229,7 +248,9 @@ impl App {
     pub fn motion_step(&mut self, now: Instant) {
         let m = &mut self.motion;
         let secs = m.last.map_or(0.0, |l| (now - l).as_secs_f32()).min(0.05);
-        (m.last, m.at) = (Some(now), Some(now + m.step));
+        // A slightly late timer should not shift every frame after it.
+        let due = m.at.filter(|at| *at <= now && now - *at < m.step).unwrap_or(now);
+        (m.last, m.at) = (Some(now), Some(due + m.step));
         let mut busy = false;
         let d = part(m.wheel, secs);
         if d != 0.0 {
@@ -498,6 +519,29 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn updates_during_a_slide_keep_the_whole_popup_together() {
+        let panel = Rect::new(150, 100, 300, 240);
+        let patch = Rect::new(160, 120, 40, 40);
+        let beside = Rect::new(0, 0, 40, 40);
+        let mut m = Motion { panel, ..Default::default() };
+        assert_eq!(m.damage(patch), patch);
+        m.popup = Some(Instant::now());
+        assert_eq!(m.damage(patch), panel);
+        assert_eq!(m.damage(beside), beside);
+    }
+
+    #[test]
+    fn moving_to_a_faster_screen_changes_the_clock() {
+        let mut m = Motion::default();
+        m.refresh(Some(60_000));
+        assert_eq!(m.step, Duration::from_secs_f64(1.0 / 60.0));
+        m.refresh(Some(144_000));
+        m.refresh(None);
+        m.refresh(Some(0));
+        assert_eq!(m.step, Duration::from_secs_f64(1.0 / 144.0));
+    }
 
     #[test]
     fn a_way_is_gone_whole_and_soon() {

@@ -13,6 +13,8 @@ use crate::view::Face;
 use cosmic_text::{Action, Attrs, Buffer, Edit, Editor, Family, Metrics, Motion, Shaping, Wrap};
 use serde_json::{json, Value};
 
+pub mod apps;
+mod privacy;
 mod status;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -20,20 +22,23 @@ pub enum Page {
     Profile,
     Status,
     Look,
+    Chat,
     Alerts,
     Voice,
     Keys,
     Privacy,
     Account,
+    Apps,
     About,
     /// The own profile in one server.
     Here(Id),
 }
 
-const PAGES: [(&str, Page); 9] = [
+pub(crate) const PAGES: [(&str, Page); 10] = [
     ("Profile", Page::Profile),
     ("Status", Page::Status),
     ("Look", Page::Look),
+    ("Chat", Page::Chat),
     ("Notifications", Page::Alerts),
     ("Voice", Page::Voice),
     ("Keys", Page::Keys),
@@ -45,11 +50,13 @@ const PAGES: [(&str, Page); 9] = [
 /// Switches that only matter on this computer.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Flip {
+    Chat(crate::view::display::Change),
     Animate,
     Notify,
     Preview,
     Clean,
     Echo,
+    Lift,
     Icons,
     QuickReactions,
     Smooth,
@@ -231,12 +238,16 @@ impl App {
         self.under = None;
         self.binding = None;
         let fresh = !matches!(self.popup, Some(Popup::Settings { .. }));
-        self.popup = Some(Popup::Settings { page, scroll: 0.0 });
+        self.popup = Some(Popup::Settings { page, scroll: 0.0, q: String::new() });
         if fresh && !self.edits.as_ref().is_some_and(|f| f.changed()) {
             self.edits = None;
         }
         if page == Page::Voice {
             self.find_devices();
+        }
+        self.grants = None;
+        if page == Page::Apps && !self.cfg.streamer {
+            self.fetch_apps();
         }
         if page == Page::Account {
             self.devices = None;
@@ -350,6 +361,11 @@ impl App {
 
     pub fn flip(&mut self, f: Flip) {
         match f {
+            Flip::Chat(change) => {
+                self.cfg.display.change(change);
+                self.sel = None;
+                self.lay.clear();
+            }
             Flip::Animate => {
                 self.cfg.animate = !self.cfg.animate;
                 self.imgs.clear();
@@ -360,6 +376,10 @@ impl App {
             Flip::Preview => self.cfg.preview = !self.cfg.preview,
             Flip::Clean => self.set_clean(),
             Flip::Echo => self.set_echo(),
+            Flip::Lift => {
+                self.cfg.lift = !self.cfg.lift;
+                self.set_playback();
+            }
             Flip::Icons => self.cfg.icons = !self.cfg.icons,
             Flip::QuickReactions => self.cfg.quick_reactions = !self.cfg.quick_reactions,
             Flip::Smooth => self.cfg.smooth = !self.cfg.smooth,
@@ -456,7 +476,7 @@ impl App {
         }
     }
 
-    fn listing(&self, page: Page) -> Listing {
+    fn listing(&self, page: Page, q: &str) -> Listing {
         let head = |s: &str| Line { text: s.into(), head: true, ..Default::default() };
         let switch =
             |s: &str, on: bool, act: Act| Line { text: s.into(), on: Some(on), main: Some(act), ..Default::default() };
@@ -465,7 +485,8 @@ impl App {
         let mut note = String::new();
         match page {
             Page::Profile | Page::Here(_) => {}
-            Page::Keys => return self.key_lines(),
+            Page::Chat => return self.cfg.display.listing(self.size.0 < self.px(500.0)),
+            Page::Keys => return self.key_lines(q),
             Page::Status => v = self.status_lines(),
             Page::Look => {
                 v.extend(self.theme_lines());
@@ -552,6 +573,9 @@ impl App {
                 }
                 v.push(switch("Keep the sound of my speakers out of it", self.cfg.echo, Act::Flip(Flip::Echo)));
                 v.extend(self.talk_rows());
+                v.push(head("What you hear"));
+                v.push(Line { text: "Call volume".into(), slide: Some(crate::talk::OUTPUT), ..Default::default() });
+                v.push(switch("Make quiet voices louder", self.cfg.lift, Act::Flip(Flip::Lift)));
                 for (title, mic, now) in [("Microphone", true, &self.cfg.mic), ("Speakers", false, &self.cfg.out)] {
                     v.push(head(title));
                     let device = |id: &str, name: &str| {
@@ -588,16 +612,7 @@ impl App {
                     }
                     v.push(l);
                 }
-                v.push(head("Who can message you first, besides friends"));
-                for g in &self.d.guilds {
-                    let on = !s.restricted_guilds.contains(&g.id);
-                    let mut ids: Vec<Id> = s.restricted_guilds.iter().copied().filter(|x| *x != g.id).collect();
-                    if on {
-                        ids.push(g.id);
-                    }
-                    let ids: Vec<String> = ids.iter().map(Id::to_string).collect();
-                    v.push(switch(&format!("Members of {}", g.name), on, self.set(json!({"restricted_guilds": ids}))));
-                }
+                self.message_lines(&mut v);
                 for (name, key, off) in [
                     ("Members of servers you join later", "default_guilds_restricted", s.default_guilds_restricted),
                     (
@@ -606,10 +621,10 @@ impl App {
                         s.bot_default_guilds_restricted,
                     ),
                 ] {
-                    v.push(switch(name, off, self.set(json!({key: !off}))));
-                    let l = v.last_mut().unwrap();
-                    l.on = Some(!off);
+                    v.push(switch(name, !off, self.set(json!({key: !off}))));
                 }
+                let blocked = Act::Friends(crate::friends::Circle::Blocked);
+                return (note, vec![("Blocked people", blocked)], v);
             }
             Page::About => {
                 v.push(Line {
@@ -637,6 +652,7 @@ impl App {
                     v.push(line);
                 }
             }
+            Page::Apps => return self.apps_listing(),
             Page::Account => {
                 let id = self.d.me.id.to_string();
                 let web = self.net.http.web.clone();
@@ -658,12 +674,17 @@ impl App {
                     acts: vec![("Open Fluxer", Act::Url(web))],
                     ..Default::default()
                 });
-                v.extend(self.device_lines());
+                v.push(Line {
+                    text: "Authorized apps".into(),
+                    acts: vec![("Manage", Act::Settings(Page::Apps))],
+                    ..Default::default()
+                });
                 v.push(Line {
                     text: "This device".into(),
                     acts: vec![("Sign out", Act::AskLogout)],
                     ..Default::default()
                 });
+                v.extend(self.device_lines());
             }
         }
         (note, vec![], v)
@@ -671,12 +692,22 @@ impl App {
 
     // ---- drawing ----
 
-    pub fn settings_view(&mut self, cv: &mut Canvas, page: Page, scroll: f32) -> f32 {
-        let on = |p| p == page || p == Page::Profile && matches!(page, Page::Here(_));
+    pub fn settings_view(&mut self, cv: &mut Canvas, page: Page, scroll: f32, q: &str) -> f32 {
+        let on = |p| {
+            p == page || p == Page::Profile && matches!(page, Page::Here(_)) || p == Page::Account && page == Page::Apps
+        };
         let tabs = PAGES.iter().map(|&(s, p)| (s, Act::Settings(p), on(p))).collect();
-        let area = self.shell(cv, "Settings", tabs);
+        let mut area = self.shell(cv, "Settings", tabs);
+        if page == Page::Keys {
+            let h = self.px(34.0);
+            self.field(cv, Rect { h, ..area }, q, "Find an action or key");
+            let top = h + self.px(8.0);
+            area.y += top;
+            area.h -= top;
+        }
         if !matches!(page, Page::Profile | Page::Here(_)) {
-            let list = self.listing(page);
+            let area = if page == Page::Chat { self.chat_sample(cv, area) } else { area };
+            let list = self.listing(page, q);
             return self.rows_view(cv, area, list, scroll);
         }
         let c = self.theme.colors.clone();

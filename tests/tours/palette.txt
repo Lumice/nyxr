@@ -1,0 +1,47 @@
+size 1100 740
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type general night
+key enter
+wait 900
+key ctrl+k
+type off-topic night
+key enter
+wait 700
+key ctrl+k
+check recent
+shot palette-recent.png
+key enter
+wait 600
+where previous
+key ctrl+k
+type >inbox
+check command
+shot palette-command.png
+key enter
+wait 700
+press Inbox(Tab(false))
+key esc
+theme dusk
+key ctrl+k
+type settings
+check pages
+shot palette-dusk.png
+type  keyboard
+key enter
+wait 200
+press Rebind(Find
+key esc
+key esc
+theme page
+key ctrl+k
+type #general
+check channels
+shot palette-page.png
+key ctrl+back
+type @mira
+key enter
+wait 800
+where direct

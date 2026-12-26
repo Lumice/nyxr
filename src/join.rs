@@ -302,7 +302,7 @@ impl App {
     /// The cards a message needs.
     pub fn invite_codes(&self, m: &Message) -> Vec<String> {
         // Most messages have no link at all, and streamer mode hides invites.
-        if self.cfg.streamer || m.previews_hidden() || !m.displayed().contains("://") {
+        if self.cfg.streamer || !self.cfg.display.previews || m.previews_hidden() || !m.displayed().contains("://") {
             return Vec::new();
         }
         codes(m.displayed(), &self.invite_bases())

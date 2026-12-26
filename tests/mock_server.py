@@ -61,6 +61,7 @@ MINE = {"bio": "Night shift at the relay.", "pronouns": None, "accent_color": 0x
 # The own profile in single servers.
 THERE = {}
 GUILDS, DMS, MSGS, READ = [], [], {}, {}
+RINGING = {}
 THREADS, JOINED = [], {}
 
 
@@ -150,7 +151,8 @@ for g in range(opt.guilds):
     roles = [{"id": str(8000 + g * 10), "name": "Operators", "color": 0x9cbfae, "position": 2, "permissions": "268435462", "hoist": True},
              {"id": str(8001 + g * 10), "name": "Listeners", "color": 0xe0907c, "position": 1, "permissions": "0"},
              {"id": gid, "name": "@everyone", "color": 0, "position": 0, "permissions": "70368745245760"}]
-    GUILDS.append({"id": gid, "properties": {"name": ["Night Relay", "Tiny Museum", "Kernel Garden", "Rain Club"][g % 4] + (f" {g}" if g > 3 else ""),
+    GUILDS.append({"id": gid, "properties": {"features": ["MEMBER_DMS_DISABLED"] if g == 1 else [],
+                   "name": ["Night Relay", "Tiny Museum", "Kernel Garden", "Rain Club"][g % 4] + (f" {g}" if g > 3 else ""),
                    "icon": f"g{g}" if g % 2 == 0 else None, "owner_id": "1000" if g == 0 else "1002"}, "roles": roles, "channels": chans, "joined_at": "2025-03-04T10:00:00Z", "emojis": emo, "stickers": stk,
                    "members": [{"user": u, "nick": None, "avatar": "own" if i == 6 else None, "joined_at": "2025-03-04T10:00:00Z", "roles": [roles[i % 2]["id"]]} for i, u in enumerate(USERS)]})
 for i in (1, 2, 3):
@@ -413,8 +415,10 @@ def pb(no, data):
 
 prefs = pb(20, b"".join(pb(2, s) for s in ["unicode:thumbsup", "unicode:heart", f"custom:{G0['id']}:{E[1]['id']}"])) + \
     pb(40, pb(1, pb(1, RELAY["id"]) + pb(2, G0["id"])) + pb(1, pb(1, DMS[0]["id"]) + pb(2, "@me")))
+GRANTS = [{"application": {"id": "42", "name": "Orbit"}, "scopes": ["identify", "guilds", "email"], "authorized_at": "2026-03-19T13:00:00Z"},
+          {"application": {"id": 43, "name": "Night watch"}, "scopes": ["connections", "bot"], "authorized_at": None}]
 SETTINGS = {"status": "online", "custom_status": None, "profile_privacy": 0, "friend_source_flags": 4, "default_guilds_restricted": False,
-            "bot_default_guilds_restricted": False, "restricted_guilds": [], "guild_folders": [], "synced_preferences": base64.b64encode(prefs).decode()}
+            "bot_restricted_guilds": [], "group_dm_add_permission_flags": 8, "bot_default_guilds_restricted": False, "restricted_guilds": [], "guild_folders": [], "synced_preferences": base64.b64encode(prefs).decode()}
 
 
 def gif(i):
@@ -770,7 +774,12 @@ class H(BaseHTTPRequestHandler):
         if m := re.fullmatch(r"/channels/(\d+)/call/(ring|stop-ringing)", path):
             c = next(c for c in DMS if c["id"] == m[1])
             states = [v for v in VOICE.values() if v["channel_id"] == m[1]]
-            ringing = [u["id"] for u in c["recipients"]] if m[2] == "ring" else []
+            members = [u["id"] for u in c["recipients"]]
+            targets = b.get("recipients", members if m[2] == "ring" else [ME["id"]])
+            assert all(u in members or u == ME["id"] for u in targets)
+            pending = RINGING.setdefault(m[1], set())
+            (pending.update if m[2] == "ring" else pending.difference_update)(targets)
+            ringing = sorted(pending)
             emit("CALL_CREATE" if ringing else "CALL_UPDATE", {"channel_id": m[1], "message_id": snow(), "region": None, "ringing": ringing, "voice_states": states})
             return self.out(b"", 204)
         if m := re.fullmatch(r"/channels/(\d+)/messages", path):
@@ -778,6 +787,7 @@ class H(BaseHTTPRequestHandler):
             if method == "GET":
                 v = [x for x in msgs if int(x["id"]) < int(q.get("before", 1 << 63))]
                 if "around" in q:
+                    LOG.append([method, path, q])
                     i = next((i for i, x in enumerate(msgs) if x["id"] == q["around"]), 0)
                     v = msgs[max(0, i - 25):i + 25]
                 if "after" in q:
@@ -800,6 +810,16 @@ class H(BaseHTTPRequestHandler):
             if text == "!drop":
                 for s in list(SOCKS.values()):
                     s.close()
+            if text == "!missed":
+                chan = m[1]
+                who = next(c for c in DMS if c["id"] == chan)["recipients"][0]
+                msg = message(chan, who, "", type=3, call={"participants": [who["id"]], "ended_timestamp": None})
+                self.post(msg)
+                def end_call():
+                    msg["call"]["ended_timestamp"] = iso(0)
+                    emit("MESSAGE_UPDATE", {"id": msg["id"], "channel_id": chan, "call": msg["call"]})
+                    emit("CALL_DELETE", {"channel_id": chan})
+                threading.Timer(.5, end_call).start()
             if text == "!callme":
                 who = next(c for c in DMS if c["id"] == m[1])["recipients"][0]
                 call = {"channel_id": m[1], "message_id": snow(), "region": None, "ringing": [ME["id"]]}
@@ -847,6 +867,10 @@ class H(BaseHTTPRequestHandler):
                     emit("VOICE_STATE_UPDATE", in_voice(u, m[1], live(m[1])["guild_id"]))
                 part(USERS[2], m[1], True, "2026-01-01T00:00:00Z")
                 part(USERS[3], m[1], False)
+            if text == "!watchme":
+                v = next(v for v in VOICE.values() if v["user_id"] == ME["id"] and v["self_stream"])
+                key = f"{v['guild_id'] or 'dm'}:{v['channel_id']}:{v['connection_id']}"
+                emit("VOICE_STATE_UPDATE", in_voice(USERS[1], v["channel_id"], v["guild_id"], viewer_stream_keys=[key]))
             if text == "!cameras":
                 for i in [1, 2, 3, 5]:
                     emit("VOICE_STATE_UPDATE", in_voice(USERS[i], LOUNGE["id"], G0["id"], self_video=True, self_stream=i == 3))
@@ -1030,6 +1054,12 @@ class H(BaseHTTPRequestHandler):
                 NOTES.pop(m[1], None)
             emit("USER_NOTE_UPDATE", {"id": m[1], "note": b["note"] or ""})
             return self.out(b"", 204)
+        if method == "GET" and path == "/oauth2/@me/authorizations":
+            LOG.append([method, path, {"remaining": len(GRANTS)}])
+            return self.out(GRANTS)
+        if method == "POST" and path == "/oauth2/@me/authorizations/revoke":
+            GRANTS[:] = [g for g in GRANTS if str(g["application"]["id"]) not in b["application_ids"]]
+            return self.out(b"", 204)
         if path == "/auth/sessions":
             def seen_on(browser, os, city, ip, days, current=False):
                 return {"id_hash": f"h{days}", "client_info": {"platform": None, "os": os, "browser": browser, "device": "desktop", "location": {"city": city, "region": None, "country": "Norway"}},
@@ -1179,7 +1209,7 @@ class H(BaseHTTPRequestHandler):
             if meta["archived"] and b.get("archived") is not False:
                 return {"message": "This thread is archived"}, 400
             for k, v in b.items():
-                (meta if k in ("archived", "locked") else t)[k] = v
+                (meta if k in ("archived", "locked", "auto_archive_duration") else t)[k] = v
             meta["archive_timestamp"] = iso()
             emit("THREAD_UPDATE", t)
             return (seen(t),)

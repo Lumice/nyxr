@@ -1,0 +1,30 @@
+size 1160 680
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type general night
+key enter
+wait 1000
+move 600 400
+wheel 1200
+wait 500
+log before
+shot travel-wired.png
+key ctrl+k
+type off-topic museum
+key enter
+wait 850
+travel -1
+wait 1300
+check back
+log restored
+shot travel-back.png
+travel 1
+wait 700
+where forwarded
+theme page
+travel -1
+wait 1200
+check again
+shot travel-page.png

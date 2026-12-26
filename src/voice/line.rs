@@ -32,6 +32,9 @@ pub struct Line {
     /// Decoded, not played yet: left and right in turn.
     pcm: Vec<f32>,
     pub volume: f32,
+    /// Gain at the end of the last block, shared by both channels.
+    last: f32,
+    boost: f32,
     /// How loud the last step was.
     pub level: f32,
 }
@@ -58,6 +61,8 @@ impl Line {
             spare: u64::MAX,
             pcm: vec![],
             volume,
+            last: 0.,
+            boost: 1.,
             level: 0.0,
         })
     }
@@ -100,7 +105,7 @@ impl Line {
     }
 
     /// Adds the next `out.len() / 2` samples to `out`. Says whether there was any sound.
-    pub fn play(&mut self, out: &mut [f32], now: Instant) -> bool {
+    pub fn play(&mut self, out: &mut [f32], now: Instant, output: f32, lift: bool) -> bool {
         while self.pcm.len() < out.len() {
             if !self.decode(now) {
                 break;
@@ -108,8 +113,37 @@ impl Line {
         }
         let n = out.len().min(self.pcm.len());
         self.level = (self.pcm[..n].iter().map(|x| x * x).sum::<f32>() / out.len() as f32).sqrt();
-        for (o, x) in out.iter_mut().zip(self.pcm.drain(..n)) {
-            *o += x * self.volume;
+        // Ease quiet speech up, back down quickly for a loud syllable. Never
+        // raise the gain on background noise or the sound of a shared screen.
+        if lift {
+            let want = if self.level >= 0.006 { (0.09 / self.level).clamp(1., 3.) } else { 1. };
+            let rate = if self.level < 0.006 {
+                0.005
+            } else if want > self.boost {
+                0.015
+            } else {
+                0.25
+            };
+            self.boost += (want - self.boost) * rate;
+            if self.boost < 1.001 {
+                self.boost = 1.;
+            }
+        } else {
+            self.boost = 1.;
+        }
+        let gain = self.volume * output * self.boost;
+        // Keep decoding while muted. A change takes one block, with no extra buffering.
+        let from = self.last;
+        self.last = gain;
+        if from == gain || n == 0 {
+            for (o, x) in out.iter_mut().zip(self.pcm.drain(..n)) {
+                *o += x * gain;
+            }
+        } else {
+            let step = (gain - from) / (n / 2) as f32;
+            for (i, (o, x)) in out.iter_mut().zip(self.pcm.drain(..n)).enumerate() {
+                *o += x * (from + step * (i / 2 + 1) as f32);
+            }
         }
         n > 0
     }
@@ -190,6 +224,49 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
+    #[test]
+    fn muting_fades_both_channels_without_a_backlog() {
+        let Ok(opus) = Opus::load() else { return };
+        let mut line = Line::new(opus, 1.).unwrap();
+        line.last = 1.;
+        line.pcm = vec![1.; 3 * 960];
+        let mut block = [0.; 960];
+        line.volume = 0.;
+        line.play(&mut block, Instant::now(), 1., false);
+        assert!(block[0] > 0.99 && block[959].abs() < 1e-6);
+        assert!(block.as_chunks::<2>().0.iter().all(|p| p[0] == p[1]));
+        assert!(block.windows(2).all(|p| (p[0] - p[1]).abs() < 0.003));
+        block.fill(0.);
+        line.play(&mut block, Instant::now(), 1., false);
+        assert_eq!(block, [0.; 960]);
+        line.volume = 1.5;
+        line.play(&mut block, Instant::now(), 1., false);
+        assert!(block[0] < 0.01 && (block[959] - 1.5).abs() < 1e-6);
+        assert!(line.pcm.is_empty());
+    }
+
+    #[test]
+    fn output_combines_with_personal_levels_and_only_lifts_quiet_speech() {
+        let Ok(opus) = Opus::load() else { return };
+        let mut line = Line::new(opus, 0.5).unwrap();
+        let mut play = |sample, output, lift| {
+            let mut block = [0.; 960];
+            line.pcm.resize(block.len(), sample);
+            line.play(&mut block, Instant::now(), output, lift);
+            block[959]
+        };
+        assert_eq!(play(0.1, 0., true), 0.);
+        for _ in 0..400 {
+            assert_eq!(play(0.002, 2., true), 0.002);
+        }
+        for _ in 0..400 {
+            play(0.02, 1., true);
+        }
+        assert!((0.029..=0.03).contains(&play(0.02, 1., true)));
+        assert!((play(0.02, 1., false) - 0.01).abs() < 1e-6);
+        assert_eq!(play(0.2, 0.5, true), 0.05);
+    }
+
     /// Sends five seconds of a tone through a line. `path` says for each packet how many
     /// ms it takes, or None if it is lost. Gives what comes out, and what was held back.
     fn call(path: impl Fn(u64) -> Option<u64>) -> Option<(Vec<f32>, u64)> {
@@ -226,7 +303,7 @@ mod tests {
                 line.push(i * 960, gap, data, start + Duration::from_millis(at));
             }
             let mut step = [0.0; 960];
-            line.play(&mut step, start + Duration::from_millis(ms));
+            line.play(&mut step, start + Duration::from_millis(ms), 1., false);
             out.extend(step.iter().step_by(2));
         }
         Some((out, line.hold))

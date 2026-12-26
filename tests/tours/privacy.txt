@@ -1,0 +1,35 @@
+size 1160 810
+wait 300
+press Login
+wait 1300
+key ctrl+,
+press Settings(Privacy)
+wait 250
+shot privacy-wired.png
+press More(*group_dm_add_permission_flags
+wait 200
+shot privacy-groups.png
+press Do(*group_dm_add_permission_flags*Number(16)
+wait 350
+wheel -900
+wait 450
+press GuildDms*bots: true*allow: false
+wait 450
+press GuildDms*bots: false*allow: false
+wait 450
+check restricted
+theme dusk
+wait 200
+shot privacy-dusk.png
+press GuildDms*bots: true*allow: true
+wait 400
+press GuildDms*bots: false*allow: true
+wait 400
+theme page
+wait 350
+check allowed
+shot privacy-page.png
+press Friends(Blocked)
+wait 200
+check blocked
+shot privacy-blocked.png
