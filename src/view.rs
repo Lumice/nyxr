@@ -3469,7 +3469,8 @@ impl App {
         let edge = self.px(3.0);
         // Leave the name, tabs and first lines in view on a short screen.
         let bh = if s.full {
-            let room = (self.size.1 - self.px(300.0)).clamp(self.px(84.0), self.px(230.0));
+            let write = if self.can_write_card(user) { self.card_field_height() } else { 0 };
+            let room = (self.size.1 - self.px(300.0) - write).clamp(self.px(48.0), self.px(230.0));
             (w * 2 / 5).min(room)
         } else {
             self.px(96.0)
@@ -3754,8 +3755,7 @@ impl App {
         let y = y + self.px(8.0);
         let buttons = self.px(if s.full { 56.0 } else { 52.0 });
         let quick = self.can_write_card(user);
-        // Two lines to write in, or one in a short window so the tabs stay whole.
-        let write = self.px(if sh < self.px(480.0) { 48.0 } else { 60.0 });
+        let write = self.card_field_height() + m;
         let foot = buttons + if quick { write } else { 0 };
         let (at, full) = (s.at, s.full);
         // A page has a steady height, so switching tabs doesn't move it.
@@ -3811,7 +3811,8 @@ impl App {
             acts.push(("Edit profile", Act::Settings(crate::me::Page::Profile)));
         } else {
             if quick {
-                let field = Rect::new(r.x + 2 * m, r.bottom() - foot + m, r.w - 4 * m, foot - buttons - m);
+                let pad = self.px(if s.full { 24.0 } else { 16.0 });
+                let field = Rect::new(r.x + pad, r.bottom() - foot + m, r.w - 2 * pad, write - m);
                 self.card_field(cv, s, field);
             }
             acts.push(("Open chat", Act::Message(user)));

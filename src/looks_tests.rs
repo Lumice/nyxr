@@ -238,3 +238,34 @@ fn profile_picture_actions_line_up_even_when_only_one_can_be_removed() {
         assert_eq!(changes[0].r.x, changes[1].r.x);
     }
 }
+
+#[test]
+fn profile_message_has_room_for_both_lines_and_a_send_button() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.set_theme("page");
+    for full in [false, true] {
+        d.a.popup = Some(Popup::Profile(Sheet {
+            user: MIRA,
+            at: (400, 490),
+            full,
+            tab: 0,
+            scroll: 0.0,
+            data: None,
+            quick: None,
+        }));
+        for scale in [1.0, 1.5] {
+            d.a.resize(800, 600, scale);
+            d.paint();
+            if scale == 1.0 {
+                d.a.typed("first\nsecond");
+                d.paint();
+            }
+            let field = d.a.hits.iter().find(|h| matches!(h.act, Act::CardField)).unwrap().r;
+            let send = d.a.hits.iter().find(|h| matches!(h.act, Act::CardSend)).unwrap().r;
+            assert!(field.h - 2 * d.a.px(8.0) >= (2.5 * d.a.theme.fonts.size * scale).ceil() as i32);
+            assert!(send.h >= d.a.px(30.0) && send.x > field.right());
+            on_screen(&d);
+        }
+    }
+}
