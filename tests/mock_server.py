@@ -1210,6 +1210,14 @@ class H(BaseHTTPRequestHandler):
                  "type": 1, "token": f"s3cr3t-{len(WEBHOOKS)}", "user": ME}
             WEBHOOKS.append(w)
             return w
+        if m := re.fullmatch(r"/channels/(\d+)/followers", path):
+            assert method == "POST"
+            target = b["webhook_channel_id"]
+            assert any(c["id"] == target and c["type"] == 0 for c in G0["channels"])
+            assert any(c["id"] == m[1] and c["type"] == 5 for c in G0["channels"])
+            w = made(target, "Night Relay news")
+            w.update(type=2, token=None)
+            return ({"channel_id": m[1], "webhook_id": w["id"]},)
         if not WEBHOOKS and GUILDS:
             made(next(c["id"] for c in GUILDS[0]["channels"] if c["name"] == "general"), "Trail reports")
         if m := re.fullmatch(r"/(guilds|channels)/(\d+)/webhooks", path):

@@ -1161,6 +1161,8 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
         icon: Option<String>,
         default_message_notifications: Option<i32>,
         nsfw: Option<bool>,
+        #[serde(deserialize_with = "oid")]
+        content_warning_level: u64,
         #[serde(deserialize_with = "nul")]
         features: Vec<String>,
     }
@@ -1311,6 +1313,7 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
                         owner_id: x.owner_id,
                         default_message_notifications: x.default_message_notifications,
                         nsfw: x.nsfw,
+                        content_warning_level: x.content_warning_level,
                         features: x.features,
                     }));
                     props.map(|props| Ev::GuildProps { id: x.id, props })

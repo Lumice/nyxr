@@ -134,6 +134,8 @@ pub struct Channel {
     #[serde(deserialize_with = "nul")]
     pub topic: String,
     pub nsfw_override: Option<bool>,
+    #[serde(deserialize_with = "oid")]
+    pub content_warning_level: u64,
     #[serde(deserialize_with = "nul")]
     pub icon: String,
     pub position: i32,
@@ -300,6 +302,8 @@ impl PartialEq for Emoji {
 #[derive(Deserialize, Clone, Default)]
 #[serde(default)]
 pub struct GuildProps {
+    #[serde(deserialize_with = "oid")]
+    pub content_warning_level: u64,
     pub nsfw: Option<bool>,
     #[serde(deserialize_with = "nul")]
     pub name: String,
@@ -1092,6 +1096,8 @@ pub struct ThreadPerson {
 
 #[derive(Default)]
 pub struct Guild {
+    pub warning: u64,
+    pub announcements_off: bool,
     pub nsfw: bool,
     pub id: Id,
     pub owner: Id,

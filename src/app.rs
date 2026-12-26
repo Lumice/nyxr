@@ -2503,6 +2503,8 @@ impl App {
                     g.level = props.default_message_notifications.unwrap_or(g.level);
                     g.large |= large;
                     g.nsfw = props.nsfw.unwrap_or(g.nsfw);
+                    g.warning = props.content_warning_level;
+                    g.announcements_off = props.features.iter().any(|f| f == "ANNOUNCEMENT_CHANNELS_DISABLED");
                 }
                 self.check_entry();
                 self.all();
@@ -2827,6 +2829,8 @@ impl App {
             id: g.id,
             owner: g.properties.owner_id,
             nsfw: g.properties.nsfw.unwrap_or_default(),
+            warning: g.properties.content_warning_level,
+            announcements_off: g.properties.features.iter().any(|f| f == "ANNOUNCEMENT_CHANNELS_DISABLED"),
             name: g.properties.name,
             icon: g.properties.icon,
             roles: g.roles.into_iter().map(|r| (r.id, r)).collect(),
@@ -3455,6 +3459,7 @@ impl App {
                         items.insert(0, ("Watch cameras".into(), Act::Cameras));
                     }
                 }
+                items.extend(self.d.follow_item(id));
                 items.extend(self.stage_menu(id));
                 items.extend(self.thread_items(id));
                 items.extend(self.invite_items(id));

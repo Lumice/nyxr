@@ -171,6 +171,7 @@ pub enum Page {
     /// Where to make a webhook (0) or move one, and the page to go back to.
     HookTo(Id, Id),
     Info,
+    Follow(Id),
     Overview,
     /// Choosing where joins are announced.
     SystemChannel,
@@ -840,6 +841,7 @@ impl App {
             Page::Webhooks(chan) => self.hook_lines(a, chan),
             Page::HookTo(hook, back) => self.hook_targets(g, hook, back),
             Page::Info => self.server_info(a),
+            Page::Follow(id) => self.follow_lines(id),
             Page::Overview => self.overview_lines(a),
             Page::SystemChannel => self.system_channels(g),
             Page::Stickers => self.sticker_lines(a),
@@ -1133,7 +1135,9 @@ impl App {
                 || page == Page::Webhooks(0) && matches!(a.page, Page::Webhooks(_) | Page::HookTo(..));
             (s, Act::Admin(a.guild, page), on)
         });
-        let mut area = if a.page == Page::Info {
+        let mut area = if matches!(a.page, Page::Follow(_)) {
+            self.shell(cv, "Follow announcements", vec![])
+        } else if a.page == Page::Info {
             let mut r = self.shell(cv, "Server info and privacy", vec![]);
             self.info_header(cv, a, &mut r);
             r
