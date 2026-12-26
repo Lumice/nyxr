@@ -20,6 +20,8 @@ theme dusk
 key ctrl+back
 type +j
 press Rebind(NextUnread
+shot shortcuts-wait.png
+press Rebind(NextUnread
 key esc
 check remapped
 shot shortcuts-dusk.png

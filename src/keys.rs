@@ -406,12 +406,7 @@ impl App {
         let was = shipped();
         let rows = CMDS.iter().map(|&(cmd, _, text, _)| {
             let now = self.cfg.keys.of(cmd);
-            let waiting = self.binding == Some(cmd);
-            let sub = match now {
-                _ if waiting => "Press the new keys, or Esc".into(),
-                Some(c) => c.to_string(),
-                None => "no key".into(),
-            };
+            let sub = now.map_or_else(|| "no key".into(), |c| c.to_string());
             let mut acts = Vec::new();
             if now != was[cmd as usize] {
                 acts.push(("Reset", Act::ResetKeys(Some(cmd))));
@@ -450,6 +445,12 @@ impl App {
                 let both = format!("{} {}", row.text, row.sub).to_lowercase();
                 query.split_whitespace().all(|word| both.contains(word))
             });
+        }
+        // Filter on the key before replacing it with the prompt.
+        if let Some(cmd) = self.binding {
+            if let Some(row) = rows.iter_mut().find(|row| row.text == label(cmd)) {
+                row.sub = "Press the new keys, or Esc".into();
+            }
         }
         let note = if rows.is_empty() { "No matches. Try a key or a shorter name." } else { "" };
         let changed = query.is_empty() && self.cfg.keys != Keys::default();
