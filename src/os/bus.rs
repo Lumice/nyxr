@@ -6,6 +6,7 @@ use std::ptr::null_mut;
 
 pub(super) type P = *mut c_void;
 pub(super) type S = *const c_char;
+type TrackHandler = unsafe extern "C" fn(P, P) -> i32;
 type Handler = unsafe extern "C" fn(P, P, P) -> i32;
 pub(super) type Result<T> = std::result::Result<T, ()>;
 
@@ -37,6 +38,10 @@ pub(super) struct Bus {
     fd: unsafe extern "C" fn(P) -> i32,
     get: unsafe extern "C" fn(P, S, S, S, S, P, c_char, P) -> i32,
     subscribe: unsafe extern "C" fn(P, *mut P, S, Option<Handler>, P) -> i32,
+    track: unsafe extern "C" fn(P, *mut P, Option<TrackHandler>, P) -> i32,
+    track_sender: unsafe extern "C" fn(P, P) -> i32,
+    track_count: unsafe extern "C" fn(P) -> u32,
+    untrack: unsafe extern "C" fn(P) -> P,
     path: unsafe extern "C" fn(P) -> S,
     member: unsafe extern "C" fn(P) -> S,
     sender: unsafe extern "C" fn(P) -> S,
@@ -74,7 +79,34 @@ impl Drop for Message<'_> {
     }
 }
 
-impl Message<'_> {
+pub(super) struct Peer<'a>(P, &'a Bus);
+
+impl Peer<'_> {
+    pub fn gone(&self) -> bool {
+        // SAFETY: this track belongs to the bus processing the disconnect.
+        unsafe { (self.1.track_count)(self.0) == 0 }
+    }
+}
+
+impl Drop for Peer<'_> {
+    fn drop(&mut self) {
+        // SAFETY: balances track_new while the bus is still live.
+        unsafe { (self.1.untrack)(self.0) };
+    }
+}
+
+impl<'a> Message<'a> {
+    pub fn follow(&self) -> Result<Peer<'a>> {
+        let mut track = null_mut();
+        // SAFETY: no callbacks. The track owns a copy of the sender name.
+        unsafe {
+            check((self.1.track)(self.1.raw, &mut track, None, null_mut()))?;
+            let peer = Peer(track, self.1);
+            check((self.1.track_sender)(track, self.0))?;
+            Ok(peer)
+        }
+    }
+
     pub fn path(&self) -> &[u8] {
         self.field(self.1.path)
     }
@@ -130,6 +162,10 @@ impl Bus {
                 fd: f!("get_fd"),
                 get: f!("get_property_trivial"),
                 subscribe: f!("add_match"),
+                track: f!("track_new"),
+                track_sender: f!("track_add_sender"),
+                track_count: f!("track_count"),
+                untrack: f!("track_unref"),
                 path: f!("message_get_path"),
                 member: f!("message_get_member"),
                 sender: f!("message_get_sender"),
