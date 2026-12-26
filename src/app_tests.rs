@@ -1144,3 +1144,22 @@ fn sticker_and_emoji_pickers_hide_external_expressions_without_permission() {
     assert!(d.a.hits.iter().any(|h| matches!(&h.act, Act::Emoji(e) if e.id == TEA * 10)));
     assert!(!d.a.hits.iter().any(|h| matches!(&h.act, Act::Emoji(e) if e.id == ROCKS * 10)));
 }
+
+#[test]
+fn deleting_the_open_channel_closes_its_topic_and_pins() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.set_editor("draft");
+    d.a.act(Act::Topic);
+    assert!(matches!(d.a.popup, Some(Popup::Topic { .. })));
+    d.on(Ev::ChannelDel(GENERAL));
+    assert_eq!(d.a.chan, 0);
+    assert!(d.a.popup.is_none() && d.a.ed_string().is_empty());
+
+    d.open(QUARTZ, 990..1001);
+    d.a.act(Act::Pins);
+    assert!(matches!(d.a.popup, Some(Popup::Pins(_))));
+    d.on(Ev::GuildDel(ROCKS));
+    assert_eq!(d.a.chan, 0);
+    assert!(d.a.popup.is_none());
+}

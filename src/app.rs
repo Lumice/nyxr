@@ -2449,6 +2449,10 @@ impl App {
                     // From a thread, back to where it was.
                     let up = gone.filter(|c| c.is_thread()).map_or(0, |c| c.parent_id);
                     self.stop_audio();
+                    self.stash(0);
+                    if matches!(self.popup, Some(Popup::Topic { .. } | Popup::Pins(_))) {
+                        (self.popup, self.under) = (None, None);
+                    }
                     self.chan = 0;
                     if self.d.channels.contains_key(&up) {
                         self.open(up);
@@ -2493,8 +2497,12 @@ impl App {
                 if self.place == Place::Guild(id) {
                     self.place = Place::Dms;
                 }
-                if !self.d.channels.contains_key(&self.chan) {
+                if self.chan != 0 && !self.d.channels.contains_key(&self.chan) {
                     self.stop_audio();
+                    self.stash(0);
+                    if matches!(self.popup, Some(Popup::Topic { .. } | Popup::Pins(_))) {
+                        (self.popup, self.under) = (None, None);
+                    }
                     self.chan = 0;
                 }
                 self.all();
