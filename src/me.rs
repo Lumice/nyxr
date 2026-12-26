@@ -618,13 +618,13 @@ impl App {
                 }
             }
             Page::Privacy => {
-                v.push(head("On this computer"));
-                let text = "Streamer mode: hide my details, notes and invite links, and stay quiet";
+                v.push(head("Streamer mode on this computer"));
+                let text = "Hide details, notes and invite links. Mute alerts.";
                 v.push(switch(text, self.cfg.streamer, Act::Flip(Flip::Streamer)));
                 v.push(head("Who sees your whole profile"));
                 for (n, name) in [
                     (0, "Friends and everyone you share a server with"),
-                    (1, "Friends and people from shared servers of up to 200 people"),
+                    (1, "Friends and people in shared servers of up to 200"),
                     (2, "Only friends"),
                 ] {
                     v.push(switch(name, s.profile_privacy == n, self.set(json!({"profile_privacy": n}))));
@@ -791,21 +791,20 @@ impl App {
             self.txt(cv, hint, view.x, y + label / 2, fw, Face::Small, c.muted);
             y += self.px(24.0);
         }
-        for (name, which, has) in [
-            ("Picture", "avatar", !f.was.user.avatar.is_empty()),
-            ("Banner", "banner", !f.was.profile.banner.is_empty()),
-        ]
-        .into_iter()
-        .take(1 + usize::from(f.banner))
+        let avatar = !f.was.user.avatar.is_empty();
+        let banner = f.banner && !f.was.profile.banner.is_empty();
+        let bw = self.px(84.0).min(fw / 3);
+        let change = view.x + fw - if avatar || banner { 2 * bw } else { bw };
+        for (name, which, has) in
+            [("Picture", "avatar", avatar), ("Banner", "banner", banner)].into_iter().take(1 + usize::from(f.banner))
         {
             let h = self.px(30.0);
             self.txt(cv, name, view.x, y + h / 2, fw / 3, Face::Ui, c.text);
-            let (cw, rw) = (self.px(84.0), self.px(84.0));
-            let b = Rect::new(view.x + fw - cw - if has { rw } else { 0 }, y, cw, h);
+            let b = Rect::new(change, y, bw, h);
             self.button_in(cv, view, b, "Change", Act::Picture(which));
             if has {
                 let act = Act::NoPicture(which, false);
-                self.button_in(cv, view, Rect::new(b.right(), y, rw, h), "Remove", act);
+                self.button_in(cv, view, Rect::new(b.right(), y, bw, h), "Remove", act);
             }
             y += self.px(34.0);
         }

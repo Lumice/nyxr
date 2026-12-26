@@ -1,0 +1,26 @@
+size 1000 740
+wait 300
+press Login
+key ctrl+k
+type off
+key enter
+wait 900
+press Voice(
+wait 900
+size 800 600 150
+press Mute
+check narrow call
+shot narrow-call.png
+press Leave
+wait 400
+key ctrl+k
+type mira
+key enter
+wait 900
+type !callme
+key enter
+wait 900
+theme page
+shot narrow-ring.png
+press Ignore
+check dismissed

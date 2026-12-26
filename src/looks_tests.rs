@@ -199,3 +199,34 @@ fn a_long_menu_scrolls_without_squeezing_its_rows_together() {
     let last = d.a.hits.iter().find(|h| matches!(h.act, Act::Open(39))).unwrap();
     assert!(last.r.h >= d.a.px(20.0));
 }
+
+#[test]
+fn empty_picker_explains_the_blank_grid() {
+    let mut d = desk();
+    d.a.resize(800, 600, 1.0);
+    for tab in [Tab::Emoji, Tab::Stickers, Tab::Gifs, Tab::Favs] {
+        d.a.popup = Some(Popup::Picker { tab, q: "nothingmatches".into(), react: None, scroll: 0.0 });
+        d.a.all();
+        d.paint();
+        // The middle of the grid should have text even when there are no cells.
+        let middle = &d.px.as_chunks::<800>().0[260..360];
+        assert!(middle.iter().any(|row| row[440..660].iter().any(|&p| p != row[400])));
+    }
+}
+
+#[test]
+fn profile_picture_actions_line_up_even_when_only_one_can_be_removed() {
+    let mut d = desk();
+    d.a.popup = Some(Popup::Settings { page: me::Page::Profile, scroll: 0.0, q: String::new() });
+    let mut account = Account::default();
+    account.user.avatar = "picture".into();
+    d.a.edits = Some(d.a.form_for(account));
+    for (width, scale) in [(1180, 1.0), (800, 1.5), (420, 2.0)] {
+        d.a.resize(width, 740, scale);
+        d.paint();
+        on_screen(&d);
+        let changes: Vec<_> = d.a.hits.iter().filter(|h| matches!(h.act, Act::Picture(_))).collect();
+        assert_eq!(changes.len(), 2);
+        assert_eq!(changes[0].r.x, changes[1].r.x);
+    }
+}

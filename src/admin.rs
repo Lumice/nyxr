@@ -768,7 +768,7 @@ impl App {
                     ..Default::default()
                 });
                 let top = vec![("New role", ask("New role".into(), "", "Role name", "name", new))];
-                let note = if mine.len() > 1 { "Drag to change the order. Higher roles come first." } else { "" };
+                let note = if mine.len() > 1 { "Drag to reorder. Highest first." } else { "" };
                 (note.into(), top, rows.collect())
             }
             Page::Role(id) => {
@@ -1077,7 +1077,12 @@ impl App {
             }
             let mid = row.y + rh / 2;
             if l.head {
-                self.txt(cv, &l.text, row.x + pad / 2, mid + self.px(4.0), row.w - pad, Face::Small, c.muted);
+                let cy = mid + self.px(4.0);
+                let width = self.txt(cv, &l.text, area.x, cy, area.w, Face::Name, c.accent);
+                let x = area.x + width + pad;
+                if area.right() - x >= pad {
+                    self.rule(cv, x, cy, area.right() - x);
+                }
                 continue;
             }
             let mut x = row.x + pad / 2;
@@ -1121,11 +1126,13 @@ impl App {
                 right -= self.px(10.0);
             }
             let n = l.acts.len();
+            let shortcut = matches!(l.acts.last(), Some((_, Act::Rebind(_))));
             for (i, (s, act)) in l.acts.into_iter().rev().enumerate() {
                 let on = l.chosen == Some(n - 1 - i);
                 let tw = self.tw(s, Face::Small) + self.px(16.0);
                 right -= tw;
-                let b = Rect::new(right, row.y + self.px(4.0), tw, rh - self.px(8.0));
+                let h = self.px(30.0);
+                let b = Rect::new(right, row.y + (rh - h) / 2, tw, h);
                 let still = l.chosen.is_some() && matches!(act, Act::Block);
                 let over = self.hot(&b.intersect(&view)) && !still;
                 if on || over {
@@ -1171,8 +1178,12 @@ impl App {
             }
             let dim = l.on.is_some() && l.main.is_none();
             let col = l.col.unwrap_or(if dim { c.muted } else { c.text });
-            let tw = self.txt(cv, &l.text, x, mid, right - x - pad / 2, Face::Ui, col);
-            let sx = x + tw + pad;
+            // The keys form a column. A long command yields to its shortcut.
+            let room = right - x - pad / 2;
+            let name =
+                if shortcut { (area.w / 2).min(room - pad - self.tw(&l.sub, Face::Small)).max(room / 3) } else { room };
+            let tw = self.txt(cv, &l.text, x, mid, name, Face::Ui, col);
+            let sx = x + if shortcut { name } else { tw } + pad;
             if !l.sub.is_empty() && right - sx > self.px(40.0) {
                 self.txt(cv, &l.sub, sx, mid, right - sx - pad / 2, Face::Small, c.muted);
             }
