@@ -27,6 +27,7 @@ pub enum Page {
     Look,
     Chat,
     Alerts,
+    Desktop,
     Voice,
     Keys,
     Privacy,
@@ -39,12 +40,13 @@ pub enum Page {
     Here(Id),
 }
 
-pub(crate) const PAGES: [(&str, Page); 10] = [
+pub(crate) const PAGES: [(&str, Page); 11] = [
     ("Profile", Page::Profile),
     ("Status", Page::Status),
     ("Look", Page::Look),
     ("Chat", Page::Chat),
     ("Notifications", Page::Alerts),
+    ("Desktop", Page::Desktop),
     ("Voice", Page::Voice),
     ("Keys", Page::Keys),
     ("Privacy", Page::Privacy),
@@ -59,6 +61,12 @@ pub enum Flip {
     Animate,
     Notify,
     AppBadge,
+    Tray,
+    CloseToTray,
+    Autostart,
+    StartHidden,
+    #[cfg(windows)]
+    RegisterLinks,
     Preview,
     Clean,
     Echo,
@@ -386,6 +394,27 @@ impl App {
             Flip::AutoUpdate => self.toggle_updates(),
             Flip::Notify => self.cfg.notify = !self.cfg.notify,
             Flip::AppBadge => self.cfg.app_badge = !self.cfg.app_badge,
+            Flip::Tray => self.cfg.tray = !self.cfg.tray,
+            Flip::CloseToTray => self.cfg.close_to_tray = !self.cfg.close_to_tray,
+            Flip::Autostart => {
+                let on = !self.cfg.autostart;
+                if !self.headless && crate::os::startup::set(on).is_err() {
+                    return self.say("Couldn't change login startup. Check your account permissions.");
+                }
+                self.cfg.autostart = on;
+            }
+            Flip::StartHidden => self.cfg.start_hidden = !self.cfg.start_hidden,
+            #[cfg(windows)]
+            Flip::RegisterLinks => {
+                if self.headless {
+                    return;
+                }
+                return self.say(if crate::os::instance::register().is_ok() {
+                    "Choose nyxr for FLUXER in Windows Settings under Default apps."
+                } else {
+                    "Couldn't register nyxr. Check your account permissions."
+                });
+            }
             Flip::Preview => self.cfg.preview = !self.cfg.preview,
             Flip::Clean => self.set_clean(),
             Flip::Echo => self.set_echo(),
@@ -550,6 +579,25 @@ impl App {
                     ..Default::default()
                 });
                 v.push(switch("Play GIFs, stickers and moving emoji", self.cfg.animate, Act::Flip(Flip::Animate)));
+            }
+            Page::Desktop => {
+                v.push(head("Window"));
+                v.push(switch("Show a tray icon", self.cfg.tray, Act::Flip(Flip::Tray)));
+                if self.cfg.tray {
+                    v.push(switch("Close to the tray", self.cfg.close_to_tray, Act::Flip(Flip::CloseToTray)));
+                    note = "Without a tray, closing the window quits nyxr.".into();
+                }
+                #[cfg(windows)]
+                v.push(Line {
+                    text: "Fluxer links".into(),
+                    acts: vec![("Register nyxr", Act::Flip(Flip::RegisterLinks))],
+                    ..Default::default()
+                });
+                v.push(head("Login"));
+                v.push(switch("Start nyxr when I sign in", self.cfg.autostart, Act::Flip(Flip::Autostart)));
+                if self.cfg.autostart && self.cfg.tray {
+                    v.push(switch("Start in the tray", self.cfg.start_hidden, Act::Flip(Flip::StartHidden)));
+                }
             }
             Page::Alerts => {
                 v.push(head("On this computer"));

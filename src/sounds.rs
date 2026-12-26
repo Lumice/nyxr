@@ -28,7 +28,7 @@ impl Sounds {
 
     /// Whether this is not too soon after the last of its kind. Many people or
     /// messages at once are one sound.
-    fn due(&mut self, c: Cue, now: Instant) -> bool {
+    pub(crate) fn due(&mut self, c: Cue, now: Instant) -> bool {
         let gap = match c {
             Cue::Message => 3000,
             Cue::Came | Cue::Went => 1500,

@@ -763,6 +763,10 @@ pub struct Config {
     pub auto_update: bool,
     pub notify: bool,
     pub app_badge: bool,
+    pub tray: bool,
+    pub close_to_tray: bool,
+    pub autostart: bool,
+    pub start_hidden: bool,
     /// Whether notifications show the message itself.
     pub preview: bool,
     /// The microphone and speakers for calls. Empty for the system's own choice.
@@ -839,6 +843,10 @@ impl Config {
             auto_update: on("auto_update"),
             notify: on("notify"),
             app_badge: on("app_badge"),
+            tray: t.get("tray").and_then(|v| v.as_bool()).unwrap_or(false),
+            close_to_tray: t.get("close_to_tray").and_then(|v| v.as_bool()).unwrap_or(false),
+            autostart: t.get("autostart").and_then(|v| v.as_bool()).unwrap_or(false),
+            start_hidden: t.get("start_hidden").and_then(|v| v.as_bool()).unwrap_or(false),
             preview: on("notify_text"),
             mic: s("microphone").unwrap_or_default(),
             out: s("speakers").unwrap_or_default(),
@@ -939,6 +947,10 @@ impl Config {
         t.insert("noise_strength".into(), i64::from(self.strength).into());
         t.insert("streamer".into(), self.streamer.into());
         t.insert("app_badge".into(), self.app_badge.into());
+        t.insert("tray".into(), self.tray.into());
+        t.insert("close_to_tray".into(), self.close_to_tray.into());
+        t.insert("autostart".into(), self.autostart.into());
+        t.insert("start_hidden".into(), self.start_hidden.into());
         t.insert("echo_removal".into(), self.echo.into());
         t.insert("icons".into(), self.icons.into());
         t.insert("quick_reactions".into(), self.quick_reactions.into());
@@ -3034,7 +3046,19 @@ impl App {
             Ev::Preview { id, got, large } => self.previewed(id, got, large),
             #[cfg(target_os = "macos")]
             Ev::MacEdit(key) => self.key(KeyIn { k: K::Char, text: key.into(), ctrl: true, shift: false, alt: false }),
+            Ev::Tray(command) => {
+                use crate::os::tray::Command;
+                match command {
+                    Command::Quit => self.quit = true,
+                    Command::Mute | Command::Deafen if self.voice.call.is_some() => {
+                        self.hush_self(command == Command::Deafen)
+                    }
+                    _ => {}
+                }
+            }
             Ev::Notice(n) => self.clicked_notice(n),
+            Ev::MessageCue(n) => self.message_cue(n),
+            Ev::ReplyNotice(n, text) => self.reply_notice(n, text),
             Ev::Launch(link) => {
                 if !link.is_empty() && self.screen == Screen::Main {
                     self.follow_link(&link);
@@ -3450,10 +3474,11 @@ impl App {
             && m.flags & (1 << 12) == 0
             && self.d.gate(chan).is_none()
         {
-            if !self.headless {
+            if self.headless {
+                self.cue(crate::voice::Cue::Message);
+            } else {
                 self.notify(&m, &c);
             }
-            self.cue(crate::voice::Cue::Message);
         }
         let mut back = false;
         if let Some(log) = self.logs.get_mut(&chan).filter(|l| l.loaded || l.loading || mine) {
@@ -3502,11 +3527,11 @@ impl App {
     /// Tells about something that is not a message.
     pub fn tell(&self, title: &str, body: &str) {
         if self.d.set.status != "dnd" {
-            self.toast(title.into(), body, 0, 0);
+            self.toast(title.into(), body, 0, 0, false);
         }
     }
 
-    fn notify(&self, m: &Message, c: &Channel) {
+    fn notify(&mut self, m: &Message, c: &Channel) {
         let who = self.d.user_name(m.author.id, m.guild_id);
         let title = match self.d.guild(c.guild_id) {
             Some(g) => format!("{who} in #{} ({})", c.name, g.name),
@@ -3514,16 +3539,19 @@ impl App {
             None => who,
         };
         let body = crate::notify::preview(&self.d, m, self.cfg.preview);
-        self.toast(title, &body, c.id, m.id);
+        let sound = self.cfg.message_sounds
+            && self.cfg.sound_volume > 0
+            && (!crate::os::SYSTEM_SOUND || self.sounds.due(crate::voice::Cue::Message, Instant::now()));
+        self.toast(title, &body, c.id, m.id, sound);
     }
 
     /// Tells about a call that rings.
     pub fn ring_notice(&self, who: &str, chan: Id) {
-        self.toast(format!("{who} is calling"), "", chan, 0);
+        self.toast(format!("{who} is calling"), "", chan, 0, false);
     }
 
     /// A desktop notification. A click opens the message or the call.
-    fn toast(&self, title: String, body: &str, chan: Id, message: Id) {
+    fn toast(&self, title: String, body: &str, chan: Id, message: Id, sound: bool) {
         if self.headless || !self.cfg.notify || self.cfg.streamer {
             return;
         }
@@ -3532,13 +3560,20 @@ impl App {
         let tx: Tx = self.net.tx.clone();
         // While it waits for a click it takes a process and a thread. With many, the
         // rest is only shown.
-        let notice = crate::notify::Notice { account: self.d.me.id, chan, message, read: false };
+        let can_reply = message != 0 && self.can_reply_from_notice(chan);
+        let notice = crate::notify::Notice { account: self.d.me.id, chan, message, read: false, can_reply };
         let waits = Waits::new();
         crate::net::spawn("notify", move || {
-            let clicked = crate::os::notify(&title, &body, notice, waits.is_some());
+            if crate::os::quiet() {
+                return;
+            }
+            if sound && !crate::os::SYSTEM_SOUND {
+                tx(Ev::MessageCue(notice));
+            }
+            let clicked = crate::os::notify(&title, &body, notice, waits.is_some(), sound);
             drop(waits);
-            if let Some(n) = clicked.filter(|n| n.chan != 0) {
-                tx(Ev::Notice(n));
+            if let Some(event) = clicked.filter(|_| chan != 0) {
+                tx(event);
             }
         });
     }

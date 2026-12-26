@@ -37,6 +37,7 @@ fn keywords(page: Page) -> &'static str {
             "display compact comfortable messages spacing time clock seconds font role colours colors dots links previews media"
         }
         Page::Alerts => "sounds volume calls messages alerts",
+        Page::Desktop => "tray window close start login",
         Page::Voice => "audio microphone mic speakers input output push to talk noise echo",
         Page::Keys => "keyboard shortcuts keybinds hotkeys",
         Page::Privacy => "streamer mode friend requests direct messages groups blocked people",

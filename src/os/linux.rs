@@ -146,11 +146,33 @@ fn banner(title: &str, body: &str, n: Notice, click: bool) -> Command {
     cmd
 }
 
-pub fn notify(title: &str, body: &str, n: Notice, click: bool) -> Option<Notice> {
+/// Run only on a notification worker. Plasma and some other servers
+/// expose Inhibited. GNOME instead stores the banner preference in GSettings.
+pub fn quiet() -> bool {
+    if std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|s| s.split(':').any(|v| v.eq_ignore_ascii_case("gnome"))) {
+        if let Ok(out) =
+            Command::new("gsettings").args(["get", "org.gnome.desktop.notifications", "show-banners"]).output()
+        {
+            if out.status.success() && out.stdout.starts_with(b"false") {
+                return true;
+            }
+        }
+    }
+    super::bus::Bus::open()
+        .and_then(|b| b.boolean(c"org.freedesktop.Notifications", c"/org/freedesktop/Notifications", c"Inhibited"))
+        .unwrap_or(false)
+}
+
+pub fn notify(title: &str, body: &str, n: Notice, click: bool, _: bool) -> Option<Ev> {
+    if n.can_reply && click {
+        if let Ok(action) = super::inline::show(title, body, n) {
+            return action;
+        }
+    }
     let out = banner(title, body, n, click).output().ok()?;
     match std::str::from_utf8(&out.stdout).ok()?.trim() {
-        "default" => Some(n),
-        "read" => Some(Notice { read: true, ..n }),
+        "default" => Some(Ev::Notice(n)),
+        "read" => Some(Ev::Notice(Notice { read: true, ..n })),
         _ => None,
     }
 }
@@ -229,7 +251,7 @@ mod tests {
 
     #[test]
     fn notice_actions_and_groups_are_for_messages_only() {
-        let n = Notice { account: 1, chan: 2, message: 3, read: false };
+        let n = Notice { account: 1, chan: 2, message: 3, read: false, can_reply: true };
         let args = |n, click| {
             banner("-title", "<text>", n, click).get_args().map(|s| s.to_str().unwrap().to_string()).collect::<Vec<_>>()
         };

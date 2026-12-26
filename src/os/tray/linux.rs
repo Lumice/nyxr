@@ -1,0 +1,281 @@
+//! StatusNotifierItem and the small subset of DBusMenu needed by a flat menu.
+use super::{Command, Ev, State, Tx};
+use crate::os::bus::{check, Bus, Message, Result, S};
+use std::ffi::{c_char, CStr};
+use std::io::{Read, Write};
+use std::os::fd::AsRawFd;
+use std::os::unix::net::UnixStream;
+use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+const WATCHER: &CStr = c"org.kde.StatusNotifierWatcher";
+const WATCH_PATH: &CStr = c"/StatusNotifierWatcher";
+const ITEM: &CStr = c"/StatusNotifierItem";
+const MENU: &CStr = c"/Menu";
+
+pub(super) struct Item {
+    live: Arc<AtomicBool>,
+    latest: Arc<Mutex<State>>,
+    wake: UnixStream,
+}
+
+impl Item {
+    pub fn new(state: State, tx: Tx) -> Option<Self> {
+        let (wake, reader) = UnixStream::pair().ok()?;
+        wake.set_nonblocking(true).ok()?;
+        let live = Arc::new(AtomicBool::new(false));
+        let latest = Arc::new(Mutex::new(state));
+        let item = Self { live: live.clone(), latest: latest.clone(), wake };
+        std::thread::Builder::new()
+            .name("tray".into())
+            .stack_size(512 << 10)
+            .spawn(move || {
+                let _ = serve(&tx, &live, reader, &latest);
+                live.store(false, Ordering::Release);
+                tx(Ev::Tray(Command::Changed));
+            })
+            .ok()?;
+        Some(item)
+    }
+
+    pub fn ready(&self) -> bool {
+        self.live.load(Ordering::Acquire)
+    }
+
+    pub fn update(&self, s: State) {
+        if let Ok(mut state) = self.latest.lock() {
+            *state = s;
+            let _ = (&self.wake).write(&[1]);
+        }
+    }
+}
+
+fn serve(tx: &Tx, live: &AtomicBool, mut reader: UnixStream, latest: &Mutex<State>) -> Result<()> {
+    let b = Bus::open()?;
+    b.watch(c"type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.kde.StatusNotifierWatcher'")?;
+    b.watch(c"type='signal',sender='org.kde.StatusNotifierWatcher',interface='org.kde.StatusNotifierWatcher',member='StatusNotifierHostUnregistered'")?;
+    if !b.boolean(WATCHER, WATCH_PATH, c"IsStatusNotifierHostRegistered")? {
+        return Err(());
+    }
+    // SAFETY: the watcher accepts our exported path as one string. A
+    // synchronous call without a reply pointer consumes the method result.
+    unsafe {
+        check((b.call)(
+            b.raw,
+            WATCHER.as_ptr(),
+            WATCH_PATH.as_ptr(),
+            WATCHER.as_ptr(),
+            c"RegisterStatusNotifierItem".as_ptr(),
+            null_mut(),
+            null_mut(),
+            c"s".as_ptr(),
+            ITEM.as_ptr(),
+        ))?;
+    }
+    let mut revision = 1u32;
+    let mut state = *latest.lock().map_err(|_| ())?;
+    loop {
+        while let Some(m) = b.next()? {
+            match (m.kind(), m.member()) {
+                (4, b"NameOwnerChanged" | b"StatusNotifierHostUnregistered") => return Ok(()),
+                (1, member) => {
+                    answer(&m, state, revision, tx)?;
+                    // A watcher alone cannot reopen us. Wait until a host
+                    // has actually requested the item's properties.
+                    if m.path() == ITEM.to_bytes()
+                        && matches!(member, b"GetAll" | b"Get")
+                        && !live.swap(true, Ordering::AcqRel)
+                    {
+                        tx(Ev::Tray(Command::Changed));
+                    }
+                }
+                _ => {}
+            }
+        }
+        if b.wait(reader.as_raw_fd())? {
+            if reader.read(&mut [0; 256]).map_err(|_| ())? == 0 {
+                return Ok(());
+            }
+            let next = *latest.lock().map_err(|_| ())?;
+            // SAFETY: signal arguments match their signatures, including the
+            // unsigned menu revision and signed parent id.
+            unsafe {
+                if next.unread != state.unread || next.color != state.color {
+                    check((b.emit)(
+                        b.raw,
+                        ITEM.as_ptr(),
+                        c"org.kde.StatusNotifierItem".as_ptr(),
+                        c"NewIcon".as_ptr(),
+                        null(),
+                    ))?;
+                }
+                if next.call != state.call {
+                    revision = revision.wrapping_add(1);
+                    check((b.emit)(
+                        b.raw,
+                        MENU.as_ptr(),
+                        c"com.canonical.dbusmenu".as_ptr(),
+                        c"LayoutUpdated".as_ptr(),
+                        c"ui".as_ptr(),
+                        revision,
+                        0i32,
+                    ))?;
+                }
+            }
+            state = next;
+        }
+    }
+}
+
+enum Value<'a> {
+    Text(&'a CStr),
+    Object(&'a CStr),
+    Boolean(bool),
+    Version,
+    Icon(State),
+}
+
+impl Message<'_> {
+    fn open(&self, kind: u8, sig: &CStr) -> Result<()> {
+        // SAFETY: one live writable reply and a NUL-terminated signature.
+        unsafe { check((self.1.begin)(self.0, kind as c_char, sig.as_ptr())) }
+    }
+    fn close(&self) -> Result<()> {
+        // SAFETY: closes the innermost open container.
+        unsafe { check((self.1.end)(self.0)) }
+    }
+    fn text(&self, key: &CStr) -> Result<()> {
+        // SAFETY: append copies the string before returning.
+        unsafe { check((self.1.append)(self.0, c"s".as_ptr(), key.as_ptr())) }
+    }
+
+    fn prop(&self, name: &CStr, value: Value<'_>, dict: bool) -> Result<()> {
+        if dict {
+            self.open(b'e', c"sv")?;
+            self.text(name)?;
+        }
+        let m = self.0;
+        let b = self.1;
+        // SAFETY: each variant is followed by its signature and exactly
+        // the corresponding C arguments. Icon bytes are network-order ARGB.
+        unsafe {
+            match value {
+                Value::Text(s) => check((b.append)(m, c"v".as_ptr(), c"s".as_ptr(), s.as_ptr()))?,
+                Value::Object(s) => check((b.append)(m, c"v".as_ptr(), c"o".as_ptr(), s.as_ptr()))?,
+                Value::Boolean(v) => check((b.append)(m, c"v".as_ptr(), c"b".as_ptr(), i32::from(v)))?,
+                Value::Version => check((b.append)(m, c"v".as_ptr(), c"u".as_ptr(), 3u32))?,
+                Value::Icon(s) => {
+                    self.open(b'v', c"a(iiay)")?;
+                    self.open(b'a', c"(iiay)")?;
+                    let px = super::pixels(s).ok_or(())?;
+                    let bytes: Vec<_> = px.into_iter().flat_map(u32::to_be_bytes).collect();
+                    self.open(b'r', c"iiay")?;
+                    check((b.append)(m, c"ii".as_ptr(), 32i32, 32i32))?;
+                    check((b.bytes)(m, b'y' as c_char, bytes.as_ptr().cast(), bytes.len()))?;
+                    self.close()?;
+                    self.close()?;
+                    self.close()?;
+                }
+            }
+        }
+        if dict {
+            self.close()?;
+        }
+        Ok(())
+    }
+
+    fn layout(&self, id: i32, state: State) -> Result<()> {
+        self.open(b'r', c"ia{sv}av")?;
+        // SAFETY: a single signed item id.
+        unsafe {
+            check((self.1.append)(self.0, c"i".as_ptr(), id))?;
+        }
+        self.open(b'a', c"{sv}")?;
+        if id == 0 {
+            self.prop(c"children-display", Value::Text(c"submenu"), true)?;
+        } else if let Some((_, label)) = state.menu().find(|(i, _)| *i == id) {
+            let label = std::ffi::CString::new(label).map_err(|_| ())?;
+            self.prop(c"label", Value::Text(&label), true)?;
+        }
+        self.close()?;
+        self.open(b'a', c"v")?;
+        if id == 0 {
+            for (child, _) in state.menu() {
+                self.open(b'v', c"(ia{sv}av)")?;
+                self.layout(child, state)?;
+                self.close()?;
+            }
+        }
+        self.close()?;
+        self.close()
+    }
+}
+
+fn answer(m: &Message<'_>, state: State, revision: u32, tx: &Tx) -> Result<()> {
+    let b = m.1;
+    let mut reply = Message(null_mut(), b);
+    let menu = m.path() == MENU.to_bytes();
+    // SAFETY: inputs are read only when the signature matches. Strings
+    // borrow the incoming message. The reply owns one reference until sent.
+    unsafe {
+        check((b.reply)(m.0, &mut reply.0))?;
+        let r = reply.0;
+        match (menu, m.member()) {
+            (_, b"Get" | b"GetAll") => {
+                let mut key: S = null();
+                let mut interface: S = null();
+                let all = m.member() == b"GetAll";
+                if all {
+                    reply.open(b'a', c"{sv}")?;
+                } else if (b.read)(m.0, c"ss".as_ptr(), &mut interface as *mut S, &mut key as *mut S) <= 0 {
+                    return Ok(());
+                }
+                let add = |name: &CStr, val: Value<'_>| {
+                    if all || CStr::from_ptr(key) == name {
+                        reply.prop(name, val, all)?;
+                    }
+                    Ok::<_, ()>(())
+                };
+                if menu {
+                    add(c"Version", Value::Version)?;
+                    add(c"TextDirection", Value::Text(c"ltr"))?;
+                    add(c"Status", Value::Text(c"normal"))?;
+                } else {
+                    add(c"Category", Value::Text(c"Communications"))?;
+                    add(c"Id", Value::Text(c"nyxr"))?;
+                    add(c"Title", Value::Text(c"nyxr"))?;
+                    add(c"Status", Value::Text(c"Active"))?;
+                    add(c"IconName", Value::Text(c""))?;
+                    add(c"IconPixmap", Value::Icon(state))?;
+                    add(c"Menu", Value::Object(MENU))?;
+                    add(c"ItemIsMenu", Value::Boolean(false))?;
+                }
+                if all {
+                    reply.close()?;
+                }
+            }
+            (true, b"GetLayout") => {
+                let mut parent = 0i32;
+                if (b.read)(m.0, c"i".as_ptr(), &mut parent as *mut i32) <= 0 {
+                    return Ok(());
+                }
+                check((b.append)(r, c"u".as_ptr(), revision))?;
+                reply.layout(parent, state)?;
+            }
+            (true, b"AboutToShow") => check((b.append)(r, c"b".as_ptr(), 0i32))?,
+            (true, b"Event") => {
+                let mut id = 0i32;
+                let mut event: S = null();
+                if (b.read)(m.0, c"is".as_ptr(), &mut id as *mut i32, &mut event as *mut S) > 0
+                    && CStr::from_ptr(event) == c"clicked"
+                {
+                    state.click(id, tx);
+                }
+            }
+            (false, b"Activate" | b"SecondaryActivate") => state.click(1, tx),
+            _ => {}
+        }
+        check((b.send)(b.raw, r, null_mut()))
+    }
+}
