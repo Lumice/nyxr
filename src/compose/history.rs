@@ -96,6 +96,9 @@ impl App {
 
     pub(crate) fn composer_key(&mut self, e: &KeyIn) -> Edited {
         self.before_key(e);
+        if e.k == K::Enter && self.continue_line() {
+            return Edited::Changed(None);
+        }
         let change = edit_key(&mut self.ed, &mut self.fonts, e, true);
         if let Some((_, cursor, _)) = &mut self.history.run {
             *cursor = self.ed.cursor();

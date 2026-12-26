@@ -25,3 +25,18 @@ key enter
 wait 600
 key ctrl+z
 text cleared
+type 9. First
+key shift+enter
+type Next
+key shift+enter
+key shift+enter
+type > Quoted
+key shift+enter
+type again
+text lines
+check lines
+shot composing-wired.png
+theme dusk
+shot composing-dusk.png
+theme page
+shot composing-page.png

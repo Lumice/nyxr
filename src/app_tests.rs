@@ -1218,3 +1218,30 @@ fn writing_selects_to_either_end_of_a_multiline_draft() {
         assert_eq!(a.ed.copy_selection().as_deref(), shift.then_some("first\nsecond"));
     }
 }
+
+#[test]
+fn writing_continues_lists_and_quotes_except_in_code() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    for (before, after) in [
+        ("  - a", "  - a\n  - "),
+        ("  - ", ""),
+        ("> 9. café", "> 9. café\n> 10. "),
+        ("> 10. ", "> "),
+        ("> ", ""),
+        ("> hello", "> hello\n> "),
+        ("* one\n* ", "* one\n"),
+        ("not - a", "not - a\n"),
+        ("```\n- a", "```\n- a\n"),
+    ] {
+        d.a.set_editor(before);
+        d.press_key(K::Enter, true);
+        assert_eq!(d.a.ed_text, after);
+        d.a.undo_text(false);
+        assert_eq!(d.a.ed_text, before);
+    }
+    d.a.set_editor("1. ab");
+    d.press_key(K::Left, false);
+    d.press_key(K::Enter, true);
+    assert_eq!(d.a.ed_text, "1. a\n2. b");
+}

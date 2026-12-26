@@ -3,6 +3,7 @@
 //! go out stays under the others until it is sent again or removed.
 
 mod history;
+mod lines;
 pub use history::History;
 
 use crate::app::{Act, App};
