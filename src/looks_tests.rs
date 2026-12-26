@@ -330,3 +330,13 @@ fn devices_with_the_same_long_prefix_look_different_in_settings_and_menus() {
         assert!(picture("analog-stereo") != picture("digital-hdmi"), "menu: {menu}");
     }
 }
+
+#[test]
+fn picture_shape_is_one_choice_like_the_other_appearance_choices() {
+    let mut d = desk();
+    d.a.popup = Some(Popup::Settings { page: me::Page::Look, scroll: 10000.0, q: String::new() });
+    d.paint();
+    let shapes: Vec<_> = d.a.hits.iter().filter(|h| matches!(h.act, Act::Faces(_))).collect();
+    assert_eq!(shapes.len(), 3);
+    assert!(shapes.iter().all(|h| h.r.y == shapes[0].r.y && h.r.h == d.a.px(30.0)));
+}

@@ -546,7 +546,7 @@ impl App {
             Page::Keys => return self.key_lines(q),
             Page::Status => v = self.status_lines(),
             Page::Look => {
-                v.push(head("Buttons"));
+                v.push(head("Buttons and pictures"));
                 v.push(switch("Icons instead of words", self.cfg.icons, Act::Flip(Flip::Icons)));
                 v.push(switch("Always show channel tabs", self.cfg.tab_bar, Act::Flip(Flip::TabBar)));
                 v.push(switch(
@@ -554,12 +554,17 @@ impl App {
                     self.cfg.quick_reactions,
                     Act::Flip(Flip::QuickReactions),
                 ));
-                v.push(head("Profile pictures"));
-                for (name, f) in
-                    [("As the theme has them", Faces::Theme), ("Round", Faces::Round), ("Square", Faces::Square)]
-                {
-                    v.push(switch(name, self.cfg.faces == f, Act::Faces(f)));
+                let shapes = [("Theme", Faces::Theme), ("Round", Faces::Round), ("Square", Faces::Square)];
+                let chosen = self.cfg.faces as usize;
+                let mut pictures = Line { text: "Profile pictures".into(), ..Default::default() };
+                if self.size.0 < self.px(400.0) {
+                    let menu = shapes.map(|(s, f)| (s.into(), Act::Faces(f))).into();
+                    pictures.acts.push((shapes[chosen].0, Act::More(menu)));
+                } else {
+                    pictures.acts = shapes.map(|(s, f)| (s, Act::Faces(f))).into();
+                    pictures.chosen = Some(chosen);
                 }
+                v.push(pictures);
                 v.push(head("Size"));
                 for (what, _) in SIZES {
                     let text = match what {
