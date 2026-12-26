@@ -24,6 +24,7 @@ pub enum Page {
     Look,
     Chat,
     Alerts,
+    Desktop,
     Voice,
     Keys,
     Privacy,
@@ -34,12 +35,13 @@ pub enum Page {
     Here(Id),
 }
 
-pub(crate) const PAGES: [(&str, Page); 10] = [
+pub(crate) const PAGES: [(&str, Page); 11] = [
     ("Profile", Page::Profile),
     ("Status", Page::Status),
     ("Look", Page::Look),
     ("Chat", Page::Chat),
     ("Notifications", Page::Alerts),
+    ("Desktop", Page::Desktop),
     ("Voice", Page::Voice),
     ("Keys", Page::Keys),
     ("Privacy", Page::Privacy),
@@ -54,6 +56,8 @@ pub enum Flip {
     Animate,
     Notify,
     AppBadge,
+    Tray,
+    CloseToTray,
     Preview,
     Clean,
     Echo,
@@ -375,6 +379,8 @@ impl App {
             Flip::AutoUpdate => self.toggle_updates(),
             Flip::Notify => self.cfg.notify = !self.cfg.notify,
             Flip::AppBadge => self.cfg.app_badge = !self.cfg.app_badge,
+            Flip::Tray => self.cfg.tray = !self.cfg.tray,
+            Flip::CloseToTray => self.cfg.close_to_tray = !self.cfg.close_to_tray,
             Flip::Preview => self.cfg.preview = !self.cfg.preview,
             Flip::Clean => self.set_clean(),
             Flip::Echo => self.set_echo(),
@@ -527,6 +533,14 @@ impl App {
                 v.push(head("Movement"));
                 v.push(switch("Glide instead of jumping", self.cfg.smooth, Act::Flip(Flip::Smooth)));
                 v.push(switch("Play GIFs, stickers and moving emoji", self.cfg.animate, Act::Flip(Flip::Animate)));
+            }
+            Page::Desktop => {
+                v.push(head("Window"));
+                v.push(switch("Show a tray icon", self.cfg.tray, Act::Flip(Flip::Tray)));
+                if self.cfg.tray {
+                    v.push(switch("Close to the tray", self.cfg.close_to_tray, Act::Flip(Flip::CloseToTray)));
+                    note = "Without a tray, closing the window quits nyxr.".into();
+                }
             }
             Page::Alerts => {
                 v.push(head("On this computer"));

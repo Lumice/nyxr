@@ -1,0 +1,19 @@
+size 1120 780
+wait 300
+press Login
+wait 3000
+key ctrl+,
+press Settings(Desktop)
+wait 250
+shot desktop-wired.png
+press Flip(Tray)
+press Flip(CloseToTray)
+wait 200
+check desktop-tray
+theme dusk
+shot desktop-dusk.png
+theme page
+shot desktop-page.png
+press Flip(Tray)
+wait 200
+check desktop-off

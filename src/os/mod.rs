@@ -2,7 +2,10 @@
 //! rest of nyxr doesn't ask where it runs.
 
 mod badge;
+#[cfg(all(unix, not(target_os = "macos")))]
+mod bus;
 pub mod instance;
+pub mod tray;
 pub use badge::Badge;
 
 #[cfg(unix)]

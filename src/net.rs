@@ -272,6 +272,7 @@ pub enum Ev {
     },
     Notice(crate::notify::Notice),
     Launch(String),
+    Tray(crate::os::tray::Command),
     Poll(crate::polls::News),
 }
 

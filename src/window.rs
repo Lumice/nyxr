@@ -7,6 +7,7 @@ use crate::app::{App, Config, KeyIn, Sz, K};
 use crate::attach::Drag;
 use crate::canvas::{Canvas, Rect};
 use crate::net::{Ev, Net};
+use crate::os::tray::{Command, State, Tray};
 use std::num::NonZeroU32;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -59,6 +60,8 @@ struct Win {
     last: Rect,
     title: String,
     badge: crate::os::Badge,
+    tray: Tray,
+    hidden: bool,
     /// Whether the frame of the window was asked to be dark.
     dark: Option<bool>,
     cursor: CursorIcon,
@@ -105,6 +108,8 @@ pub fn run(link: String) {
         last: Rect::default(),
         title: String::new(),
         badge: crate::os::Badge::default(),
+        tray: Tray::default(),
+        hidden: false,
         dark: None,
         cursor: CursorIcon::Default,
         down: false,
@@ -129,6 +134,48 @@ fn listen_for_drops(el: &ActiveEventLoop, win: &Window, tx: crate::net::Tx) -> O
 }
 
 impl Win {
+    fn hide(&mut self) {
+        let Some((win, _)) = &self.win else { return };
+        self.hidden = true;
+        self.app.focus(false);
+        self.app.video_hidden(true);
+        self.down = false;
+        self.mods = ModifiersState::empty();
+        // Wayland cannot hide a mapped surface through winit. Drop it and
+        // its clipboard listener, keeping the account and call alive.
+        #[cfg(target_os = "linux")]
+        if self.app.motion.paced {
+            if let Some(d) = self.dnd.take() {
+                if let Some(text) = d.stop() {
+                    crate::os::hand_over(&text);
+                }
+            }
+            let _ = self.placement.save(win);
+            self.placement = placement::Placement::load();
+            self.win = None;
+            self.title.clear();
+            self.dark = None;
+            self.last = Rect::default();
+            return;
+        }
+        win.set_visible(false);
+    }
+
+    fn show(&mut self, el: &ActiveEventLoop) {
+        if self.hidden {
+            self.hidden = false;
+            self.app.video_hidden(false);
+            if let Some((win, _)) = &self.win {
+                win.set_visible(true);
+            } else {
+                self.resumed(el);
+            }
+        }
+        if let Some((win, _)) = &self.win {
+            crate::os::raise(win);
+        }
+    }
+
     fn draw(&mut self) {
         let Some((win, surf)) = &mut self.win else { return };
         let (w, h) = self.app.size;
@@ -171,9 +218,20 @@ impl Win {
         if self.app.quit {
             return el.exit();
         }
+        let (t, count) = self.app.title();
+        let voice = &self.app.voice;
+        let state = self.app.cfg.tray.then(|| State {
+            call: voice.call.as_ref().map(|_| (voice.muted, voice.deaf)),
+            unread: count > 0,
+            color: self.app.theme.colors.danger,
+        });
+        self.tray.update(state, &self.app.net.tx);
+        if self.hidden && !self.tray.ready() {
+            self.show(el);
+        }
         if let Some((win, _)) = &self.win {
             let m = &self.app.motion;
-            if !self.app.dirty.empty() || m.paced && m.at.is_some() {
+            if !self.hidden && (!self.app.dirty.empty() || m.paced && m.at.is_some()) {
                 win.request_redraw();
             }
             let dark = self.app.theme.dark();
@@ -181,7 +239,6 @@ impl Win {
                 win.set_theme(Some(if dark { winit::window::Theme::Dark } else { winit::window::Theme::Light }));
                 self.dark = Some(dark);
             }
-            let (t, count) = self.app.title();
             self.badge.update(win, count, &self.app.theme.colors);
             if t != self.title {
                 win.set_title(&t);
@@ -194,7 +251,7 @@ impl Win {
 
 impl ApplicationHandler<Ev> for Win {
     fn resumed(&mut self, el: &ActiveEventLoop) {
-        if self.win.is_some() {
+        if self.hidden || self.win.is_some() {
             return;
         }
         let attrs = self.placement.attributes(el);
@@ -250,11 +307,15 @@ impl ApplicationHandler<Ev> for Win {
         }
     }
 
-    fn user_event(&mut self, _: &ActiveEventLoop, e: Ev) {
-        if matches!(&e, Ev::Launch(_) | Ev::Notice(crate::notify::Notice { read: false, .. })) {
-            if let Some((w, _)) = &self.win {
-                crate::os::raise(w);
+    fn user_event(&mut self, el: &ActiveEventLoop, e: Ev) {
+        match &e {
+            Ev::Launch(_) | Ev::Tray(Command::Open) | Ev::Notice(crate::notify::Notice { read: false, .. }) => {
+                self.show(el)
             }
+            Ev::Tray(Command::Changed) if self.app.cfg.tray && !self.tray.ready() => {
+                self.app.say("No tray is available. Closing the window will quit nyxr.");
+            }
+            _ => {}
         }
         // A notification or a launch from another program can precede READY.
         if self.app.screen != crate::app::Screen::Main {
@@ -288,7 +349,10 @@ impl ApplicationHandler<Ev> for Win {
         self.settle(el);
     }
 
-    fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, e: WindowEvent) {
+    fn window_event(&mut self, el: &ActiveEventLoop, id: WindowId, e: WindowEvent) {
+        if self.hidden || self.win.as_ref().is_none_or(|(w, _)| w.id() != id) {
+            return;
+        }
         let a = &mut self.app;
         if !a.motion.paced
             && matches!(e, WindowEvent::Moved(_) | WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Focused(true))
@@ -298,6 +362,7 @@ impl ApplicationHandler<Ev> for Win {
             }
         }
         match e {
+            WindowEvent::CloseRequested if self.tray.can_hide(a.cfg.tray && a.cfg.close_to_tray) => self.hide(),
             WindowEvent::CloseRequested => el.exit(),
             WindowEvent::RedrawRequested => {
                 if a.motion.paced && a.motion.at.is_some() {

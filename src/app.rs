@@ -744,6 +744,8 @@ pub struct Config {
     pub auto_update: bool,
     pub notify: bool,
     pub app_badge: bool,
+    pub tray: bool,
+    pub close_to_tray: bool,
     /// Whether notifications show the message itself.
     pub preview: bool,
     /// The microphone and speakers for calls. Empty for the system's own choice.
@@ -818,6 +820,8 @@ impl Config {
             auto_update: on("auto_update"),
             notify: on("notify"),
             app_badge: on("app_badge"),
+            tray: t.get("tray").and_then(|v| v.as_bool()).unwrap_or(false),
+            close_to_tray: t.get("close_to_tray").and_then(|v| v.as_bool()).unwrap_or(false),
             preview: on("notify_text"),
             mic: s("microphone").unwrap_or_default(),
             out: s("speakers").unwrap_or_default(),
@@ -899,6 +903,8 @@ impl Config {
         t.insert("noise_strength".into(), i64::from(self.strength).into());
         t.insert("streamer".into(), self.streamer.into());
         t.insert("app_badge".into(), self.app_badge.into());
+        t.insert("tray".into(), self.tray.into());
+        t.insert("close_to_tray".into(), self.close_to_tray.into());
         t.insert("echo_removal".into(), self.echo.into());
         t.insert("icons".into(), self.icons.into());
         t.insert("quick_reactions".into(), self.quick_reactions.into());
@@ -2864,6 +2870,16 @@ impl App {
             Ev::Preview { id, got, large } => self.previewed(id, got, large),
             #[cfg(target_os = "macos")]
             Ev::MacEdit(key) => self.key(KeyIn { k: K::Char, text: key.into(), ctrl: true, shift: false, alt: false }),
+            Ev::Tray(command) => {
+                use crate::os::tray::Command;
+                match command {
+                    Command::Quit => self.quit = true,
+                    Command::Mute | Command::Deafen if self.voice.call.is_some() => {
+                        self.hush_self(command == Command::Deafen)
+                    }
+                    _ => {}
+                }
+            }
             Ev::Notice(n) => self.clicked_notice(n),
             Ev::Launch(link) => {
                 if !link.is_empty() && self.screen == Screen::Main {
