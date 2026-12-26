@@ -1,0 +1,49 @@
+size 1100 740
+wait 300
+press Login
+wait 3000
+press View(Dms)
+press Friends(
+press Friends(Friends)
+press Message(1002)
+wait 600
+press-right Open($chan)
+press Do(*PUT*/pin
+wait 500
+check pinned
+shot pinned.png
+theme dusk
+press-right Open($chan)
+shot pinned-menu.png
+press Do(*DELETE*/pin
+wait 500
+key ctrl+k
+type Trip
+key enter
+wait 500
+press-right Open($chan)
+press Do(*PUT*/pin
+wait 500
+theme page
+shot pinned-page.png
+check pinned-group
+press Friends(
+press Friends(Friends)
+press Message(1002)
+wait 500
+type See you soon
+press-right Open($chan)
+press Sure("Close the chat
+key esc
+press-right Open($chan)
+press Sure("Close the chat
+press Do(*DELETE*/channels/
+wait 500
+where closed
+check closed
+press Friends(
+press Friends(Friends)
+press Message(1002)
+wait 500
+where reopened
+text draft

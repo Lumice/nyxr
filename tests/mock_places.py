@@ -4,6 +4,8 @@ import sys
 
 S = sys.modules["__main__"]
 _mentions = None
+_pinned = []
+_closed = {}
 
 
 def mentions():
@@ -54,7 +56,20 @@ def invite(code):
 
 
 def groups(method, path, b):
-    """Group direct messages."""
+    """Direct messages and groups."""
+    if m := re.fullmatch(r"/users/@me/channels/(\d+)/pin", path):
+        assert any(c["id"] == m[1] and c["type"] in (1, 3) for c in S.DMS)
+        if method == "PUT":
+            _pinned.append(m[1])
+        else:
+            assert method == "DELETE"
+            _pinned.remove(m[1])
+        S.emit("USER_PINNED_DMS_UPDATE", list(_pinned))
+        return b"", 204
+    if path == "/users/@me/channels" and b.get("recipient_id") in _closed:
+        c = _closed.pop(b["recipient_id"])
+        S.DMS.append(c)
+        return c, 200
     if path == "/users/@me/channels" and "recipients" in b:
         c = {"id": S.snow(), "type": 3, "name": None, "icon": None, "owner_id": S.ME["id"], "last_message_id": None,
              "recipients": [u for u in S.USERS if u["id"] in b["recipients"]]}
@@ -80,7 +95,11 @@ def groups(method, path, b):
         return c, 200
     elif method == "DELETE":
         S.DMS.remove(c)
-        S.emit("CHANNEL_DELETE", {"id": c["id"], "type": 3})
+        if c["type"] == 1:
+            _closed[c["recipients"][0]["id"]] = c
+        if c["id"] in _pinned:
+            _pinned.remove(c["id"])
+        S.emit("CHANNEL_DELETE", {"id": c["id"], "type": c["type"]})
     else:
         return c, 200
     return b"", 204

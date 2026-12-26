@@ -565,12 +565,14 @@ pub struct Data {
     /// The largest file this account may send here, or 0 while not known.
     pub max_file: u64,
     pub max_message: u64,
+    pub max_group: usize,
     /// Whether emoji work outside the server they belong to.
     pub global_emoji: bool,
     pub reads: HashMap<Id, (Id, u32)>,
     pub gset: HashMap<Id, GuildSettings>,
     /// Friends, open requests and blocked people.
     pub friends: HashMap<Id, Relationship>,
+    pub pinned_dms: HashMap<Id, usize>,
     /// Which of them are here.
     pub here: HashMap<Id, Presence>,
     /// Everyone in voice, by connection.
@@ -590,12 +592,6 @@ pub struct Data {
 }
 
 impl Data {
-    /// Direct messages, the latest first.
-    pub fn dms(&self) -> Vec<Id> {
-        let mut v: Vec<&Channel> = self.channels.values().filter(|c| c.is_dm()).collect();
-        v.sort_by_key(|c| std::cmp::Reverse((c.last_message_id.max(1), c.id)));
-        v.iter().map(|c| c.id).collect()
-    }
     pub fn guild(&self, id: Id) -> Option<&Guild> {
         self.guilds.iter().find(|g| g.id == id)
     }
@@ -1193,6 +1189,7 @@ pub struct App {
     pub glows: std::cell::RefCell<Vec<Rect>>,
     pub side_scroll: f32,
     pub reveal_channel: bool,
+    pub group_scroll: f32,
     pub rail_scroll: f32,
     pub menu_scroll: f32,
     pub anims: Vec<(u64, Rect)>,
@@ -1356,6 +1353,7 @@ impl App {
             area_right: Rect::default(),
             side_scroll: 0.0,
             reveal_channel: false,
+            group_scroll: 0.0,
             rail_scroll: 0.0,
             menu_scroll: 0.0,
             anims: Vec::new(),
@@ -1891,6 +1889,7 @@ impl App {
         self.lay.jump = None;
         let old = self.chan;
         self.stash(old);
+        self.group_scroll = 0.0;
         self.typed_at = None;
         self.leave_media();
         self.chan = id;
@@ -2590,6 +2589,10 @@ impl App {
                 self.all();
             }
             Ev::Bond(id, r) => self.bonded(id, r),
+            Ev::PinnedDms(pins) => {
+                self.d.set_pins(pins);
+                self.all();
+            }
             Ev::Here(h) => {
                 if self.d.friends.contains_key(&h.user.id) {
                     self.d.here.insert(h.user.id, h.presence);
@@ -2622,15 +2625,22 @@ impl App {
             Ev::PostProgress(forum, pct) => self.post_progress(forum, pct),
             Ev::Posted(forum, res) => self.posted(forum, res),
             Ev::ChannelDel(id) => {
+                self.d.pinned_dms.remove(&id);
                 let gone = self.d.channels.remove(&id);
                 self.d.channels.retain(|_, c| !c.is_thread() || c.parent_id != id);
                 self.logs.remove(&id);
                 self.lay.forget(id);
                 if self.chan != 0 && !self.d.channels.contains_key(&self.chan) {
-                    // From a thread, back to where it was.
+                    // A closed chat can be reopened with its draft intact.
+                    let closed = gone.as_ref().is_some_and(|c| c.kind == 1);
                     let up = gone.filter(|c| c.is_thread()).map_or(0, |c| c.parent_id);
                     self.stop_audio();
-                    self.stash(0);
+                    self.stash(if closed { id } else { 0 });
+                    if closed {
+                        self.cfg.last = 0;
+                        self.cfg.been.remove(&0);
+                        self.cfg.save();
+                    }
                     if matches!(self.popup, Some(Popup::Topic { .. } | Popup::Pins(_))) {
                         (self.popup, self.under) = (None, None);
                     }
@@ -3085,13 +3095,14 @@ impl App {
         self.voice.traits = r.traits.clone();
         self.max_recording = crate::attach::limit(limits, &r.traits, "max_voice_message_duration", 1200);
         let max_file = crate::attach::max_size(limits, &r.traits);
+        let max_group = crate::attach::limit(limits, &r.traits, "max_group_dm_recipients", crate::group::MOST) as usize;
         let max_message = crate::attach::limit(limits, &r.traits, "max_message_length", 2000);
         // An instance that names no limits is taken to have none.
         let global_emoji =
             limits.is_null() || crate::attach::limit(limits, &r.traits, "feature_global_expressions", 0) > 0;
         let mut old = std::mem::replace(
             &mut self.d,
-            Data { me: r.user.clone(), max_file, max_message, global_emoji, ..Default::default() },
+            Data { me: r.user.clone(), max_file, max_message, max_group, global_emoji, ..Default::default() },
         );
         if old.me.id != self.d.me.id {
             if old.me.id != 0 {
@@ -3147,6 +3158,7 @@ impl App {
                 }
             }
         }
+        self.d.set_pins(r.pinned_dms);
         for c in r.private_channels {
             for u in &c.recipients {
                 self.d.users.entry(u.id).or_insert_with(|| u.clone());
@@ -3731,6 +3743,7 @@ impl App {
                 items.extend(self.invite_items(id));
                 items.extend(self.quiet_items(id));
                 items.push(crate::admin::gap());
+                items.extend(self.d.direct_items(id));
                 items.extend(self.group_items(id));
                 items.extend(self.hook_items(id));
                 items.extend(self.channel_items(id));
@@ -4673,6 +4686,7 @@ impl App {
             let scroll = match (&mut self.search, &mut self.people) {
                 (Some(s), _) => &mut s.scroll,
                 (None, Some(p)) => &mut p.scroll,
+                (None, None) if self.d.channels.get(&self.chan).is_some_and(|c| c.kind == 3) => &mut self.group_scroll,
                 _ => return,
             };
             *scroll = (*scroll - dy).max(0.0);
@@ -4908,7 +4922,11 @@ impl App {
                 a.q += &line;
                 return self.admin_typed();
             }
-            Some(Popup::Settings { page: me::Page::Keys, q, scroll }) | Some(Popup::Friends { q, scroll, .. }) => {
+            Some(
+                Popup::Settings { page: me::Page::Keys, q, scroll }
+                | Popup::Friends { q, scroll, .. }
+                | Popup::Group(crate::group::Pick { q, scroll, .. }),
+            ) => {
                 *q += &line;
                 *scroll = 0.0;
             }
@@ -5047,7 +5065,11 @@ impl App {
                 }
                 edit_line(&mut a.q, &e);
             }
-            Some(Popup::Settings { page: me::Page::Keys, q, scroll }) | Some(Popup::Friends { q, scroll, .. }) => {
+            Some(
+                Popup::Settings { page: me::Page::Keys, q, scroll }
+                | Popup::Friends { q, scroll, .. }
+                | Popup::Group(crate::group::Pick { q, scroll, .. }),
+            ) => {
                 if edit_line(q, &e) {
                     *scroll = 0.0;
                 }

@@ -15,7 +15,14 @@ type teddy
 hover FullProfile(1002)
 check by-nickname
 shot friend-nickname.png
+press FullProfile(1002)
+wait 600
+shot friend-status.png
 theme page
+shot friend-status-page.png
+key esc
+press Friends(
+press Friends(Online)
 key ctrl+back
 type unknown
 check nobody

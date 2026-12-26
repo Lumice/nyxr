@@ -17,6 +17,7 @@ mod compose;
 mod counts;
 mod denoise;
 mod devices;
+mod direct;
 #[cfg(target_os = "linux")]
 mod dnd;
 mod echo;
