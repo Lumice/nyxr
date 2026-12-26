@@ -104,6 +104,21 @@ impl Desk {
 }
 
 #[test]
+fn the_end_of_a_group_is_reachable_without_a_server_subscription() {
+    let mut d = desk();
+    let recipients = (2000..2050).map(|id| User { id, ..Default::default() }).collect();
+    let c = Channel { id: 700, kind: 3, recipients, ..Default::default() };
+    d.on(Ev::Direct(Box::new(c)));
+    d.paint();
+    let listed = |a: &App, u| a.hits.iter().any(|h| matches!(h.act, Act::Profile(id) if id == u));
+    assert!(listed(&d.a, 2000) && !listed(&d.a, 2049));
+    d.a.wheel_at(-4000.0, (1000, 100));
+    d.paint();
+    assert!(listed(&d.a, 2049) && !listed(&d.a, 2000));
+    assert!(d.a.people.is_none());
+}
+
+#[test]
 fn subscriptions_come_back_after_a_dead_line() {
     let mut d = desk();
     d.open(GENERAL, 990..1001);

@@ -1,0 +1,21 @@
+size 1100 740
+wait 300
+press Login
+wait 3000
+key ctrl+k
+type Trip
+key enter
+wait 800
+hover Profile(1005)
+hover Message(1005)
+check message-button
+shot message-member.png
+theme dusk
+shot message-dusk.png
+theme page
+shot message-page.png
+press Message(1005)
+wait 600
+where conversation
+type See you later
+text ready

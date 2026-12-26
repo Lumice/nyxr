@@ -1102,6 +1102,7 @@ pub struct App {
     /// Everything on screen that lights up under the pointer.
     pub glows: std::cell::RefCell<Vec<Rect>>,
     pub side_scroll: f32,
+    pub group_scroll: f32,
     pub rail_scroll: f32,
     pub menu_scroll: f32,
     pub anims: Vec<(u64, Rect)>,
@@ -1252,6 +1253,7 @@ impl App {
             pull_at: None,
             area_right: Rect::default(),
             side_scroll: 0.0,
+            group_scroll: 0.0,
             rail_scroll: 0.0,
             menu_scroll: 0.0,
             anims: Vec::new(),
@@ -1735,6 +1737,7 @@ impl App {
         }
         let old = self.chan;
         self.stash(old);
+        self.group_scroll = 0.0;
         self.typed_at = None;
         self.stop_audio();
         self.chan = id;
@@ -4339,6 +4342,7 @@ impl App {
             let scroll = match (&mut self.search, &mut self.people) {
                 (Some(s), _) => &mut s.scroll,
                 (None, Some(p)) => &mut p.scroll,
+                (None, None) if self.d.channels.get(&self.chan).is_some_and(|c| c.kind == 3) => &mut self.group_scroll,
                 _ => return,
             };
             *scroll = (*scroll - dy).max(0.0);

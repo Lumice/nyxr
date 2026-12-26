@@ -194,6 +194,8 @@ EXPECT = {
                r'GET /discovery/categories ', r'GET /discovery/guilds .*"query": "ridge".*"category": "0"',
                r'GET /discovery/guilds .*"category": "4"', r'POST /discovery/guilds/\d+/join ', r'log where listed: general'],
     "folders": [r'PATCH /users/@me/settings .*"color": 5614216, "flags": 0, "guild_ids": .*"icon": "star", "id": 7, "name": "Work"'],
+    "member-message": [r'POST /users/@me/channels .*"recipient_id": "1005"', r'log where conversation: Sasha',
+                       r'log composer ready: "See you later"'],
     "group-owner": [r'PATCH /channels/\d+ \{"owner_id": "1005", "type": 3\}'],
     "groups": [r'POST /users/@me/channels .*"recipients": \["1001", "1002"\]', r'log where made: Mira, Teddy|log where made: Teddy, Mira', r'PATCH /channels/\d+ .*"name": "Signal crew"',
                r'log where renamed: Signal crew', r'PATCH /channels/\d+ .*"icon": "data:image/png', r'PUT /channels/\d+/recipients/1001 ', r'DELETE /channels/\d+/recipients/1001 ',

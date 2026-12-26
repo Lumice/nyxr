@@ -2831,8 +2831,7 @@ impl App {
         let t = self.theme.clone();
         let c = &t.colors;
         let (rh, pad) = (self.px(40.0), self.px(8.0));
-        let chan = self.d.channels.get(&self.chan).cloned().unwrap_or_default();
-        let guild = chan.guild_id;
+        let guild = self.guild_of(self.chan);
         // Servers begin with a heading, which goes on the line of the titles.
         let top = if guild == 0 { pad } else { -self.px(4.0) };
         let mut rows: Vec<(usize, MemberRow)> = Vec::new();
@@ -2840,11 +2839,17 @@ impl App {
         let total;
         if guild == 0 {
             self.follow_people(None);
+            let Some(chan) = self.d.channels.get(&self.chan) else { return };
+            total = chan.recipients.len() + 1;
+            self.group_scroll = self.group_scroll.min((total as i32 * rh + 2 * pad - area.h).max(0) as f32);
+            scroll = self.group_scroll as i32;
+            let first = ((scroll - top).max(0) / rh) as usize;
             let all = chan.recipients.iter().map(|u| u.id).chain([self.d.me.id]);
-            let mark = |u| Some(self.d.mark(u)).filter(|m| *m != Mark::Away);
-            let label = |u| if chan.kind == 3 && chan.owner_id == u { "Group owner" } else { "" };
-            rows.extend(all.map(|u| MemberRow::Person(u, mark(u), label(u).into())).enumerate());
-            total = rows.len();
+            for (i, u) in all.enumerate().skip(first).take((area.h / rh) as usize + 2) {
+                let mark = Some(self.d.mark(u)).filter(|m| *m != Mark::Away);
+                let label = if chan.owner_id == u { "Group owner" } else { "" };
+                rows.push((i, MemberRow::Person(u, mark, label.into())));
+            }
         } else {
             let same = self.people.as_ref().is_some_and(|p| p.chan == self.chan);
             total = self.people.as_ref().filter(|_| same).map_or(0, |p| p.total);
@@ -2860,7 +2865,8 @@ impl App {
             }
         }
         if total == 0 {
-            let s = if self.people_hidden(&chan) { "You can't see the members here." } else { "Loading" };
+            let Some(chan) = self.d.channels.get(&self.chan) else { return };
+            let s = if self.people_hidden(chan) { "You can't see the members here." } else { "Loading" };
             self.txt(cv, s, area.x + 2 * pad, self.px(24.0), area.w - 3 * pad, Face::Small, c.muted);
         }
         for (i, row) in rows {
@@ -2873,7 +2879,8 @@ impl App {
                 }
                 MemberRow::Person(id, mark, status) => {
                     let here = mark != Some(Mark::Away);
-                    if self.hot(&r) && self.popup.is_none() {
+                    let hot = self.hot(&r) && self.popup.is_none();
+                    if hot {
                         cv.rrect(r, self.px(t.shape.radius as f32), c.hover);
                     }
                     let u = self.d.users.get(&id).cloned().unwrap_or_default();
@@ -2888,7 +2895,23 @@ impl App {
                     let col = if here { col } else { c.faint };
                     let tx = ar.right() + pad;
                     let mut tw = r.right() - tx - pad;
-                    if u.bot {
+                    self.hits.push(Hit {
+                        r: r.intersect(&area),
+                        act: Act::Profile(id),
+                        alt: Some(Act::PersonMenu(id)),
+                    });
+                    if hot && id != self.d.me.id && !self.d.blocked(id) {
+                        let w = self.sign_w(Sign::Message).min(tw / 2);
+                        let b = Rect::new(r.right() - w, r.y, w, rh);
+                        let ink = if self.hot(&b) { c.bright } else { c.accent };
+                        self.sign(cv, Sign::Message, b, Face::Small, ink);
+                        self.hits.push(Hit {
+                            r: b.intersect(&area),
+                            act: Act::Message(id),
+                            alt: Some(Act::PersonMenu(id)),
+                        });
+                        tw -= w;
+                    } else if u.bot {
                         let w = self.tw("BOT", Face::Tag) + self.px(8.0);
                         let h = self.px(16.0);
                         let b = Rect::new(r.right() - w - pad, r.y + (rh - h) / 2, w, h);
@@ -2904,7 +2927,6 @@ impl App {
                         self.txt(cv, &name, tx, mid - self.px(8.0), tw, Face::Name, col);
                         self.txt(cv, &status, tx, mid + self.px(8.0), tw, Face::Small, c.muted);
                     }
-                    self.hits.push(Hit { r, act: Act::Profile(id), alt: Some(Act::PersonMenu(id)) });
                 }
             }
         }

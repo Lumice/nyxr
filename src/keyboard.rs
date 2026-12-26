@@ -43,6 +43,7 @@ impl Hit {
             | Act::MsgMenu(i)
             | Act::Profile(i)
             | Act::FullProfile(i)
+            | Act::Message(i)
             | Act::Jump(i)
             | Act::View(crate::app::Place::Guild(i))
             | Act::Goto(_, i) => Some(*i),

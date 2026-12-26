@@ -24,6 +24,7 @@ pub enum Sign {
     Threads,
     Pins,
     PinnedChat,
+    Message,
     People,
     Friends,
     Group,
@@ -338,6 +339,7 @@ impl Sign {
             Sign::Threads => ("threads", "Threads", None, TREE),
             Sign::Pins => ("pins", "Pinned messages", None, PIN),
             Sign::PinnedChat => ("pin", "Pinned chat", None, PIN),
+            Sign::Message => ("Message", "Send a direct message", None, BUBBLE),
             Sign::People => ("people", "Members", Some(Cmd::People), PEOPLE),
             Sign::Friends => ("friends", "Friends", None, FRIEND),
             Sign::Group => ("new group", "New group", None, GROUP),
@@ -592,7 +594,7 @@ impl App {
 mod tests {
     use super::*;
 
-    const ALL: [Sign; 60] = [
+    const ALL: [Sign; 61] = [
         Sign::Favourites,
         Sign::Messages,
         Sign::Add,
@@ -605,6 +607,7 @@ mod tests {
         Sign::Threads,
         Sign::Pins,
         Sign::PinnedChat,
+        Sign::Message,
         Sign::People,
         Sign::Friends,
         Sign::Group,
