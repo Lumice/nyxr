@@ -289,6 +289,7 @@ pub enum Act {
     /// Shows posts with this tag, or puts it on the new one.
     Tag(Id, bool),
     SortPosts,
+    PostLayout,
     MorePosts,
     /// Starts a post, or puts it aside.
     WritePost(bool),
@@ -3766,6 +3767,7 @@ impl App {
             Act::MoreThreads => self.more_threads(),
             Act::Tag(t, new) => self.toggle_tag(t, new),
             Act::SortPosts => self.sort_posts(),
+            Act::PostLayout => self.post_layout(),
             Act::MorePosts => self.fetch_posts(true),
             Act::WritePost(on) => {
                 if let Some(s) = &mut self.search {

@@ -85,6 +85,7 @@ pub struct Forum {
     done: Option<String>,
     tags: Vec<Id>,
     by_age: bool,
+    gallery: bool,
     /// Posts not known otherwise: archived ones, or what was found.
     ids: Vec<Id>,
     asked_old: bool,
@@ -554,7 +555,8 @@ impl App {
             Some(f) if f.id == id => f.mark = mark,
             f => {
                 let by_age = self.d.channels.get(&id).is_some_and(|c| c.default_sort_order == 1);
-                let mut forum = Forum { id, by_age, mark, ..Default::default() };
+                let gallery = self.d.channels.get(&id).is_some_and(|c| c.kind == 16 || c.default_forum_layout == 2);
+                let mut forum = Forum { id, by_age, gallery, mark, ..Default::default() };
                 if let Some(sent) = self.posting.get(&id) {
                     forum.writing = true;
                     forum.title.clone_from(&sent.title);
@@ -662,6 +664,12 @@ impl App {
         f.scroll = 0.0;
         if !new && f.done.is_some() {
             self.fetch_posts(false);
+        }
+    }
+
+    pub fn post_layout(&mut self) {
+        if let Some(f) = &mut self.forum {
+            (f.gallery, f.scroll) = (!f.gallery, 0.0);
         }
     }
 
@@ -861,14 +869,31 @@ impl App {
             let guild = self.guild_of(self.chan);
             let text = crate::text::plain(&self.veil(&m.content), &|s| self.d.mention(s, guild).0);
             let mut text: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(220).collect();
-            let seen = |k: &Media| k.content_type.starts_with("image/") && !k.proxy_url.is_empty() && k.width > 0;
+            if m.webhook_id == 0 && self.d.blocked(m.author.id) {
+                continue;
+            }
+            let seen = |k: &Media| {
+                k.content_type.starts_with("image/")
+                    && !k.proxy_url.is_empty()
+                    && k.width > 0
+                    && k.height > 0
+                    && u64::from(k.flags) & crate::attach::SPOILER == 0
+            };
             let pic = m.attachments.iter().map(|a| &a.media).find(|k| seen(k)).cloned();
             let pic = pic.or_else(|| {
+                if m.previews_hidden() {
+                    return None;
+                }
                 let e = m.embeds.iter().find_map(|e| e.thumbnail.as_ref().or(e.image.as_ref()));
                 e.filter(|k| !k.proxy_url.is_empty() && k.width > 0 && k.height > 0).cloned()
             });
             if text.is_empty() {
-                text = m.attachments.first().map(|a| a.filename.clone()).unwrap_or_default();
+                text = m
+                    .attachments
+                    .iter()
+                    .find(|a| u64::from(a.media.flags) & crate::attach::SPOILER == 0)
+                    .map(|a| a.filename.clone())
+                    .unwrap_or_default();
             }
             let name = (m.webhook_id != 0).then(|| m.author.display().to_string());
             let reactions = m.reactions.iter().map(|r| r.count).sum();
@@ -1049,7 +1074,21 @@ impl App {
         let w = self.tw("newest first", Face::Ui) + self.px(16.0);
         right -= w;
         self.button(cv, Rect::new(right, y, w, fh), s, Act::SortPosts, false);
-        let field = Rect::new(area.x + pad, y, (right - gap - area.x - pad).max(0), fh);
+        let left = area.x + pad;
+        if forum.kind != 16 {
+            let w = self.tw("Gallery", Face::Ui) + self.px(20.);
+            right -= w + gap;
+            self.button(
+                cv,
+                Rect::new(right, y, w, fh),
+                if f.gallery { "List" } else { "Gallery" },
+                Act::PostLayout,
+                false,
+            );
+        }
+        let (y, right) =
+            if right - left < self.px(110.) { (y + fh + gap, area.right() - pad + gap) } else { (y, right) };
+        let field = Rect::new(left, y, (right - gap - left).max(0), fh);
         let typing = !f.writing && self.popup.is_none() && !self.search.as_ref().is_some_and(|s| s.focus);
         self.line_field(cv, field, &f.q, "Find a post", typing);
         self.on(field, Act::WritePost(false));
@@ -1060,23 +1099,28 @@ impl App {
         f.area = view;
 
         let ids = self.forum_ids(&f);
-        let ch = self.px(82.0);
+        let width = area.w - 2 * pad;
+        let columns = if f.gallery { ((width + gap) / (self.px(240.) + gap)).max(1) } else { 1 };
+        let rows = (ids.len() as i32 + columns - 1) / columns;
+        let ch = self.px(if f.gallery { 224. } else { 82. });
         let line = self.px(34.0);
         let tail = if f.more || f.busy || f.error.is_some() || ids.is_empty() { line + gap } else { 0 };
-        let total = ids.len() as i32 * (ch + gap) + tail + gap;
+        let total = rows * (ch + gap) + tail + gap;
         f.scroll = f.scroll.min((total - view.h).max(0) as f32);
         cv.push_clip(view);
         let top = view.y - f.scroll as i32;
         let mut seen = Vec::new();
         for (i, id) in ids.iter().enumerate() {
-            let r = Rect::new(area.x + pad, top + i as i32 * (ch + gap), area.w - 2 * pad, ch);
+            let (row, col) = (i as i32 / columns, i as i32 % columns);
+            let edge = |col| left + (width + gap) * col / columns;
+            let r = Rect::new(edge(col), top + row * (ch + gap), edge(col + 1) - edge(col) - gap, ch);
             let hit = r.intersect(&view);
             if !hit.empty() {
                 seen.push(*id);
                 self.card(cv, &f, &forum, *id, r, hit);
             }
         }
-        let end = Rect::new(area.x + pad, top + ids.len() as i32 * (ch + gap), area.w - 2 * pad, line);
+        let end = Rect::new(area.x + pad, top + rows * (ch + gap), area.w - 2 * pad, line);
         if !end.intersect(&view).empty() {
             if let Some(e) = f.error.clone() {
                 self.txt(cv, &e, end.x, end.y + line / 2, end.w, Face::Small, c.danger);
@@ -1099,6 +1143,26 @@ impl App {
         }
     }
 
+    fn post_preview(&mut self, cv: &mut Canvas, r: Rect, post: &Post, rad: i32) {
+        if !cv.visible(&r) {
+            return;
+        }
+        if let Some(m) = &post.pic {
+            let (w, h) = fit(m.width, m.height, r.w, r.h, self.scale);
+            let pr = Rect::new(r.x + (r.w - w) / 2, r.y + (r.h - h) / 2, w, h);
+            let req = ImgReq { url: sized(&m.proxy_url, w as u32, false), w: w as u32, h: h as u32, animate: false };
+            if self.pic(cv, pr, &req, rad) {
+                return;
+            }
+        }
+        let old = cv.push_clip(r);
+        let col = self.theme.colors.text;
+        let run = crate::text::Run { text: post.text.clone(), st: 0, span: None };
+        let b = self.rich(&[run], self.theme.fonts.size, col, r.w, 0, false);
+        self.fonts.draw(cv, &b.buf, r.x, r.y, col, &|_| true);
+        cv.clip = old;
+    }
+
     fn card(&mut self, cv: &mut Canvas, f: &Forum, forum: &Channel, id: Id, r: Rect, hit: Rect) {
         let t = self.theme.clone();
         let c = &t.colors;
@@ -1115,28 +1179,38 @@ impl App {
         }
         let first = f.posts.get(&id).and_then(|p| p.as_ref());
         let (x, mut right) = (r.x + self.px(12.0), r.right() - self.px(12.0));
-        if let Some(m) = first.and_then(|p| p.pic.as_ref()) {
+        if f.gallery {
+            let preview = Rect::new(x, r.y + self.px(34.), right - x, self.px(114.));
+            if let Some(post) = first {
+                self.post_preview(cv, preview, post, rad);
+            }
+        } else if let Some(m) = first.and_then(|p| p.pic.as_ref()) {
             let (w, h) = fit(m.width, m.height, self.px(104.0), r.h - self.px(16.0), self.scale);
             let pr = Rect::new(right - w, r.y + (r.h - h) / 2, w, h);
             let req = ImgReq { url: sized(&m.proxy_url, w as u32, false), w: w as u32, h: h as u32, animate: false };
             self.pic(cv, pr, &req, rad);
             right = pr.x - self.px(12.0);
         }
-        let mid = [17.0, 41.0, 65.0].map(|v| r.y + self.px(v));
+        let lines = if f.gallery { [17., 164., 186.] } else { [17., 41., 65.] };
+        let mid = lines.map(|v| r.y + self.px(v));
         let state: Vec<&str> = [(p.pinned(), "pinned"), (p.locked(), "locked"), (p.archived(), "archived")]
             .into_iter()
             .filter_map(|(on, s)| on.then_some(s))
             .collect();
         let state = state.join(", ");
-        let sw = self.tw(&state, Face::Small);
+        let sw = self.tw(&state, Face::Small).min(((right - x) / 2).max(0));
         self.txt(cv, &state, right - sw, mid[0], sw + 1, Face::Small, c.accent);
         let col = if news { c.bright } else { c.text };
         self.txt(cv, &p.name, x, mid[0], right - x - sw - self.px(10.0), Face::Name, col);
 
         let who = first.and_then(|p| p.name.clone()).unwrap_or_else(|| self.d.user_name(p.owner_id, p.guild_id));
-        let nw = self.txt(cv, &who, x, mid[1], (right - x) / 3, Face::Small, c.muted) + self.px(8.0);
+        let text_only = f.gallery && first.is_some_and(|p| p.pic.is_none());
+        let room = if text_only { right - x } else { (right - x) / 3 };
+        let nw = self.txt(cv, &who, x, mid[1], room, Face::Small, c.muted) + self.px(8.0);
         let text = first.map_or("", |p| p.text.as_str());
-        self.txt(cv, text, x + nw, mid[1], right - x - nw, Face::Small, c.text);
+        if !text_only {
+            self.txt(cv, text, x + nw, mid[1], right - x - nw, Face::Small, c.text);
+        }
 
         let mut foot = format!("{}, {}", count(p.message_count), crate::when(unix_secs(p.latest())));
         if let Some(n) = first.map(|p| p.reactions).filter(|n| *n > 0) {
@@ -1144,7 +1218,7 @@ impl App {
         }
         let fw = self.tw(&foot, Face::Small);
         self.txt(cv, &foot, x, mid[2], right - x, Face::Small, c.muted);
-        let mut tx = x + fw + self.px(12.0);
+        let (mut tx, ty) = if f.gallery { (x, r.bottom() - self.px(16.)) } else { (x + fw + self.px(12.0), mid[2]) };
         let h = self.px(18.0);
         for tag in forum.available_tags.iter().filter(|t| p.applied_tags.contains(&t.id)) {
             let s = tag_label(tag);
@@ -1152,7 +1226,7 @@ impl App {
             if tx + w > right {
                 break;
             }
-            let b = Rect::new(tx, mid[2] - h / 2, w, h);
+            let b = Rect::new(tx, ty - h / 2, w, h);
             cv.boxed(b, rad.min(h / 2), self.px(1.0), c.border, c.bg);
             self.centre(cv, &s, b, Face::Small, c.muted);
             tx += w + self.px(5.0);
