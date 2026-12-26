@@ -7,11 +7,12 @@ mod viewers;
 
 use crate::admin::req;
 use crate::app::{Act, App, Data, Hit};
-use crate::canvas::{Canvas, Rect};
+use crate::canvas::{Canvas, Color, Rect};
 use crate::icons::Sign;
 use crate::model::*;
 use crate::net::Ev;
 use crate::talk::{MIC, NOISE, OUTPUT, SOUNDS};
+use crate::view::display::{Change, SATURATION};
 use crate::view::Face;
 use crate::voice::{self, Choice, Cue, Grant, News, Ports};
 use serde::Deserialize;
@@ -982,6 +983,15 @@ impl App {
     /// The pointer drags a volume. It is heard at once, and saved on release.
     pub fn slide_to(&mut self, x: i32) {
         let Some((u, line)) = self.slide else { return };
+        if u == SATURATION {
+            let percent = ((x - line.x) as f32 * 100.0 / line.w.max(1) as f32).round() as i32;
+            let v = percent.clamp(0, 100);
+            if v != self.cfg.display.saturation {
+                self.chat_change(Change::Saturation(v));
+                self.all();
+            }
+            return;
+        }
         let v = percent(x - line.x, line.w, most(u));
         if v == self.volume(u) {
             return;
@@ -1030,19 +1040,21 @@ impl App {
         };
         self.txt(cv, what, line.x, cy, line.w - w - self.px(8.0), Face::Ui, c.text);
         self.txt(cv, &now, line.right() - w, cy, w, Face::Small, c.muted);
-        self.knob(cv, line, v, MAX);
+        self.knob(cv, line, v, MAX, t.colors.border);
         self.on(row, Act::Volume(u));
     }
     /// The same in the settings, where the words stand before it.
     pub fn slider(&mut self, cv: &mut Canvas, r: Rect, view: &Rect, u: Id) {
-        let v = self.volume(u);
+        let v = if u == SATURATION { self.cfg.display.saturation } else { self.volume(u) };
         let (now, w) = (format!("{v}%"), self.px(46.0));
         let mid = r.y + r.h / 2;
         let tw = self.tw(&now, Face::Small);
         self.txt(cv, &now, r.x + w - tw, mid, tw, Face::Small, self.theme.colors.muted);
         let hit = Rect::new(r.x + w, r.y, r.w - w, r.h);
         let line = Rect { y: mid - self.px(4.0) / 2, ..self.track(&hit) };
-        self.knob(cv, line, v, most(u));
+        let c = &self.theme.colors;
+        let track = if u == SATURATION { c.faint } else { c.border };
+        self.knob(cv, line, v, most(u), track);
         self.on(hit.intersect(view), Act::Volume(u));
     }
     /// How loud the microphone is.
@@ -1057,12 +1069,12 @@ impl App {
         }
         self.talk.meter = line;
     }
-    fn knob(&mut self, cv: &mut Canvas, line: Rect, v: i32, most: i32) {
+    fn knob(&mut self, cv: &mut Canvas, line: Rect, v: i32, most: i32, track: Color) {
         let t = self.theme.clone();
         let c = &t.colors;
         let (round, knob) = (line.h / 2, self.px(12.0));
         let at = line.x + line.w * v / most;
-        cv.rrect(line, round, c.border);
+        cv.rrect(line, round, track);
         cv.rrect(Rect { w: at - line.x, ..line }, round, c.accent);
         let mid = line.y + line.h / 2;
         if most > 100 {
@@ -1455,7 +1467,7 @@ fn percent(x: i32, w: i32, most: i32) -> i32 {
 
 /// Where the line of a volume ends.
 fn most(u: Id) -> i32 {
-    if u == NOISE {
+    if matches!(u, NOISE | SATURATION) {
         100
     } else {
         MAX

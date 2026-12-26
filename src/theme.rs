@@ -126,6 +126,9 @@ pub struct Theme {
     #[serde(skip)]
     pub name: String,
     pub colors: Colors,
+    /// Original palette and the local percentage, only when changed.
+    #[serde(skip)]
+    pub(crate) saturation: Option<Box<(Colors, i32)>>,
     pub fonts: Fonts,
     pub shape: Shape,
 }
@@ -213,9 +216,43 @@ fn newer(full: &mut toml::Table) {
 }
 
 impl Theme {
+    pub fn original_colours(&self) -> &Colors {
+        self.saturation.as_ref().map_or(&self.colors, |s| &s.0)
+    }
+
+    /// Resolve accents once, always from the colours the theme supplied.
+    pub fn saturate(&mut self, percent: i32) {
+        if percent == 100 {
+            if let Some(original) = self.saturation.take() {
+                self.colors = original.0;
+            }
+            return;
+        }
+        let original = self.saturation.get_or_insert_with(|| Box::new((self.colors.clone(), percent)));
+        original.1 = percent;
+        let c = &mut self.colors;
+        let raw = &original.0;
+        for (out, col) in [
+            (&mut c.accent, raw.accent),
+            (&mut c.on_accent, raw.on_accent),
+            (&mut c.selected, raw.selected),
+            (&mut c.selected_text, raw.selected_text),
+            (&mut c.link, raw.link),
+            (&mut c.mention, raw.mention),
+            (&mut c.mention_bg, raw.mention_bg),
+            (&mut c.danger, raw.danger),
+            (&mut c.on_danger, raw.on_danger),
+            (&mut c.online, raw.online),
+            (&mut c.idle, raw.idle),
+        ] {
+            *out = tint::saturate(col, percent);
+        }
+    }
+
     /// A colour someone else chose, made readable on this theme.
     pub fn readable(&self, c: Color) -> Color {
         let on = [self.colors.bg, self.colors.sidebar, self.colors.raised];
+        let c = self.saturation.as_ref().map_or(c, |s| tint::saturate(c, s.1));
         tint::readable(c, &on, self.shape.contrast)
     }
 
@@ -227,10 +264,10 @@ impl Theme {
     pub fn to_toml(&self) -> String {
         let text = |s: &str| toml::Value::from(s).to_string();
         let mut out = String::from("[colors]\n");
-        for (k, c) in self.colors.list() {
+        for (k, c) in self.original_colours().list() {
             out += &format!("{k} = \"{}\"\n", hex_of(c));
         }
-        let six = self.colors.avatars.map(|c| format!("\"{}\"", hex_of(c))).join(", ");
+        let six = self.original_colours().avatars.map(|c| format!("\"{}\"", hex_of(c))).join(", ");
         out += &format!("avatars = [{six}]\n");
         let (f, s) = (&self.fonts, &self.shape);
         out += &format!("\n[fonts]\nui = {}\nnames = {}\ncode = {}\n", text(&f.ui), text(&f.names), text(&f.code));

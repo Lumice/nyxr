@@ -4,11 +4,14 @@ use crate::admin::{Line, Listing};
 use crate::me::Flip;
 
 pub(super) const SAMPLE: u8 = 8;
+/// The settings slider with no person or device attached.
+pub const SATURATION: Id = 0;
 const GAPS: [i32; 6] = [0, 4, 8, 12, 16, 24];
 
 pub struct Display {
     pub compact: bool,
     pub font: String,
+    pub saturation: i32,
     gaps: [usize; 2],
     twelve: bool,
     seconds: bool,
@@ -35,6 +38,7 @@ pub enum Change {
     Previews,
     Uploads,
     Colour(Roles),
+    Saturation(i32),
 }
 
 impl Default for Display {
@@ -52,6 +56,7 @@ impl Display {
         };
         Self {
             compact: on("compact"),
+            saturation: t.get("saturation").and_then(|v| v.as_integer()).unwrap_or(100).clamp(0, 100) as i32,
             font: t.get("interface_font").and_then(|v| v.as_str()).unwrap_or_default().into(),
             gaps: [gap("message_gap", 3), gap("compact_gap", 0)],
             twelve: on("twelve_hour"),
@@ -69,6 +74,7 @@ impl Display {
 
     pub fn save(&self, t: &mut toml::Table) {
         t.insert("compact".into(), self.compact.into());
+        t.insert("saturation".into(), self.saturation.into());
         if !self.font.is_empty() {
             t.insert("interface_font".into(), self.font.clone().into());
         }
@@ -97,6 +103,7 @@ impl Display {
             Change::Previews => self.previews = !self.previews,
             Change::Uploads => self.uploads = !self.uploads,
             Change::Colour(v) => self.roles = v,
+            Change::Saturation(v) => self.saturation = v.clamp(0, 100),
         }
     }
 
@@ -166,6 +173,20 @@ impl Display {
                 self.roles as usize,
                 vec![("Names", Colour(Roles::Names)), ("Dots", Colour(Roles::Dots)), ("Off", Colour(Roles::Off))],
             ),
+            Line {
+                text: "Saturation".into(),
+                slide: Some(SATURATION),
+                acts: if narrow {
+                    vec![("Reset", act(Saturation(100)))]
+                } else {
+                    vec![
+                        ("Less", act(Saturation(self.saturation - 10))),
+                        ("Reset", act(Saturation(100))),
+                        ("More", act(Saturation(self.saturation + 10))),
+                    ]
+                },
+                ..Default::default()
+            },
             switch("Always underline links", self.underline, Underline),
             switch("Show link previews", self.previews, Previews),
             switch("Show uploaded pictures and videos in chat", self.uploads, Uploads),
@@ -181,6 +202,16 @@ impl Display {
 }
 
 impl App {
+    pub fn chat_change(&mut self, change: Change) {
+        self.cfg.display.change(change);
+        if matches!(change, Change::Saturation(_)) {
+            Rc::make_mut(&mut self.theme).saturate(self.cfg.display.saturation);
+        } else {
+            self.sel = None;
+        }
+        self.lay.clear();
+    }
+
     /// Build the list only on demand. Long lists open in alphabetical ranges.
     pub fn choose_font(&mut self) {
         let mut names: Vec<_> = self.fonts.families().filter(|s| !s.is_empty() && *s != text::EMOJI_FONT).collect();

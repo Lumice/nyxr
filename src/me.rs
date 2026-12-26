@@ -354,11 +354,7 @@ impl App {
 
     pub fn flip(&mut self, f: Flip) {
         match f {
-            Flip::Chat(change) => {
-                self.cfg.display.change(change);
-                self.sel = None;
-                self.lay.clear();
-            }
+            Flip::Chat(change) => self.chat_change(change),
             Flip::Animate => {
                 self.cfg.animate = !self.cfg.animate;
                 self.imgs.clear();

@@ -445,7 +445,7 @@ impl App {
             let av = Rect::new(r.x + pad, cy - s / 2, s, s);
             self.avatar(cv, av, &m.author.clone(), m.guild_id);
             let guild = self.d.guild(m.guild_id);
-            let col = guild.and_then(|g| g.color_of(m.author.id)).unwrap_or(c.bright);
+            let col = guild.and_then(|g| g.color_of(m.author.id)).map_or(c.bright, |col| t.readable(col));
             let server = guild.map(|g| g.name.clone());
             let name =
                 if m.webhook_id == 0 { self.d.user_name(m.author.id, m.guild_id) } else { m.author.display().into() };

@@ -164,3 +164,34 @@ fn reduced_motion_follows_the_desktop_and_stops_a_glide_immediately() {
         assert_eq!(Reduce::load(&t), choice);
     }
 }
+
+#[test]
+fn saturation_changes_live_without_tinting_the_theme_file_or_changing_volume() {
+    use crate::view::display::SATURATION;
+    let mut d = desk();
+    d.open(GENERAL, 1000..1001);
+    let a = &mut d.a;
+    let original = a.theme.to_toml();
+    let grey = |c: u32| c & 255 == (c >> 8) & 255 && c & 255 == (c >> 16) & 255;
+    let raw = a.theme.colors.mention_bg;
+    a.slide = Some((SATURATION, Rect::new(0, 0, 100, 4)));
+    a.slide_to(37);
+    let middle = a.theme.colors.accent;
+    assert_eq!(a.cfg.display.saturation, 37);
+    a.slide_to(0);
+    assert!(grey(a.theme.colors.accent) && grey(a.theme.colors.link) && grey(a.theme.readable(0xef5500)));
+    assert_eq!(a.theme.colors.mention_bg >> 24, raw >> 24);
+    assert_eq!(a.theme.to_toml(), original);
+    a.slide_to(37);
+    assert_eq!(a.theme.colors.accent, middle);
+    a.up();
+    assert!(a.cfg.volumes.is_empty());
+    a.act(chat(Change::Saturation(100)));
+    assert_eq!(a.theme.to_toml(), original);
+    a.act(chat(Change::Saturation(0)));
+    a.set_theme("page");
+    assert!(grey(a.theme.colors.accent));
+    let mut t = toml::Table::new();
+    a.cfg.display.save(&mut t);
+    assert_eq!(crate::view::display::Display::load(&t).saturation, 0);
+}

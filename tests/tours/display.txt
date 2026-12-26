@@ -36,8 +36,20 @@ key ctrl+t
 press Settings(Chat
 wait 250
 shot chat-dusk.png
+slide Volume(0) 0
+release
+wait 200
+check grey
+shot grey-dusk.png
 theme page
 wait 250
+shot grey-page.png
+slide Volume(0) 50
+release
+wait 200
+check halfway
+press Flip(Chat(Saturation(100
+wait 200
 shot chat-page.png
 press ChooseFont
 wait 200
