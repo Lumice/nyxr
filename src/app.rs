@@ -4977,7 +4977,7 @@ impl App {
                     self.offer();
                     return self.all();
                 }
-                K::Char if e.ctrl => {}
+                K::Char if ch == "v" => return self.paste(),
                 _ => return,
             }
         }

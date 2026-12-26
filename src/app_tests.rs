@@ -1771,6 +1771,24 @@ fn the_notification_menu_explains_what_will_be_inherited() {
 }
 
 #[test]
+fn shortcuts_in_search_do_not_cut_or_undo_the_channel_draft() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.typed("keep this");
+    d.a.act(Act::Search);
+    d.a.typed("query");
+    for key in ["z", "a", "x"] {
+        d.a.key(KeyIn { k: K::Char, text: key.into(), ctrl: true, shift: false, alt: false });
+        assert_eq!(d.a.ed_string(), "keep this");
+    }
+    d.a.pasted(" here");
+    assert_eq!(d.a.search.as_ref().unwrap().q, "query here");
+    d.a.act(Act::CloseSearch);
+    d.a.undo_text(false);
+    assert_eq!(d.a.ed_string(), "");
+}
+
+#[test]
 fn writing_undo_groups_typing_and_restores_selection_and_mentions() {
     let mut d = desk();
     d.open(GENERAL, 990..1001);
