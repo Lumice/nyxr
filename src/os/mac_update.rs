@@ -10,6 +10,7 @@ use std::path::Path;
 use std::process::Command;
 
 const EXE: &str = "Contents/MacOS/nyxr";
+const PREVIOUS: &str = ".nyxr-previous.app";
 
 pub(super) fn url(base: &str, version: &str) -> String {
     let arch = if cfg!(target_arch = "aarch64") { "arm64" } else { "x86_64" };
@@ -73,6 +74,7 @@ pub(super) fn install(
     if fs::DirBuilder::new().mode(0o700).create(&temp).is_err() {
         return Ok(false);
     }
+    let mut keep = false;
     let result = (|| {
         let zip = temp.join("update.zip");
         let mut file = File::create_new(&zip)?;
@@ -89,9 +91,26 @@ pub(super) fn install(
         if !runs(path, VERSION) || !valid(app) {
             return Ok(false);
         }
-        Ok(swap(app, &new).is_ok())
+        let previous = app.with_file_name(PREVIOUS);
+        let rotate = previous.try_exists()?;
+        if rotate && (previous.is_symlink() || !valid(&previous)) {
+            return Ok(false);
+        }
+        if swap(app, &new).is_err() {
+            return Ok(false);
+        }
+        // The staging directory now holds the last working bundle. If we
+        // cannot move it to its usual place, leave it there for recovery.
+        let saved = if rotate { swap(&new, &previous) } else { fs::rename(&new, &previous) };
+        if saved.is_err() {
+            keep = true;
+            let _ = fs::remove_file(zip);
+        }
+        Ok(true)
     })();
-    let _ = fs::remove_dir_all(temp);
+    if !keep {
+        let _ = fs::remove_dir_all(temp);
+    }
     result
 }
 
@@ -129,7 +148,16 @@ mod tests {
         assert!(install(&path, VERSION, fetch).unwrap());
         assert_ne!(fs::metadata(&app).unwrap().ino(), original);
         assert!(valid(&app) && runs(&path, VERSION));
-        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        let previous = dir.join(PREVIOUS);
+        assert_eq!(fs::metadata(&previous).unwrap().ino(), original);
+        assert!(valid(&previous) && runs(&previous.join(EXE), VERSION));
+        let current = fs::metadata(&app).unwrap().ino();
+        assert!(install(&path, VERSION, fetch).unwrap());
+        assert_eq!(fs::metadata(&previous).unwrap().ino(), current);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        swap(&app, &previous).unwrap();
+        assert_eq!(fs::metadata(&app).unwrap().ino(), current);
+        assert!(valid(&app) && runs(&path, VERSION));
         fs::remove_dir_all(&dir).unwrap();
     }
 }
