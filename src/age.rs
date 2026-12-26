@@ -106,6 +106,19 @@ impl App {
     }
 
     pub fn check_entry(&mut self) {
+        if let Some(Popup::Gate(id, scope, _)) = &mut self.popup {
+            match self.d.gate(*id) {
+                Some(current) if current == *scope => {}
+                current => {
+                    if let Some(current) = current {
+                        *scope = current;
+                    } else {
+                        self.popup = self.under.take().map(|p| *p);
+                    }
+                    self.all();
+                }
+            }
+        }
         if self.voice.call.as_ref().is_some_and(|v| self.d.gate(v.chan).is_some()) {
             self.leave();
         }

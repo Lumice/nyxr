@@ -135,6 +135,9 @@ impl App {
     /// Puts a channel into a category, behind another channel there.
     pub fn move_channel(&mut self, id: Id, home: Id, before: Id) {
         let g = self.guild_of(id);
+        if !self.d.can(g, crate::admin::CHANNELS) {
+            return;
+        }
         let word = |id: Id| if id == 0 { Value::Null } else { json!(id.to_string()) };
         // Permissions stay as they are, so a move never opens a channel up.
         let b = json!([{"id": id.to_string(), "parent_id": word(home), "preceding_sibling_id": word(before),
@@ -145,8 +148,11 @@ impl App {
 
     /// The roles this account may move, highest first.
     pub fn my_roles(&self, g: Id) -> Vec<Id> {
+        if !self.d.can(g, crate::admin::ROLES) {
+            return vec![];
+        }
         let (Some(guild), rank) = (self.d.guild(g), self.d.rank(g, self.d.me.id)) else { return vec![] };
-        let mut v: Vec<&Role> = guild.roles.values().filter(|r| r.id != g && r.position < rank).collect();
+        let mut v: Vec<&Role> = guild.roles.values().filter(|r| r.id != g && r.rank() < rank).collect();
         v.sort_by_key(|r| (-r.position, r.id));
         v.iter().map(|r| r.id).collect()
     }
@@ -154,6 +160,9 @@ impl App {
     /// Makes a role number `n` of those this account may move.
     pub fn move_role(&mut self, g: Id, id: Id, n: usize) {
         let mut all = self.my_roles(g);
+        if !all.contains(&id) {
+            return;
+        }
         all.retain(|r| *r != id);
         all.insert(n.min(all.len()), id);
         let len = all.len();
@@ -316,7 +325,7 @@ impl App {
         }
         if now.is_some() && self.d.may_replace(c, &Overwrite { id: who, ..Default::default() }) {
             let what = format!("Reset {name} in {}{}", c.mark(), c.name);
-            top.push(("Reset", sure(what, req("DELETE", path.clone(), Value::Null, ""))));
+            top.push(("Reset", sure(what, req("DELETE", path.clone(), Value::Null, "").overwrite(c, who))));
         }
         let outcome = guild.outcome(c, who);
         let (allow, deny) = now.map_or((0, 0), |o| (o.allow, o.deny));
@@ -326,7 +335,7 @@ impl App {
             }
             let kind = u8::from(role.is_none());
             let b = json!({"type": kind, "allow": allow.to_string(), "deny": deny.to_string()});
-            Act::Do(Box::new(req("PUT", path.clone(), b, "")))
+            Act::Do(Box::new(req("PUT", path.clone(), b, "").overwrite(c, who)))
         };
         let mut rows = Vec::new();
         for (title, all) in PERMS {

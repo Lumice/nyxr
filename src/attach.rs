@@ -132,18 +132,21 @@ pub fn uri_paths(list: &str) -> Vec<PathBuf> {
     list.lines().filter(|l| !l.starts_with('#')).filter_map(one).collect()
 }
 
-pub type Picked = fn(String, Vec<u8>) -> Ev;
+pub type Picked = Box<dyn Fn(String, Vec<u8>) -> Ev + Send>;
 
 /// Ordinary attachments may stream. Other pickers (icons, emoji) need the bytes.
-pub fn read_files(paths: &[PathBuf], tx: &Tx, to: Picked) {
+pub fn read_files(paths: &[PathBuf], tx: &Tx, to: fn(String, Vec<u8>) -> Ev) {
     read_paths(paths, tx, to, true);
 }
 
 pub fn read_picked(paths: &[PathBuf], tx: &Tx, to: Option<Picked>) {
-    read_paths(paths, tx, to.unwrap_or(attached), to.is_none());
+    match to {
+        Some(to) => read_paths(paths, tx, to, false),
+        None => read_paths(paths, tx, attached, true),
+    }
 }
 
-fn read_paths(paths: &[PathBuf], tx: &Tx, to: Picked, stream: bool) {
+fn read_paths(paths: &[PathBuf], tx: &Tx, to: impl Fn(String, Vec<u8>) -> Ev, stream: bool) {
     for path in paths {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         match std::fs::metadata(path) {

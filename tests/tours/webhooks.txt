@@ -33,6 +33,10 @@ wait 700
 press HookPicture(
 wait 100
 shot hook-picture.png
+press Sure("Remove the picture from Trail notes?
+key esc
+press HookPicture(
+press Sure("Remove the picture from Trail notes?
 press Do(*avatar
 wait 600
 press Admin(*HookTo(

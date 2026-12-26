@@ -120,6 +120,7 @@ pub enum Ev {
         props: GuildProps,
     },
     GuildDel(Id),
+    MemberLeft(Id, Id),
     RoleUp {
         guild: Id,
         role: Role,
@@ -202,7 +203,7 @@ pub enum Ev {
         res: Res<Box<Found>>,
     },
     /// A change that was asked for went through, with something to say, or not.
-    Done(Res<&'static str>),
+    Done(Option<(Id, crate::admin::Page)>, Res<&'static str>),
     /// What is known about someone a moderator looks at.
     Case {
         guild: Id,
@@ -226,8 +227,9 @@ pub enum Ev {
         rows: Res<crate::admin::Rows>,
     },
     Invited(String),
-    NewEmoji(String, Vec<u8>),
-    ServerArt(crate::server::Art, String, Vec<u8>),
+    Expression(u64, bool, bool, String, Vec<u8>),
+    ServerArt(u64, crate::server::Art, String, Vec<u8>),
+    HookPicture(u64, Id, String, Vec<u8>),
     /// A picture chosen for the profile: which one, and the file.
     NewPicture(&'static str, String, Vec<u8>),
     /// Where the account is signed in.
@@ -371,9 +373,10 @@ fn own_traits(ready: &str) -> Vec<String> {
     serde_json::from_str::<Only>(ready).map(|o| o.user.traits).unwrap_or_default()
 }
 
-/// Without these, Fluxer says that threads don't exist, and leaves the poll
-/// permissions of roles as they were.
-const KNOW: (&str, &str) = ("X-Fluxer-Features", "channel_threads,polls,stage_channels");
+/// Without these, Fluxer says that threads don't exist, and leaves some
+/// role and channel permissions as they were.
+const KNOW: (&str, &str) =
+    ("X-Fluxer-Features", "channel_threads,polls,stage_channels,view_channel_members_permission");
 
 impl Http {
     fn empty() -> Self {
@@ -1141,7 +1144,7 @@ fn identify(token: &str) -> Value {
             "GUILD_AUDIT_LOG_ENTRY_CREATE",
             "FAVORITE_MEME_CREATE", "FAVORITE_MEME_UPDATE", "FAVORITE_MEME_DELETE", "INVITE_CREATE", "INVITE_DELETE",
             "WEBHOOKS_UPDATE", "CHANNEL_PINS_UPDATE", "SESSIONS_REPLACE", "GUILD_MEMBER_ADD",
-            "GUILD_MEMBER_REMOVE", "GUILD_BAN_ADD", "GUILD_BAN_REMOVE",
+            "GUILD_BAN_ADD", "GUILD_BAN_REMOVE",
         ],
     }})
 }
@@ -1295,6 +1298,21 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
                 item_ids: Vec<Id>,
             }
             p::<Gone>(d).map(|g| Ev::FavGone(g.item_ids))
+        }
+        "GUILD_MEMBER_REMOVE" => {
+            #[derive(serde::Deserialize)]
+            struct Left {
+                #[serde(deserialize_with = "id")]
+                guild_id: Id,
+                user: User,
+            }
+            p::<Left>(d).map(|x| {
+                if x.user.id == ses.me {
+                    Ev::GuildDel(x.guild_id)
+                } else {
+                    Ev::MemberLeft(x.guild_id, x.user.id)
+                }
+            })
         }
         "GUILD_MEMBER_UPDATE" => {
             // Its roles are IDs, unlike the ones `Mix` expects.
@@ -1455,6 +1473,19 @@ mod tests {
             let _ = ws.read();
         });
         assert_eq!(dial(&url).unwrap().read().unwrap().len(), 17 << 20);
+    }
+
+    #[test]
+    fn member_removals_distinguish_our_own_departure() {
+        let (send, events) = mpsc::channel();
+        let tx: Tx = Arc::new(move |e| send.send(e).unwrap());
+        let mut session = Session { me: 1, ..Default::default() };
+        for user in [2, 1] {
+            let payload = json!({"guild_id":"10","user":{"id":user.to_string()}});
+            dispatch("GUILD_MEMBER_REMOVE", &payload.to_string(), &tx, &mut session);
+        }
+        assert!(matches!(events.try_recv(), Ok(Ev::MemberLeft(10, 2))));
+        assert!(matches!(events.try_recv(), Ok(Ev::GuildDel(10))));
     }
 
     /// What is ignored never comes, so nothing may wait for it.

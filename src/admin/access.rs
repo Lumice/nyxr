@@ -97,6 +97,34 @@ pub(crate) fn result(bits: u64, bit: u8) -> &'static str {
 }
 
 impl App {
+    /// Don't reinterpret an open role overwrite as a personal exception.
+    pub(crate) fn role_gone(&mut self, guild: Id, role: Id) {
+        let page = self.popup.as_ref().filter(|p| p.stays()).or(self.under.as_deref());
+        let Some(Popup::Admin(a)) = page else { return };
+        if a.guild != guild {
+            return;
+        }
+        let back = match a.page {
+            Page::Role(id) | Page::AsRole(id) if id == role => Page::Roles,
+            Page::CopyAccess(c, id) | Page::Access(c, id) if id == role => Page::Access(c, 0),
+            Page::Members if a.members.role == role => {
+                if !matches!(self.popup, Some(Popup::Admin(_))) {
+                    self.popup = self.under.take().map(|p| *p);
+                }
+                if let Some(Popup::Admin(a)) = &mut self.popup {
+                    a.members.role = 0;
+                    a.marked.clear();
+                    a.rows = None;
+                    a.scroll = 0.0;
+                }
+                Page::Members
+            }
+            _ => return,
+        };
+        self.admin(guild, back);
+        self.say("This role was deleted.");
+    }
+
     /// A read-only view, separate from the account's own channel list.
     pub(super) fn as_role(&self, g: &Guild, id: Id) -> Listing {
         let top = vec![("Back", Act::Admin(g.id, Page::Role(id)))];
@@ -174,7 +202,7 @@ impl App {
                     from.mark(),
                     from.name
                 );
-                let main = Some(sure(what, req("PUT", path, body, "Permissions copied.")));
+                let main = Some(sure(what, req("PUT", path, body, "Permissions copied.").overwrite(c, who)));
                 let sub = format!("{} allowed, {} denied", rule.allow.count_ones(), rule.deny.count_ones());
                 Some(Line { text: format!("{}{}", from.mark(), from.name), sub, main, ..Default::default() })
             })

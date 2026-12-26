@@ -2717,6 +2717,7 @@ impl App {
                 self.d.pinned_dms.remove(&id);
                 let gone = self.d.channels.remove(&id);
                 self.d.channels.retain(|_, c| !c.is_thread() || c.parent_id != id);
+                self.dismiss_missing_targets();
                 let had_tabs = self.cfg.tabs.is_some();
                 self.check_tabs();
                 self.logs.remove(&id);
@@ -2781,9 +2782,11 @@ impl App {
                 self.check_entry();
                 self.all();
             }
+            Ev::MemberLeft(guild, user) => self.member_left(guild, user),
             Ev::GuildDel(id) => {
                 self.d.guilds.retain(|g| g.id != id);
                 self.d.channels.retain(|_, c| c.guild_id != id);
+                self.dismiss_missing_targets();
                 let had_tabs = self.cfg.tabs.is_some();
                 self.check_tabs();
                 if self.place == Place::Guild(id) {
@@ -2812,6 +2815,13 @@ impl App {
             Ev::RoleDel { guild, role } => {
                 if let Some(g) = self.d.guilds.iter_mut().find(|g| g.id == guild) {
                     g.roles.remove(&role);
+                    for member in g.members.values_mut() {
+                        member.roles.retain(|id| *id != role);
+                    }
+                    for c in self.d.channels.values_mut().filter(|c| c.guild_id == guild) {
+                        c.permission_overwrites.retain(|o| o.id != role);
+                    }
+                    self.role_gone(guild, role);
                     self.lay.clear();
                     self.all();
                 }
@@ -2909,7 +2919,7 @@ impl App {
             Ev::Messages { request, channel, at, res } => self.messages(request, channel, at, res),
             Ev::MemberList(e) => self.people_came(*e),
             Ev::Counts(c) => self.people_counted(c),
-            Ev::Done(r) => self.done(r),
+            Ev::Done(page, r) => self.done(page, r),
             Ev::Connections(r) => {
                 if matches!(self.popup, Some(Popup::Settings { page: me::Page::Connections, .. })) && !self.cfg.streamer
                 {
@@ -2943,7 +2953,7 @@ impl App {
             Ev::AdminRows { guild, page, rows } => {
                 let top = self.popup.as_mut().filter(|p| p.stays());
                 if let Some(Popup::Admin(a)) = top.or(self.under.as_deref_mut()) {
-                    if (a.guild, a.page) == (guild, page) {
+                    if (a.guild, a.page) == (guild, page) && !a.editing_section() {
                         a.rows = Some(match (a.rows.take(), rows) {
                             (Some(Ok(Rows::Log(old))), Ok(Rows::Log(new))) => Ok(Rows::Log(old.join(new))),
                             (_, rows) => rows,
@@ -2956,13 +2966,13 @@ impl App {
             Ev::InviteReply(r) => self.invite_reply(r),
             Ev::Invited(link) => {
                 self.copy(&link);
-                self.done(Ok("Invite link copied."));
+                self.done(self.admin_page().filter(|(_, p)| *p == Page::Invites), Ok("Invite link copied."));
             }
-            Ev::ServerArt(which, name, data) => self.art_picked(which, name, data),
-            Ev::NewEmoji(name, data) => self.upload_expression(&name, &data, false, true),
-            Ev::NewPicture("emoji", name, data) => self.upload_expression(&name, &data, false, false),
-            Ev::NewPicture("sticker", name, data) => self.upload_expression(&name, &data, true, false),
-            Ev::NewPicture("webhook", name, data) => self.hook_picked(&name, &data),
+            Ev::ServerArt(pick, which, name, data) => self.art_picked(pick, which, name, data),
+            Ev::Expression(pick, sticker, many, name, data) => {
+                self.upload_expression(pick, &name, &data, sticker, many)
+            }
+            Ev::HookPicture(pick, id, name, data) => self.hook_picked(pick, id, &name, &data),
             Ev::NewPicture(which, name, data) => self.new_picture(which, &name, &data),
             Ev::Me(r, say) => self.me_came(r, say),
             Ev::MineHere(guild, r, say) => self.here_came(guild, r, say),
@@ -5170,13 +5180,13 @@ impl App {
     }
 
     /// Asks for files. Without a display it makes one up.
-    pub(crate) fn pick(&self, many: bool, to: fn(String, Vec<u8>) -> Ev) {
+    pub(crate) fn pick(&self, many: bool, to: impl Fn(String, Vec<u8>) -> Ev + Send + 'static) {
         if self.headless {
             let mut png = std::io::Cursor::new(Vec::new());
             let _ = image::DynamicImage::new_rgb8(2, 2).write_to(&mut png, image::ImageFormat::Png);
             return (self.net.tx)(to("picked.png".into(), png.into_inner()));
         }
-        crate::pick_files(self.net.tx.clone(), many, Some(to));
+        crate::pick_files(self.net.tx.clone(), many, Some(Box::new(to)));
     }
 
     pub fn typed(&mut self, s: &str) {

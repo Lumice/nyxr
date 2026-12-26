@@ -36,7 +36,7 @@ wheel -3000
 wait 100
 shot overview-bottom.png
 check overview
-press Sure("Remove the invite
+press Sure("Remove the invite link for Night Relay?
 wait 100
 press Do(
 wait 900
@@ -77,7 +77,7 @@ right 30 182
 press Admin(*Info)
 wait 600
 shot info-dusk.png
-press Do(*bot_restricted_guilds
+press GuildDms*bots: true*allow: false
 wait 500
 theme page
 shot info-page.png

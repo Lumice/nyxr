@@ -50,20 +50,16 @@ impl App {
         if a.page != Page::Appearance || !self.d.can(a.guild, GUILD) {
             return;
         }
-        a.picking = a.guild;
-        let receive: fn(String, Vec<u8>) -> Ev = match kind {
-            Art::Icon => |n, d| Ev::ServerArt(Art::Icon, n, d),
-            Art::Banner => |n, d| Ev::ServerArt(Art::Banner, n, d),
-            Art::Invite => |n, d| Ev::ServerArt(Art::Invite, n, d),
-            Art::Card => |n, d| Ev::ServerArt(Art::Card, n, d),
-        };
-        self.pick(false, receive);
+        self.nonce += 1;
+        let pick = self.nonce;
+        a.picking = pick;
+        self.pick(false, move |n, d| Ev::ServerArt(pick, kind, n, d));
     }
 
-    pub(crate) fn art_picked(&mut self, kind: Art, file: String, data: Vec<u8>) {
+    pub(crate) fn art_picked(&mut self, pick: u64, kind: Art, file: String, data: Vec<u8>) {
         let Some(Popup::Admin(a)) = &self.popup else { return };
         let Some(Ok(Rows::Overview(o))) = &a.rows else { return };
-        if a.page != Page::Appearance || a.picking != a.guild || !self.d.can(a.guild, GUILD) || !kind.offered(o) {
+        if a.page != Page::Appearance || a.picking != pick || !self.d.can(a.guild, GUILD) || !kind.offered(o) {
             return;
         }
         let (title, key, _) = kind.parts();

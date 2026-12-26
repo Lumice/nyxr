@@ -1357,6 +1357,9 @@ fn reply_mentions_follow_the_recipient_and_stay_with_the_draft() {
     assert!(matches!(from::<Reply>(json!(990)), Reply::Plain(990)));
 }
 
+#[path = "server_tests.rs"]
+mod servers;
+
 #[path = "network_tests.rs"]
 mod network;
 

@@ -13,6 +13,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 pub(crate) mod access;
+mod changes;
+pub(crate) use changes::Change;
 mod expressions;
 pub mod invite;
 
@@ -125,10 +127,11 @@ pub struct Req {
     pub why: String,
     /// Whether the thread that comes back is opened.
     pub open: bool,
+    pub(crate) change: Option<Box<Change>>,
 }
 
 pub fn req(method: &'static str, path: String, body: Value, done: &'static str) -> Req {
-    Req { method, path, body, done, why: String::new(), open: false }
+    Req { method, path, body, done, why: String::new(), open: false, change: None }
 }
 
 /// A question with a one-line answer that completes a request.
@@ -205,8 +208,8 @@ pub struct Admin {
     pub scroll: f32,
     /// Invites, bans or the log, which only exist on the server.
     pub rows: Option<Result<Rows, String>>,
-    /// The webhook or server a picture is being chosen for.
-    pub picking: Id,
+    /// Identifies the file picker opened on this page.
+    pub picking: u64,
     /// What is looked for among members or bans.
     pub q: String,
     /// Members selected for moderation and the current search filters.
@@ -321,6 +324,21 @@ pub fn ask(title: String, q: &str, hint: &'static str, field: &'static str, req:
     Act::Ask(Box::new(Ask { title, q: q.into(), hint, field, req }))
 }
 
+/// At equal positions the older (smaller) role ID ranks higher.
+pub(crate) type Rank = (i32, std::cmp::Reverse<Id>);
+
+impl Role {
+    pub(crate) fn rank(&self) -> Rank {
+        (self.position, std::cmp::Reverse(self.id))
+    }
+}
+
+impl Guild {
+    pub(crate) fn highest(&self, roles: &[Id]) -> Rank {
+        roles.iter().filter_map(|r| self.roles.get(r)).map(Role::rank).max().unwrap_or((-1, std::cmp::Reverse(0)))
+    }
+}
+
 impl Data {
     /// What this account may do in a whole server, as bits.
     fn powers(&self, guild: Id) -> u64 {
@@ -390,13 +408,13 @@ impl Data {
     }
 
     /// The highest role position of someone. The owner is above every role.
-    pub fn rank(&self, guild: Id, user: Id) -> i32 {
-        let Some(g) = self.guild(guild) else { return -1 };
+    pub(crate) fn rank(&self, guild: Id, user: Id) -> Rank {
+        let Some(g) = self.guild(guild) else { return (-1, std::cmp::Reverse(0)) };
         if g.owner == user {
-            return i32::MAX;
+            return (i32::MAX, std::cmp::Reverse(0));
         }
         let roles = g.members.get(&user).map(|m| m.roles.as_slice()).unwrap_or_default();
-        roles.iter().filter_map(|r| g.roles.get(r)).map(|r| r.position).max().unwrap_or(0)
+        g.highest(roles)
     }
 
     pub fn outranks(&self, guild: Id, user: Id) -> bool {
@@ -604,9 +622,37 @@ impl App {
         v
     }
 
+    /// A confirmation can cover the page whose target just disappeared.
+    pub(crate) fn dismiss_missing_targets(&mut self) {
+        let gone = |p: &Popup| match p {
+            Popup::Admin(a) => {
+                self.d.guild(a.guild).is_none()
+                    || match a.page {
+                        Page::Access(c, _) | Page::CopyAccess(c, _) | Page::Follow(c) => {
+                            !self.d.channels.contains_key(&c)
+                        }
+                        Page::Webhooks(c) | Page::HookTo(_, c) => c != 0 && !self.d.channels.contains_key(&c),
+                        _ => false,
+                    }
+            }
+            Popup::Gate(c, ..) => !self.d.channels.contains_key(c),
+            Popup::Invite(f) => !self.d.channels.contains_key(&f.channel),
+            Popup::Case(c) => self.d.guild(c.guild).is_none(),
+            _ => false,
+        };
+        if self.under.as_deref().is_some_and(gone) {
+            (self.popup, self.under) = (None, None);
+        } else if self.popup.as_ref().is_some_and(gone) {
+            self.popup = self.under.take().map(|p| *p);
+        }
+    }
+
     /// Opens a settings page, fetching what only the server knows.
     pub fn admin(&mut self, guild: Id, page: Page) {
         let same = matches!(&self.popup, Some(Popup::Admin(a)) if a.guild == guild && a.page == page);
+        if same && matches!(&self.popup, Some(Popup::Admin(a)) if a.editing_section()) {
+            return;
+        }
         if !same {
             self.under = None;
             self.popup = Some(Popup::Admin(Admin {
@@ -653,10 +699,22 @@ impl App {
         self.popup = Some(p);
     }
 
-    pub fn request(&mut self, r: Req) {
+    pub(crate) fn admin_page(&self) -> Option<(Id, Page)> {
+        // A menu closes before its action runs. Its page is still underneath.
+        match self.popup.as_ref().or(self.under.as_deref()) {
+            Some(Popup::Admin(a)) => Some((a.guild, a.page)),
+            _ => None,
+        }
+    }
+
+    pub fn request(&mut self, mut r: Req) {
         // Questions are answered now; a settings page stays.
         if !self.popup.as_ref().is_some_and(Popup::stays) {
             self.popup = self.under.take().map(|p| *p);
+        }
+        let page = self.admin_page();
+        if let Some(change) = r.change.take() {
+            return self.net.job(move |h| Some(Ev::Done(page, change.send(r, h))));
         }
         let from = self.chan;
         self.net.side(move |h| {
@@ -665,18 +723,17 @@ impl App {
             if let (true, Ok(c)) = (r.open, res.as_ref().map(|b| serde_json::from_slice(b).unwrap_or_default())) {
                 return Some(Ev::Fetched(Box::new(c), 0, from));
             }
-            Some(Ev::Done(res.map(|_| r.done)))
+            Some(Ev::Done(page, res.map(|_| r.done)))
         });
     }
 
-    pub fn done(&mut self, r: Result<&'static str, String>) {
+    pub fn done(&mut self, page: Option<(Id, Page)>, r: Result<&'static str, String>) {
         match r {
             Ok(s) if !s.is_empty() => self.say(s),
             Ok(_) => {}
             Err(e) => self.say(e),
         }
-        if let Some(Popup::Admin(a)) = &self.popup {
-            let (g, mut p) = (a.guild, a.page);
+        if let Some((g, mut p)) = page.filter(|p| Some(*p) == self.admin_page()) {
             // A channel has been chosen: back to the list it was chosen for.
             if let Page::HookTo(_, back) = p {
                 p = Page::Webhooks(back);
@@ -767,6 +824,12 @@ impl App {
             "emoji_name" | "sticker_name" => "name",
             key => key,
         };
+        if r.method == "PATCH" && r.path.contains("/stickers/") {
+            if field == "description" && q.encode_utf16().count() > 500 {
+                return self.say("Shorten the description to 500 characters.");
+            }
+            return self.edit_sticker(r, field, v);
+        }
         r.body[field] = v;
         self.request(r);
         self.all();
@@ -777,6 +840,18 @@ impl App {
     fn lines(&self, a: &Admin) -> Listing {
         let g = a.guild;
         let Some(guild) = self.d.guild(g) else { return (String::new(), vec![], vec![]) };
+        let allowed = match a.page {
+            Page::Roles | Page::Role(_) | Page::Person(_) => self.d.can(g, ROLES),
+            Page::Overview | Page::SystemChannel | Page::Invites => self.d.can(g, GUILD),
+            Page::Channels => self.d.can(g, CHANNELS),
+            Page::Members => self.d.judges(g),
+            Page::Log(..) => self.d.can(g, AUDIT),
+            Page::Bans => self.d.can(g, BAN),
+            _ => true,
+        };
+        if !allowed {
+            return ("You no longer have access to this page.".into(), vec![], vec![]);
+        }
         let rank = self.d.rank(g, self.d.me.id);
         let mut roles: Vec<&Role> = guild.roles.values().collect();
         roles.sort_by_key(|r| (r.id == g, -r.position, r.id));
@@ -801,7 +876,7 @@ impl App {
             Page::Role(id) => {
                 let Some(r) = guild.roles.get(&id) else { return ("This role is gone.".into(), vec![], vec![]) };
                 let edit = |b: Value| req("PATCH", format!("/guilds/{g}/roles/{id}"), b, "");
-                let mine = r.position < rank;
+                let mine = r.rank() < rank;
                 let toggle = |b: Value| mine.then(|| Act::Do(Box::new(edit(b))));
                 let mut v = Vec::new();
                 let mut top =
@@ -848,14 +923,15 @@ impl App {
                 }
                 for (title, all) in PERMS {
                     v.push(heading(title));
-                    v.extend(all.iter().map(|&(bit, name)| {
-                        Line {
-                            text: name.into(),
-                            on: Some(r.permissions & (1 << bit) != 0),
-                            main: toggle(json!({"permissions": (r.permissions ^ (1 << bit)).to_string()}))
-                                .filter(|_| self.d.can(g, bit)),
-                            ..Default::default()
-                        }
+                    v.extend(all.iter().map(|&(bit, name)| Line {
+                        text: name.into(),
+                        on: Some(r.permissions & (1 << bit) != 0),
+                        main: (mine && self.d.can(g, bit)).then(|| {
+                            let next = r.permissions ^ (1 << bit);
+                            let change = Change::Role { guild: g, role: id, bit, on: next & (1 << bit) != 0 };
+                            Act::Do(Box::new(edit(json!({"permissions":next.to_string()})).changing(change)))
+                        }),
+                        ..Default::default()
                     }));
                 }
                 (if mine { r.name.clone() } else { format!("{} is above your own role.", r.name) }, top, v)
@@ -877,7 +953,7 @@ impl App {
                         text: r.name.clone(),
                         col: tint(r),
                         on: Some(on),
-                        main: (r.position < rank && !r.managed).then_some(act),
+                        main: (r.rank() < rank && !r.managed).then_some(act),
                         ..Default::default()
                     }
                 });
@@ -1339,6 +1415,17 @@ mod tests {
         d.guilds[0].members.clear();
         assert!(d.can(9, GUILD) && d.outranks(9, 3));
         assert!(!d.can(8, GUILD));
+    }
+
+    #[test]
+    fn equal_positions_are_broken_by_the_lowest_role_id() {
+        let mut d = data(&[20]);
+        d.guilds[0].roles.get_mut(&21).unwrap().position = 1;
+        d.guilds[0].members.get_mut(&3).unwrap().roles = vec![21];
+        assert!(d.outranks(9, 3));
+        assert!(d.guilds[0].roles[&21].rank() < d.rank(9, d.me.id));
+        d.guilds[0].members.get_mut(&3).unwrap().roles.push(20);
+        assert!(!d.outranks(9, 3));
     }
 
     #[test]

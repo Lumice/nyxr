@@ -102,7 +102,7 @@ pub struct Picks {
 pub struct Filters {
     young: bool,
     oldest: bool,
-    role: Id,
+    pub(crate) role: Id,
 }
 
 #[derive(Default)]
@@ -261,7 +261,7 @@ impl App {
             let (allow, deny) = now.map_or((0, 0), |o| (o.allow, o.deny));
             let put = |allow: u64, deny: u64, done| {
                 let b = json!({"type": 0, "allow": allow.to_string(), "deny": deny.to_string()});
-                req("PUT", format!("/channels/{}/permissions/{g}", c.id), b, done)
+                req("PUT", format!("/channels/{}/permissions/{g}", c.id), b, done).overwrite(c, g)
             };
             v.push(if deny & 1 << admin::SEND != 0 {
                 (
@@ -491,7 +491,7 @@ impl App {
     }
 
     pub fn judged(&mut self, text: String, undo: Vec<Req>) {
-        self.done(Ok(""));
+        self.done(self.admin_page().filter(|(_, p)| matches!(p, Page::Members | Page::Bans)), Ok(""));
         self.say(text);
         if !undo.is_empty() {
             self.undo = undo;
@@ -870,6 +870,32 @@ impl App {
         });
     }
 
+    pub(crate) fn member_left(&mut self, guild: Id, user: Id) {
+        let Some(g) = self.d.guilds.iter_mut().find(|g| g.id == guild) else { return };
+        let known = g.members.remove(&user).is_some();
+        let case = matches!(&self.popup, Some(Popup::Case(c)) if c.guild == guild && c.who.contains(&user));
+        if case {
+            self.popup = self.under.take().map(|p| *p);
+            self.say("A selected member left. Check the selection.");
+        }
+        let page = self.popup.as_mut().filter(|p| p.stays()).or(self.under.as_deref_mut());
+        if let Some(Popup::Admin(a)) = page.filter(|p| matches!(p, Popup::Admin(a) if a.guild == guild)) {
+            a.marked.retain(|id| *id != user);
+            if a.page == Page::Person(user) {
+                self.admin(guild, Page::Roles);
+            } else if let Some(Ok(Rows::People(p))) = &mut a.rows {
+                let old = p.list.len();
+                p.list.retain(|m| m.user_id != user);
+                p.total = p.total.saturating_sub(old - p.list.len());
+            }
+            self.all();
+        }
+        if known {
+            self.lay.clear();
+            self.all();
+        }
+    }
+
     pub fn members_came(&mut self, guild: Id, have: usize, rows: Result<Rows, String>) {
         let top = self.popup.as_mut().filter(|p| p.stays());
         let Some(Popup::Admin(a)) = top.or(self.under.as_deref_mut()) else { return };
@@ -1121,7 +1147,7 @@ impl Data {
     /// Whether someone the server found can be moderated. Their roles come with the answer.
     fn above(&self, g: Id, m: &Found) -> bool {
         let Some(guild) = self.guild(g) else { return false };
-        let rank = m.role_ids.iter().filter_map(|r| guild.roles.get(r)).map(|r| r.position).max().unwrap_or(0);
+        let rank = guild.highest(&m.role_ids);
         let mine = self.rank(g, self.me.id);
         m.user_id != self.me.id && m.user_id != guild.owner && mine > rank && self.judges(g)
     }

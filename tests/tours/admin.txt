@@ -25,7 +25,7 @@ type Night watch
 key enter
 wait 500
 shot roles.png
-press Admin(*Role(80
+press Admin(*Role(8000))
 wait 200
 shot role.png
 press Do(*mentionable
@@ -37,6 +37,10 @@ shot ask.png
 press Answer
 wait 500
 check role
+press Do(*Role {*bit: 54, on: true
+wait 500
+press Do(*Role {*bit: 0, on: true
+wait 500
 press Admin(*Channels
 wait 200
 press Order(New(
