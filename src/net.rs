@@ -264,6 +264,7 @@ pub enum Ev {
     Image(u64, Option<Decoded>),
     #[cfg(target_os = "macos")]
     MacEdit(&'static str),
+    Frame(images::Ready),
     Clipboard(Clip),
     /// Fluxer didn't take a new order, and how it was before.
     Misplaced(crate::haul::Old, String),

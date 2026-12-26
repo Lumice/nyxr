@@ -25,9 +25,13 @@ def setup(m):
         g["channels"].append(c)
         cid = c["id"]
         lines = []
-        for j in range(300 if i < 2 else 50 if i < 21 else 0):
+        for j in range(300 if i < 2 else 50 if i < 21 else 3 if i == 21 else 0):
             who = m.USERS[1 + j % 7]
-            if i != 1:
+            if i == 21:
+                pic = m.pic(f"speed-large-{j}.gif", 960, 540, "image/gif", 32)
+                file = dict(pic, id=m.snow(), filename="large.gif", size=500000)
+                line = m.message(cid, who, "", 5000 - j * 10, attachments=[file])
+            elif i != 1:
                 line = m.message(cid, who, m.say(), 5000 - j * 10)
             elif j % 2:
                 sticker = dict(g["stickers"][0], id=str(20000 + j))
