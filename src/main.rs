@@ -110,15 +110,6 @@ const MONTHS: [&str; 12] = [
 pub fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
-pub fn clock(secs: i64) -> String {
-    let l = local(secs);
-    format!("{:02}:{:02}", l.1, l.2)
-}
-/// The time of day of a moment that is already shifted to its time zone.
-pub fn utc_clock(secs: i64) -> String {
-    let m = secs.rem_euclid(86400) / 60;
-    format!("{:02}:{:02}", m / 60, m % 60)
-}
 pub fn date(secs: i64) -> String {
     let l = local(secs);
     format!("{} {} {}", l.3, MONTHS[l.4], l.5)
@@ -131,18 +122,6 @@ pub fn day_name(secs: i64) -> String {
         _ => date(secs),
     }
 }
-/// A short moment: the time today, the day otherwise.
-pub fn when(secs: i64) -> String {
-    match day_name(secs).as_str() {
-        "today" => clock(secs),
-        d => d.into(),
-    }
-}
-pub fn full_time(secs: i64) -> String {
-    let l = local(secs);
-    format!("{} {} {}, {:02}:{:02}", l.3, MONTHS[l.4], l.5, l.1, l.2)
-}
-
 fn web(u: &str) -> bool {
     u.starts_with("https://") || u.starts_with("http://")
 }

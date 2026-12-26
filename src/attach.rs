@@ -404,7 +404,7 @@ impl App {
             Some("Open a conversation first to attach files.".into())
         } else if self.forum.as_ref().is_some_and(|f| f.id == self.chan && !f.writing) {
             Some("Start a post first, then add files to it.".into())
-        } else if let Some(why) = self.d.silenced(self.chan) {
+        } else if let Some(why) = self.why_silenced(self.chan) {
             Some(why)
         } else if !self.d.can_attach(self.chan) {
             Some("You can't attach files in this channel.".into())

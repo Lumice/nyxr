@@ -84,7 +84,7 @@ impl App {
             let reset = patch(json!({"message_history_cutoff":null}));
             acts.push(("Clear", sure("Hide all history from members without history permission?".into(), reset)));
         }
-        let sub = cutoff.map_or_else(|| "No history".into(), |t| format!("After {}", crate::full_time(t)));
+        let sub = cutoff.map_or_else(|| "No history".into(), |t| format!("After {}", self.cfg.display.full_time(t)));
         rows.push(Line { text: "Message history".into(), sub, acts, ..Default::default() });
         rows.push(heading("Names and appearance"));
         rows.push(flag(
@@ -134,7 +134,10 @@ impl App {
             Err(e) => return self.say(e),
         };
         r.body["message_history_cutoff"] = json!(iso(start));
-        let what = format!("Let members without history permission read messages after {}?", crate::full_time(start));
+        let what = format!(
+            "Let members without history permission read messages after {}?",
+            self.cfg.display.full_time(start)
+        );
         self.act(sure(what, r));
     }
 }

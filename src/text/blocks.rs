@@ -1,6 +1,6 @@
 //! Markdown that depends on where a line starts.
 
-use super::{inline, Block, Kind, Run, Span, BOLD};
+use super::{inline, Block, Display, Kind, Run, Span, BOLD};
 
 pub(super) fn heading(line: &str) -> Option<(Kind, &str)> {
     let line = line.trim_start();
@@ -14,7 +14,7 @@ pub(super) fn heading(line: &str) -> Option<(Kind, &str)> {
     Some((Kind::Head(marks.len() as u8 + 1), body))
 }
 
-pub(super) fn item(line: &str) -> Option<Block> {
+pub(super) fn item(display: &Display, line: &str) -> Option<Block> {
     let s = line.trim_start_matches(' ');
     let indent = ((line.len() - s.len()) / 2).min(8) as u8;
     let (mark, body) = s.split_once(' ')?;
@@ -30,20 +30,20 @@ pub(super) fn item(line: &str) -> Option<Block> {
     };
     let mut runs = vec![Run { text: format!("{mark} "), st: 0, span: None }];
     let mut words = Vec::new();
-    inline(body, 0, None, 0, &mut words);
+    inline(display, body, 0, None, 0, &mut words);
     runs.extend(words);
     Some(Block { kind: Kind::Item(indent), runs })
 }
 
 /// The first line of a quoted alert gives its name. Unknown labels stay as written.
-pub(super) fn alert(body: &str) -> Option<Block> {
+pub(super) fn alert(display: &Display, body: &str) -> Option<Block> {
     let (label, text) = body.strip_prefix("[!")?.split_once(']')?;
     let name =
         ["Note", "Tip", "Important", "Warning", "Caution"].into_iter().find(|s| s.eq_ignore_ascii_case(label))?;
     let mut runs = vec![Run { text: name.into(), st: BOLD, span: None }];
     if !text.trim().is_empty() {
         runs.push(Run { text: "\n".into(), st: 0, span: None });
-        inline(text.trim_start(), 0, None, 0, &mut runs);
+        inline(display, text.trim_start(), 0, None, 0, &mut runs);
     }
     Some(Block { kind: Kind::Alert(matches!(name, "Warning" | "Caution")), runs })
 }
@@ -76,7 +76,7 @@ pub enum Align {
 
 /// Return the rows and number of bytes consumed. Bound how much a short,
 /// ragged table can expand when empty cells are filled in.
-pub(super) fn table(src: &str) -> Option<(Vec<Block>, usize)> {
+pub(super) fn table(display: &Display, src: &str) -> Option<(Vec<Block>, usize)> {
     let mut lines = src.split_inclusive('\n');
     let head = lines.next()?;
     let rule = lines.next()?;
@@ -105,7 +105,7 @@ pub(super) fn table(src: &str) -> Option<(Vec<Block>, usize)> {
             let sep = if i == 0 { "" } else { "\t" };
             runs.push(Run { text: sep.into(), st: 0, span: Some(Span::Cell(*a)) });
             if let Some(value) = values.get(i) {
-                inline(value, if header { BOLD } else { 0 }, None, 0, &mut runs);
+                inline(display, value, if header { BOLD } else { 0 }, None, 0, &mut runs);
             }
         }
         Block { kind: Kind::Table(header), runs }
@@ -140,7 +140,7 @@ mod tests {
         assert_eq!(b[2].kind, Kind::Para);
         assert!(b[1].runs.iter().any(|r| r.span == Some(Span::Cell(Align::Center))));
         assert!(b[1].runs.iter().any(|r| r.span == Some(Span::Cell(Align::Right))));
-        assert_eq!(readable(s, false, &|_| String::new()), "A\tB\tC\na|b\ttwo\tgo\nend");
+        assert_eq!(readable(&Display::default(), s, false, &|_| String::new()), "A\tB\tC\na|b\ttwo\tgo\nend");
         assert_eq!(parse("a|b\n-|-\n|x|")[1].runs.len(), 3);
         assert_eq!(parse("a|b\n-|-")[0].kind, Kind::Para);
     }

@@ -317,6 +317,13 @@ pub fn ask(title: String, q: &str, hint: &'static str, field: &'static str, req:
     Act::Ask(Box::new(Ask { title, q: q.into(), hint, field, req }))
 }
 
+#[derive(Debug, PartialEq)]
+pub enum Silence {
+    Locked,
+    Denied,
+    Timeout(i64),
+}
+
 impl Data {
     /// What this account may do in a whole server, as bits.
     fn powers(&self, guild: Id) -> u64 {
@@ -375,13 +382,13 @@ impl Data {
     }
 
     /// Why nothing can be written in a channel, if that is so.
-    pub fn silenced(&self, chan: Id) -> Option<String> {
+    pub fn silenced(&self, chan: Id) -> Option<Silence> {
         match self.quiet_until(chan) {
             0 if self.channels.get(&chan).is_some_and(|c| c.locked()) && !self.runs_threads(chan) => {
-                Some("This thread is locked.".into())
+                Some(Silence::Locked)
             }
-            0 => (!self.can_in(chan, SEND)).then(|| "You can't write in this channel.".into()),
-            t => Some(format!("You are timed out here until {}.", crate::full_time(t))),
+            0 => (!self.can_in(chan, SEND)).then_some(Silence::Denied),
+            t => Some(Silence::Timeout(t)),
         }
     }
 
@@ -447,6 +454,14 @@ pub fn data_url(file: &str, data: &[u8]) -> Result<String, String> {
 }
 
 impl App {
+    pub fn why_silenced(&self, chan: Id) -> Option<String> {
+        Some(match self.d.silenced(chan)? {
+            Silence::Locked => "This thread is locked.".into(),
+            Silence::Denied => "You can't write in this channel.".into(),
+            Silence::Timeout(t) => format!("You are timed out here until {}.", self.cfg.display.full_time(t)),
+        })
+    }
+
     pub fn guild_items(&self, g: Id) -> Vec<(String, Act)> {
         let mut v = vec![("Server info and privacy".into(), Act::Admin(g, Page::Info))];
         if self.d.guild(g).is_some_and(|guild| guild.features.iter().any(|f| f == "SELF_ASSIGNABLE_ROLES_ENABLED")) {
@@ -892,7 +907,7 @@ impl App {
                     acts.push(("Edit", menu.clone()));
                     Line {
                         text: format!("{mark}{}", c.name),
-                        sub: crate::text::plain(&self.veil(&c.topic), &|s| self.d.mention(s, g).0),
+                        sub: crate::text::plain(&self.cfg.display, &self.veil(&c.topic), &|s| self.d.mention(s, g).0),
                         acts,
                         main: Some(menu.clone()),
                         alt: Some(menu),
@@ -950,7 +965,7 @@ impl App {
             sub += &format!(", by {}", if i.channel.kind == 3 { self.d.direct_name(u) } else { u.display() });
         }
         if let Some(t) = iso_secs(&i.expires_at) {
-            sub += &format!(", until {}", crate::full_time(t));
+            sub += &format!(", until {}", self.cfg.display.full_time(t));
         }
         let link = format!("{}/{}", self.net.http.invite, i.code);
         let hide = self.cfg.streamer;
@@ -1374,7 +1389,7 @@ mod tests {
             },
         );
         d.channels.insert(5, over(&[]));
-        assert!(d.silenced(5).unwrap().contains("timed out"));
+        assert!(matches!(d.silenced(5), Some(Silence::Timeout(_))));
     }
 
     #[test]

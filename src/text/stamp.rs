@@ -1,10 +1,10 @@
-//! Fluxer timestamps in the local time zone, using nyxr's 24-hour clock.
+//! Fluxer timestamps in the local time zone, using the reader's clock.
 
-use super::Span;
+use super::{Display, Span};
 
 const WEEK: [&str; 7] = ["Thursday", "Friday", "Saturday", "Sunday", "Monday", "Tuesday", "Wednesday"];
 
-pub(super) fn parse(raw: &str) -> Option<(String, Span)> {
+pub(super) fn parse(display: &Display, raw: &str) -> Option<(String, Span)> {
     let (number, style) = raw.split_once(':').unwrap_or((raw, "f"));
     let secs: i64 = number.parse().ok()?;
     if !number.bytes().all(|b| b.is_ascii_digit()) || !(1..=8_640_000_000_000).contains(&secs) {
@@ -14,26 +14,22 @@ pub(super) fn parse(raw: &str) -> Option<(String, Span)> {
         let (label, next) = relative(secs, crate::now());
         return Some((label, Span::Time(secs, next)));
     }
-    let (day, h, m, d, month, y) = crate::local(secs);
+    let (day, _, _, d, month, y) = crate::local(secs);
     let numeric = || format!("{y:04}-{:02}-{d:02}", month + 1);
-    let short = || format!("{h:02}:{m:02}");
-    let long = || format!("{}:{:02}", short(), secs % 60);
+    let short = || display.clock(secs);
+    let long = || display.exact_clock(secs);
     let label = match style {
         "t" => short(),
         "T" => long(),
         "d" => numeric(),
         "D" => crate::date(secs),
-        "f" => crate::full_time(secs),
-        "F" => format!("{}, {}", WEEK[day.rem_euclid(7) as usize], crate::full_time(secs)),
+        "f" => display.full_time(secs),
+        "F" => format!("{}, {}", WEEK[day.rem_euclid(7) as usize], display.full_time(secs)),
         "s" => format!("{}, {}", numeric(), short()),
         "S" => format!("{}, {}", numeric(), long()),
         _ => return None,
     };
     Some((label, Span::Time(secs, 0)))
-}
-
-pub fn detail(secs: i64) -> String {
-    format!("{}:{:02}", crate::full_time(secs), secs.rem_euclid(60))
 }
 
 /// The next change can be a year away. Stop at unit boundaries too, e.g.
@@ -74,6 +70,8 @@ mod tests {
 
     #[test]
     fn styles_use_the_local_day() {
+        let display = Display::default();
+        let parse = |s: &str| parse(&display, s);
         let secs = 1_700_000_003;
         let (day, h, m, d, month, year) = crate::local(secs);
         let date = format!("{year}-{:02}-{d:02}", month + 1);
@@ -87,7 +85,7 @@ mod tests {
         assert_eq!(fmt("S"), format!("{date}, {clock}:23"));
         assert_eq!(fmt("f"), parse(&secs.to_string()).unwrap().0);
         let weekday = if day == 19675 { "Tuesday" } else { "Wednesday" };
-        assert_eq!(fmt("F"), format!("{weekday}, {}", crate::full_time(secs)));
+        assert_eq!(fmt("F"), format!("{weekday}, {}", display.full_time(secs)));
         assert!(matches!(parse("123:R"), Some((_, Span::Time(123, next))) if next > 0));
         for bad in ["0", "-1", "+2", "8640000000001", "3:q", "3:", "3:t:f"] {
             assert!(parse(bad).is_none());

@@ -1888,7 +1888,7 @@ impl App {
             }
             return;
         }
-        if let Some(why) = self.d.silenced(self.chan) {
+        if let Some(why) = self.why_silenced(self.chan) {
             return self.say(why);
         }
         let wait = self.slow_left(self.chan);
@@ -3582,7 +3582,7 @@ impl App {
             None if c.kind == 3 => format!("{who} in {}", self.d.chan_name(c.id)),
             None => who,
         };
-        let body = crate::notify::preview(&self.d, m, self.cfg.preview);
+        let body = crate::notify::preview(&self.d, m, self.cfg.preview, &self.cfg.display);
         let sound = self.cfg.message_sounds
             && self.cfg.sound_volume > 0
             && (!crate::os::SYSTEM_SOUND || self.sounds.due(crate::voice::Cue::Message, Instant::now()));
@@ -4467,8 +4467,9 @@ impl App {
             let text = crate::system::line(&m, &self.d, guild).into_iter().map(|r| r.text).collect();
             items.push(("Copy text".into(), Act::CopyText(text)));
         } else if !source.is_empty() {
-            let text =
-                text::readable(&self.veil(&source), self.revealed.contains(&id), &|s| self.d.mention(s, guild).0);
+            let text = text::readable(&self.cfg.display, &self.veil(&source), self.revealed.contains(&id), &|s| {
+                self.d.mention(s, guild).0
+            });
             let different = text != source;
             items.push(("Copy text".into(), Act::CopyText(text)));
             if different {

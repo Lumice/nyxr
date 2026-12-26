@@ -609,7 +609,7 @@ impl App {
                 (name, cmd)
             }
             Caption::Time(secs) => {
-                date = crate::text::stamp::detail(secs);
+                date = format!("{}, {}", crate::date(secs), self.cfg.display.exact_clock(secs));
                 (date.as_str(), None)
             }
         };

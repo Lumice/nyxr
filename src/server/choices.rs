@@ -112,7 +112,8 @@ impl App {
                 continue;
             }
             if !s.content.trim().is_empty() {
-                let plain = crate::text::plain(&self.veil(&s.content), &|span| self.d.mention(span, g.id).0);
+                let plain =
+                    crate::text::plain(&self.cfg.display, &self.veil(&s.content), &|span| self.d.mention(span, g.id).0);
                 for line in plain.lines().filter(|l| !l.trim().is_empty()) {
                     rows.push(Line { text: line.into(), col: Some(self.theme.colors.bright), ..Default::default() });
                 }

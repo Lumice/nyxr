@@ -1027,7 +1027,7 @@ impl App {
             sub += &format!(", account made {}", ago(unix_secs(u)));
         }
         if quiet > crate::now() {
-            sub = format!("timed out until {}, {sub}", crate::when(quiet));
+            sub = format!("timed out until {}, {sub}", self.cfg.display.when(quiet));
         }
         let made = User { id: u, username: m.username.clone(), bot: m.is_bot, ..Default::default() };
         let over = self.d.above(g, m);
@@ -1087,10 +1087,10 @@ impl App {
                 format!(" by {}", self.d.user_name(b.moderator_id, g))
             };
             if let Some(t) = b.at() {
-                sub.push(format!("{}{by}", crate::when(t)));
+                sub.push(format!("{}{by}", self.cfg.display.when(t)));
             }
             if let Some(t) = iso_secs(&b.expires_at) {
-                sub.push(format!("until {}", crate::full_time(t)));
+                sub.push(format!("until {}", self.cfg.display.full_time(t)));
             }
             let r = req("DELETE", format!("/guilds/{g}/bans/{}", b.user.id), Value::Null, "Unbanned.");
             Line {

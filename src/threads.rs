@@ -445,7 +445,7 @@ impl App {
         if self.d.users.contains_key(&c.owner_id) {
             sub += &format!(", by {}", self.d.user_name(c.owner_id, c.guild_id));
         }
-        sub += &format!(", {}", crate::when(unix_secs(c.latest())));
+        sub += &format!(", {}", self.cfg.display.when(unix_secs(c.latest())));
         if c.kind == 12 {
             sub += ", private";
         }
@@ -787,7 +787,7 @@ impl App {
             return;
         }
         let need = self.d.channels.get(&self.chan).is_some_and(|c| c.flags & NEEDS_TAG != 0);
-        if let Some(why) = self.d.silenced(self.chan) {
+        if let Some(why) = self.why_silenced(self.chan) {
             return self.say(why);
         }
         let empty = content.is_empty() && self.files.is_empty();
@@ -911,7 +911,7 @@ impl App {
         for m in v {
             self.learn(&m);
             let guild = self.guild_of(self.chan);
-            let text = crate::text::plain(&self.veil(&m.content), &|s| self.d.mention(s, guild).0);
+            let text = crate::text::plain(&self.cfg.display, &self.veil(&m.content), &|s| self.d.mention(s, guild).0);
             let mut text: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(220).collect();
             if m.webhook_id == 0 && self.d.blocked(m.author.id) {
                 continue;
@@ -1256,7 +1256,7 @@ impl App {
             self.txt(cv, text, x + nw, mid[1], right - x - nw, Face::Small, c.text);
         }
 
-        let mut foot = format!("{}, {}", count(p.message_count), crate::when(unix_secs(p.latest())));
+        let mut foot = format!("{}, {}", count(p.message_count), self.cfg.display.when(unix_secs(p.latest())));
         if let Some(n) = first.map(|p| p.reactions).filter(|n| *n > 0) {
             foot += &if n == 1 { ", 1 reaction".to_string() } else { format!(", {n} reactions") };
         }

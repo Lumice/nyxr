@@ -29,11 +29,11 @@ pub fn duration<'de, D: Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
 }
 
 /// Keep spoilers out of previews, including names of hidden files.
-pub fn preview(d: &Data, m: &Message, show: bool) -> String {
+pub fn preview(d: &Data, m: &Message, show: bool, display: &crate::view::display::Display) -> String {
     if !show {
         return "Sent a message".into();
     }
-    let plain = |s: &str| crate::text::plain(s, &|span| d.mention(span, m.guild_id).0);
+    let plain = |s: &str| crate::text::plain(display, s, &|span| d.mention(span, m.guild_id).0);
     if let Some(poll) = crate::polls::brief(m) {
         return plain(&poll);
     }
@@ -321,7 +321,7 @@ impl App {
                 // The day only matters when it isn't today.
                 let when = |t| {
                     if crate::local(t).0 == crate::local(crate::now()).0 {
-                        crate::clock(t)
+                        self.cfg.display.clock(t)
                     } else {
                         crate::date(t)
                     }
@@ -404,22 +404,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn notice_previews_use_the_same_clock_as_chat() {
+        let mut display = crate::view::display::Display::default();
+        display.change(crate::view::display::Change::Twelve(true));
+        display.change(crate::view::display::Change::Seconds);
+        let m = Message { content: "Meet <t:1700000003:t>".into(), ..Default::default() };
+        assert_eq!(preview(&Data::default(), &m, true, &display), format!("Meet {}", display.clock(1700000003)));
+    }
+
+    #[test]
     fn notice_previews_respect_spoilers_and_the_preview_switch() {
+        let display = Default::default();
         let d = Data::default();
         let mut m = Message::default();
         m.attachments.push(Attachment { filename: "trail.jpg".into(), ..Default::default() });
-        assert_eq!(preview(&d, &m, true), "Attachment: trail.jpg");
-        assert_eq!(preview(&d, &m, false), "Sent a message");
+        assert_eq!(preview(&d, &m, true, &display), "Attachment: trail.jpg");
+        assert_eq!(preview(&d, &m, false, &display), "Sent a message");
         m.attachments[0].media.flags = crate::attach::SPOILER as u32;
-        assert_eq!(preview(&d, &m, true), "Sent an attachment");
+        assert_eq!(preview(&d, &m, true, &display), "Sent an attachment");
         m.attachments.clear();
         m.message_snapshots.push(Snapshot { content: "Tea ||secret||".into(), ..Default::default() });
-        let body = preview(&d, &m, true);
+        let body = preview(&d, &m, true, &display);
         assert!(body.starts_with("Tea") && !body.contains("secret"));
         m.embeds.push(Embed { title: "Meet".into(), description: "At noon".into(), ..Default::default() });
-        assert_eq!(preview(&d, &m, true), "Meet: At noon");
+        assert_eq!(preview(&d, &m, true, &display), "Meet: At noon");
         m.stickers.push(Emoji { name: "Wave".into(), ..Default::default() });
-        assert_eq!(preview(&d, &m, true), "Sticker: Wave");
+        assert_eq!(preview(&d, &m, true, &display), "Sticker: Wave");
     }
 
     #[test]

@@ -66,7 +66,7 @@ impl Device {
     }
 
     /// Where and when it was last seen. The place is left out while streaming.
-    fn about(&self, private: bool) -> String {
+    fn about(&self, private: bool, display: &crate::view::display::Display) -> String {
         let mut v = Vec::new();
         if !private {
             let l = &self.client_info.location;
@@ -77,7 +77,7 @@ impl Device {
         }
         match iso_secs(&self.approx_last_used_at) {
             _ if self.current == Some(true) => v.push("this device".into()),
-            Some(t) => v.push(format!("last used around {}", crate::full_time(t))),
+            Some(t) => v.push(format!("last used around {}", display.full_time(t))),
             None => {}
         }
         v.retain(|s| !s.is_empty());
@@ -135,7 +135,11 @@ impl App {
                 let here = current_hash(list);
                 let mut others = 0;
                 for (i, d) in sorted {
-                    let mut row = Line { text: d.name(), sub: d.about(self.cfg.streamer), ..Default::default() };
+                    let mut row = Line {
+                        text: d.name(),
+                        sub: d.about(self.cfg.streamer, &self.cfg.display),
+                        ..Default::default()
+                    };
                     if here.is_some_and(|id| other(d, id)) {
                         others += 1;
                         row.acts.push(("Sign out", Act::EndDevice(Action::One(i))));
@@ -200,21 +204,26 @@ mod tests {
         )
         .unwrap();
         assert_eq!(d.name(), "Mobile device");
-        let time = crate::full_time(iso_secs(&d.approx_last_used_at).unwrap());
-        assert_eq!(d.about(false), format!("Oslo, Norway, last used around {time}"));
-        assert_eq!(d.about(true), format!("last used around {time}"));
+        let display = crate::view::display::Display::default();
+        let time = display.full_time(iso_secs(&d.approx_last_used_at).unwrap());
+        assert_eq!(d.about(false, &display), format!("Oslo, Norway, last used around {time}"));
+        assert_eq!(d.about(true, &display), format!("last used around {time}"));
     }
 
     #[test]
     fn a_device_is_named_and_placed() {
+        let display = crate::view::display::Display::default();
         let d: Device = serde_json::from_str(
             r#"{"client_info":{"os":"Linux","browser":"Firefox","location":{"city":"Oslo","country":null}},
                 "masked_ip":"10.0.x.x","current":true}"#,
         )
         .unwrap();
-        assert_eq!((d.name().as_str(), d.about(false).as_str()), ("Firefox on Linux", "Oslo, 10.0.x.x, this device"));
-        assert_eq!(d.about(true), "this device");
+        assert_eq!(
+            (d.name().as_str(), d.about(false, &display).as_str()),
+            ("Firefox on Linux", "Oslo, 10.0.x.x, this device")
+        );
+        assert_eq!(d.about(true, &display), "this device");
         let bare: Device = serde_json::from_str(r#"{"client_info":null,"masked_ip":null}"#).unwrap();
-        assert_eq!((bare.name().as_str(), bare.about(false).as_str()), ("Unknown device", ""));
+        assert_eq!((bare.name().as_str(), bare.about(false, &display).as_str()), ("Unknown device", ""));
     }
 }

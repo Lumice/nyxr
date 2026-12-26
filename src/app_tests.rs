@@ -218,6 +218,25 @@ fn copying_a_selection_respects_the_spoilers_in_each_message() {
 }
 
 #[test]
+fn timestamps_follow_the_chat_clock_when_it_changes() {
+    use crate::view::display::Change;
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let mut m = msg(1001, GENERAL, ME);
+    m.content = "Meet <t:1700000003:t> and <t:1700000003:F>".into();
+    d.on(Ev::Create(Box::new(m)));
+    d.paint();
+    for change in [Change::Twelve(true), Change::Seconds] {
+        d.a.chat_change(change);
+        d.a.all();
+        d.paint();
+        let clock = d.a.cfg.display.clock(1700000003);
+        assert!(d.a.find_text(&format!("Meet {clock} and")).is_some());
+        assert!(d.a.find_text(&format!("{}, {clock}", crate::date(1700000003))).is_some());
+    }
+}
+
+#[test]
 fn show_more_anchors_the_first_line_and_lasts_for_this_visit() {
     for code in [false, true] {
         let mut d = desk();
@@ -831,6 +850,10 @@ fn the_clock_of_a_profile_goes_on() {
     d.on(Ev::Profile { user: MIRA, guild: TEA, res: Ok(Box::new(from(profile))) });
     d.paint();
     assert!(d.a.minute.unwrap() <= Instant::now() + Duration::from_secs(60));
+    d.a.chat_change(crate::view::display::Change::Seconds);
+    d.a.all();
+    d.paint();
+    assert!(d.a.minute.unwrap() <= Instant::now() + Duration::from_secs(1));
     d.a.minute = Some(Instant::now());
     d.a.dirty = Rect::default();
     d.a.tick();

@@ -425,7 +425,7 @@ impl App {
         };
         let mut lines = vec![];
         let mut y = 0;
-        for mut b in text::parse(&text) {
+        for mut b in text::parse_with(&self.cfg.display, &text) {
             // No mentions, remote emoji or direct jumps into Fluxer.
             for run in &mut b.runs {
                 run.span = match run.span.take() {

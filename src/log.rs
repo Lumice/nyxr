@@ -351,7 +351,7 @@ impl App {
             }
             let who = self.log_name(g, l, e.user_id).unwrap_or_else(|| "Someone".into());
             let text = format!("{who} {} {}", verb(e.kind), self.log_target(g, l, e));
-            let mut sub = vec![crate::clock(t)];
+            let mut sub = vec![self.cfg.display.clock(t)];
             if e.kind == 72 {
                 // Whose message it was.
                 let whose = e.target_id.parse().ok().and_then(|u| self.log_name(g, l, u));
