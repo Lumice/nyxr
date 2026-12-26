@@ -12,12 +12,14 @@ mod data;
 mod detour;
 mod lib;
 mod line;
+mod quality;
 mod share;
 mod sound;
 pub(crate) mod video;
 mod wire;
 
 pub use cues::{Cue, Cues, TAIL};
+pub use quality::Quality;
 pub use sound::{soft, Check, Chime, Microphone, Ports, Speakers, SCREEN};
 pub use video::{formats, look, Picture, Screen, State};
 
@@ -220,6 +222,9 @@ impl Call {
     /// Only the visible remote pictures and their requested layers.
     pub fn watch(&self, s: Vec<(Arc<Screen>, u8)>) {
         self.order(Order::Watch(s));
+    }
+    pub fn quality(&self, quality: Quality) {
+        *self.shared.quality.lock().unwrap() = quality;
     }
     pub fn share(&self, choice: Option<(u64, Arc<Screen>)>, with_sound: bool) {
         let request = choice.map(|(no, own)| share::Request {
@@ -1412,6 +1417,8 @@ mod tests {
                     }
                 }
                 "share" => call.share(Some((1, own.clone())), false),
+                "lower quality" => call.quality(Quality { height: 720, fps: 15, ..Default::default() }),
+                "normal quality" => call.quality(Quality::default()),
                 "share sound" => call.share(Some((1, own.clone())), true),
                 "silence" => call.stop_screen_sound(),
                 "stop" => call.share(None, false),

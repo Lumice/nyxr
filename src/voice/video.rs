@@ -401,6 +401,7 @@ pub struct Screen {
     /// Fluxer's name for the connection that shares it, and whose that is.
     pub conn: String,
     pub camera: bool,
+    pub portrait: bool,
     pub local: bool,
     pub user: u64,
     pub pic: Mutex<Picture>,
@@ -420,6 +421,7 @@ impl Screen {
         Screen {
             conn: conn.into(),
             camera: false,
+            portrait: false,
             local: false,
             user,
             pic: Mutex::default(),
@@ -433,6 +435,9 @@ impl Screen {
     }
     pub fn local(user: u64) -> Arc<Self> {
         Arc::new(Self { camera: true, local: true, ..Self::new("", user) })
+    }
+    pub fn portrait(conn: &str, user: u64) -> Arc<Self> {
+        Arc::new(Self { camera: true, portrait: true, ..Self::new(conn, user) })
     }
     pub fn camera(conn: &str, user: u64) -> Arc<Self> {
         Arc::new(Self { camera: true, ..Self::new(conn, user) })

@@ -1130,6 +1130,7 @@ pub struct ThreadPerson {
 #[derive(Default)]
 pub struct Guild {
     pub member_dms_disabled: bool,
+    pub features: Vec<String>,
     pub nsfw: bool,
     pub id: Id,
     pub owner: Id,

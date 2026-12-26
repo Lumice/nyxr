@@ -47,6 +47,7 @@ pub struct Shared {
     pub air: Mutex<Option<Played>>,
     pub bits: AtomicI32,
     pub ports: Mutex<Ports>,
+    pub quality: Arc<Mutex<super::Quality>>,
     /// How much we have recorded, in samples. It goes on when the microphone changes.
     pub clock: AtomicU64,
     /// Counts up when `ports` changes.
@@ -178,6 +179,7 @@ pub fn listen(opus: Opus, sh: &Shared, turn: u32, mut send: impl FnMut(Frame)) -
     let mut frame = Vec::with_capacity(2 * STEP);
     let (mut phase, mut quiet) = (0.0f32, 0);
     let mut held: Option<Instant> = None;
+    let mut tail = 0;
     // Another device has another clock.
     *sh.played.lock().unwrap() = Played::default();
     while sh.wants(turn) && sh.speak.load(Relaxed) {
@@ -212,7 +214,8 @@ pub fn listen(opus: Opus, sh: &Shared, turn: u32, mut send: impl FnMut(Frame)) -
             held = Some(Instant::now());
         }
         let shut = sh.push.load(Relaxed) && held.is_none_or(|t| t.elapsed() > LINGER);
-        if shut || sh.muted.load(Relaxed) {
+        if sh.muted.load(Relaxed) || (shut && tail == 0) {
+            tail = 0;
             if clean.is_some() || !frame.is_empty() || quiet == 0 {
                 quiet = 1;
                 send(Frame { time, data: vec![], db: -127, talking: false });
@@ -222,10 +225,23 @@ pub fn listen(opus: Opus, sh: &Shared, turn: u32, mut send: impl FnMut(Frame)) -
             frame.clear();
             continue;
         }
-        polish(&mut step, &mut clean, &mut even, sh);
+        if shut {
+            // An empty frame stays local. End push-to-talk with three quiet
+            // packets instead, so the receiver won't conceal a loss with the
+            // last syllable. No microphone samples enter these packets.
+            clean = None;
+            step.fill(0.);
+            frame.fill(0.);
+        } else {
+            polish(&mut step, &mut clean, &mut even, sh);
+            tail = 3;
+        }
         frame.extend(step);
         if frame.len() < 2 * STEP {
             continue;
+        }
+        if shut {
+            tail -= 1;
         }
         // The timestamp belongs to the first of the two 10 ms steps.
         let time = time - STEP as u64;
@@ -537,6 +553,40 @@ impl Drop for Chime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn push_to_talk_ends_with_silence_on_the_wire() {
+        let Ok(opus) = Opus::load() else { return };
+        let sh = Shared::default();
+        sh.ports.lock().unwrap().tone = Some(440);
+        sh.speak.store(true, Relaxed);
+        sh.push.store(true, Relaxed);
+        sh.held.store(true, Relaxed);
+        sh.gain.store(100, Relaxed);
+        sh.bits.store(64000, Relaxed);
+        let mut decoder = opus.decoder().unwrap();
+        let mut last = vec![];
+        let mut quiet = 0;
+        listen(opus, &sh, 0, |f| {
+            sh.held.store(false, Relaxed);
+            if f.data.is_empty() || f.time > 48000 {
+                sh.over.store(true, Relaxed);
+                return;
+            }
+            last.clear();
+            decoder.decode(&f.data, &mut last);
+            if !f.talking {
+                quiet += 1;
+                assert_eq!(f.db, -127);
+            }
+        })
+        .unwrap();
+        assert_eq!(quiet, 3);
+        assert!(rms(&last) < 0.001);
+        let mut after = vec![];
+        decoder.conceal(None, 960, &mut after);
+        assert!(rms(&after) < 0.001);
+    }
 
     #[test]
     fn replaced_speakers_do_not_consume_the_next_block() {

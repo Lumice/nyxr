@@ -319,6 +319,8 @@ pub enum Act {
     AgeMenu(Id),
     /// Calls the people of a direct message.
     Call(Id),
+    RingMenu(Id),
+    RingPerson(Id, Id, bool),
     Leave,
     Mute,
     Deafen,
@@ -328,9 +330,12 @@ pub enum Act {
     UseCamera(Id, u64, String),
     CameraOff,
     Cameras,
+    CallGrid,
     Tile(usize),
     PageOfCameras(usize),
     ShareScreen,
+    ShareHeight(u64, u32),
+    ShareRate(u64, u32),
     StartShare(bool, Id, u64),
     StopScreenSound,
     StopSharing,
@@ -758,6 +763,7 @@ pub struct Config {
     pub gain: i32,
     pub output: i32,
     pub lift: bool,
+    pub quality: crate::voice::Quality,
     /// Whether a key has to be held to be heard, and which.
     pub push: bool,
     pub talk_key: String,
@@ -826,6 +832,7 @@ impl Config {
             },
             smooth: on("smooth"),
             gain: loud("microphone_volume"),
+            quality: crate::calls::quality::load(&t),
             output: loud("call_volume"),
             lift: t.get("lift_quiet_voices").and_then(|v| v.as_bool()).unwrap_or(false),
             push: t.get("push_to_talk").and_then(|v| v.as_bool()).unwrap_or(false),
@@ -901,6 +908,8 @@ impl Config {
         t.insert("smooth".into(), self.smooth.into());
         t.insert("auto_update".into(), self.auto_update.into());
         t.insert("microphone_volume".into(), i64::from(self.gain).into());
+        t.insert("share_height".into(), i64::from(self.quality.height).into());
+        t.insert("share_fps".into(), i64::from(self.quality.fps).into());
         t.insert("call_volume".into(), i64::from(self.output).into());
         t.insert("lift_quiet_voices".into(), self.lift.into());
         t.insert("push_to_talk".into(), self.push.into());
@@ -2565,6 +2574,9 @@ impl App {
                 let large = props.large();
                 if let Some(g) = self.d.guilds.iter_mut().find(|g| g.id == id) {
                     g.member_dms_disabled = props.member_dms_disabled().unwrap_or(g.member_dms_disabled);
+                    if let Some(features) = props.features {
+                        g.features = features;
+                    }
                     (g.name, g.icon) = (props.name, props.icon);
                     if props.owner_id != 0 {
                         g.owner = props.owner_id;
@@ -2888,6 +2900,7 @@ impl App {
             c.guild_id = g.id;
             self.d.channels.insert(c.id, c);
         }
+        let current = self.voice.call.as_ref().is_some_and(|c| c.guild == g.id);
         let old = self.d.guilds.iter().position(|o| o.id == g.id);
         let joined = iso_secs(&g.joined_at).map(first_id).or(old.map(|i| self.d.guilds[i].joined)).unwrap_or(Id::MAX);
         let mut members = old.map(|i| std::mem::take(&mut self.d.guilds[i].members)).unwrap_or_default();
@@ -2903,6 +2916,7 @@ impl App {
             owner: g.properties.owner_id,
             nsfw: g.properties.nsfw.unwrap_or_default(),
             member_dms_disabled: g.properties.member_dms_disabled().unwrap_or_default(),
+            features: g.properties.features.unwrap_or_default(),
             name: g.properties.name,
             icon: g.properties.icon,
             roles: g.roles.into_iter().map(|r| (r.id, r)).collect(),
@@ -2921,6 +2935,9 @@ impl App {
                 self.d.guilds.push(g);
                 self.order_guilds();
             }
+        }
+        if current {
+            self.refresh_quality();
         }
         self.check_watch();
     }
@@ -2942,6 +2959,7 @@ impl App {
         self.offline = None;
         self.stars = Kept::default();
         let limits = &self.net.http.limits;
+        self.voice.traits = r.traits.clone();
         self.max_recording = crate::attach::limit(limits, &r.traits, "max_voice_message_duration", 1200);
         let max_file = crate::attach::max_size(limits, &r.traits);
         let max_message = crate::attach::limit(limits, &r.traits, "max_message_length", 2000);
@@ -3361,6 +3379,8 @@ impl App {
             Act::Audience(id) => self.audience_open(id),
             Act::Topic => self.popup = Some(Popup::Topic { scroll: 0.0 }),
             Act::Call(id) => self.call(id),
+            Act::RingMenu(id) => self.ring_menu(id),
+            Act::RingPerson(id, u, stop) => self.ring_person(id, u, stop),
             Act::Leave => self.leave(),
             Act::Mute => self.hush_self(false),
             Act::Deafen => self.hush_self(true),
@@ -3369,9 +3389,12 @@ impl App {
             Act::UseCamera(chan, no, device) => self.start_camera(chan, no, device),
             Act::CameraOff => self.stop_camera(),
             Act::Cameras => self.show_cameras(),
+            Act::CallGrid => self.call_grid(),
             Act::Tile(i) => self.select_tile(i),
             Act::PageOfCameras(page) => self.camera_page(page),
             Act::ShareScreen => self.choose_share(),
+            Act::ShareHeight(no, value) => self.share_setting(no, true, value),
+            Act::ShareRate(no, value) => self.share_setting(no, false, value),
             Act::StartShare(sound, chan, no) => self.share_screen(sound, chan, no),
             Act::StopScreenSound => self.stop_screen_sound(),
             Act::StopSharing => self.stop_sharing(),
@@ -3555,12 +3578,18 @@ impl App {
                 if let Some(c) = self.voice.call.as_ref().filter(|c| c.chan == id) {
                     if self.may_share() {
                         items.insert(0, c.share_item());
+                        if c.sharing() {
+                            items.insert(0, ("Stream quality".into(), Act::ShareScreen));
+                        }
                     }
                     if c.screen_sound {
                         items.insert(0, ("Stop sharing sound".into(), Act::StopScreenSound));
                     }
                     if self.may_share() {
                         items.insert(0, c.camera_item());
+                    }
+                    if c.live {
+                        items.insert(0, ("Show everyone".into(), Act::CallGrid));
                     }
                     if self.has_cameras() {
                         items.insert(0, ("Watch cameras".into(), Act::Cameras));
