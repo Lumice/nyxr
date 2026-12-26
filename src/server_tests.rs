@@ -39,3 +39,23 @@ fn deleted_roles_stop_granting_channel_access_and_cancel_their_confirmation() {
     assert!(matches!(d.a.popup, Some(Popup::Admin(Admin { page: Page::Access(GENERAL, 0), .. }))));
     assert!(d.a.under.is_none());
 }
+
+#[test]
+fn an_open_age_prompt_repaints_when_account_access_changes() {
+    use crate::age::Gate;
+    let mut d = desk();
+    d.a.d.me.nsfw_allowed = Some(true);
+    d.a.d.channels.get_mut(&RANDOM).unwrap().nsfw_override = Some(true);
+    d.a.act(Act::Open(RANDOM));
+    d.paint();
+    assert!(d.a.hits.iter().any(|h| matches!(h.act, Act::AcceptEntry)));
+    let user = User { nsfw_allowed: Some(false), ..d.a.d.me.clone() };
+    d.on(Ev::UserUp(Box::new(user)));
+    assert!(matches!(d.a.popup, Some(Popup::Gate(RANDOM, Gate::Closed, _))));
+    d.paint();
+    assert!(!d.a.hits.iter().any(|h| matches!(h.act, Act::AcceptEntry)));
+    let c = Channel { nsfw_override: None, ..d.a.d.channels[&RANDOM].clone() };
+    d.on(Ev::ChannelUp(Box::new(c)));
+    assert!(d.a.popup.is_none());
+    assert_ne!(d.a.chan, RANDOM);
+}
