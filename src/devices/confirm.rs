@@ -21,7 +21,7 @@ impl Method {
     fn label(self) -> &'static str {
         match self {
             Self::Password => "Password",
-            Self::Authenticator => "Authenticator code",
+            Self::Authenticator => "Authenticator",
             Self::Backup => "Backup code",
             Self::Email => "Email code",
         }
@@ -270,13 +270,11 @@ impl App {
                 let mut left = x;
                 for choice in methods.choices() {
                     let label = choice.label();
-                    let tw = (self.tw(label, Face::Small) + p).min(end - left);
+                    let tw = (self.tw(label, Face::Ui) + p).min(end - left);
                     let b = Rect::new(left, row(2), tw, self.px(30.0));
-                    if choice == method {
-                        self.centre(cv, label, b, Face::Small, c.bright);
-                    } else {
-                        self.button(cv, b, label, action(Action::Choose(choice)), false);
-                    }
+                    let current = choice == method;
+                    let act = if current { Act::Block } else { action(Action::Choose(choice)) };
+                    self.tab(cv, b, label, act, current);
                     left += tw;
                 }
                 if f.editing() {
@@ -350,5 +348,28 @@ mod tests {
         f.type_key(K::Char, "short", false);
         assert!(f.answer().is_none());
         assert!(f.input.is_empty());
+    }
+
+    #[test]
+    fn all_device_sign_out_choices_fit_their_labels() {
+        let (net, _, _) = crate::net::fake("http://127.0.0.1:1".into());
+        let mut a = App::new(net, Config::load(), 1.5);
+        a.headless = true;
+        a.resize(800, 600, 1.5);
+        let mut f = Confirm::new(String::new(), vec![]);
+        f.challenge =
+            Some(Methods { password: true, totp: true, backup_codes: true, email_code: true, webauthn: false });
+        f.choose(Method::Password);
+        let mut pixels = vec![0; 800 * 600];
+        for theme in ["wired", "print"] {
+            a.set_theme(theme);
+            a.hits.clear();
+            a.verify_view(&mut Canvas { buf: &mut pixels, w: 800, clip: Rect::new(0, 0, 800, 600) }, &f);
+            for hit in std::mem::take(&mut a.hits) {
+                if let Act::EndDevice(Action::Choose(method)) = hit.act {
+                    assert!(a.tw(method.label(), Face::Ui) <= hit.r.w, "{theme} {method:?}");
+                }
+            }
+        }
     }
 }
