@@ -228,7 +228,7 @@ fn honest(b: &[u8], area: u64) -> bool {
     };
     let mut at = 12;
     while at + 8 < b.len() {
-        let mut next = at + 8 + len(at);
+        let next = at + 8 + len(at).next_multiple_of(2);
         if b[at..].starts_with(b"ANMF") {
             let mut inner = at + 24;
             if b.get(inner..).is_some_and(|b| b.starts_with(b"ALPH")) {
@@ -237,8 +237,6 @@ fn honest(b: &[u8], area: u64) -> bool {
             if inner < b.len() && !fine(inner) {
                 return false;
             }
-        } else {
-            next = next.next_multiple_of(2);
         }
         if !fine(at) {
             return false;
@@ -829,6 +827,24 @@ mod tests {
             let (d, most, _) = weigh(|| open(&file(16383, flags), &req(8, 8, true)));
             assert!(d.is_none() && most < 2, "{most} MB");
         }
+        // An odd-sized first ANMF chunk is padded to an even offset in RIFF;
+        // the frame after it must still be checked.
+        let odd_vp8 = {
+            let head = [&[0x10, 2, 0, 0x9d, 1, 0x2a][..], &8u16.to_le_bytes(), &8u16.to_le_bytes()].concat();
+            let data = [head, vec![0; 199]].concat();
+            [&b"VP8 "[..], &(data.len() as u32).to_le_bytes(), &data].concat()
+        };
+        let first = [vec![0, 0, 0, 0, 0, 0, 7, 0, 0, 7, 0, 0, 20, 0, 0, 0], odd_vp8].concat();
+        let second = [vec![0, 0, 0, 0, 0, 0, 7, 0, 0, 7, 0, 0, 20, 0, 0, 0], vp8(16383)].concat();
+        let body = [
+            b"WEBP".to_vec(),
+            chunk(b"VP8X", &[2, 0, 0, 0, 7, 0, 0, 7, 0, 0]),
+            chunk(b"ANIM", &[0; 6]),
+            chunk(b"ANMF", &first),
+            chunk(b"ANMF", &second),
+        ]
+        .concat();
+        assert!(!honest(&chunk(b"RIFF", &body), 64));
     }
 
     #[test]
