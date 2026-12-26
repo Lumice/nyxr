@@ -26,6 +26,7 @@ EXPECT = {
     "recording": [r'log audio preview: [01] / [1-9]', r'log audio discarded: idle', r'GET /files/voice-message.ogg',
                   r'log audio own: [01] / [1-9]', r'log audio finished: idle'],
     "external": [r"opened .*/files/test.mp4"],
+    "external": [r"opened .*/files/test.mp4"],
     "movie": [r"GET /files/test.mp4 .*bytes=0-", r"GET /files/test.mp4 .*bytes=16384-"],
     "audio": [r'GET /files/voice.wav', r'GET /files/test.wav', r'log audio halfway: [345] / 6',
               r'log audio switched: [01] / 6', r'log audio gone: idle', r'opened .*/files/other.flac'],
@@ -284,6 +285,8 @@ def run(tour, binary, out, verbose=False, server_args=()):
             steps = tour.read_text().split("press Film(")[0]
             tour = pathlib.Path(d, "external.txt")
             tour.write_text(steps + "press Film(\nwait 1500\ncheck fallback\n")
+        # The folder is gone by the time the checks are counted.
+        wanted = len(re.findall("^check ", tour.read_text(encoding="utf-8"), re.M))
         conf = pathlib.Path(d, "nyxr")
         conf.mkdir()
         (conf / "config.toml").write_text(f'instance = "{base}"\n')
@@ -333,7 +336,7 @@ def run(tour, binary, out, verbose=False, server_args=()):
     if "s3cr3t" in p.stdout + p.stderr:
         bad.append("a webhook token was printed")
     checks = re.findall(r"check (.*): (\d+) stale pixels", p.stdout)
-    if len(checks) != len(re.findall("^check ", tour.read_text(encoding="utf-8"), re.M)):
+    if len(checks) != wanted:
         bad.append(f"only {len(checks)} checks ran")
     bad += [f"{name}: {n} stale pixels" for name, n in checks if n != "0"]
     bad += [x for x in log if isinstance(x, str)]
