@@ -63,6 +63,8 @@ const NEW: u8 = 4;
 
 pub(crate) enum Pk {
     Text(TextBlock, Color),
+    /// A table cell, and whether another cell precedes it in this row.
+    Cell(TextBlock, Color, bool),
     /// Text that is part of a control and can't be selected.
     Mark(TextBlock, Color),
     /// Border colour, fill, corner radius.
@@ -1636,7 +1638,7 @@ impl App {
         }
         let l = self.lay_message(m, f, width);
         let times = l.parts.iter().filter_map(|p| match &p.k {
-            Pk::Text(b, _) => Some(&b.spans),
+            Pk::Text(b, _) | Pk::Cell(b, ..) => Some(&b.spans),
             _ => None,
         });
         if let Some(next) = times
@@ -2018,7 +2020,7 @@ impl App {
                 Pk::Audio(clip) => self.audio_view(cv, pr, area, clip, msg),
                 Pk::Invite(code) => self.invite_card(cv, pr, code, area),
                 Pk::Gift(code) => self.gift_card(cv, pr, code, area),
-                Pk::Text(b, col) => {
+                Pk::Text(b, col) | Pk::Cell(b, col, _) => {
                     let mut sel = Vec::new();
                     if msg != 0 {
                         self.texts.push((pr, msg, n));
@@ -2963,7 +2965,7 @@ impl App {
 
     fn text_part(&self, msg: Id, part: usize) -> Option<&TextBlock> {
         match &self.lay.lays.get(&msg)?.1.parts.get(part)?.k {
-            Pk::Text(b, _) => Some(b),
+            Pk::Text(b, _) | Pk::Cell(b, ..) => Some(b),
             _ => None,
         }
     }
@@ -3075,14 +3077,22 @@ impl App {
         for (i, m) in log.msgs.iter().enumerate().filter(|(_, m)| (lo..=hi).contains(&m.id)) {
             self.layout(&log, i, width);
             let Some(l) = self.lay.lays.get(&m.id) else { continue };
-            let mut text: Vec<String> = Vec::new();
+            let mut text = String::new();
+            let mut first = true;
             for (n, p) in l.1.parts.iter().enumerate() {
-                let Pk::Text(b, _) = &p.k else { continue };
+                let (b, sep) = match &p.k {
+                    Pk::Cell(b, _, true) => (b, '\t'),
+                    Pk::Text(b, _) | Pk::Cell(b, _, false) => (b, '\n'),
+                    _ => continue,
+                };
                 if let Some((from, to)) = self.selected_in(b, m.id, n) {
-                    text.push(text::slice(b, from, to));
+                    if !first {
+                        text.push(sep);
+                    }
+                    text.push_str(&text::slice(b, from, to));
+                    first = false;
                 }
             }
-            let text = text.join("\n");
             if text.is_empty() {
                 continue;
             }

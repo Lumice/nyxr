@@ -59,7 +59,7 @@ impl App {
             let r = Rect::new(x, at.y, w + border, 0);
             out.push(Part { r, k: Pk::Box(c.border, bg, 0), act: None });
             let r = Rect::new(x + dx, at.y + pad, tb.w, tb.h);
-            out.push(Part { r, k: Pk::Text(tb, col), act: None });
+            out.push(Part { r, k: Pk::Cell(tb, col, index > 1), act: None });
         }
         for cell in out[start..].iter_mut().step_by(2) {
             cell.r.h = height + 2 * pad;

@@ -183,6 +183,26 @@ fn adjacent_markdown_blocks_leave_space_between_their_borders() {
 }
 
 #[test]
+fn selecting_table_cells_keeps_columns_and_stops_at_the_fold() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let mut m = msg(1001, GENERAL, ME);
+    m.content = format!("A|B|C\n-|-|-\nx||z\n```\n{}hidden\n```", "visible\n".repeat(12));
+    d.on(Ev::Create(Box::new(m)));
+    d.paint();
+    let passage = |s| {
+        let r = d.a.find_text(s).unwrap();
+        d.a.passage(r.x, r.y + r.h / 2).unwrap()
+    };
+    let first = passage("A").0;
+    let last = passage("visible").1;
+    for range in [(first, last), (last, first)] {
+        d.a.sel = Some(range);
+        assert_eq!(d.a.selected(), format!("A\tB\tC\nx\t\tz\n{}", "visible\n".repeat(12).trim_end()));
+    }
+}
+
+#[test]
 fn show_more_anchors_the_first_line_and_lasts_for_this_visit() {
     for code in [false, true] {
         let mut d = desk();
