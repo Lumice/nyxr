@@ -5470,8 +5470,7 @@ impl App {
             return ("nyxr".into(), 0);
         }
         let d = &self.d;
-        let pings = d.reads.iter().filter(|(c, r)| r.1 > 0 && d.badge_allows(**c, r.1) && !d.muted(**c));
-        let n = pings.fold(0u32, |sum, (_, r)| sum.saturating_add(r.1));
+        let n = d.channels.values().fold(0u32, |sum, c| sum.saturating_add(d.attention(c)));
         let base = if self.chan == 0 { "nyxr".into() } else { format!("{} - nyxr", self.d.chan_name(self.chan)) };
         if n > 0 {
             (format!("({n}) {base}"), if self.cfg.app_badge { n } else { 0 })

@@ -851,6 +851,27 @@ fn someone_known_changes_nothing() {
 }
 
 #[test]
+fn unread_direct_chat_counts_match_the_rail_and_desktop_even_without_a_read_state() {
+    let mut d = desk();
+    let dm = from(json!({"id": "30", "type": 1, "last_message_id": "80", "recipients": [{"id":"2"}]}));
+    d.a.d.channels.insert(30, dm);
+    for (count, muted, badges, expected) in [(0, false, 0, 1), (3, false, 0, 3), (3, true, 0, 0), (3, false, 2, 0)] {
+        if count > 0 {
+            d.a.d.reads.insert(30, (70, count));
+        }
+        d.a.d.gset.insert(0, from(json!({"channel_overrides": {"30": {"muted": muted, "unread_badges": badges}}})));
+        assert_eq!(d.a.d.attention(&d.a.d.channels[&30]), expected);
+        assert_eq!(d.a.title().1, expected);
+        d.a.all();
+        d.paint();
+        assert_eq!(
+            d.a.hits.iter().any(|h| matches!(h.act, Act::Open(30)) && d.a.area_rail.contains(h.r.x, h.r.y)),
+            expected > 0
+        );
+    }
+}
+
+#[test]
 fn the_title_counts_what_can_be_seen() {
     let mut d = desk();
     let me = |id, chan| {

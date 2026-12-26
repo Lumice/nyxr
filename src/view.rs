@@ -670,7 +670,7 @@ impl App {
         }
     }
 
-    fn badge(&mut self, cv: &mut Canvas, right: i32, cy: i32, n: u32) {
+    pub(crate) fn badge(&mut self, cv: &mut Canvas, right: i32, cy: i32, n: u32) {
         let c = self.theme.colors.clone();
         let s = if n > 99 { "99+".to_string() } else { n.to_string() };
         let bh = self.px(16.0);
@@ -724,7 +724,7 @@ impl App {
         let mut entries: Vec<Entry> =
             vec![(Place::Favs, "★".into(), None, 0, None), (Place::Dms, "@".into(), None, 0, None)];
         // Whoever wrote stands below the direct messages until that is read.
-        let waits = |id: &Id| (self.d.unread(*id) || self.d.mentions(*id) > 0) && !self.d.muted(*id);
+        let waits = |id: &Id| self.d.attention(&self.d.channels[id]) > 0;
         let waiting: Vec<Id> = self.d.dms().into_iter().filter(waits).take(WAITING).collect();
         entries.extend(waiting.iter().map(|id| (Place::Dms, self.d.chan_name(*id), None, *id, None)));
         for item in self.arranged() {
@@ -754,10 +754,11 @@ impl App {
         let mut pings: HashMap<Id, (u32, bool)> = HashMap::new();
         let shown = !area.intersect(&old).empty();
         for ch in self.d.channels.values().filter(|_| shown) {
-            let (n, new) = (self.d.mentions(ch.id), self.d.unread(ch.id));
-            if (n > 0 || new) && self.d.badge_allows(ch.id, n) && !self.d.muted(ch.id) && !waiting.contains(&ch.id) {
+            let n = self.d.attention(ch);
+            let new = self.d.unread(ch.id);
+            if (n > 0 || new && self.d.badge_allows(ch.id, 0) && !self.d.muted(ch.id)) && !waiting.contains(&ch.id) {
                 let e = pings.entry(ch.guild_id).or_default();
-                e.0 += n;
+                e.0 = e.0.saturating_add(n);
                 e.1 |= new;
             }
         }
@@ -891,7 +892,7 @@ impl App {
         }
         let bh = if self.hot(&r) { r.h / 2 } else { r.h / 3 };
         cv.fill(Rect::new(list.x, r.y + (r.h - bh) / 2, self.px(3.0), bh), self.theme.colors.text);
-        self.badge(cv, r.right() + self.px(5.0), r.bottom() - self.px(5.0), self.d.mentions(id).max(1));
+        self.badge(cv, r.right() + self.px(5.0), r.bottom() - self.px(5.0), self.d.attention(&ch));
         self.hits.push(Hit { r: r.intersect(&list), act: Act::Open(id), alt: Some(Act::ChanMenu(id)) });
     }
 

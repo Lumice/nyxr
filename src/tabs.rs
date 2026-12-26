@@ -297,6 +297,10 @@ impl App {
                 }
                 end = button.x - gap;
             }
+            if let Some(count) = self.d.channels.get(&id).map(|c| self.d.attention(c)).filter(|n| *n > 0) {
+                self.badge(cv, end, y + h / 2, count);
+                end -= self.px(34.0);
+            }
             self.txt(cv, &text, x, y + h / 2, end - x, Face::Ui, fg);
         }
         if more {
