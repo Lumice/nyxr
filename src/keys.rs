@@ -429,6 +429,8 @@ impl App {
             ("Open the selected item", "Enter"),
             ("Open its menu", "Shift+Enter"),
             ("Scroll a page", "PageUp, PageDown"),
+            ("Next channel tab", "Ctrl+Tab"),
+            ("Previous channel tab", "Ctrl+Shift+Tab"),
             ("Leave form fields for buttons", "Ctrl+Tab"),
             ("Close or cancel", "Esc"),
             ("Edit your last message", "Up"),

@@ -369,6 +369,32 @@ fn returning_to_cached_messages_keeps_the_same_line_in_place() {
 }
 
 #[test]
+fn tabs_open_by_modifier_and_use_one_navigation_history() {
+    use crate::tabs::Action;
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.paint();
+    let r = d.a.hits.iter().find(|h| matches!(h.act, Act::Open(RANDOM))).unwrap().r;
+    d.a.pointer(r.x + 8, r.y + r.h / 2);
+    assert!(d.a.tab_mouse(false));
+    assert_eq!(d.a.chan, RANDOM);
+    assert!(d.a.cfg.tabs.is_some());
+    d.a.travel(-1);
+    assert_eq!(d.a.chan, GENERAL);
+    d.a.travel(1);
+    assert_eq!(d.a.chan, RANDOM);
+    d.a.act(Act::Tab(Action::Select(GENERAL)));
+    d.a.act(Act::Tab(Action::Close(RANDOM)));
+    assert!(d.a.cfg.tabs.is_none());
+    assert_eq!(d.a.chan, GENERAL);
+    d.a.act(Act::Tab(Action::Add(RANDOM)));
+    d.a.d.me.id = MIRA;
+    d.a.check_tabs();
+    assert!(d.a.cfg.tabs.is_none());
+    assert_eq!(d.a.cfg.last, 0);
+}
+
+#[test]
 fn travel_restores_the_message_and_offset_after_new_posts_and_eviction() {
     let mut d = desk();
     d.open(GENERAL, 951..1001);

@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 
 mod blocks;
 pub mod display;
+mod edges;
 mod embeds;
 mod sidebar;
 mod topic;
@@ -99,6 +100,9 @@ pub(crate) struct Lay {
 
 #[derive(Default)]
 pub struct Cache {
+    // Partial repaints still need the same click targets.
+    rail_edges: edges::Edges,
+    side_edges: edges::Edges,
     lays: HashMap<Id, (u8, Lay, u64)>,
     heights: HashMap<Id, (u8, i32)>,
     width: i32,
@@ -624,7 +628,8 @@ impl App {
         };
         if left - right < self.px(340.0) {
             // Too narrow for both: results cover the chat, the member list waits.
-            right = if self.search.is_some() { left } else { 0 };
+            // After a jump, show the conversation. Search brings the list back in place.
+            right = if self.search.as_ref().is_some_and(|s| s.focus) { left } else { 0 };
         }
         if right < left {
             let chat = Rect::new(x, 0, left - right, h);
@@ -743,6 +748,7 @@ impl App {
                 e.1 |= new;
             }
         }
+        let mut edges = edges::Edges::default();
         for (i, (p, name, url, id, tile)) in entries.into_iter().enumerate() {
             if i == own {
                 let w = s / 2 + self.px(4.0);
@@ -752,6 +758,10 @@ impl App {
             let r = Rect::new(area.x + (area.w - s) / 2, y, s, s);
             y += s + gap;
             if r.intersect(&list).empty() {
+                if shown {
+                    let mark = edges::Edges::rail_mark(self, p, id, tile.as_ref(), &pings);
+                    edges.note(list, r, mark);
+                }
                 continue;
             }
             match (&tile, p) {
@@ -835,6 +845,10 @@ impl App {
             let alt = if let Place::Guild(g) = p { Some(Act::GuildMenu(g)) } else { None };
             self.hits.push(Hit { r: hit, act: Act::View(p), alt });
         }
+        if shown {
+            self.lay.rail_edges = edges;
+        }
+        self.lay.rail_edges.draw(self, cv, list, true);
         cv.clip = old;
         let b = self.px(30.0);
         let mut r = Rect::new(area.x + self.px(6.0), area.bottom() - foot + gap / 2, area.w - self.px(13.0), b);
@@ -953,10 +967,18 @@ impl App {
         let order = self.haul_channels();
         // Signs have a column, and so do the names after them.
         let (inset, col_w, step) = (self.px(8.0), self.px(8.0), self.px(12.0));
+        let shown = !list.intersect(&old).empty();
+        let mut edges = edges::Edges::default();
         for (id, who) in rows {
             let r = Rect::new(area.x + inset, y, area.w - 2 * inset - line, rh - line);
             y += rh;
             if r.intersect(&list).empty() {
+                if shown && who.is_none() && id != self.chan {
+                    let mark = (self.d.badge_mentions(id), self.d.lit(id));
+                    if (mark.0 > 0 || mark.1) && self.d.sees(id) {
+                        edges.note(list, r, mark);
+                    }
+                }
                 continue;
             }
             if order {
@@ -1109,6 +1131,10 @@ impl App {
             };
             self.hits.push(Hit { r: hit, act, alt: Some(Act::ChanMenu(id)) });
         }
+        if shown {
+            self.lay.side_edges = edges;
+        }
+        self.lay.side_edges.draw(self, cv, list, false);
         cv.clip = old;
         // Who is signed in.
         let me = self.d.me.clone();
@@ -1229,6 +1255,7 @@ impl App {
         self.hits.push(Hit { r: Rect::new(area.x, 0, area.w, hh), act: Act::Row, alt: Some(Act::ChanMenu(ch.id)) });
         self.hits.extend(tool_hits);
         let mut below = hh + self.px(1.0);
+        below += self.tabs_view(cv, Rect::new(area.x, below, area.w, area.h - below));
         below += self.watch_view(cv, Rect::new(area.x, below, area.w, area.h - below));
         if ch.is_forum() {
             let writing = self.forum.as_ref().is_some_and(|f| f.writing);
@@ -3162,7 +3189,9 @@ impl App {
         self.on(f, Act::SearchField);
         let cross = Rect::new(f.right() + self.px(8.0), f.y + (fh - close) / 2, close, close);
         self.cross(cv, cross, Act::CloseSearch);
-        let top = self.px(48.0);
+        let tools = Rect::new(f.x, f.bottom() + self.px(3.0), area.w - 2 * pad, self.px(28.0));
+        self.search_tools_view(cv, &s, tools);
+        let top = tools.bottom() + self.px(3.0);
         self.rule(cv, area.x, top, area.w);
         let view = Rect::new(area.x, top + self.px(3.0), area.w, area.h - top - self.px(3.0));
         let note = match (&s.error, &s.done) {
@@ -3179,7 +3208,7 @@ impl App {
             self.hits_view(cv, &mut s, view, &hs);
         }
         self.search = Some(s);
-        f
+        Rect { h: top - f.y, ..f }
     }
 
     /// The pinned messages, below their button.

@@ -280,7 +280,7 @@ impl App {
 
     /// The middle button goes down: scrolling follows the pointer from here on.
     pub fn steer(&mut self) {
-        if !self.steer_end() && self.can_scroll() {
+        if !self.steer_end() && !self.tab_mouse(true) && self.can_scroll() {
             self.stop_wheel();
             self.motion.steer = Some(self.mouse);
             self.dirty = self.dirty.union(&self.steer_mark(self.mouse));

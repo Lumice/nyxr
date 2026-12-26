@@ -72,6 +72,7 @@ mod streamer;
 mod switcher;
 mod syntax;
 mod system;
+mod tabs;
 mod talk;
 mod text;
 mod theme;

@@ -391,6 +391,7 @@ impl ApplicationHandler<Ev> for Win {
                     _ => {}
                 }
                 match (button, press) {
+                    (MouseButton::Left, true) if primary(self.mods) && a.tab_mouse(false) => {}
                     (MouseButton::Left, true) => a.down(),
                     (MouseButton::Left, false) => a.up(),
                     (MouseButton::Right, true) => a.click(true),
