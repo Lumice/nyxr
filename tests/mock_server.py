@@ -61,6 +61,7 @@ MINE = {"bio": "Night shift at the relay.", "pronouns": None, "accent_color": 0x
 # The own profile in single servers.
 THERE = {}
 GUILDS, DMS, MSGS, READ = [], [], {}, {}
+RINGING = {}
 THREADS, JOINED = [], {}
 
 
@@ -770,7 +771,12 @@ class H(BaseHTTPRequestHandler):
         if m := re.fullmatch(r"/channels/(\d+)/call/(ring|stop-ringing)", path):
             c = next(c for c in DMS if c["id"] == m[1])
             states = [v for v in VOICE.values() if v["channel_id"] == m[1]]
-            ringing = [u["id"] for u in c["recipients"]] if m[2] == "ring" else []
+            members = [u["id"] for u in c["recipients"]]
+            targets = b.get("recipients", members if m[2] == "ring" else [ME["id"]])
+            assert all(u in members or u == ME["id"] for u in targets)
+            pending = RINGING.setdefault(m[1], set())
+            (pending.update if m[2] == "ring" else pending.difference_update)(targets)
+            ringing = sorted(pending)
             emit("CALL_CREATE" if ringing else "CALL_UPDATE", {"channel_id": m[1], "message_id": snow(), "region": None, "ringing": ringing, "voice_states": states})
             return self.out(b"", 204)
         if m := re.fullmatch(r"/channels/(\d+)/messages", path):
@@ -800,6 +806,16 @@ class H(BaseHTTPRequestHandler):
             if text == "!drop":
                 for s in list(SOCKS.values()):
                     s.close()
+            if text == "!missed":
+                chan = m[1]
+                who = next(c for c in DMS if c["id"] == chan)["recipients"][0]
+                msg = message(chan, who, "", type=3, call={"participants": [who["id"]], "ended_timestamp": None})
+                self.post(msg)
+                def end_call():
+                    msg["call"]["ended_timestamp"] = iso(0)
+                    emit("MESSAGE_UPDATE", {"id": msg["id"], "channel_id": chan, "call": msg["call"]})
+                    emit("CALL_DELETE", {"channel_id": chan})
+                threading.Timer(.5, end_call).start()
             if text == "!callme":
                 who = next(c for c in DMS if c["id"] == m[1])["recipients"][0]
                 call = {"channel_id": m[1], "message_id": snow(), "region": None, "ringing": [ME["id"]]}

@@ -25,6 +25,7 @@ pub enum Cue {
     Went,
     /// The call broke off.
     Lost,
+    Ring,
     Message,
 }
 
@@ -50,6 +51,7 @@ impl Cue {
             Cue::Came => &[(0, 587.33), (80, 880.0)],
             Cue::Went => &[(0, 880.0), (80, 587.33)],
             Cue::Lost => &[(0, 440.0), (120, 440.0), (240, 329.63)],
+            Cue::Ring => &[(0, 523.25), (150, 523.25)],
             Cue::Message => &[(0, 1046.5), (90, 1318.51)],
         }
     }
@@ -176,7 +178,7 @@ impl Drop for Turn {
 mod tests {
     use super::*;
 
-    const ALL: [Cue; 10] = [
+    const ALL: [Cue; 11] = [
         Cue::Mute,
         Cue::Unmute,
         Cue::Deafen,
@@ -186,6 +188,7 @@ mod tests {
         Cue::Came,
         Cue::Went,
         Cue::Lost,
+        Cue::Ring,
         Cue::Message,
     ];
 

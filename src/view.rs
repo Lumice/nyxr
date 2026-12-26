@@ -1142,7 +1142,9 @@ impl App {
             1..=3 | 13 if ours => tools.push((Sign::Leave, Act::Leave, true)),
             2 | 13 => tools.push((Sign::Join, Act::Join(ch.id), false)),
             1 | 3 if !self.d.in_voice(ch.id).is_empty() => tools.push((Sign::JoinCall, Act::Join(ch.id), false)),
-            1 | 3 => tools.push((Sign::Call, Act::Call(ch.id), false)),
+            1 | 3 if ch.recipients.iter().any(|u| self.can_ring(ch.id, u.id)) => {
+                tools.push((Sign::Call, Act::Call(ch.id), false))
+            }
             _ => {}
         }
         self.fit_tools(&mut tools, end - x - self.px(62.0));

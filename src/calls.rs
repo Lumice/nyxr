@@ -4,6 +4,7 @@
 
 mod playback;
 pub mod quality;
+mod ringing;
 mod viewers;
 
 use crate::admin::req;
@@ -56,9 +57,12 @@ pub struct Way {
 pub struct Ringing {
     #[serde(deserialize_with = "oid")]
     pub channel_id: Id,
+    #[serde(deserialize_with = "oid")]
+    pub message_id: Id,
     #[serde(deserialize_with = "ids")]
     pub ringing: Vec<Id>,
     pub voice_states: Option<Vec<VoiceState>>,
+    #[serde(deserialize_with = "nul")]
     pub unavailable: bool,
 }
 
@@ -71,6 +75,7 @@ pub struct InCall {
     /// Which call this is, so that news from an earlier one is told apart.
     no: u64,
     sound: Option<voice::Call>,
+    invites: ringing::Invitations,
     /// Whether sound goes through.
     pub live: bool,
     broken: bool,
@@ -188,6 +193,7 @@ pub struct Voices {
     pub talking: Vec<Id>,
     /// A call that rings here, until when, and its sound.
     pub ring: Option<(Id, Instant, Option<voice::Chime>)>,
+    alerted: Option<(Id, Id)>,
     pub devices: Vec<Device>,
     pub traits: Vec<String>,
     /// Someone who is being dragged to another channel.
@@ -483,6 +489,7 @@ impl App {
                     conn: String::new(),
                     no: self.voice.count,
                     sound: None,
+                    invites: Default::default(),
                     live: false,
                     broken: false,
                     moved: false,
@@ -518,13 +525,16 @@ impl App {
 
     /// Starts a call in a direct message, which rings for the others.
     pub fn call(&mut self, chan: Id) {
-        let empty = self.d.in_voice(chan).is_empty();
-        self.join(chan);
-        if empty {
-            self.net.job(move |h| {
-                h.call("POST", &format!("/channels/{chan}/call/ring"), Some(json!({}))).err().map(Ev::Failed)
-            });
+        let Some(ch) = self.d.channels.get(&chan).filter(|c| matches!(c.kind, 1 | 3)) else { return };
+        if self.voice.call.as_ref().is_some_and(|c| c.chan == chan) {
+            return;
         }
+        let users: Vec<_> = ch.recipients.iter().map(|u| u.id).filter(|&u| self.can_ring(chan, u)).collect();
+        if users.is_empty() || self.d.voices.values().any(|v| v.channel_id == chan) {
+            return self.join(chan);
+        }
+        self.join(chan);
+        self.invite_to_call(chan, users);
     }
 
     pub fn leave(&mut self) {
@@ -537,6 +547,7 @@ impl App {
     fn quit(&mut self) -> bool {
         let Some(c) = self.voice.call.take() else { return false };
         self.watch = None;
+        self.stop_invites(&c);
         let conn = (!c.conn.is_empty()).then_some(&c.conn);
         let guild = (c.guild != 0).then(|| c.guild.to_string());
         self.net.gateway(4, json!({"guild_id": guild, "channel_id": null, "connection_id": conn}));
@@ -814,20 +825,33 @@ impl App {
         if over || c.voice_states.is_some() {
             self.d.voices.retain(|_, v| v.channel_id != id);
         }
-        for v in c.voice_states.into_iter().flatten() {
-            self.d.heard_of(VoiceState { channel_id: id, ..v });
-        }
         if !over {
+            for v in c.voice_states.into_iter().flatten() {
+                self.d.heard_of(VoiceState { channel_id: id, ..v });
+            }
             self.compare(before);
         }
         self.viewers_changed();
         self.check_watch();
+        if over {
+            if let Some(call) = self.voice.call.as_mut().filter(|v| v.chan == id) {
+                call.invites = Default::default();
+            }
+        } else {
+            self.ringing_changed(id, &c.ringing);
+        }
         let rings = !over && c.ringing.contains(&self.d.me.id);
         let here = self.voice.call.as_ref().is_some_and(|c| c.chan == id);
+        // A late update must not start a declined or timed-out call again.
+        if !rings && self.voice.alerted.is_some_and(|(chan, _)| chan == id) {
+            self.voice.alerted = None;
+        }
+        let fresh = self.voice.alerted != Some((id, c.message_id));
         match &self.voice.ring {
             Some((r, ..)) if *r == id && !rings => self.voice.ring = None,
-            None if rings && !here && self.d.set.status != "dnd" => {
-                let quiet = self.headless || self.cfg.streamer;
+            None if fresh && rings && !here && self.d.set.status != "dnd" => {
+                self.voice.alerted = Some((id, c.message_id));
+                let quiet = self.headless || self.cfg.streamer || !self.cfg.call_sounds || self.cfg.sound_volume == 0;
                 let sound = if quiet { None } else { voice::Chime::ring(&self.cfg.out) };
                 self.voice.ring = Some((id, Instant::now() + RING, sound));
                 let who = self.d.chan_name(id);
@@ -878,9 +902,10 @@ impl App {
         let a = self.voice.call.as_ref().and_then(|c| c.until);
         let b = self.voice.ring.as_ref().map(|r| r.1);
         let c = self.voice.call.as_ref().and_then(|c| c.queued);
-        a.into_iter().chain(b).chain(c).min()
+        a.into_iter().chain(b).chain(c).chain(self.voice.call.as_ref().and_then(InCall::ring_wake)).min()
     }
     pub fn voice_tick(&mut self, now: Instant) {
+        self.ring_tick(now);
         if let Some(crate::app::Popup::Menu { items, .. }) = &self.popup {
             if matches!(items.first(), Some((_, Act::Viewer(_))))
                 && !self.voice.call.as_ref().is_some_and(|c| c.sending)
@@ -1316,6 +1341,7 @@ impl App {
         let part = self.my_part().filter(|p| *p != crate::stage::Part::Speaks);
         let (word, stage) = part.map(|p| self.stage_bar(p)).unwrap_or_default();
         let state = match (live, broken) {
+            _ if c.ringing() && !c.sending => "ringing".into(),
             (true, _) if c.sending && !c.viewers.is_empty() => format!("{} watching", c.viewers.len()),
             (true, _) if c.sending => "sharing".into(),
             (true, _) if c.share.is_some() => "choosing".into(),
@@ -1338,6 +1364,11 @@ impl App {
             if part.is_some() { stage } else { vec![(if m { Sign::Unmute } else { Sign::Mute }, Act::Mute, m)] };
         acts.push((if d { Sign::Undeafen } else { Sign::Deafen }, Act::Deafen, d));
         acts.push((Sign::CallSound, Act::CallSound, self.cfg.output != 100));
+        if c.guild == 0
+            && self.d.channels.get(&id).is_some_and(|ch| ch.recipients.iter().any(|u| self.can_ring(id, u.id)))
+        {
+            acts.push((Sign::Ring, Act::RingMenu(id), c.ringing()));
+        }
         if live {
             acts.push((Sign::CallGrid, Act::CallGrid, self.watch.as_ref().is_some_and(|w| w.everyone)));
         }

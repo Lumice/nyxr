@@ -304,6 +304,8 @@ pub enum Act {
     AgeMenu(Id),
     /// Calls the people of a direct message.
     Call(Id),
+    RingMenu(Id),
+    RingPerson(Id, Id, bool),
     Leave,
     Mute,
     Deafen,
@@ -3291,6 +3293,8 @@ impl App {
             Act::Audience(id) => self.audience_open(id),
             Act::Topic => self.popup = Some(Popup::Topic { scroll: 0.0 }),
             Act::Call(id) => self.call(id),
+            Act::RingMenu(id) => self.ring_menu(id),
+            Act::RingPerson(id, u, stop) => self.ring_person(id, u, stop),
             Act::Leave => self.leave(),
             Act::Mute => self.hush_self(false),
             Act::Deafen => self.hush_self(true),

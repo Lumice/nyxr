@@ -33,6 +33,7 @@ pub enum Sign {
     Answer,
     Leave,
     Ignore,
+    Ring,
     Larger,
     Smaller,
     Float,
@@ -349,7 +350,8 @@ impl Sign {
             Sign::JoinCall => ("join call", "Join the call", None, PHONE),
             Sign::Answer => ("answer", "Answer", None, PHONE),
             Sign::Leave => ("leave", "Leave the call", None, HANG_UP),
-            Sign::Ignore => ("ignore", "Ignore", None, CROSS),
+            Sign::Ignore => ("decline", "Decline call", None, CROSS),
+            Sign::Ring => ("ring", "Ring or stop ringing people", None, BELL),
             Sign::Larger => ("full", "Fill the window", None, OUTWARD),
             Sign::Smaller => ("small", "Smaller", None, INWARD),
             Sign::Float => ("float", "Let it float", None, FLOAT),
@@ -598,7 +600,7 @@ impl App {
 mod tests {
     use super::*;
 
-    const ALL: [Sign; 63] = [
+    const ALL: [Sign; 64] = [
         Sign::Favourites,
         Sign::Messages,
         Sign::Add,
@@ -620,6 +622,7 @@ mod tests {
         Sign::Answer,
         Sign::Leave,
         Sign::Ignore,
+        Sign::Ring,
         Sign::Larger,
         Sign::Smaller,
         Sign::Float,
