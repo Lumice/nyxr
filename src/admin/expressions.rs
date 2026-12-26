@@ -10,6 +10,27 @@ struct Uploaded {
     user: Option<User>,
 }
 
+/// Expression limits depend on server features, not the uploader's plan.
+fn upload_limit(limits: &Value, features: &[String], sticker: bool) -> u64 {
+    let key = if sticker { "sticker_max_size" } else { "emoji_max_size" };
+    let stock = 512 * 1024;
+    let (mut base, mut raised) = (stock, 0);
+    for rule in limits["rules"].as_array().into_iter().flatten() {
+        let filters = &rule["filters"];
+        if filters["traits"].as_array().is_some_and(|v| !v.is_empty()) {
+            continue;
+        }
+        let size = rule["overrides"][key].as_u64().unwrap_or(stock);
+        let needed = filters["guildFeatures"].as_array().map_or(&[][..], Vec::as_slice);
+        if needed.is_empty() {
+            base = size;
+        } else if needed.iter().all(|f| features.iter().any(|name| f == name)) {
+            raised = raised.max(size);
+        }
+    }
+    base.max(raised)
+}
+
 impl App {
     /// Only creators without Manage need the extra list of uploaders.
     pub(super) fn own_emoji(&self, guild: Id) {
@@ -79,6 +100,11 @@ impl App {
         if a.page != page || a.picking != pick || !self.d.can(g, CREATE_EXPRESSIONS) {
             return;
         }
+        let Some(guild) = self.d.guild(g) else { return };
+        let limit = upload_limit(&self.net.http.limits, &guild.features, sticker);
+        if data.len() as u64 > limit {
+            return self.say(format!("{file} is too large. Choose a picture up to {}.", crate::view::bytes(limit)));
+        }
         let stem = file.rsplit_once('.').map_or(file, |f| f.0);
         let image = match data_url(file, data) {
             Ok(url) => url,
@@ -127,6 +153,18 @@ pub(super) fn check_name(field: &str, q: &str) -> Result<(), &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn upload_sizes_follow_server_features_only() {
+        let limits = json!({"rules":[
+            {"filters":{"guildFeatures":["LARGE"]},"overrides":{"emoji_max_size":800000}},
+            {"filters":{"traits":["premium"]},"overrides":{"emoji_max_size":900000}},
+            {"overrides":{"emoji_max_size":600000}}
+        ]});
+        assert_eq!(upload_limit(&limits, &[], false), 600000);
+        assert_eq!(upload_limit(&limits, &["LARGE".into()], false), 800000);
+        assert_eq!(upload_limit(&limits, &[], true), 512 * 1024);
+    }
+
     #[test]
     fn expression_names_have_different_limits() {
         assert!(check_name("emoji_name", "wave_2").is_ok());
