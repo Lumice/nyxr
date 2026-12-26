@@ -237,6 +237,16 @@ impl Canvas<'_> {
             let ly = y - dst.y;
             let v = if same { ly as u32 } else { ((ly as u64 * sy + sy / 2) >> 16) as u32 };
             let row = (v.min(img.h - 1) * img.w) as usize;
+            // Blend matching rows in one pass, except where a corner needs clipping.
+            if same && ly >= rad && ly < dst.h - rad {
+                let from = row + (c.x - dst.x) as usize;
+                let to = (y * self.w + c.x) as usize;
+                let n = c.w as usize;
+                for (d, &p) in self.buf[to..to + n].iter_mut().zip(&img.px[from..from + n]) {
+                    *d = composite(*d, p);
+                }
+                continue;
+            }
             for x in c.x..c.right() {
                 let lx = x - dst.x;
                 let u = if same { lx as u32 } else { ((lx as u64 * sx + sx / 2) >> 16) as u32 };
@@ -249,11 +259,7 @@ impl Canvas<'_> {
                     }
                 }
                 let i = (y * self.w + x) as usize;
-                let ia = 256 - a256(p >> 24);
-                let d = self.buf[i];
-                let rb = ((d & 0xff00ff) * ia) >> 8 & 0xff00ff;
-                let g = ((d & 0x00ff00) * ia) >> 8 & 0x00ff00;
-                self.buf[i] = (rb | g).wrapping_add(p & 0xff_ffff) & 0xff_ffff;
+                self.buf[i] = composite(self.buf[i], p);
             }
         }
     }
@@ -321,6 +327,15 @@ impl Canvas<'_> {
     }
 }
 
+/// One premultiplied pixel over an opaque background.
+#[inline]
+fn composite(d: u32, p: u32) -> u32 {
+    let ia = 256 - a256(p >> 24);
+    let rb = ((d & 0xff00ff) * ia) >> 8 & 0xff00ff;
+    let g = ((d & 0x00ff00) * ia) >> 8 & 0x00ff00;
+    (rb | g).wrapping_add(p & 0xff_ffff) & 0xff_ffff
+}
+
 fn scale(p: u32, a: u32) -> u32 {
     let rb = (((p & 0xff00ff) * a) >> 8) & 0xff00ff;
     let ag = (((p >> 8) & 0xff00ff) * a) & 0xff00ff00;
@@ -353,6 +368,16 @@ mod tests {
             c.image(Rect::new(x, y, 2, 2), &img, 0);
         }
         assert_eq!(buf.iter().filter(|p| **p != 0).count(), 9);
+    }
+
+    #[test]
+    fn clipped_picture_rows_start_at_the_right_pixel() {
+        let mut buf = vec![0x102030; 20];
+        let mut c = Canvas { buf: &mut buf, w: 5, clip: Rect::new(1, 1, 3, 2) };
+        let img = Img { w: 8, h: 6, px: (0..48).map(|p| 0x80000000 + p).collect() };
+        c.image(Rect::new(-2, -1, 8, 6), &img, 2);
+        assert_eq!(&buf[5..10], &[0x102030, 0x070f2a, 0x070f2b, 0x070f2c, 0x102030]);
+        assert_eq!(&buf[10..15], &[0x102030, 0x070f32, 0x070f33, 0x070f34, 0x102030]);
     }
 
     #[test]

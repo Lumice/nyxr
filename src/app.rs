@@ -51,6 +51,8 @@ pub struct Zoom {
     pub w: u32,
     pub h: u32,
     pub anim: bool,
+    /// The picture already shown in chat.
+    pub preview: Option<u64>,
     /// How much larger than fitting the window. 0 and 1 both mean fitted.
     pub k: f32,
     /// How far its middle has been moved from the middle of the window.
@@ -460,6 +462,8 @@ pub struct Log {
     pub loaded: bool,
     pub error: Option<At>,
     pub scroll: f32,
+    /// A visible message, its distance from the top and the scroll at that point.
+    pub anchor: Option<(Id, i32, f32)>,
     /// Arrived while scrolled up; their height is added to `scroll` next frame.
     pub grew: Vec<Id>,
     /// Where the "new" line goes: the last message read before opening.
@@ -1769,6 +1773,7 @@ impl App {
             }
             self.at = self.trail.len() - 1;
         }
+        self.stop_wheel();
         let old = self.chan;
         self.stash(old);
         self.typed_at = None;
@@ -1823,7 +1828,6 @@ impl App {
             log.used = frame;
             log.mark = mark;
             log.told = false;
-            log.scroll = 0.0;
             if log.newer {
                 self.act(Act::Bottom);
             } else if !log.loaded {
@@ -2791,8 +2795,8 @@ impl App {
                 self.open(id);
             }
             Ev::Image(key, img) => {
-                self.imgs.insert(key, img);
-                self.all();
+                let area = self.imgs.insert(key, img);
+                self.dirty = self.dirty.union(&area);
             }
             Ev::Clipboard(Clip::Text(t)) => self.pasted(&t),
             Ev::Clipboard(Clip::File { name, data }) => {
@@ -3179,7 +3183,7 @@ impl App {
                 // Whoever answers has seen what was new.
                 log.mark = id;
             }
-            let away = log.scroll > 0.0 && !mine && self.chan == chan;
+            let away = log.scroll > 0.0 && !mine && (self.chan == chan || log.msgs.len() <= 150);
             // Nothing moves for someone reading further up, but the end of the
             // channel isn't kept without limit.
             log.newer |= away && log.msgs.len() >= MOST;
@@ -3192,6 +3196,7 @@ impl App {
                     log.grew.push(id);
                 } else {
                     log.scroll = 0.0;
+                    log.grew.clear();
                     // An older page on its way belongs before the oldest of these.
                     if log.msgs.len() > 150 && !log.loading {
                         for old in log.msgs.drain(..log.msgs.len() - 80) {
@@ -3851,6 +3856,7 @@ impl App {
             Act::Bottom => {
                 let log = self.log();
                 log.scroll = 0.0;
+                log.grew.clear();
                 self.heal();
                 let log = self.log();
                 if log.newer {
@@ -4393,7 +4399,8 @@ impl App {
             if l.loaded {
                 l.error = None;
             }
-            self.all();
+            self.dirty = self.dirty.union(&self.area_msgs);
+            self.hint_drop();
         } else if let Some(f) = self.forum.as_mut().filter(|f| f.id == self.chan && f.area.contains(x, y)) {
             f.scroll = (f.scroll - dy).max(0.0);
             self.all();

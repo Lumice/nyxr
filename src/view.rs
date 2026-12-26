@@ -298,19 +298,27 @@ impl App {
         self.on(r, act);
     }
 
+    fn still_picture(&self, req: &ImgReq) -> Option<ImgReq> {
+        (req.animate && !self.cfg.animate).then(|| ImgReq {
+            url: req.url.replace("animated=true", "animated=false"),
+            animate: false,
+            w: req.w,
+            h: req.h,
+        })
+    }
+
     pub fn pic(&mut self, cv: &mut Canvas, r: Rect, req: &ImgReq, rad: i32) -> bool {
+        self.pic_or_preview(cv, r, req, rad, None)
+    }
+
+    fn pic_or_preview(&mut self, cv: &mut Canvas, r: Rect, req: &ImgReq, rad: i32, preview: Option<u64>) -> bool {
         if !cv.visible(&r) {
             return true;
         }
         let bg = self.theme.colors.raised;
-        // Moving pictures cost the most memory, so they can be stopped.
-        let still = (req.animate && !self.cfg.animate).then(|| ImgReq {
-            url: req.url.replace("animated=true", "animated=false"),
-            animate: false,
-            ..req.clone()
-        });
+        let still = self.still_picture(req);
         let req = still.as_ref().unwrap_or(req);
-        let (key, pic, fetch) = self.imgs.get(req);
+        let (key, pic, fetch) = self.imgs.at(req, r.intersect(&cv.clip));
         let ok = match pic {
             Pic::Still(i) => {
                 cv.image(r, i, rad);
@@ -322,7 +330,11 @@ impl App {
                 true
             }
             Pic::Loading => {
-                cv.rrect(r, rad, with_alpha(bg, 160));
+                if let Some(i) = preview.and_then(|key| self.imgs.preview(key, r.intersect(&cv.clip))) {
+                    cv.image(r, i, rad);
+                } else {
+                    cv.rrect(r, rad, with_alpha(bg, 160));
+                }
                 true
             }
             Pic::Failed(_) => false,
@@ -361,7 +373,7 @@ impl App {
         if let Some(url) = url.as_ref().filter(|u| self.lively && self.cfg.animate && moving(u) && cv.visible(&r)) {
             let url = url.replace("animated=false", "animated=true");
             let req = ImgReq { url, w: r.w as u32, h: r.h as u32, animate: true };
-            let (_, pic, fetch) = self.imgs.get(&req);
+            let (_, pic, fetch) = self.imgs.at(&req, r.intersect(&cv.clip));
             let ready = matches!(pic, Pic::Still(_) | Pic::Anim(_));
             if fetch {
                 self.net.image(req.clone());
@@ -452,8 +464,9 @@ impl App {
         let left = 86400 - 3600 * hour - 60 * min;
         self.midnight.get_or_insert_with(|| Instant::now() + Duration::from_secs(left.max(60) as u64));
         let anims = std::mem::take(&mut self.anims);
-        // Partial repaints skip most pictures, which are still in use.
-        self.imgs.frame += u64::from(whole);
+        if whole || !self.area_msgs.empty() && self.area_msgs.intersect(&cv.clip) == self.area_msgs {
+            self.imgs.begin(cv.clip, whole);
+        }
         let t = self.theme.clone();
         let (w, h) = self.size;
         self.popup_goes(cv);
@@ -784,7 +797,8 @@ impl App {
                 false if unread || self.hot(&r) => s / 3,
                 false => 0,
             };
-            let bh = self.rail_bar(p, want);
+            // Partial repaints outside the rail did not count unread messages.
+            let bh = if shown { self.rail_bar(p, want) } else { 0 };
             if bh > 0 {
                 cv.fill(Rect::new(area.x, r.y + (s - bh) / 2, bar, bh), if on { c.accent } else { c.text });
             }
@@ -1552,29 +1566,37 @@ impl App {
         }
         let pad = self.px(8.0);
         let old = cv.push_clip(area);
-        for id in std::mem::take(&mut log.grew) {
-            if let Some(i) = log.msgs.iter().position(|m| m.id == id) {
-                log.scroll += self.height(&log, i, area.w) as f32;
-            }
-        }
+        // Messages being sent sit under the newest one.
+        let foot = self.pending_height(chan);
+        let anchor = log.anchor.take().filter(|a| a.2 == log.scroll && log.scroll > 0.0);
         if let Some(j) = self.lay.jump.take() {
             if let Some(i) = log.msgs.iter().position(|m| m.id == j) {
                 let below: i32 = (i..log.msgs.len()).map(|k| self.height(&log, k, area.w)).sum();
                 log.scroll = (below - area.h / 2).max(0) as f32;
             }
+        } else if let Some((i, offset)) =
+            anchor.and_then(|(id, offset, _)| log.msgs.binary_search_by_key(&id, |m| m.id).ok().map(|i| (i, offset)))
+        {
+            // Content below the reader may have grown, shrunk or gone away.
+            let below: i32 = (i..log.msgs.len()).map(|k| self.height(&log, k, area.w)).sum();
+            log.scroll = (below + offset + pad + foot - area.h).max(0) as f32 + log.scroll.fract();
+        } else {
+            for id in std::mem::take(&mut log.grew) {
+                if let Ok(i) = log.msgs.binary_search_by_key(&id, |m| m.id) {
+                    log.scroll += self.height(&log, i, area.w) as f32;
+                }
+            }
         }
-        // Messages being sent sit under the newest one.
-        let foot = self.pending_height(chan);
-        // Walk up from the newest message. When the top of what is loaded
-        // turns out to be on screen, the scroll position was too large.
-        for _ in 0..2 {
+        log.grew.clear();
+        // Clamp at the top of the loaded history.
+        if log.scroll > 0.0 {
             let mut y = area.bottom() - pad - foot + log.scroll as i32;
             for i in (0..log.msgs.len()).rev() {
                 y -= self.height(&log, i, area.w);
-                if y < area.y - area.h {
+                if y <= area.y + pad {
                     break;
                 }
-                if i == 0 && y > area.y + pad && log.scroll > 0.0 {
+                if i == 0 {
                     log.scroll = (log.scroll - (y - area.y - pad) as f32).max(0.0);
                 }
             }
@@ -1594,6 +1616,9 @@ impl App {
             let h = self.height(&log, i, area.w);
             y -= h;
             if y < area.bottom() && y + h > area.y {
+                if log.scroll > 0.0 && self.motion.rise == 0.0 {
+                    log.anchor = Some((log.msgs[i].id, y - area.y, log.scroll));
+                }
                 self.layout(&log, i, area.w);
                 let r = Rect::new(area.x, y, area.w, h);
                 if self.message_view(cv, &log.msgs[i], r, &t) {
@@ -2136,6 +2161,7 @@ impl App {
                 w: m.width,
                 h: m.height,
                 anim,
+                preview: Some(self.still_picture(&req).as_ref().unwrap_or(&req).key()),
                 ..Default::default()
             };
             Act::Zoom(Box::new(z))
@@ -3755,7 +3781,7 @@ impl App {
                 Some(i) => cv.image(r, i, 0),
                 None => self.centre(cv, "Loading", r, Face::Ui, c.muted),
             }
-        } else if !self.pic(cv, r, &req, 0) {
+        } else if !self.pic_or_preview(cv, r, &req, 0, z.preview) {
             self.centre(cv, "This picture could not be loaded.", r, Face::Ui, c.muted);
         }
         // Up close, a sharper one replaces the blurred one once it is there.
@@ -3763,7 +3789,7 @@ impl App {
         if k > 1.0 {
             let (sw, sh) = ((iw as f32 * k) as u32, (ih as f32 * k) as u32);
             let req = ImgReq { url: sized(&z.proxy, sw, false), w: sw, h: sh, animate: false };
-            let (_, pic, fetch) = self.imgs.get(&req);
+            let (_, pic, fetch) = self.imgs.at(&req, r.intersect(&cv.clip));
             if let Pic::Still(i) = pic {
                 cv.image(r, i, 0);
             }

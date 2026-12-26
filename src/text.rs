@@ -612,6 +612,32 @@ fn drawable(db: &fontdb::Database) -> (Vec<u64>, Option<&'static str>) {
     (all, most.1.map(|n| &*n.leak()))
 }
 
+/// Labels are never edited or selected. Keep just the positions needed to draw
+/// them again, without the text, shaping buffers and line layout.
+struct Label {
+    glyphs: Box<[cosmic_text::PhysicalGlyph]>,
+    w: i32,
+    h: i32,
+    line: i32,
+}
+
+impl Label {
+    fn new(t: TextBlock) -> Self {
+        let line = t.buf.layout_runs().next().map_or(0, |r| r.line_y.round() as i32);
+        let glyphs = t.buf.layout_runs().flat_map(|run| {
+            let at = (0.0, run.line_y.round());
+            run.glyphs.iter().map(move |g| g.physical(at, 1.0))
+        });
+        Self { glyphs: glyphs.collect(), w: t.w, h: t.h, line }
+    }
+
+    fn draw(&self, fs: &mut FontSystem, cache: &mut SwashCache, cv: &mut Canvas, x: i32, y: i32, c: Color) {
+        for p in &self.glyphs {
+            glyph(fs, cache, cv, p, x, y, c);
+        }
+    }
+}
+
 pub struct Fonts {
     pub fs: FontSystem,
     /// The font list before any font was opened, to start over from.
@@ -626,7 +652,7 @@ pub struct Fonts {
     met: Vec<&'static str>,
     sought: HashSet<(fontdb::ID, Weight)>,
     cache: SwashCache,
-    labels: HashMap<(u64, u32, u32), TextBlock>,
+    labels: HashMap<(u64, u32, u32), Label>,
     /// How tall capitals are, for a font and size.
     caps: HashMap<(u64, u32), i32>,
     advance: HashMap<String, f32>,
@@ -921,24 +947,28 @@ impl Fonts {
             if self.labels.len() > 500 {
                 self.labels.clear();
             }
-            let mut a = Attrs::new().family(Family::Name(family));
-            if bold {
-                a = a.weight(Weight::BOLD);
-            }
-            let mut buf = Buffer::new(&mut self.fs, Metrics::new(size, (size * 1.35).round()));
-            buf.set_wrap(Wrap::None);
-            buf.set_ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1)));
-            buf.set_size(Some(max_w.max(1) as f32), None);
-            let one = self.known(&line(s)).into_owned();
-            let parts = split_emoji(&one)
-                .into_iter()
-                .map(|(t, e)| (t, if e { a.clone().family(Family::Name(EMOJI_FONT)) } else { a.clone() }));
-            // The next label starts at x + the measured width, in either writing direction.
-            buf.set_rich_text(parts, &a, Shaping::Advanced, Some(cosmic_text::Align::Left));
-            let t = self.finish(buf);
+            let t = Label::new(self.shape_label(s, family, size, bold, max_w));
             self.labels.insert(key, t);
         }
         key
+    }
+
+    fn shape_label(&mut self, s: &str, family: &str, size: f32, bold: bool, max_w: i32) -> TextBlock {
+        let mut a = Attrs::new().family(Family::Name(family));
+        if bold {
+            a = a.weight(Weight::BOLD);
+        }
+        let mut buf = Buffer::new(&mut self.fs, Metrics::new(size, (size * 1.35).round()));
+        buf.set_wrap(Wrap::None);
+        buf.set_ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1)));
+        buf.set_size(Some(max_w.max(1) as f32), None);
+        let one = self.known(&line(s)).into_owned();
+        let parts = split_emoji(&one)
+            .into_iter()
+            .map(|(t, e)| (t, if e { a.clone().family(Family::Name(EMOJI_FONT)) } else { a.clone() }));
+        // The next label starts at x + the measured width, in either writing direction.
+        buf.set_rich_text(parts, &a, Shaping::Advanced, Some(cosmic_text::Align::Left));
+        self.finish(buf)
     }
 
     pub fn width(&mut self, s: &str, family: &str, size: f32, bold: bool) -> i32 {
@@ -949,13 +979,10 @@ impl Fonts {
     /// Pixels that a label covers, from where its box starts.
     fn ink(&mut self, k: &(u64, u32, u32)) -> Rect {
         let mut all = Rect::default();
-        for run in self.labels[k].buf.layout_runs() {
-            for g in run.glyphs {
-                let p = g.physical((0.0, run.line_y.round()), 1.0);
-                let Some(im) = self.cache.get_image(&mut self.fs, p.cache_key) else { continue };
-                let (x, y) = (p.x + im.placement.left, p.y - im.placement.top);
-                all = all.union(&Rect::new(x, y, im.placement.width as i32, im.placement.height as i32));
-            }
+        for p in &self.labels[k].glyphs {
+            let Some(im) = self.cache.get_image(&mut self.fs, p.cache_key) else { continue };
+            let (x, y) = (p.x + im.placement.left, p.y - im.placement.top);
+            all = all.union(&Rect::new(x, y, im.placement.width as i32, im.placement.height as i32));
         }
         all
     }
@@ -985,7 +1012,7 @@ impl Fonts {
         let k = self.label(s, family, size, bold, 4000);
         let ink = self.ink(&k);
         let (x, y) = (r.x + (r.w - ink.w) / 2 - ink.x, r.y + (r.h - ink.h) / 2 - ink.y);
-        glyphs(&mut self.fs, &mut self.cache, cv, &self.labels[&k].buf, x, y, c, &|_| true);
+        self.labels[&k].draw(&mut self.fs, &mut self.cache, cv, x, y, c);
     }
 
     /// Draws one line, cut with an ellipsis, standing `low` below `cy`: half the
@@ -1009,10 +1036,9 @@ impl Fonts {
         let k = self.label(s, family, size, bold, max_w);
         let t = &self.labels[&k];
         let (w, h) = (t.w, t.h);
-        let line = t.buf.layout_runs().next().map_or(0, |r| r.line_y.round() as i32);
-        let y = if family == EMOJI_FONT { cy - h / 2 } else { cy + low - line };
+        let y = if family == EMOJI_FONT { cy - h / 2 } else { cy + low - t.line };
         if cv.visible(&Rect::new(x, y, w.max(1), h)) {
-            glyphs(&mut self.fs, &mut self.cache, cv, &t.buf, x, y, c, &|_| true);
+            t.draw(&mut self.fs, &mut self.cache, cv, x, y, c);
         }
         w
     }
@@ -1022,6 +1048,25 @@ impl Fonts {
         if self.cache.image_cache.len() > 2500 {
             self.cache = SwashCache::new();
         }
+    }
+}
+
+fn glyph(
+    fs: &mut FontSystem,
+    cache: &mut SwashCache,
+    cv: &mut Canvas,
+    p: &cosmic_text::PhysicalGlyph,
+    x: i32,
+    y: i32,
+    c: Color,
+) {
+    let Some(im) = cache.get_image(fs, p.cache_key) else { return };
+    let (gx, gy) = (x + p.x + im.placement.left, y + p.y - im.placement.top);
+    let (gw, gh) = (im.placement.width as i32, im.placement.height as i32);
+    match im.content {
+        SwashContent::Mask => cv.mask(gx, gy, gw, gh, &im.data, c),
+        SwashContent::Color => cv.rgba(gx, gy, gw, gh, &im.data),
+        SwashContent::SubpixelMask => {}
     }
 }
 
@@ -1050,14 +1095,7 @@ fn glyphs(
                 continue;
             }
             let p = g.physical((x as f32, base.round()), 1.0);
-            let Some(im) = cache.get_image(fs, p.cache_key) else { continue };
-            let (gx, gy) = (p.x + im.placement.left, p.y - im.placement.top);
-            let (gw, gh) = (im.placement.width as i32, im.placement.height as i32);
-            match im.content {
-                SwashContent::Mask => cv.mask(gx, gy, gw, gh, &im.data, g.color_opt.map_or(c, |c| c.0)),
-                SwashContent::Color => cv.rgba(gx, gy, gw, gh, &im.data),
-                SwashContent::SubpixelMask => {}
-            }
+            glyph(fs, cache, cv, &p, 0, 0, g.color_opt.map_or(c, |c| c.0));
         }
         for d in run.decorations {
             let g = &run.glyphs[d.glyph_range.clone()];
@@ -1323,8 +1361,8 @@ mod font_tests {
         {
             for bold in [false, true] {
                 let draw = |f: &mut Fonts| {
-                    let k = f.label(s, "IBM Plex Mono", 14.0, bold, 300);
-                    let g = f.labels[&k].buf.layout_runs().next().unwrap().glyphs[0].clone();
+                    let t = f.shape_label(s, "IBM Plex Mono", 14.0, bold, 300);
+                    let g = t.buf.layout_runs().next().unwrap().glyphs[0].clone();
                     let name = f.fs.db().face(g.font_id).unwrap().post_script_name.clone();
                     (name, g.glyph_id, g.w)
                 };
@@ -1371,21 +1409,36 @@ mod font_tests {
     fn a_name_is_one_line_and_reads_from_its_beginning() {
         let mut f = Fonts::new();
         for s in ["Mira x", "Mira\u{2029}x", "Mira\u{2028}x", "Mira\u{85}x", "Mira\rx", "Mira\nx", "Mira\u{b}x"] {
-            let k = f.label(s, "IBM Plex Mono", 15.0, false, 300);
-            assert_eq!((f.labels[&k].buf.lines.len(), f.labels[&k].h), (1, 20), "{s:?}");
+            let t = f.shape_label(s, "IBM Plex Mono", 15.0, false, 300);
+            assert_eq!((t.buf.lines.len(), t.h), (1, 20), "{s:?}");
         }
-        let k = f.label("photo\u{202e}gnp.exe", "IBM Plex Mono", 15.0, false, 300);
-        assert_eq!(f.labels[&k].buf.lines[0].text(), "photognp.exe");
+        let t = f.shape_label("photo\u{202e}gnp.exe", "IBM Plex Mono", 15.0, false, 300);
+        assert_eq!(t.buf.lines[0].text(), "photognp.exe");
         let b = block(&mut f, "\u{202e}https://evil.example/moc.knab//:sptth");
         let run = b.buf.layout_runs().next().unwrap();
         assert!(run.glyphs.windows(2).all(|g| g[0].x < g[1].x && g[0].start < g[1].start));
     }
 
     #[test]
+    fn cached_labels_draw_the_same_pixels_as_their_layout() {
+        let mut f = Fonts::new();
+        for s in ["Mira", "مرحبا", "long channel name to shorten", "A mixed label 123"] {
+            let t = f.shape_label(s, "Noto Sans", 15.0, false, 90);
+            let mut pixels = [0; 120 * 40];
+            let mut cv = Canvas { buf: &mut pixels, w: 120, clip: Rect::new(0, 0, 120, 40) };
+            f.draw(&mut cv, &t.buf, 13, 7, 0xffffffff, &|_| true);
+            let expected = cv.buf.to_vec();
+            cv.buf.fill(0);
+            let k = f.label(s, "Noto Sans", 15.0, false, 90);
+            f.labels[&k].draw(&mut f.fs, &mut f.cache, &mut cv, 13, 7, 0xffffffff);
+            assert!(cv.buf == expected, "{s}");
+        }
+    }
+
+    #[test]
     fn right_to_left_names_stay_in_their_measured_space() {
         let mut f = Fonts::new();
-        let k = f.label("مرحبا", "Noto Sans", 16.0, false, 300);
-        let b = &f.labels[&k];
+        let b = f.shape_label("مرحبا", "Noto Sans", 16.0, false, 300);
         let run = b.buf.layout_runs().next().unwrap();
         assert!(run.rtl);
         assert!(run.glyphs.iter().all(|g| g.x + g.w <= b.w as f32 + 1.0));

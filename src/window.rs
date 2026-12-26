@@ -124,6 +124,7 @@ impl Win {
             2 => dirty.union(&self.last),
             _ => full,
         };
+        let clip = self.app.motion.damage(clip).intersect(&full);
         if clip.empty() {
             return;
         }
@@ -191,13 +192,7 @@ impl ApplicationHandler<Ev> for Win {
         {
             self.app.motion.paced = matches!(win.window_handle().map(|h| h.as_raw()), Ok(RawWindowHandle::Wayland(_)));
         }
-        if let Some(hz) = win
-            .current_monitor()
-            .and_then(|m| m.refresh_rate_millihertz())
-            .filter(|hz| (30_000..=1_000_000).contains(hz))
-        {
-            self.app.motion.step = std::time::Duration::from_secs_f64(1000.0 / f64::from(hz));
-        }
+        self.app.motion.refresh(win.current_monitor().and_then(|m| m.refresh_rate_millihertz()));
         self.win = Some((win, surf));
         self.settle(el);
     }
@@ -244,13 +239,22 @@ impl ApplicationHandler<Ev> for Win {
 
     fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, e: WindowEvent) {
         let a = &mut self.app;
+        if !a.motion.paced
+            && matches!(e, WindowEvent::Moved(_) | WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Focused(true))
+        {
+            if let Some((win, _)) = &self.win {
+                a.motion.refresh(win.current_monitor().and_then(|m| m.refresh_rate_millihertz()));
+            }
+        }
         match e {
             WindowEvent::CloseRequested => el.exit(),
             WindowEvent::RedrawRequested => {
                 if a.motion.paced && a.motion.at.is_some() {
                     a.motion_step(Instant::now());
                     // Without a new picture the screen would not ask for the next one.
-                    a.dirty = a.dirty.union(&Rect::new(0, 0, 1, 1));
+                    if a.dirty.empty() {
+                        a.dirty = Rect::new(0, 0, 1, 1);
+                    }
                 }
                 if a.dirty.empty() {
                     a.all();
