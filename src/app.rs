@@ -205,6 +205,7 @@ pub enum Act {
     StatusEmoji,
     AskLogout,
     Switcher,
+    Drafts,
     Close,
     Attach,
     Unattach(usize),
@@ -3627,6 +3628,7 @@ impl App {
             }
             Act::Theme(n) => self.set_theme(&n),
             Act::Make(d) => self.make(d),
+            Act::Drafts => self.popup = Some(Popup::Switcher { q: "draft: ".into(), sel: 0 }),
             Act::Switcher => self.popup = Some(Popup::Switcher { q: String::new(), sel: 0 }),
             Act::Close => self.close(),
             Act::Do(r) => self.request(*r),
@@ -4777,12 +4779,14 @@ impl App {
 
     /// Channels matching a switcher query, most recently active first.
     pub fn switch_items(&self, q: &str) -> Vec<Id> {
-        let q = q.trim().trim_start_matches(['#', '@']).to_lowercase();
+        let drafts = q.trim_start().strip_prefix("draft:");
+        let q = drafts.unwrap_or(q).trim().trim_start_matches(['#', '@']).to_lowercase();
         let mut v: Vec<(bool, std::cmp::Reverse<Id>, Id)> = self
             .d
             .channels
             .values()
             .filter(|c| c.has_text() || c.is_forum())
+            .filter(|c| drafts.is_none() || self.has_draft(c.id) && self.d.can_in(c.id, 10))
             .filter_map(|c| {
                 let n = self.d.chan_name(c.id).to_lowercase();
                 let g = self.d.guild(c.guild_id).map(|g| g.name.to_lowercase()).unwrap_or_default();
@@ -4791,7 +4795,10 @@ impl App {
             })
             .collect();
         v.sort_unstable();
-        v.into_iter().map(|t| t.2).take(12).collect()
+        if drafts.is_none() {
+            v.truncate(12);
+        }
+        v.into_iter().map(|t| t.2).collect()
     }
 
     // ---- time ----

@@ -137,6 +137,15 @@ fn receipt(data: Vec<u8>) -> Result<Box<Message>, String> {
 }
 
 impl App {
+    /// The open channel keeps its draft in the editor, all others in the map.
+    pub(crate) fn has_draft(&self, id: Id) -> bool {
+        if id == self.chan {
+            !self.ed_text.trim().is_empty() || self.reply.is_some() || self.editing.is_some() || !self.files.is_empty()
+        } else {
+            self.drafts.get(&id).is_some_and(|d| !d.is_empty())
+        }
+    }
+
     /// Puts what the composer holds away under `chan` and empties it.
     pub fn stash(&mut self, chan: Id) {
         let d = Draft {

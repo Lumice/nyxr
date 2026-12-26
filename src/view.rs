@@ -3672,7 +3672,15 @@ impl App {
         let (r, rows) = self.result_panel(items.len(), sel, fh + 3 * p, rh);
         let w = r.w;
         self.panel(cv, r);
-        self.field(cv, Rect::new(r.x + p, r.y + p, w - 2 * p, fh), q, "Find a channel or person");
+        let mut field = Rect::new(r.x + p, r.y + p, w - 2 * p, fh);
+        let drafts = q.trim_start().starts_with("draft:");
+        if drafts || self.has_draft(self.chan) || !self.drafts.is_empty() {
+            let bw = self.tw("Drafts", Face::Ui) + 2 * p;
+            let button = Rect::new(field.right() - bw, field.y, bw, fh);
+            self.button(cv, button, "Drafts", if drafts { Act::Switcher } else { Act::Drafts }, drafts);
+            field.w -= bw + p;
+        }
+        self.field(cv, field, q, "Find a channel or person");
         let mut y = r.y + 2 * p + fh;
         if items.is_empty() {
             self.txt(cv, "No matches. Try a shorter name.", r.x + 2 * p, y + rh / 2, w, Face::Ui, c.muted);

@@ -1344,3 +1344,20 @@ fn writing_recent_emoji_follow_the_account_and_exclude_code() {
     d.on(Ev::Ready(Box::new(from(other))));
     assert!(d.a.d.recent_emoji.is_empty());
 }
+
+#[test]
+fn writing_finds_the_open_draft_and_parked_files_by_channel() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.add_file("draft.txt".into(), crate::upload::Source::Memory(Arc::new(vec![1])));
+    d.open(RANDOM, 990..1001);
+    d.a.typed("unfinished");
+    assert_eq!(d.a.switch_items("draft:").len(), 2);
+    assert_eq!(d.a.switch_items("draft: #gen"), [GENERAL]);
+    assert_eq!(d.a.switch_items("draft: random Tea"), [RANDOM]);
+    d.a.clear_editor();
+    assert_eq!(d.a.switch_items("draft:"), [GENERAL]);
+    d.a.open(GENERAL);
+    d.a.act(Act::Unattach(0));
+    assert!(d.a.switch_items("draft:").is_empty());
+}
