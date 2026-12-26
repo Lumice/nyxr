@@ -1419,6 +1419,7 @@ impl App {
         self.ed.set_selection(Selection::None);
         self.ed.action(&mut self.fonts.fs, Action::Motion(Motion::BufferEnd));
         self.ed.shape_as_needed(&mut self.fonts.fs, false);
+        self.ed.with_buffer(|b| self.fonts.learn(b));
         self.ed_text = s.into();
         self.comp = None;
     }
@@ -1431,6 +1432,7 @@ impl App {
 
     pub(crate) fn edited(&mut self) {
         self.ed.shape_as_needed(&mut self.fonts.fs, false);
+        self.ed.with_buffer(|b| self.fonts.learn(b));
         self.ed_text = self.ed_string();
         self.complete();
         if !self.ed_text.trim().is_empty() && self.editing.is_none() && self.chan != 0 && !self.in_forum() {

@@ -512,9 +512,10 @@ pub struct Look<'a> {
     pub uni: f32,
 }
 
-/// The library's fallback list plus whichever CJK fonts are really installed.
-/// Without a match it would open every font on the system for each such word.
+/// The library's fallback list plus whichever CJK fonts are really installed, and
+/// those a search found. Without a match it would open every font on the system.
 struct Installed {
+    common: Vec<&'static str>,
     han: &'static [&'static str],
     kana: &'static [&'static str],
     hangul: &'static [&'static str],
@@ -522,7 +523,7 @@ struct Installed {
 
 impl Installed {
     /// `han` is the font for Chinese characters when none of these are there.
-    fn find(db: &fontdb::Database, locale: &str, han: Option<&'static str>) -> Installed {
+    fn find(db: &fontdb::Database, locale: &str, han: Option<&'static str>, met: &[&'static str]) -> Installed {
         let regions: [&str; 5] = match locale {
             l if l.starts_with("ja") => ["JP", "SC", "TC", "HK", "KR"],
             l if l.starts_with("ko") => ["KR", "SC", "TC", "HK", "JP"],
@@ -542,13 +543,14 @@ impl Installed {
             v.leak()
         };
         let han = [list(&regions), han.map_or(&[], |h| vec![h].leak())].concat().leak();
-        Installed { han, kana: list(&["JP", "SC", "TC"]), hangul: list(&["KR"]) }
+        let common = [PlatformFallback.common_fallback(), met].concat();
+        Installed { common, han, kana: list(&["JP", "SC", "TC"]), hangul: list(&["KR"]) }
     }
 }
 
 impl Fallback for Installed {
-    fn common_fallback(&self) -> &'static [&'static str] {
-        PlatformFallback.common_fallback()
+    fn common_fallback(&self) -> &[&'static str] {
+        &self.common
     }
     fn forbidden_fallback(&self) -> &'static [&'static str] {
         PlatformFallback.forbidden_fallback()
@@ -620,6 +622,9 @@ pub struct Fonts {
     drawable: Vec<u64>,
     /// The font with the most Chinese characters.
     han: Option<&'static str>,
+    /// Families that a search through all fonts found, and the faces and weights it was for.
+    met: Vec<&'static str>,
+    sought: HashSet<(fontdb::ID, Weight)>,
     cache: SwashCache,
     labels: HashMap<(u64, u32, u32), TextBlock>,
     /// How tall capitals are, for a font and size.
@@ -636,12 +641,14 @@ impl Fonts {
         let (locale, mut pristine) = FontSystem::new().into_locale_and_db();
         crate::os::stand_ins(&mut pristine);
         Fonts {
-            fs: Self::system(&locale, &pristine, None),
+            fs: Self::system(&locale, &pristine, None, &[]),
             pristine,
             locale,
             gaps: HashSet::new(),
             drawable: vec![],
             han: None,
+            met: vec![],
+            sought: HashSet::new(),
             cache: SwashCache::new(),
             labels: HashMap::new(),
             caps: HashMap::new(),
@@ -649,9 +656,23 @@ impl Fonts {
         }
     }
 
-    fn system(locale: &str, db: &fontdb::Database, han: Option<&'static str>) -> FontSystem {
-        let found = Installed::find(db, locale, han);
+    fn system(locale: &str, db: &fontdb::Database, han: Option<&'static str>, met: &[&'static str]) -> FontSystem {
+        let found = Installed::find(db, locale, han, met);
         FontSystem::new_with_locale_and_db_and_fallback(locale.into(), db.clone(), found)
+    }
+
+    /// Closes the fonts that are open. They open again when they are needed.
+    fn close(&mut self) {
+        self.fs = Self::system(&self.locale, &self.pristine, self.han, &self.met);
+    }
+
+    /// How many font files are open. One can hold many fonts.
+    fn opened(&self) -> usize {
+        let files = self.fs.db().faces().filter_map(|x| match &x.source {
+            fontdb::Source::SharedFile(path, _) => Some(path),
+            _ => None,
+        });
+        files.collect::<HashSet<_>>().len()
     }
 
     /// The first installed font of a list such as "Inter, Noto Sans". Without
@@ -697,7 +718,7 @@ impl Fonts {
     fn look(&mut self) {
         if self.drawable.is_empty() {
             (self.drawable, self.han) = drawable(&self.pristine);
-            self.fs = Self::system(&self.locale, &self.pristine, self.han);
+            self.close();
         }
     }
 
@@ -718,26 +739,56 @@ impl Fonts {
         s.chars().map(|c| if self.gap(c) { '\u{25a1}' } else { c }).collect::<String>().into()
     }
 
-    fn learn(&mut self, b: &Buffer) {
-        let mut more = false;
+    /// Remembers what a search through all fonts found or didn't, so the next one is
+    /// short, and closes the fonts it opened.
+    pub fn learn(&mut self, b: &Buffer) {
+        let (mut missing, mut more) = (false, false);
+        let mut drew = HashSet::new();
         for r in b.layout_runs() {
-            for g in r.glyphs.iter().filter(|g| g.glyph_id == 0) {
+            for g in r.glyphs {
+                let Some(c) = r.text[g.start..g.end].chars().next().filter(|c| !c.is_ascii()) else { continue };
+                if g.glyph_id != 0 {
+                    drew.insert((g.font_id, g.font_weight));
                 // Joiners and the like inside a cluster are not gaps.
-                if let Some(c) = r.text[g.start..g.end].chars().next().filter(|c| !c.is_control() && !c.is_ascii()) {
-                    self.gaps.insert(gap_key(c));
-                    more |= rare(c);
+                } else if !c.is_control() {
+                    missing = true;
+                    more |= self.gaps.insert(gap_key(c)) && rare(c);
                 }
             }
         }
-        if more {
+        drew.retain(|d| !self.sought.contains(d));
+        // Fewer than this are open because of the text itself.
+        let searched = (missing || !drew.is_empty()) && self.opened() > 16;
+        if searched {
+            drew.into_iter().for_each(|(id, weight)| self.meet(id, weight));
+        }
+        if more && self.drawable.is_empty() {
             self.look();
+        } else if searched {
+            self.close();
+        }
+    }
+
+    /// Has a font tried before all others are searched, also for text of this weight.
+    fn meet(&mut self, id: fontdb::ID, weight: Weight) {
+        self.sought.insert((id, weight));
+        let Some(face) = self.pristine.face(id).cloned() else { return };
+        let Some((name, _)) = face.families.first() else { return };
+        let family = |f: &fontdb::FaceInfo| f.families.iter().any(|(n, _)| n == name);
+        // Only fonts of the same weight are tried. Many with symbols come in one.
+        if !self.pristine.faces().any(|f| f.weight == weight && family(f)) {
+            self.pristine.push_face_info(fontdb::FaceInfo { weight, ..face.clone() });
+        }
+        if !self.met.iter().any(|n| n == name) {
+            // There are only as many as fonts, so leaking the names is fine.
+            self.met.push(name.clone().leak());
         }
     }
 
     /// Forgets shaped labels, rasterised glyphs and opened fonts. They come
     /// back on demand, and font IDs stay the same.
     pub fn trim(&mut self) {
-        self.fs = Self::system(&self.locale, &self.pristine, self.han);
+        self.close();
         self.labels = HashMap::new();
         self.caps = HashMap::new();
         self.cache = SwashCache::new();
@@ -1235,15 +1286,6 @@ mod tests {
 mod font_tests {
     use super::*;
 
-    /// The files that are open. One can hold many fonts.
-    fn opened(f: &Fonts) -> usize {
-        let files = f.fs.db().faces().filter_map(|x| match &x.source {
-            fontdb::Source::SharedFile(path, _) => Some(path),
-            _ => None,
-        });
-        files.collect::<HashSet<_>>().len()
-    }
-
     #[test]
     fn missing_fonts_have_a_stand_in() {
         let f = Fonts::new();
@@ -1263,9 +1305,32 @@ mod font_tests {
         f.width("\u{10fffd}", "IBM Plex Mono", 14.0, false);
         assert!(f.gaps.contains(&0x10fffd));
         f.trim();
-        assert_eq!(opened(&f), 0);
+        assert_eq!(f.opened(), 0);
         f.width("a \u{10fffd}", "IBM Plex Mono", 14.0, false);
-        assert!(opened(&f) < 12, "opened {}", opened(&f));
+        assert!(f.opened() < 12, "opened {}", f.opened());
+    }
+
+    #[test]
+    fn a_rare_symbol_leaves_few_fonts_open() {
+        let mut f = Fonts::new();
+        for s in ["➤ staff", "・news", "⚙ setup", "᭡", "𝕬", "⛧", "⟡ x", "ꕤ", "𓆩♡𓆪", "\u{10fffd}"]
+        {
+            for bold in [false, true] {
+                let draw = |f: &mut Fonts| {
+                    let k = f.label(s, "IBM Plex Mono", 14.0, bold, 300);
+                    let g = f.labels[&k].buf.layout_runs().next().unwrap().glyphs[0].clone();
+                    let name = f.fs.db().face(g.font_id).unwrap().post_script_name.clone();
+                    (name, g.glyph_id, g.w)
+                };
+                let first = draw(&mut f);
+                assert!(f.opened() <= 16, "{s} {bold} left {} open", f.opened());
+                f.trim();
+                let again = draw(&mut f);
+                assert!(f.opened() <= 16, "{s} {bold} opened {}", f.opened());
+                // What no font has is a box from then on.
+                assert!(first == again || first.1 == 0, "{s} {bold}: {first:?} {again:?}");
+            }
+        }
     }
 
     #[test]
@@ -1273,7 +1338,7 @@ mod font_tests {
         let mut f = Fonts::new();
         if f.fs.db().faces().any(|x| x.families.iter().any(|(n, _)| n.starts_with("Noto Sans JP"))) {
             f.width("日本語も中文", "IBM Plex Mono", 14.0, false);
-            assert!(opened(&f) < 12, "opened {}", opened(&f));
+            assert!(f.opened() < 12, "opened {}", f.opened());
         }
     }
 
