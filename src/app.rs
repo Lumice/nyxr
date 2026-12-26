@@ -3066,6 +3066,13 @@ impl App {
                 let area = self.imgs.insert(key, img);
                 self.dirty = self.dirty.union(&area);
             }
+            Ev::Input(target, ev) => {
+                if self.input_target() == target {
+                    self.on_ev(*ev);
+                } else if self.screen == Screen::Main {
+                    self.say("The destination changed. Paste or attach again.");
+                }
+            }
             Ev::Clipboard(_) if matches!(self.popup, Some(Popup::Verify(_))) => {}
             Ev::Clipboard(Clip::Text(t)) => self.pasted(&t),
             Ev::Clipboard(Clip::File { name, data }) => {
@@ -4057,7 +4064,7 @@ impl App {
             Act::HookCopy(id) => self.hook_copy(id),
             Act::HookPicture(id, choose) => self.hook_picture(id, choose),
             Act::Attach if self.headless => self.pick(true, crate::attach::attached),
-            Act::Attach => crate::pick_files(self.net.tx.clone(), true, None),
+            Act::Attach => crate::pick_files(self.input_tx(), true, None),
             Act::ShowFile(id) => self.show_waiting(id),
             Act::Save(url, name) => self.save_file(url, name),
             Act::FileMenu(id) => self.file_menu(id),
@@ -5082,7 +5089,7 @@ impl App {
 
     pub fn paste(&self) {
         if !self.headless {
-            crate::paste(self.net.tx.clone());
+            crate::paste(self.input_tx());
         }
     }
 

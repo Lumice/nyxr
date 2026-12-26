@@ -120,6 +120,37 @@ fn pasting_an_attachment_in_a_profile_never_adds_it_to_the_channel() {
 }
 
 #[test]
+fn late_pastes_and_files_do_not_follow_focus() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.typed("draft");
+    let channel = d.a.input_tx();
+    d.a.act(Act::Profile(MIRA));
+    d.paint();
+    let profile = d.a.input_tx();
+    d.a.act(Act::Close);
+    profile(Ev::Clipboard(Clip::Text("private".into())));
+    let next = |d: &Desk| d.ev.try_iter().find(|e| matches!(e, Ev::Input(..))).unwrap();
+    d.on(next(&d));
+    assert_eq!(d.a.ed_text, "draft");
+    d.a.begin_edit(999, "editing", vec![]);
+    channel(Ev::Clipboard(Clip::Text("late".into())));
+    d.on(next(&d));
+    assert_eq!(d.a.ed_text, "editing");
+    d.a.end_edit();
+    d.open(RANDOM, 990..1001);
+    channel(crate::attach::attached("private.txt".into(), vec![1]));
+    d.on(next(&d));
+    assert!(d.a.files.is_empty());
+    d.a.undo_text(false);
+    assert!(d.a.ed_text.is_empty());
+    d.a.open(GENERAL);
+    channel(Ev::Clipboard(Clip::Text(" here".into())));
+    d.on(next(&d));
+    assert_eq!(d.a.ed_text, "draft here");
+}
+
+#[test]
 fn show_more_anchors_the_first_line_and_lasts_for_this_visit() {
     for code in [false, true] {
         let mut d = desk();
