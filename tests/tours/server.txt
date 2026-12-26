@@ -44,6 +44,10 @@ press Admin(*Stickers)
 wait 900
 shot stickers.png
 press PickSticker
+wait 300
+shot sticker-name.png
+type up
+key enter
 wait 900
 press Ask(*title: "Rename sticker 0"
 key ctrl+back

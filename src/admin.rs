@@ -12,6 +12,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 pub(crate) mod access;
+mod expressions;
 pub mod invite;
 
 pub const INVITE: u8 = 0;
@@ -182,7 +183,7 @@ pub struct Admin {
     pub scroll: f32,
     /// Invites, bans or the log, which only exist on the server.
     pub rows: Option<Result<Rows, String>>,
-    /// The webhook a picture is being chosen for.
+    /// The webhook or server a picture is being chosen for.
     pub picking: Id,
     /// What is looked for among members or bans.
     pub q: String,
@@ -200,6 +201,7 @@ impl Page {
 
 pub enum Rows {
     Invites(Vec<Invite>),
+    OwnEmoji(Vec<Id>),
     Bans(Vec<Ban>),
     Log(crate::log::Log),
     People(crate::judge::People),
@@ -392,11 +394,11 @@ impl Data {
             ("Log", Page::Log(0, 0), AUDIT),
         ]
         .into_iter()
-        // Whoever may add stickers has a page for theirs.
+        // Creators may edit their own emoji and stickers.
         .filter(|p| {
             self.can(g, p.2)
                 || p.1 == Page::Members && self.judges(g)
-                || p.1 == Page::Stickers && self.can(g, crate::server::CREATE_EXPRESSIONS)
+                || matches!(p.1, Page::Emoji | Page::Stickers) && self.can(g, crate::server::CREATE_EXPRESSIONS)
         })
         .map(|p| (p.0, p.1))
         .collect()
@@ -585,6 +587,7 @@ impl App {
             Page::Members => return self.fetch_people(guild, false),
             Page::Webhooks(c) => return self.fetch_hooks(guild, c, page),
             Page::Info | Page::Overview => return self.fetch_overview(guild, page),
+            Page::Emoji => return self.own_emoji(guild),
             Page::Stickers => return self.fetch_stickers(guild, page),
             Page::Person(u) => return self.ask_member(guild, u),
             _ => return,
@@ -647,8 +650,11 @@ impl App {
 
     pub fn answer(&mut self) {
         let Some(Popup::Ask(a)) = &self.popup else { return };
-        let mut r = a.req.clone();
         let q = a.q.trim();
+        if let Err(e) = expressions::check_name(a.field, q) {
+            return self.say(e);
+        }
+        let mut r = a.req.clone();
         if a.field == "describe" {
             let (file, text) = (r.path.parse().unwrap_or(0), q.to_string());
             self.popup = None;
@@ -685,29 +691,13 @@ impl App {
             _ if q.is_empty() => return,
             _ => json!(q),
         };
-        r.body[a.field] = v;
+        let field = match a.field {
+            "emoji_name" | "sticker_name" => "name",
+            key => key,
+        };
+        r.body[field] = v;
         self.request(r);
         self.all();
-    }
-
-    pub fn add_emoji(&mut self, file: String, data: Vec<u8>) {
-        let Some(Popup::Admin(Admin { guild, .. })) = &self.popup else { return };
-        let guild = *guild;
-        let stem = file.rsplit_once('.').map_or(file.as_str(), |f| f.0);
-        let mut name: String = stem.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).take(32).collect();
-        while name.len() < 2 {
-            name.push('_');
-        }
-        let image = match data_url(&file, &data) {
-            Ok(i) => i,
-            Err(e) => return self.say(e),
-        };
-        self.request(req(
-            "POST",
-            format!("/guilds/{guild}/emojis"),
-            json!({"name": name, "image": image}),
-            "Emoji added.",
-        ));
     }
 
     // ---- drawing ----
@@ -854,22 +844,7 @@ impl App {
             Page::SystemChannel => self.system_channels(g),
             Page::Stickers => self.sticker_lines(a),
             Page::Log(kind, by) => self.log_page(a, kind, by),
-            Page::Emoji => {
-                let rows = guild.emojis.iter().map(|e| {
-                    let path = format!("/guilds/{g}/emojis/{}", e.id);
-                    let name = ask(
-                        format!("Rename {}", e.name),
-                        &e.name,
-                        "Letters, digits and _",
-                        "name",
-                        req("PATCH", path.clone(), json!({}), ""),
-                    );
-                    let del = sure(format!("Delete {} for everyone", e.name), req("DELETE", path, Value::Null, ""));
-                    let acts = vec![("Rename", name), ("Delete", del)];
-                    Line { text: e.name.clone(), emoji: Some(e.clone()), acts, ..Default::default() }
-                });
-                (String::new(), vec![("Add emoji", Act::PickEmoji)], rows.collect())
-            }
+            Page::Emoji => self.emoji_lines(a, guild),
             Page::Members => self.people_lines(a),
             Page::Bans => self.ban_lines(a),
             Page::Invites => {

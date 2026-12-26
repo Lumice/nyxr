@@ -1344,8 +1344,15 @@ class H(BaseHTTPRequestHandler):
             r.update(b)
             emit("GUILD_ROLE_UPDATE", {"guild_id": g["id"], "role": r})
         elif kind == "emojis":
-            e = next(e for e in g["emojis"] if e["id"] == i)
-            g["emojis"].remove(e) if method == "DELETE" else e.update(b)
+            if method == "GET":
+                return ([{**e, "user": ME} for e in g["emojis"]],)
+            if method == "POST":
+                assert b["image"].startswith("data:image/png;base64,")
+                e = {"id": snow(), "name": b["name"], "animated": False}
+                g["emojis"].append(e)
+            else:
+                e = next(e for e in g["emojis"] if e["id"] == i)
+                g["emojis"].remove(e) if method == "DELETE" else e.update(b)
             emit("GUILD_EMOJIS_UPDATE", {"guild_id": g["id"], "emojis": g["emojis"]})
         elif kind == "members":
             x = next((x for x in g["members"] if x["user"]["id"] == (ME["id"] if i == "@me" else i)), None)

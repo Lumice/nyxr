@@ -266,6 +266,7 @@ pub enum Act {
     Invite(Id),
     Invitation(crate::admin::invite::Do),
     PickEmoji,
+    PickManyEmoji,
     MoreFound,
     /// Opens a channel at one message.
     Goto(Id, Id),
@@ -2655,8 +2656,9 @@ impl App {
                 self.copy(&link);
                 self.done(Ok("Invite link copied."));
             }
-            Ev::NewEmoji(name, data) => self.add_emoji(name, data),
-            Ev::NewPicture("sticker", name, data) => self.add_sticker(&name, &data),
+            Ev::NewEmoji(name, data) => self.upload_expression(&name, &data, false, true),
+            Ev::NewPicture("emoji", name, data) => self.upload_expression(&name, &data, false, false),
+            Ev::NewPicture("sticker", name, data) => self.upload_expression(&name, &data, true, false),
             Ev::NewPicture("webhook", name, data) => self.hook_picked(&name, &data),
             Ev::NewPicture(which, name, data) => self.new_picture(which, &name, &data),
             Ev::Me(r, say) => self.me_came(r, say),
@@ -3595,8 +3597,9 @@ impl App {
             }
             Act::Invite(c) => self.create_invite(c),
             Act::Invitation(action) => self.invitation(action),
-            Act::PickEmoji => self.pick(true, Ev::NewEmoji),
-            Act::PickSticker => self.pick(false, |n, d| Ev::NewPicture("sticker", n, d)),
+            Act::PickEmoji => self.pick_expression(false, false),
+            Act::PickManyEmoji => self.pick_expression(false, true),
+            Act::PickSticker => self.pick_expression(true, false),
             Act::HookCopy(id) => self.hook_copy(id),
             Act::HookPicture(id, choose) => self.hook_picture(id, choose),
             Act::Attach if self.headless => self.pick(true, crate::attach::attached),

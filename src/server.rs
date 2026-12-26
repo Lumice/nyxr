@@ -187,7 +187,7 @@ impl App {
             .iter()
             .map(|s| {
                 let mine = s.user.id == self.d.me.id;
-                let may = self.d.can(g, if mine { CREATE_EXPRESSIONS } else { EXPRESSIONS });
+                let may = self.d.can(g, EXPRESSIONS) || mine && self.d.can(g, CREATE_EXPRESSIONS);
                 let mut acts = Vec::new();
                 if may {
                     let path = format!("/guilds/{g}/stickers/{}", s.id);
@@ -196,7 +196,7 @@ impl App {
                         "tags": s.tags});
                     let edit = || req("PATCH", path.clone(), now.clone(), "");
                     let title = |what: &str| format!("{what} {}", s.name);
-                    acts.push(("Rename", ask(title("Rename"), &s.name, "Sticker name", "name", edit())));
+                    acts.push(("Rename", ask(title("Rename"), &s.name, "Sticker name", "sticker_name", edit())));
                     let about = ask(title("Describe"), &s.description, "Empty for none", "description", edit());
                     acts.push(("Describe", about));
                     let tags = ask(title("Tags of"), &s.tags.join(", "), "Words, with commas", "tags", edit());
@@ -212,23 +212,6 @@ impl App {
             .collect();
         let note = if rows.is_empty() { "There are no stickers.".into() } else { String::new() };
         (note, top, rows)
-    }
-
-    pub fn add_sticker(&mut self, file: &str, data: &[u8]) {
-        let Some(Popup::Admin(Admin { guild, .. })) = &self.popup else { return };
-        let guild = *guild;
-        let stem = file.rsplit_once('.').map_or(file, |f| f.0);
-        let mut name: String = stem.chars().take(30).collect();
-        while name.chars().count() < 2 {
-            name.push('_');
-        }
-        match data_url(file, data) {
-            Ok(image) => {
-                let body = json!({"name": name, "tags": [], "image": image});
-                self.request(req("POST", format!("/guilds/{guild}/stickers"), body, "Sticker added."));
-            }
-            Err(e) => self.say(e),
-        }
     }
 }
 
