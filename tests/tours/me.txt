@@ -122,7 +122,7 @@ press Settings(Privacy
 wait 100
 press Do(*friend_source_flags
 wait 300
-press Do(*restricted_guilds
+press GuildDms*bots: false*allow: false
 wait 300
 shot me-privacy.png
 check privacy

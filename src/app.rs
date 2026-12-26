@@ -256,6 +256,12 @@ pub enum Act {
     Do(Box<Req>),
     /// Asks before doing it, saying what it is.
     Sure(String, Box<Req>),
+    RevokeApp(Id, bool),
+    GuildDms {
+        guild: Id,
+        bots: bool,
+        allow: bool,
+    },
     Ask(Box<Ask>),
     Answer,
     EditNote(Id),
@@ -1004,6 +1010,7 @@ pub struct App {
     pub binding: Option<crate::keys::Cmd>,
     /// Where the account is signed in, as last asked.
     pub devices: Option<Result<Vec<crate::devices::Device>, String>>,
+    pub grants: Option<Result<Vec<me::apps::Grant>, String>>,
     pub people: Option<People>,
     pub search: Option<Search>,
     /// The open forum, kept while one of its posts is open.
@@ -1259,6 +1266,7 @@ impl App {
             people: None,
             binding: None,
             devices: None,
+            grants: None,
             search: None,
             forum: None,
             sel: None,
@@ -2514,6 +2522,7 @@ impl App {
             Ev::GuildProps { id, props } => {
                 let large = props.large();
                 if let Some(g) = self.d.guilds.iter_mut().find(|g| g.id == id) {
+                    g.member_dms_disabled = props.member_dms_disabled().unwrap_or(g.member_dms_disabled);
                     (g.name, g.icon) = (props.name, props.icon);
                     if props.owner_id != 0 {
                         g.owner = props.owner_id;
@@ -2649,6 +2658,12 @@ impl App {
             Ev::MemberList(e) => self.people_came(*e),
             Ev::Counts(c) => self.people_counted(c),
             Ev::Done(r) => self.done(r),
+            Ev::Apps(r) => {
+                if matches!(self.popup, Some(Popup::Settings { page: me::Page::Apps, .. })) {
+                    self.grants = Some(r);
+                    self.all();
+                }
+            }
             Ev::SignedIn(r) => {
                 self.devices = Some(r);
                 self.all();
@@ -2845,6 +2860,7 @@ impl App {
             id: g.id,
             owner: g.properties.owner_id,
             nsfw: g.properties.nsfw.unwrap_or_default(),
+            member_dms_disabled: g.properties.member_dms_disabled().unwrap_or_default(),
             name: g.properties.name,
             icon: g.properties.icon,
             roles: g.roles.into_iter().map(|r| (r.id, r)).collect(),
@@ -3604,6 +3620,8 @@ impl App {
             Act::Switcher => self.popup = Some(Popup::Switcher { q: String::new(), sel: 0 }),
             Act::Close => self.close(),
             Act::Do(r) => self.request(*r),
+            Act::GuildDms { guild, bots, allow } => self.guild_dms(guild, bots, allow),
+            Act::RevokeApp(id, confirmed) => self.revoke_app(id, confirmed),
             Act::Sure(what, r) => {
                 let (x, y) = self.mouse;
                 let items = vec![(what, Act::Do(r)), ("Cancel".into(), Act::Close)];
@@ -3867,6 +3885,9 @@ impl App {
     fn close(&mut self) {
         if self.leave_maker() {
             return;
+        }
+        if matches!(self.popup, Some(Popup::Settings { page: me::Page::Apps, .. })) {
+            self.grants = None;
         }
         if let Some(Popup::Picker { .. }) = self.popup.take() {
             // The grids hold hundreds of glyphs and previews.

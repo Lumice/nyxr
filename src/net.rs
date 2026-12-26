@@ -219,6 +219,7 @@ pub enum Ev {
     NewPicture(&'static str, String, Vec<u8>),
     /// Where the account is signed in.
     SignedIn(Res<Vec<crate::devices::Device>>),
+    Apps(Res<Vec<crate::me::apps::Grant>>),
     /// The own profile in a server, and what to say about it.
     MineHere(Id, Res<Box<crate::here::Mine>>, &'static str),
     HereSaved(Id, Res<&'static str>),
@@ -1161,8 +1162,7 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
         icon: Option<String>,
         default_message_notifications: Option<i32>,
         nsfw: Option<bool>,
-        #[serde(deserialize_with = "nul")]
-        features: Vec<String>,
+        features: Option<Vec<String>>,
     }
     let ev = match name {
         "READY" => p::<Ready>(d).filter(|r| r.user.id != 0 && !r.session_id.is_empty()).map(|mut r| {

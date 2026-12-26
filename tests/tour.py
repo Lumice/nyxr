@@ -19,6 +19,12 @@ EXPECT = {
                  r'POST /channels/\d+/messages .*"content": "bring the key"', r'log where private: Juniper', r'log composer invalid: "/msg @not-a-person a private note"'],
     "bookmarks": [r'POST /users/@me/saved-messages .*"channel_id": "\d+", "message_id": "\d+"', r'GET /users/@me/favorites .*"cursor": "next\+page"',
                   r'log where bookmarked: general', r'DELETE /users/@me/saved-messages/\d+ ', r'DELETE /users/@me/favorites/\d+ '],
+    "privacy": [r'PATCH /users/@me/settings \{"group_dm_add_permission_flags": 16\}', r'PATCH /users/@me/settings \{"bot_restricted_guilds": \["\d+"\]\}',
+                r'PATCH /users/@me/settings \{"restricted_guilds": \["\d+"\]\}', r'PATCH /users/@me/settings \{"bot_restricted_guilds": \[\]\}',
+                r'PATCH /users/@me/settings \{"restricted_guilds": \[\]\}'],
+    "authorized-apps": [r'GET /oauth2/@me/authorizations .*"remaining": 2', r'POST /oauth2/@me/authorizations/revoke \{"application_ids": \["42"\]\}',
+                        r'GET /oauth2/@me/authorizations .*"remaining": 1', r'POST /oauth2/@me/authorizations/revoke \{"application_ids": \["43"\]\}',
+                        r'GET /oauth2/@me/authorizations .*"remaining": 0'],
     "age": [r'PATCH /channels/\d+ .*"nsfw_override": true', r'log where accepted: general', r'PATCH /channels/\d+ .*"nsfw_override": null'],
     "status": [r'PATCH /users/@me/settings .*"status": "dnd", "status_resets_at": "20.*"status_resets_to": "online"',
                r'PATCH /users/@me/settings .*"emoji_id": "5004".*"expires_at": "20.*"text": "watching"',
@@ -344,6 +350,11 @@ def run(tour, binary, out, verbose=False, server_args=()):
     sent += re.findall("^(?:copied |opened |log ).*", p.stdout, re.M)
     bad += [f"no request like {e}" for e in EXPECT.get(tour.stem, []) if not any(re.search(e, s) for s in sent)]
     bad += [f"must not be sent: {s}" for s in sent if any(re.search(n, s) for n in NEVER)]
+    if tour.stem == "authorized-apps":
+        if sum(s.startswith("POST /oauth2/@me/authorizations/revoke ") for s in sent) != 2:
+            bad.append("a cancelled revocation was submitted")
+        if sum(s.startswith("GET /oauth2/@me/authorizations ") for s in sent) != 3:
+            bad.append("unexpected app lookup, including while streaming")
     if tour.stem == "commands" and any('"content": "/msg' in s or "/bans/" in s for s in sent):
         bad.append("a private command went to chat or a cancelled ban was submitted")
     if tour.stem == "older" and sum(s.startswith("POST /search/messages ") and '"content": "weather"' in s for s in sent) != 2:

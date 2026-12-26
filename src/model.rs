@@ -309,13 +309,15 @@ pub struct GuildProps {
     pub owner_id: Id,
     /// 0 for all messages, 1 for only mentions.
     pub default_message_notifications: Option<i32>,
-    #[serde(deserialize_with = "nul")]
-    pub features: Vec<String>,
+    pub features: Option<Vec<String>>,
 }
 impl GuildProps {
     /// Servers that notify only for mentions, whatever they chose.
     pub fn large(&self) -> bool {
-        self.features.iter().any(|f| f == "LARGE_GUILD_OVERRIDE" || f == "VERY_LARGE_GUILD")
+        self.features.iter().flatten().any(|f| f == "LARGE_GUILD_OVERRIDE" || f == "VERY_LARGE_GUILD")
+    }
+    pub fn member_dms_disabled(&self) -> Option<bool> {
+        self.features.as_ref().map(|v| v.iter().any(|f| f == "MEMBER_DMS_DISABLED"))
     }
 }
 
@@ -610,6 +612,10 @@ pub struct Settings {
     /// Servers whose members can't start a direct message.
     #[serde(deserialize_with = "ids")]
     pub restricted_guilds: Vec<Id>,
+    #[serde(deserialize_with = "ids")]
+    pub bot_restricted_guilds: Vec<Id>,
+    #[serde(deserialize_with = "crate::reply::flags")]
+    pub group_dm_add_permission_flags: Option<u8>,
     /// Sites that open without a question.
     #[serde(deserialize_with = "nul")]
     pub trusted_domains: Vec<String>,
@@ -1090,6 +1096,7 @@ pub struct ThreadPerson {
 
 #[derive(Default)]
 pub struct Guild {
+    pub member_dms_disabled: bool,
     pub nsfw: bool,
     pub id: Id,
     pub owner: Id,
