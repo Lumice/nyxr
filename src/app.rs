@@ -2771,6 +2771,11 @@ impl App {
             Ev::Misplaced(old, e) => self.misplaced(old, e),
             Ev::Preview { id, got, large } => self.previewed(id, got, large),
             Ev::Notice(n) => self.clicked_notice(n),
+            Ev::Launch(link) => {
+                if !link.is_empty() && self.screen == Screen::Main {
+                    self.follow_link(&link);
+                }
+            }
         }
     }
 

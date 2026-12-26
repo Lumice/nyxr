@@ -1197,3 +1197,14 @@ fn notice_marks_read_without_opening_or_clearing_newer_messages() {
     assert_eq!(d.a.d.read_to(RANDOM), 1002);
     assert_eq!(d.a.chan, GENERAL);
 }
+
+#[test]
+fn desktop_launch_follows_the_link_or_only_raises_the_window() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.on(Ev::Launch(String::new()));
+    assert_eq!(d.a.chan, GENERAL);
+    d.on(Ev::Launch(format!("fluxer://channels/{TEA}/{RANDOM}/984")));
+    assert_eq!(d.a.chan, RANDOM);
+    assert_eq!(d.a.flash.map(|f| f.0), Some(984));
+}

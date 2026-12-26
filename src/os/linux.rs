@@ -171,7 +171,13 @@ pub fn dress(a: winit::window::WindowAttributes) -> winit::window::WindowAttribu
 }
 /// Brings the window to the front.
 pub fn raise(w: &winit::window::Window) {
-    w.focus_window();
+    if w.is_minimized().is_none() {
+        // Wayland lets the compositor decide whether to switch focus.
+        w.request_user_attention(Some(winit::window::UserAttentionType::Informational));
+    } else {
+        w.set_minimized(false);
+        w.focus_window();
+    }
 }
 
 // ---- fonts ----

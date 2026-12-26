@@ -50,6 +50,7 @@ struct Win {
     app: App,
     placement: placement::Placement,
     notice: Option<crate::notify::Notice>,
+    link: String,
     win: Option<(Rc<Window>, Surface)>,
     mods: ModifiersState,
     /// Damage of the previous frame, for buffers that are two frames old.
@@ -71,14 +72,21 @@ struct Win {
     dnd: Option<crate::dnd::Dnd>,
 }
 
-pub fn run() {
-    let cfg = Config::load();
+pub fn run(link: String) {
     let Ok(el) = EventLoop::<Ev>::with_user_event().build() else {
         crate::os::complain("No display to open a window on.");
         std::process::exit(1);
     };
     let proxy = el.create_proxy();
-    let net = Net::opening(cfg.instance.clone(), Arc::new(move |e| drop(proxy.send_event(e))));
+    let tx: crate::net::Tx = Arc::new(move |e| drop(proxy.send_event(e)));
+    let _instance = match crate::os::instance::start(tx.clone(), &link) {
+        Ok(None) => return,
+        Ok(first) => first,
+        Err(e) if e.kind() == std::io::ErrorKind::TimedOut => return crate::os::complain(&e.to_string()),
+        Err(_) => None,
+    };
+    let cfg = Config::load();
+    let net = Net::opening(cfg.instance.clone(), tx);
     crate::net::spawn("prune", crate::images::prune_disk);
     crate::os::hear_clicks(net.tx.clone());
     let mut app = App::new(net, cfg, 1.0);
@@ -87,6 +95,7 @@ pub fn run() {
         app,
         placement: placement::Placement::load(),
         notice: None,
+        link,
         win: None,
         mods: ModifiersState::empty(),
         last: Rect::default(),
@@ -233,21 +242,33 @@ impl ApplicationHandler<Ev> for Win {
     }
 
     fn user_event(&mut self, _: &ActiveEventLoop, e: Ev) {
-        if let Ev::Notice(n) = &e {
-            if !n.read {
-                if let Some((w, _)) = &self.win {
-                    crate::os::raise(w);
-                }
+        if matches!(&e, Ev::Launch(_) | Ev::Notice(crate::notify::Notice { read: false, .. })) {
+            if let Some((w, _)) = &self.win {
+                crate::os::raise(w);
             }
-            if self.app.d.me.id == 0 {
-                // On macOS the notification can start the app before READY.
-                self.notice = Some(*n);
-                return;
+        }
+        // A notification or a launch from another program can precede READY.
+        if self.app.screen != crate::app::Screen::Main {
+            match e {
+                Ev::Notice(n) => {
+                    self.notice = Some(n);
+                    return;
+                }
+                Ev::Launch(link) => {
+                    if !link.is_empty() {
+                        self.link = link;
+                    }
+                    return;
+                }
+                _ => {}
             }
         }
         let ready = matches!(e, Ev::Ready(_));
         self.app.on_ev(e);
         if ready {
+            if !self.link.is_empty() {
+                self.app.follow_link(&std::mem::take(&mut self.link));
+            }
             if let Some(n) = self.notice.take() {
                 self.app.clicked_notice(n);
             }

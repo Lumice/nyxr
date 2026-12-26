@@ -2,7 +2,8 @@
 Type=Application
 Name=nyxr
 Comment=Small native Fluxer client
-Exec=nyxr
+Exec=nyxr %u
+MimeType=x-scheme-handler/fluxer;
 Icon=nyxr
 Categories=Network;Chat;
 StartupWMClass=nyxr

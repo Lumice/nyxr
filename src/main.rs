@@ -178,10 +178,14 @@ fn main() {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        None => window::run(),
+        None => window::run(String::new()),
+        Some(url) if args.len() == 1 && os::instance::link(url) => window::run(url.into()),
         Some("--script") if args.len() == 2 => script::run(&args[1]),
         Some("--formats") => println!("{}", voice::look().iter().map(|c| c.name()).collect::<Vec<_>>().join(" ")),
         Some("--version") => println!("nyxr {}", env!("CARGO_PKG_VERSION")),
-        _ => println!("Usage: nyxr [--version]\n\nSettings and themes live in {}", config_dir().display()),
+        _ => println!(
+            "Usage: nyxr [--version | fluxer://channels/...]\n\nSettings and themes live in {}",
+            config_dir().display()
+        ),
     }
 }

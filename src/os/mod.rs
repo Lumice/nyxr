@@ -2,6 +2,7 @@
 //! rest of nyxr doesn't ask where it runs.
 
 mod badge;
+pub mod instance;
 pub use badge::Badge;
 
 #[cfg(unix)]
