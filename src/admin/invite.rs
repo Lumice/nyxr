@@ -34,6 +34,7 @@ pub struct Form {
 impl Data {
     fn invites_allowed(&self, id: Id) -> bool {
         self.channels.get(&id).is_some_and(|c| matches!(c.kind, 0 | 2 | 5 | 13 | 15 | 16))
+            && self.gate(id).is_none()
             && self.powers_in(id).is_some_and(|p| p & (1 << INVITE) != 0 && p & (1 << 10) != 0)
             && self.quiet_until(id) == 0
     }
@@ -57,7 +58,7 @@ impl crate::net::Http {
 
 impl App {
     pub fn invite_channel(&self, guild: Id) -> Option<Id> {
-        let rows = crate::view::guild_rows(&self.d, guild, &Default::default(), self.chan);
+        let rows = self.d.sidebar_rows(guild, &Default::default(), self.chan, 0);
         rows.into_iter()
             .filter(|&id| self.d.invites_allowed(id))
             .min_by_key(|&id| (id != self.chan, self.d.channels[&id].is_voice()))
@@ -210,6 +211,9 @@ mod tests {
         assert!(!d.invites_allowed(3));
         d.channels.get_mut(&3).unwrap().permission_overwrites[0].allow |= 1;
         assert!(d.invites_allowed(3));
+        d.channels.get_mut(&3).unwrap().nsfw_override = Some(true);
+        assert!(!d.invites_allowed(3));
+        d.channels.get_mut(&3).unwrap().nsfw_override = None;
         d.channels.get_mut(&3).unwrap().kind = 4;
         assert!(!d.invites_allowed(3));
     }
