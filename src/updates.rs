@@ -93,10 +93,6 @@ impl Updates {
                 let _ = fs::write(file, VERSION);
             }
             u.since = previous.filter(|v| matches!((number(v), number(VERSION)), (Some(old), Some(now)) if old < now));
-            #[cfg(windows)]
-            if let Ok(path) = std::env::current_exe() {
-                let _ = fs::remove_file(backup(&path));
-            }
         }
         u
     }
@@ -326,12 +322,18 @@ fn install(path: &Path, version: &str, download: impl FnOnce(&mut dyn Write) -> 
 
 #[cfg(unix)]
 fn replace(tmp: &Path, path: &Path) -> io::Result<()> {
-    fs::rename(tmp, path)
+    // Keep the installed name in place until the atomic rename. On file
+    // systems without hard links, leave installation to the user.
+    let old = tmp.with_added_extension("old");
+    fs::hard_link(path, &old)?;
+    let result = fs::rename(&old, backup(path)).and_then(|_| fs::rename(tmp, path));
+    // rename is a no-op if a previous attempt left two links to the same file.
+    let _ = fs::remove_file(old);
+    result
 }
 
-#[cfg(any(windows, test))]
 fn backup(path: &Path) -> PathBuf {
-    path.with_added_extension("nyxr-old.exe")
+    path.with_added_extension(if cfg!(windows) { "nyxr-old.exe" } else { "nyxr-old" })
 }
 
 // Don't exit the process between the two renames.
@@ -354,7 +356,7 @@ fn replace(tmp: &Path, path: &Path) -> io::Result<()> {
 
 #[cfg(any(windows, test))]
 fn move_aside(tmp: &Path, path: &Path, rename: fn(&Path, &Path) -> io::Result<()>) -> io::Result<()> {
-    let old = backup(path);
+    let old = tmp.with_added_extension("old.exe");
     rename(path, &old)?;
     if let Err(e) = rename(tmp, path) {
         if rename(&old, path).is_err() && !path.try_exists()? {
@@ -362,6 +364,9 @@ fn move_aside(tmp: &Path, path: &Path, rename: fn(&Path, &Path) -> io::Result<()
         }
         return Err(e);
     }
+    // Rotate only after both renames succeed. If the previous backup is
+    // still in use, the working copy remains beside the update instead.
+    let _ = fs::rename(old, backup(path));
     Ok(())
 }
 
@@ -534,6 +539,29 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
+    #[test]
+    fn consecutive_updates_keep_the_last_working_program() {
+        let dir = std::env::temp_dir().join(format!("nyxr-backup-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("nyxr.exe");
+        let tmp = dir.join("download");
+        fs::write(&path, "first").unwrap();
+        for (old, new) in [("first", "second"), ("second", "third")] {
+            fs::write(&tmp, new).unwrap();
+            move_aside(&tmp, &path, |a, b| {
+                if b.try_exists()? {
+                    return Err(io::ErrorKind::AlreadyExists.into());
+                }
+                fs::rename(a, b)
+            })
+            .unwrap();
+            assert_eq!(fs::read_to_string(backup(&path)).unwrap(), old);
+            assert_eq!(fs::read_to_string(&path).unwrap(), new);
+        }
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_read_only_folder_never_starts_the_download() {
@@ -576,6 +604,7 @@ mod tests {
         }
         assert!(try_it("#!/bin/sh\nif [ \"$1\" = --version ]; then echo nyxr 1.2.3; else echo running; fi").unwrap());
         assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o751);
+        assert!(runs(&backup(&path), VERSION));
         let started = Command::new(&path).output().unwrap();
         fs::remove_dir_all(dir).unwrap();
         assert!(started.status.success());
