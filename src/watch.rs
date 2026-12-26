@@ -268,7 +268,7 @@ impl App {
     /// Ends it when the screen is no longer shared, or we are no longer there.
     pub fn check_watch(&mut self) {
         let Some(w) = &self.watch else { return };
-        if !w.tiles.iter().any(|t| t.camera) {
+        if !w.grid && !w.tiles.iter().any(|t| t.camera) {
             if self
                 .d
                 .voices
