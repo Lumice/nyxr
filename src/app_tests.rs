@@ -151,6 +151,23 @@ fn late_pastes_and_files_do_not_follow_focus() {
 }
 
 #[test]
+fn finishing_a_forum_upload_keeps_files_renamed_in_the_meantime() {
+    let mut d = desk();
+    d.a.open(FORUM);
+    d.a.write_post(true);
+    d.a.typed("Trail");
+    d.a.add_file("old.txt".into(), crate::upload::Source::Memory(Arc::new(vec![1])));
+    d.a.submit_post();
+    assert!(d.a.posting.contains_key(&FORUM));
+    d.a.rename_file(d.a.files[0].id, "new.txt".into());
+    let post = Channel { id: 501, parent_id: FORUM, guild_id: TEA, kind: 11, ..Default::default() };
+    d.a.posted(FORUM, Ok(Box::new(post)));
+    assert_eq!(d.a.chan, FORUM);
+    assert_eq!(d.a.files[0].name, "new.txt");
+    assert!(d.a.d.channels.contains_key(&501));
+}
+
+#[test]
 fn show_more_anchors_the_first_line_and_lasts_for_this_visit() {
     for code in [false, true] {
         let mut d = desk();

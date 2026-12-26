@@ -65,7 +65,7 @@ pub struct Sending {
     title: String,
     tags: Vec<Id>,
     text: String,
-    files: Vec<(u64, bool, String)>,
+    files: Vec<(u64, String, bool, String)>,
 }
 
 impl Drop for Sending {
@@ -827,7 +827,7 @@ impl App {
                 title: f.title.clone(),
                 tags: f.picked.clone(),
                 text,
-                files: self.files.iter().map(|f| (f.id, f.spoiler, f.about.clone())).collect(),
+                files: self.files.iter().map(|f| (f.id, f.name.clone(), f.spoiler, f.about.clone())).collect(),
             },
         );
         let tx = self.net.tx.clone();
@@ -871,10 +871,9 @@ impl App {
                 let same = |text: &str, files: &[crate::attach::Waiting]| {
                     text == sent.text
                         && files.len() == sent.files.len()
-                        && files
-                            .iter()
-                            .zip(&sent.files)
-                            .all(|(f, (id, spoiler, about))| f.id == *id && f.spoiler == *spoiler && f.about == *about)
+                        && files.iter().zip(&sent.files).all(|(f, (id, name, spoiler, about))| {
+                            f.id == *id && f.name == *name && f.spoiler == *spoiler && f.about == *about
+                        })
                 };
                 let unchanged = if self.chan == forum {
                     same(&self.ed_string(), &self.files)
