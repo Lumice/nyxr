@@ -629,6 +629,26 @@ fn volume_label_clears_the_track_in_a_short_menu() {
 }
 
 #[test]
+fn profile_tabs_fit_above_the_buttons_at_high_scale() {
+    let mut d = desk();
+    d.a.resize(800, 600, 1.5);
+    let profile = from(json!({"mutual_guilds": [{"id": TEA}], "mutual_friends": [{"id": ME}]}));
+    d.a.popup = Some(Popup::Profile(Sheet {
+        user: MIRA,
+        at: (0, 0),
+        full: true,
+        tab: 0,
+        scroll: 0.0,
+        data: Some(Ok(Box::new(profile))),
+    }));
+    d.paint();
+    for tab in [1, 2] {
+        let hit = d.a.hits.iter().find(|h| matches!(h.act, Act::ProfileTab(n) if n == tab)).unwrap();
+        assert_eq!(hit.r.h, d.a.px(30.0));
+    }
+}
+
+#[test]
 fn menu_keeps_deletion_below_copy_and_report() {
     let mut d = desk();
     let items = vec![

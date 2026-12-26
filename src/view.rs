@@ -3158,7 +3158,13 @@ impl App {
         let rad = self.px(t.shape.radius as f32);
         let mut out: Vec<Part> = Vec::new();
         let edge = self.px(3.0);
-        let bh = if s.full { (w * 2 / 5).min(self.px(230.0)) } else { self.px(96.0) };
+        // Leave the name, tabs and first lines in view on a short screen.
+        let bh = if s.full {
+            let room = (self.size.1 - self.px(300.0)).clamp(self.px(84.0), self.px(230.0));
+            (w * 2 / 5).min(room)
+        } else {
+            self.px(96.0)
+        };
         let accent = own.accent_color.or(base.accent_color).map_or(c.accent, |a| 0xff00_0000 | a);
         let strip = Rect::new(edge, edge, w - 2 * edge, bh);
         // On the card, the picture leads to the page; there, it opens large.
@@ -3188,7 +3194,7 @@ impl App {
             let act = name.is_none().then(|| open(url, 1500, 600));
             out.push(Part { r: strip, k: Pk::Pic(req, rad), act });
         }
-        let av = self.px(if s.full { 120.0 } else { 76.0 });
+        let av = if s.full { bh.clamp(self.px(76.0), self.px(120.0)) } else { self.px(76.0) };
         let ar = Rect::new(ix, bh - av / 2, av, av);
         let ring = self.px(4.0);
         let arad = (av + 2 * ring) * self.round() / 100;
@@ -3209,7 +3215,7 @@ impl App {
         let col = self.d.guild(guild).and_then(|g| g.color_of(user)).map(|r| t.readable(r)).unwrap_or(c.bright);
         let name = name.map(|n| n.0).unwrap_or_else(|| self.d.user_name(user, guild));
         let (face, nh) = if s.full { (Face::Big, self.px(36.0)) } else { (Face::Name, line) };
-        let nw = self.tw(&name, face).min(iw - self.px(60.0));
+        let nw = self.tw(&name, face).min(if known.bot { iw - self.px(60.0) } else { iw });
         out.push(Part { r: Rect::new(ix, y, nw + 1, nh), k: Pk::Label(name, face, col), act: None });
         if known.bot {
             self.tag(&mut out, "BOT", ix + nw + self.px(8.0), y + nh / 2);
