@@ -1209,7 +1209,7 @@ impl App {
             run(whose, BOLD),
             run(" poll ".into(), 0),
             run(result_field(m, "poll_question_text").into(), BOLD),
-            run(format!(" has closed.  {}", crate::clock(unix_secs(m.id))), 0),
+            run(format!(" has closed.  {}", self.cfg.display.clock(unix_secs(m.id))), 0),
         ];
         let text = self.rich(&runs, t.fonts.size * 0.95, c.muted, w, guild, false);
         let (tw, h) = (text.w, text.h);

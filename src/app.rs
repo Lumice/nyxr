@@ -702,6 +702,7 @@ impl Data {
 
 #[derive(Default)]
 pub struct Config {
+    pub display: crate::view::display::Display,
     pub theme: String,
     pub instance: String,
     pub last: Id,
@@ -777,6 +778,7 @@ impl Config {
         let on = |k: &str| t.get(k).and_then(|v| v.as_bool()).unwrap_or(true);
         let loud = |k: &str| t.get(k).and_then(|v| v.as_integer()).unwrap_or(100).clamp(0, 200) as i32;
         Config {
+            display: crate::view::display::Display::load(&t),
             sizes: SIZES.map(|s| size(s.1)),
             people: on("people"),
             animate: on("animate"),
@@ -829,6 +831,7 @@ impl Config {
 
     pub fn save(&self) {
         let mut t = toml::Table::new();
+        self.display.save(&mut t);
         t.insert("theme".into(), self.theme.clone().into());
         t.insert("instance".into(), self.instance.clone().into());
         t.insert("last_channel".into(), self.last.to_string().into());

@@ -20,6 +20,7 @@ pub enum Page {
     Profile,
     Status,
     Look,
+    Chat,
     Alerts,
     Voice,
     Keys,
@@ -30,10 +31,11 @@ pub enum Page {
     Here(Id),
 }
 
-const PAGES: [(&str, Page); 9] = [
+const PAGES: [(&str, Page); 10] = [
     ("Profile", Page::Profile),
     ("Status", Page::Status),
     ("Look", Page::Look),
+    ("Chat", Page::Chat),
     ("Notifications", Page::Alerts),
     ("Voice", Page::Voice),
     ("Keys", Page::Keys),
@@ -45,6 +47,7 @@ const PAGES: [(&str, Page); 9] = [
 /// Switches that only matter on this computer.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Flip {
+    Chat(crate::view::display::Change),
     Animate,
     Notify,
     Preview,
@@ -350,6 +353,11 @@ impl App {
 
     pub fn flip(&mut self, f: Flip) {
         match f {
+            Flip::Chat(change) => {
+                self.cfg.display.change(change);
+                self.sel = None;
+                self.lay.clear();
+            }
             Flip::Animate => {
                 self.cfg.animate = !self.cfg.animate;
                 self.imgs.clear();
@@ -465,6 +473,7 @@ impl App {
         let mut note = String::new();
         match page {
             Page::Profile | Page::Here(_) => {}
+            Page::Chat => return self.cfg.display.listing(self.size.0 < self.px(500.0)),
             Page::Keys => return self.key_lines(),
             Page::Status => v = self.status_lines(),
             Page::Look => {
@@ -676,6 +685,7 @@ impl App {
         let tabs = PAGES.iter().map(|&(s, p)| (s, Act::Settings(p), on(p))).collect();
         let area = self.shell(cv, "Settings", tabs);
         if !matches!(page, Page::Profile | Page::Here(_)) {
+            let area = if page == Page::Chat { self.chat_sample(cv, area) } else { area };
             let list = self.listing(page);
             return self.rows_view(cv, area, list, scroll);
         }

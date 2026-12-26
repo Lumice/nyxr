@@ -1,0 +1,179 @@
+//! Local chat preferences and a sample drawn like the messages behind Settings.
+use super::*;
+use crate::admin::{Line, Listing};
+use crate::me::Flip;
+
+pub(super) const SAMPLE: u8 = 8;
+const GAPS: [i32; 6] = [0, 4, 8, 12, 16, 24];
+
+pub struct Display {
+    pub compact: bool,
+    gaps: [usize; 2],
+    twelve: bool,
+    seconds: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Change {
+    Compact(bool),
+    Gap(usize),
+    Twelve(bool),
+    Seconds,
+}
+
+impl Default for Display {
+    fn default() -> Self {
+        Self::load(&toml::Table::new())
+    }
+}
+
+impl Display {
+    pub fn load(t: &toml::Table) -> Self {
+        let on = |key: &str| t.get(key).and_then(|v| v.as_bool()).unwrap_or(false);
+        let gap = |key: &str, default| {
+            let px = t.get(key).and_then(|v| v.as_integer());
+            GAPS.iter().position(|&n| Some(i64::from(n)) == px).unwrap_or(default)
+        };
+        Self {
+            compact: on("compact"),
+            gaps: [gap("message_gap", 3), gap("compact_gap", 0)],
+            twelve: on("twelve_hour"),
+            seconds: on("show_seconds"),
+        }
+    }
+
+    pub fn save(&self, t: &mut toml::Table) {
+        t.insert("compact".into(), self.compact.into());
+        t.insert("message_gap".into(), GAPS[self.gaps[0]].into());
+        t.insert("compact_gap".into(), GAPS[self.gaps[1]].into());
+        t.insert("twelve_hour".into(), self.twelve.into());
+        t.insert("show_seconds".into(), self.seconds.into());
+    }
+
+    pub fn change(&mut self, change: Change) {
+        match change {
+            Change::Compact(v) => self.compact = v,
+            Change::Gap(i) => self.gaps[self.compact as usize] = i,
+            Change::Twelve(v) => self.twelve = v,
+            Change::Seconds => self.seconds = !self.seconds,
+        }
+    }
+
+    pub fn gap(&self) -> f32 {
+        GAPS[self.gaps[self.compact as usize]] as f32
+    }
+
+    pub fn clock(&self, secs: i64) -> String {
+        let (_, hour, minute, ..) = crate::local(secs);
+        self.time(hour, minute, secs.rem_euclid(60))
+    }
+
+    pub(super) fn time(&self, hour: i32, minute: i32, second: i64) -> String {
+        let mut s = if self.twelve {
+            format!("{}:{minute:02}", (hour + 11) % 12 + 1)
+        } else {
+            format!("{hour:02}:{minute:02}")
+        };
+        if self.seconds {
+            use std::fmt::Write;
+            let _ = write!(s, ":{second:02}");
+        }
+        if self.twelve {
+            s.push_str(if hour >= 12 { " PM" } else { " AM" });
+        }
+        s
+    }
+
+    pub fn listing(&self, narrow: bool) -> Listing {
+        use Change::*;
+        let act = |change| Act::Flip(Flip::Chat(change));
+        let choice = |text: &str, chosen: usize, options: Vec<(&'static str, Change)>| {
+            if narrow {
+                let value = options[chosen].0;
+                let items = options.into_iter().map(|(s, a)| (s.to_string(), act(a))).collect();
+                return Line { text: text.into(), acts: vec![(value, Act::More(items))], ..Default::default() };
+            }
+            Line {
+                text: text.into(),
+                acts: options.into_iter().map(|(s, a)| (s, act(a))).collect(),
+                chosen: Some(chosen),
+                ..Default::default()
+            }
+        };
+        let gaps = ["0", "4", "8", "12", "16", "24"].into_iter().enumerate().map(|(i, s)| (s, Gap(i))).collect();
+        let rows = vec![
+            choice(
+                "Messages",
+                self.compact as usize,
+                vec![("Comfortable", Compact(false)), ("Compact", Compact(true))],
+            ),
+            choice(
+                if narrow { "Gap (px)" } else { "Space between groups (px)" },
+                self.gaps[self.compact as usize],
+                gaps,
+            ),
+            choice("Time", self.twelve as usize, vec![("24 hour", Twelve(false)), ("12 hour", Twelve(true))]),
+            Line {
+                text: "Show seconds".into(),
+                on: Some(self.seconds),
+                main: Some(act(Seconds)),
+                ..Default::default()
+            },
+        ];
+        (String::new(), vec![], rows)
+    }
+}
+
+impl App {
+    /// Keep the controls still when the messages get shorter.
+    pub fn chat_sample(&mut self, cv: &mut Canvas, area: Rect) -> Rect {
+        let h = self.px(144.0 * self.cfg.size(Sz::Text).max(1.0));
+        if area.h < h + self.px(160.0) || area.w < self.px(320.0) {
+            return area;
+        }
+        let r = Rect { h, ..area };
+        let old = cv.push_clip(r);
+        cv.rrect(r, self.px(self.theme.shape.radius as f32), self.theme.colors.bg);
+        let mut y = r.y + self.px(if self.cfg.display.compact { 24.0 } else { 4.0 });
+        let hits = self.hits.len();
+        for (name, content) in [("Mira", "Tea in the garden?"), ("Robin", "I'll bring the cups.")] {
+            let m = Message {
+                author: User { username: name.into(), ..Default::default() },
+                content: content.into(),
+                ..Default::default()
+            };
+            let lay = self.lay_message(&m, HEAD | SAMPLE, r.w);
+            self.parts_view(cv, &lay.parts, (r.x, y), r, 0, 0);
+            y += lay.h;
+        }
+        self.hits.truncate(hits);
+        cv.clip = old;
+        Rect { y: r.bottom(), h: area.h - h, ..area }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chat_clock_and_spacing_round_trip() {
+        let mut d = Display::load(&toml::Table::new());
+        assert_eq!(d.time(0, 3, 5), "00:03");
+        assert_eq!(d.gap(), 12.0);
+        d.change(Change::Compact(true));
+        assert_eq!(d.gap(), 0.0);
+        d.change(Change::Gap(2));
+        d.change(Change::Twelve(true));
+        d.change(Change::Seconds);
+        let mut t = toml::Table::new();
+        d.save(&mut t);
+        let mut d = Display::load(&t);
+        assert_eq!(d.time(0, 3, 5), "12:03:05 AM");
+        assert_eq!(d.time(12, 0, 0), "12:00:00 PM");
+        assert_eq!(d.time(23, 59, 59), "11:59:59 PM");
+        assert_eq!(d.gap(), 8.0);
+        d.change(Change::Compact(false));
+        assert_eq!(d.gap(), 12.0);
+    }
+}

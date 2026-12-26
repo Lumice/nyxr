@@ -848,6 +848,9 @@ fn reply_mentions_follow_the_recipient_and_stay_with_the_draft() {
 #[path = "network_tests.rs"]
 mod network;
 
+#[path = "display_tests.rs"]
+mod display;
+
 #[path = "looks_tests.rs"]
 mod looks;
 

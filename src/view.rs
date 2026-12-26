@@ -22,6 +22,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+pub mod display;
 mod topic;
 
 /// A folder's square in the server list, or the mark beside a server in an
@@ -48,8 +49,6 @@ pub(crate) const EDGE: f32 = 16.0;
 pub(crate) const TEXT: f32 = 64.0;
 /// How tall the line between days is.
 const DAY_LINE: f32 = 28.0;
-/// The room above a message that shows who wrote it.
-const HEAD_GAP: f32 = 12.0;
 
 const HEAD: u8 = 1;
 const DAY: u8 = 2;
@@ -1686,7 +1685,7 @@ impl App {
         let (s, to) = if whole {
             let t = unix_secs(first.id);
             let today = crate::local(t).0 == crate::local(crate::now()).0;
-            let when = if today { crate::clock(t) } else { crate::day_name(t) };
+            let when = if today { self.cfg.display.clock(t) } else { crate::day_name(t) };
             (format!("{over}{n} new {what} since {when}"), first.id)
         } else {
             (format!("More than {n} new {what}"), log.mark)
@@ -1756,7 +1755,7 @@ impl App {
         let f = self.lay.lays.get(&id).map_or(0, |l| l.0);
         let line = if f & (DAY | NEW) != 0 { self.px(DAY_LINE) } else { 0 };
         // The same room above the picture as below it.
-        let h = line + if f & HEAD != 0 { self.px(HEAD_GAP) - self.px(4.0) } else { 0 };
+        let h = line + if f & HEAD != 0 { self.px((self.cfg.display.gap() - 4.0).max(0.0)) } else { 0 };
         Rect::new(r.x, r.y + h, r.w, r.h - h)
     }
 
@@ -2253,7 +2252,7 @@ impl App {
             if !foot.is_empty() {
                 foot.push_str(", ");
             }
-            foot += &format!("{} at {}", crate::day_name(s), crate::clock(s));
+            foot += &format!("{} at {}", crate::day_name(s), self.cfg.display.clock(s));
         }
         if !foot.is_empty() {
             out.push(Part { r: Rect::new(ix, iy, iw, lh), k: Pk::Label(foot, Face::MsgSmall, c.muted), act: None });
@@ -2411,7 +2410,8 @@ impl App {
         let c = &t.colors;
         let guild = self.guild_of(m.channel_id);
         let mut out = Vec::new();
-        let x = self.px(TEXT);
+        let compact = self.cfg.display.compact;
+        let x = self.px(if compact { EDGE } else { TEXT });
         let w = (width - x - self.px(EDGE)).max(self.px(80.0));
         let mut y = 0;
         if f & (DAY | NEW) != 0 {
@@ -2437,9 +2437,13 @@ impl App {
         }
         let mut least = self.px(4.0);
         if f & HEAD != 0 {
-            y += self.px(HEAD_GAP);
+            y += self.px(self.cfg.display.gap());
         }
-        let when = crate::clock(unix_secs(m.id));
+        let when = if f & display::SAMPLE != 0 {
+            self.cfg.display.time(15, 8, 23)
+        } else {
+            self.cfg.display.clock(unix_secs(m.id))
+        };
         if m.webhook_id == 0 && self.d.blocked(m.author.id) && !self.revealed.contains(&m.id) {
             let r = Rect::new(x, y, w, self.px(24.0));
             let s = "A message from someone you blocked. Click to read it.".to_string();
@@ -2486,7 +2490,7 @@ impl App {
                 None => (String::new(), None, "The message was deleted".into()),
             };
             // A line from the picture of whoever answers to what they answer.
-            if f & HEAD != 0 {
+            if !compact && f & HEAD != 0 {
                 let r = Rect::new(self.px(35.0), y + h / 2 - self.px(1.0), x - self.px(39.0), h / 2 - self.px(1.0));
                 out.push(Part { r, k: Pk::Bend(c.faint), act: None });
             }
@@ -2494,7 +2498,7 @@ impl App {
             let (s, small) = (self.px(16.0), self.px(6.0));
             let mut nx = x;
             if let Some(r) = &m.referenced_message {
-                if r.webhook_id != 0 || !self.d.blocked(r.author.id) {
+                if !compact && (r.webhook_id != 0 || !self.d.blocked(r.author.id)) {
                     let ar = Rect::new(nx, y + (h - s) / 2, s, s);
                     out.push(Part { r: ar, k: Pk::Avatar(Box::new(r.author.clone())), act: None });
                     nx += s + small;
@@ -2517,13 +2521,18 @@ impl App {
             }
             y += h;
         }
-        if f & HEAD != 0 {
-            let s = self.px(40.0);
-            let ar = Rect::new(self.px(EDGE), y, s, s);
-            least += ar.bottom();
-            let who = (m.webhook_id == 0).then_some(Act::Profile(m.author.id));
-            out.push(Part { r: ar, k: Pk::Avatar(Box::new(m.author.clone())), act: who.clone() });
-            let (name, col) = if m.webhook_id != 0 {
+        let mut body_x = x;
+        if compact || f & HEAD != 0 {
+            let who = (m.webhook_id == 0 && f & display::SAMPLE == 0).then_some(Act::Profile(m.author.id));
+            if !compact {
+                let s = self.px(40.0);
+                let ar = Rect::new(self.px(EDGE), y, s, s);
+                least += ar.bottom();
+                out.push(Part { r: ar, k: Pk::Avatar(Box::new(m.author.clone())), act: who.clone() });
+            }
+            let (name, col) = if f & display::SAMPLE != 0 {
+                (m.author.display().to_string(), Some(c.accent))
+            } else if m.webhook_id != 0 {
                 (m.author.display().to_string(), None)
             } else {
                 (self.d.user_name(m.author.id, guild), self.d.guild(guild).and_then(|g| g.color_of(m.author.id)))
@@ -2571,8 +2580,22 @@ impl App {
             if nx + gap + sw <= x + w {
                 let r = Rect::new(nx + gap, y, sw + 1, h);
                 out.push(Part { r, k: Pk::Label(when, Face::MsgSmall, c.muted), act: None });
+                nx = r.right();
             }
-            y += h;
+            // Let short headers share the first line. Keep media and long names full width.
+            if compact
+                && !separate
+                && !m.content.is_empty()
+                && m.embeds.is_empty()
+                && m.attachments.is_empty()
+                && m.stickers.is_empty()
+                && x + w - nx - gap >= self.px(160.0 * self.cfg.size(Sz::Text))
+            {
+                body_x = nx + gap;
+                least = y + h;
+            } else {
+                y += h;
+            }
         }
         let tail = m.edited_timestamp.is_some().then_some("(edited)");
         let own = Snapshot {
@@ -2582,7 +2605,7 @@ impl App {
             attachments: m.attachments.clone(),
             stickers: m.stickers.clone(),
         };
-        y = self.body(&mut out, &own, m.id, x, y, w, guild, tail, Some((m.channel_id, m.id)));
+        y = self.body(&mut out, &own, m.id, body_x, y, w - (body_x - x), guild, tail, Some((m.channel_id, m.id)));
         y = self.poll_parts(&mut out, m, x, y, w);
         for code in self.invite_codes(m) {
             let r = Rect::new(x, y + self.px(2.0), w.min(self.px(420.0)), self.invite_height());
