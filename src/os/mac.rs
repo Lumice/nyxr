@@ -12,7 +12,10 @@ use objc2_app_kit::{
     NSBitmapImageFileType, NSBitmapImageRep, NSBitmapImageRepPropertyKey, NSModalResponse, NSModalResponseOK,
     NSOpenPanel, NSPasteboard, NSPasteboardTypeString, NSPasteboardTypeTIFF, NSSavePanel,
 };
-use objc2_foundation::{NSArray, NSBundle, NSDictionary, NSError, NSSet, NSString, NSURL, NSUUID};
+use objc2_foundation::{
+    NSAppleEventDescriptor, NSAppleEventManager, NSArray, NSBundle, NSDictionary, NSError, NSSet, NSString, NSURL,
+    NSUUID,
+};
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNMutableNotificationContent, UNNotification, UNNotificationAction,
     UNNotificationActionOptions, UNNotificationCategory, UNNotificationCategoryOptions,
@@ -119,6 +122,21 @@ define_class!(
 
     unsafe impl NSObjectProtocol for Clicks {}
 
+    impl Clicks {
+        #[unsafe(method(openLink:withReplyEvent:))]
+        fn open_link(&self, event: &NSAppleEventDescriptor, _reply: Option<&NSAppleEventDescriptor>) {
+            // SAFETY: keyDirectObject is the 32-bit Apple event keyword '----'.
+            let value: Option<Retained<NSAppleEventDescriptor>> =
+                unsafe { msg_send![event, paramDescriptorForKeyword: u32::from_be_bytes(*b"----")] };
+            if let Some(text) = value.and_then(|v| v.stringValue()) {
+                let url = text.to_string();
+                if super::instance::link(&url) {
+                    (self.ivars())(Ev::Launch(url));
+                }
+            }
+        }
+    }
+
     unsafe impl UNUserNotificationCenterDelegate for Clicks {
         /// We only tell about what is not on the screen, so show it also in front.
         #[unsafe(method(userNotificationCenter:willPresentNotification:withCompletionHandler:))]
@@ -156,6 +174,14 @@ pub fn hear_clicks(tx: Tx) {
     let me = Clicks::alloc().set_ivars(tx);
     // SAFETY: init of NSObject has this signature.
     let me: Retained<Clicks> = unsafe { msg_send![super(me), init] };
+    let manager = NSAppleEventManager::sharedAppleEventManager();
+    let get_url = u32::from_be_bytes(*b"GURL");
+    // SAFETY: kInternetEventClass and kAEGetURL both use 'GURL'. The
+    // selector takes the incoming descriptor and an optional reply.
+    unsafe {
+        let _: () = msg_send![&*manager, setEventHandler: &*me,
+            andSelector: objc2::sel!(openLink:withReplyEvent:), forEventClass: get_url, andEventID: get_url];
+    }
     let centre = UNUserNotificationCenter::currentNotificationCenter();
     centre.setDelegate(Some(ProtocolObject::from_ref(&*me)));
     let read = UNNotificationAction::actionWithIdentifier_title_options(

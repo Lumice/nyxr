@@ -16,6 +16,33 @@ pub fn link(s: &str) -> bool {
     s.len() <= LIMIT && s.starts_with("fluxer:") && !s.contains(['?', '#']) && crate::jump::parse(s, &[]).is_some()
 }
 
+/// Offer nyxr in Default apps. Never take over another program's choice.
+#[cfg(any(windows, test))]
+fn associations(exe: &str) -> [(&'static str, &'static str, String); 7] {
+    [
+        (r"Software\Classes\nyxr.fluxer", "", "URL:Fluxer".into()),
+        (r"Software\Classes\nyxr.fluxer", "URL Protocol", String::new()),
+        (r"Software\Classes\nyxr.fluxer\shell\open\command", "", format!(r#""{exe}" "%1""#)),
+        (r"Software\nyxr\Capabilities", "ApplicationName", "nyxr".into()),
+        (r"Software\nyxr\Capabilities", "ApplicationDescription", "Open Fluxer links in nyxr".into()),
+        (r"Software\nyxr\Capabilities\URLAssociations", "fluxer", "nyxr.fluxer".into()),
+        (r"Software\RegisteredApplications", "nyxr", r"Software\nyxr\Capabilities".into()),
+    ]
+}
+
+#[cfg(windows)]
+pub fn register() -> io::Result<()> {
+    if cfg!(test) {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    let path = std::env::current_exe()?;
+    let exe = path.to_str().ok_or(io::ErrorKind::InvalidInput)?;
+    for (key, name, value) in associations(exe) {
+        super::registry::write(key, name, Some(&value))?;
+    }
+    Ok(())
+}
+
 pub struct Instance {
     _receiver: local::Receiver,
     _lock: File,
@@ -167,6 +194,18 @@ mod local {
 mod tests {
     use super::*;
     use std::sync::{mpsc, Arc};
+
+    #[test]
+    fn register_only_fluxer_without_replacing_a_default() {
+        let entries = associations(r"C:\My apps\nyxr.exe");
+        assert!(entries.iter().all(|(key, _, _)| !key.starts_with(r"Software\Classes\fluxer")));
+        assert!(entries.iter().any(|(_, name, value)| *name == "fluxer" && value == "nyxr.fluxer"));
+        assert!(entries
+            .iter()
+            .any(|(key, _, value)| key.ends_with("command") && value == r#""C:\My apps\nyxr.exe" "%1""#));
+        assert!(include_str!("../../install.sh")
+            .contains("<key>CFBundleURLSchemes</key><array><string>fluxer</string></array>"));
+    }
 
     #[test]
     fn only_navigation_links_or_an_empty_launch_get_through() {

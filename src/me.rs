@@ -60,6 +60,8 @@ pub enum Flip {
     CloseToTray,
     Autostart,
     StartHidden,
+    #[cfg(windows)]
+    RegisterLinks,
     Preview,
     Clean,
     Echo,
@@ -391,6 +393,17 @@ impl App {
                 self.cfg.autostart = on;
             }
             Flip::StartHidden => self.cfg.start_hidden = !self.cfg.start_hidden,
+            #[cfg(windows)]
+            Flip::RegisterLinks => {
+                if self.headless {
+                    return;
+                }
+                return self.say(if crate::os::instance::register().is_ok() {
+                    "Choose nyxr for FLUXER in Windows Settings under Default apps."
+                } else {
+                    "Couldn't register nyxr. Check your account permissions."
+                });
+            }
             Flip::Preview => self.cfg.preview = !self.cfg.preview,
             Flip::Clean => self.set_clean(),
             Flip::Echo => self.set_echo(),
@@ -551,6 +564,12 @@ impl App {
                     v.push(switch("Close to the tray", self.cfg.close_to_tray, Act::Flip(Flip::CloseToTray)));
                     note = "Without a tray, closing the window quits nyxr.".into();
                 }
+                #[cfg(windows)]
+                v.push(Line {
+                    text: "Fluxer links".into(),
+                    acts: vec![("Register nyxr", Act::Flip(Flip::RegisterLinks))],
+                    ..Default::default()
+                });
                 v.push(head("Login"));
                 v.push(switch("Start nyxr when I sign in", self.cfg.autostart, Act::Flip(Flip::Autostart)));
                 if self.cfg.autostart && self.cfg.tray {
