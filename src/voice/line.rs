@@ -234,7 +234,7 @@ mod tests {
         line.volume = 0.;
         line.play(&mut block, Instant::now(), 1., false);
         assert!(block[0] > 0.99 && block[959].abs() < 1e-6);
-        assert!(block.chunks_exact(2).all(|p| p[0] == p[1]));
+        assert!(block.as_chunks::<2>().0.iter().all(|p| p[0] == p[1]));
         assert!(block.windows(2).all(|p| (p[0] - p[1]).abs() < 0.003));
         block.fill(0.);
         line.play(&mut block, Instant::now(), 1., false);
