@@ -510,6 +510,27 @@ fn message_flags<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
 pub const SUPPRESS_EMBEDS: u32 = 1 << 2;
 
 impl Message {
+    pub fn source_deleted(&self) -> bool {
+        const COPY: u32 = 1 << 1;
+        const DELETED: u32 = 1 << 3;
+        self.flags & (COPY | DELETED) == (COPY | DELETED)
+    }
+
+    pub fn displayed(&self) -> &str {
+        if self.source_deleted() {
+            "[Original message deleted]"
+        } else {
+            &self.content
+        }
+    }
+
+    pub fn editable(&self) -> bool {
+        matches!(self.kind, 0 | 19)
+            && self.poll.is_none()
+            && self.message_snapshots.is_empty()
+            && !self.source_deleted()
+    }
+
     pub fn previews_hidden(&self) -> bool {
         self.flags & SUPPRESS_EMBEDS != 0
     }

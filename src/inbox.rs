@@ -413,7 +413,7 @@ impl App {
                 continue;
             }
             let guild = m.guild_id;
-            let mut body = text::plain(&self.veil(&m.content), &|s| self.d.mention(s, guild).0);
+            let mut body = text::plain(&self.veil(m.displayed()), &|s| self.d.mention(s, guild).0);
             if body.is_empty() {
                 body = m.attachments.first().map_or("Preview".into(), |a| a.filename.clone());
             }

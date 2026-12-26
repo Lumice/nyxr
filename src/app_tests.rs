@@ -301,6 +301,33 @@ fn a_deleted_newest_message_is_looked_for_once() {
 }
 
 #[test]
+fn message_actions_follow_type_and_deleted_announcement_flags() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let mut m = msg(1001, GENERAL, ME);
+    m.kind = 3;
+    assert!(!d.a.may_delete(&m));
+    m.kind = 21;
+    assert!(!d.a.may_react(&m));
+    m.kind = 0;
+    assert!(d.a.may_delete(&m) && m.editable());
+    m.message_snapshots.push(Snapshot::default());
+    assert!(!m.editable());
+    m.message_snapshots.clear();
+    m.flags = 8;
+    assert_eq!(m.displayed(), "words 1001");
+    m.flags = 10;
+    d.on(Ev::Create(Box::new(m)));
+    d.paint();
+    assert!(d.a.find_text("Original message deleted").is_some());
+    assert!(d.a.find_text("words 1001").is_none());
+    d.a.act(Act::MsgMenu(1001));
+    let Some(Popup::Menu { items, .. }) = &d.a.popup else { panic!() };
+    assert!(!items.iter().any(|(_, act)| matches!(act, Act::Forward(_))));
+    assert!(items.iter().any(|(_, act)| matches!(act, Act::CopyText(t) if t == "[Original message deleted]")));
+}
+
+#[test]
 fn jump_to_date_keeps_the_old_page_if_the_day_was_empty() {
     let mut d = desk();
     d.open(GENERAL, 990..1001);

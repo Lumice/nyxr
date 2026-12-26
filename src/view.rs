@@ -1806,11 +1806,14 @@ impl App {
             if self.shift && self.may_delete(m) {
                 acts.push((Sign::Delete, Act::Delete(m.id)));
             }
-            let react = self.d.can_react(m.channel_id);
+            let react = self.may_react(m);
             if react {
                 acts.push((Sign::React, Act::Picker(Tab::Emoji, Some(m.id))));
             }
-            if self.d.silenced(m.channel_id).is_none() && !matches!(m.kind, 18 | 21) {
+            if !self.system_dm(m.channel_id)
+                && self.d.silenced(m.channel_id).is_none()
+                && !matches!(m.kind, 18 | 21 | 99)
+            {
                 acts.push((Sign::Reply, Act::Reply(m.id)));
             }
             acts.push((Sign::More, Act::MsgMenu(m.id)));
@@ -2492,7 +2495,8 @@ impl App {
             let col = self.d.guild(guild).and_then(|g| g.color_of(r.author.id));
             (self.d.user_name(r.author.id, guild), col)
         };
-        let said = crate::polls::brief(r).unwrap_or_else(|| text::plain(&r.content, &|s| self.d.mention(s, guild).0));
+        let said =
+            crate::polls::brief(r).unwrap_or_else(|| text::plain(r.displayed(), &|s| self.d.mention(s, guild).0));
         let mut s: String = self.veil(&said).split_whitespace().collect::<Vec<_>>().join(" ");
         if s.is_empty() {
             let kinds = r.attachments.iter().map(|a| a.media.content_type.split('/').next().unwrap_or(""));
@@ -2686,8 +2690,8 @@ impl App {
         });
         let own = Snapshot {
             flags: m.flags,
-            content: m.content.clone(),
-            embeds: if m.previews_hidden() { Vec::new() } else { m.embeds.clone() },
+            content: m.displayed().into(),
+            embeds: if m.source_deleted() || m.previews_hidden() { Vec::new() } else { m.embeds.clone() },
             attachments: m.attachments.clone(),
             stickers: m.stickers.clone(),
         };
@@ -3102,7 +3106,7 @@ impl App {
         let size = t.fonts.size * self.scale * self.cfg.size(Sz::Text);
         for m in &s.hits[self.lay.found.0.len().min(s.hits.len())..] {
             let said =
-                crate::polls::brief(m).unwrap_or_else(|| text::plain(&m.content, &|s| self.d.mention(s, guild).0));
+                crate::polls::brief(m).unwrap_or_else(|| text::plain(m.displayed(), &|s| self.d.mention(s, guild).0));
             let mut body = self.veil(&said).into_owned();
             if body.trim().is_empty() {
                 body = match (m.attachments.first(), m.embeds.first()) {
