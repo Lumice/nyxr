@@ -4,6 +4,8 @@ press Login
 wait 1000
 key ctrl+,
 press Settings(Account)
+wait 600
+shot account-devices.png
 press Settings(Apps)
 hover RevokeApp(42, false)
 shot authorized-wired.png
@@ -24,6 +26,9 @@ press RevokeApp(43, true)
 wait 600
 check empty
 shot authorized-empty.png
+press Settings(Account)
+wait 600
+shot account-page.png
 press Settings(Privacy)
 press Flip(Streamer)
 press Settings(Account)

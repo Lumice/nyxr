@@ -662,12 +662,12 @@ impl App {
                     acts: vec![("Manage", Act::Settings(Page::Apps))],
                     ..Default::default()
                 });
-                v.extend(self.device_lines());
                 v.push(Line {
                     text: "This device".into(),
                     acts: vec![("Sign out", Act::AskLogout)],
                     ..Default::default()
                 });
+                v.extend(self.device_lines());
             }
         }
         (note, vec![], v)
