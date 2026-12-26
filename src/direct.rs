@@ -1,6 +1,7 @@
 //! Keeping conversations at the top of Direct messages.
 
 pub mod card;
+pub mod send;
 
 use crate::admin::{req, sure};
 use crate::app::{Act, Data};

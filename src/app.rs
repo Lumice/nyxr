@@ -2863,6 +2863,7 @@ impl App {
                     }
                 }
             }
+            Ev::InviteReply(r) => self.invite_reply(r),
             Ev::Invited(link) => {
                 self.copy(&link);
                 self.done(Ok("Invite link copied."));

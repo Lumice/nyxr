@@ -1,11 +1,11 @@
 //! A short message from a profile. Its editor never shares the channel draft.
+use super::send::Reply;
 use crate::app::{edit_key, press_text, Act, App, Edited, KeyIn, Popup, Sheet, K};
 use crate::canvas::{Canvas, Rect};
-use crate::model::{Channel, Id, Message};
-use crate::net::{Ev, Http};
+use crate::model::Id;
+use crate::net::Ev;
 use crate::view::Face;
 use cosmic_text::{Attrs, Buffer, Edit, Editor, Family, Metrics, Shaping, Wrap};
-use serde_json::json;
 
 pub struct Quick {
     ed: Editor<'static>,
@@ -32,22 +32,6 @@ impl Quick {
             self.ed.insert_string(text, None);
             self.sent = false;
         }
-    }
-}
-
-pub struct Reply {
-    user: Id,
-    nonce: u64,
-    result: Result<(Option<Box<Channel>>, Box<Message>), String>,
-}
-
-impl Http {
-    pub fn open_direct(&self, user: Id) -> Result<Box<Channel>, String> {
-        let b = self.call("POST", "/users/@me/channels", Some(json!({"recipient_id": user.to_string()})))?;
-        serde_json::from_slice::<Box<Channel>>(&b)
-            .ok()
-            .filter(|c| c.kind == 1 && c.id != 0 && matches!(c.recipients.as_slice(), [u] if u.id == user))
-            .ok_or_else(|| "Couldn't verify the recipient. Open the chat and try again.".into())
     }
 }
 
@@ -150,32 +134,15 @@ impl App {
             self.toast = None;
         }
         let me = self.d.me.id;
-        let dm =
-            self.d.channels.values().find(|c| c.kind == 1 && matches!(c.recipients.as_slice(), [u] if u.id == user));
-        let known = dm.map(|c| c.id);
+        let known = self.d.dm_with(user);
         self.nonce += 1;
         let nonce = self.nonce;
         if let Some(Popup::Profile(Sheet { quick: Some(q), .. })) = &mut self.popup {
             q.sending = Some(nonce);
         }
         self.net.post(move |h| {
-            let send = || {
-                let (id, fresh) = match known {
-                    Some(id) => (id, None),
-                    None => {
-                        let c = h.open_direct(user)?;
-                        (c.id, Some(c))
-                    }
-                };
-                let body = json!({"content": text, "nonce": nonce.to_string(), "flags": 0});
-                let data = h.call("POST", &format!("/channels/{id}/messages"), Some(body))?;
-                let m = crate::compose::receipt(data)?;
-                if m.channel_id != id || m.author.id != me {
-                    return Err("Unexpected reply. Check the chat before retrying.".into());
-                }
-                Ok((fresh, m))
-            };
-            Some(Ev::CardReply(Reply { user, nonce, result: send() }))
+            let result = h.send_dm(user, known, me, nonce, text);
+            Some(Ev::CardReply(Reply { user, nonce, result }))
         });
         self.all();
     }
@@ -194,15 +161,6 @@ impl App {
                 }
             }
         }
-        match reply.result {
-            Ok((c, m)) => {
-                if let Some(c) = c.filter(|c| !self.d.channels.contains_key(&c.id)) {
-                    self.on_ev(Ev::ChannelUp(c));
-                }
-                self.on_ev(Ev::Create(m));
-                self.all();
-            }
-            Err(e) => self.say(format!("Not sent to {}: {e}", self.d.user_name(reply.user, 0))),
-        }
+        self.delivered(reply);
     }
 }
