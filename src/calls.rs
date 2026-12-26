@@ -3,6 +3,7 @@
 //! in voice/.
 
 mod playback;
+pub mod quality;
 mod viewers;
 
 use crate::admin::req;
@@ -82,6 +83,7 @@ pub struct InCall {
     /// Our screen as the others see it, and where the window shows it.
     own: Option<Arc<voice::Screen>>,
     own_at: Rect,
+    quality_label: String,
     pub screen_sound: bool,
     camera: Option<u64>,
     pub preview: Option<Arc<voice::Screen>>,
@@ -155,6 +157,9 @@ impl InCall {
             ("Turn on camera".into(), Act::Camera)
         }
     }
+    pub fn sharing(&self) -> bool {
+        self.sending
+    }
     pub fn share_item(&self) -> (String, Act) {
         if self.share.is_some() {
             ("Stop sharing".into(), Act::StopSharing)
@@ -184,6 +189,7 @@ pub struct Voices {
     /// A call that rings here, until when, and its sound.
     pub ring: Option<(Id, Instant, Option<voice::Chime>)>,
     pub devices: Vec<Device>,
+    pub traits: Vec<String>,
     /// Someone who is being dragged to another channel.
     pub carry: Option<Carry>,
     /// The people in the sidebar and where they are, for picking them up.
@@ -370,19 +376,23 @@ impl App {
         if !c.live || self.offline.is_some() {
             return self.say("Wait for the call to connect.");
         }
-        if !cfg!(any(windows, target_os = "linux")) && !self.headless {
-            return self.share_screen(false, c.chan, c.no);
+        let Some(q) = self.share_quality() else {
+            return self.say("Screen sharing is unavailable with this server's limits.");
+        };
+        let mut items = Vec::from(Self::quality_rows(c.no, q));
+        if c.share.is_none() {
+            #[cfg(windows)]
+            let sound = self.headless || crate::os::can_share_sound();
+            #[cfg(not(windows))]
+            let sound = self.headless || cfg!(target_os = "linux");
+            items.push(crate::admin::gap());
+            items.push(("Screen only".into(), Act::StartShare(false, c.chan, c.no)));
+            if sound {
+                items.push(("Include sound from other apps".into(), Act::StartShare(true, c.chan, c.no)));
+            }
+        } else {
+            items.push(("Stop sharing".into(), Act::StopSharing));
         }
-        #[cfg(windows)]
-        if !self.headless && !crate::os::can_share_sound() {
-            let (chan, no) = (c.chan, c.no);
-            self.say("Sound is off because Windows can't leave the call out.");
-            return self.share_screen(false, chan, no);
-        }
-        let items = vec![
-            ("Screen only".into(), Act::StartShare(false, c.chan, c.no)),
-            ("Include sound from other apps".into(), Act::StartShare(true, c.chan, c.no)),
-        ];
         self.popup = Some(crate::app::Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
     }
 
@@ -403,6 +413,9 @@ impl App {
         if !self.may_share() {
             return self.say("You can't share a screen here.");
         }
+        let Some(quality) = self.share_quality() else {
+            return self.say("Screen sharing is unavailable with this server's limits.");
+        };
         let Some(c) = &mut self.voice.call else { return };
         if !c.live || self.offline.is_some() {
             return self.say("Wait for the call to connect.");
@@ -417,6 +430,7 @@ impl App {
         c.own = Some(own.clone());
         c.screen_sound = sound;
         c.share_seen = false;
+        c.apply_quality(quality);
         if self.headless {
             let no = c.no;
             own.show(voice::Picture::sample(480, 270));
@@ -477,6 +491,7 @@ impl App {
                     viewers: vec![],
                     own: None,
                     own_at: Rect::default(),
+                    quality_label: String::new(),
                     screen_sound: false,
                     camera: None,
                     preview: None,
@@ -1236,6 +1251,7 @@ impl App {
         let Some(c) = &mut self.voice.call else { return };
         let Some(own) = c.own.as_ref().filter(|_| !r.empty()) else { return };
         c.own_at = r;
+        self.hits.push(Hit { r, act: Act::ShareScreen, alt: Some(Act::ShareScreen) });
         if !cv.visible(&r) {
             return;
         }
@@ -1251,6 +1267,16 @@ impl App {
         // While nobody looks at the window, the last picture stays.
         if awake {
             own.drawn();
+        }
+        let label = c.quality_label.clone();
+        let t = self.theme.clone();
+        let pad = self.px(6.);
+        let h = self.px(22.);
+        let w = (self.tw(&label, Face::Small) + 2 * pad).min(r.w - 2 * pad);
+        let b = Rect::new(r.x + pad, r.bottom() - h - pad, w, h);
+        if r.h > h + 2 * pad {
+            cv.rrect(b, self.px(t.shape.radius as f32), t.colors.sidebar);
+            self.centre(cv, &label, b, Face::Small, if self.hot(&r) { t.colors.accent } else { t.colors.bright });
         }
         cv.fill(Rect { h: self.px(1.0), ..r }, border);
     }

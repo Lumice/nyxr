@@ -47,6 +47,7 @@ pub struct Shared {
     pub air: Mutex<Option<Played>>,
     pub bits: AtomicI32,
     pub ports: Mutex<Ports>,
+    pub quality: Arc<Mutex<super::Quality>>,
     /// How much we have recorded, in samples. It goes on when the microphone changes.
     pub clock: AtomicU64,
     /// Counts up when `ports` changes.

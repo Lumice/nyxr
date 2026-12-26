@@ -1090,6 +1090,7 @@ pub struct ThreadPerson {
 
 #[derive(Default)]
 pub struct Guild {
+    pub features: Vec<String>,
     pub nsfw: bool,
     pub id: Id,
     pub owner: Id,

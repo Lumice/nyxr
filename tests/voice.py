@@ -411,6 +411,19 @@ async def sending(exe, url, secret):
     left, right = share(samples[:, 0], 900), share(samples[:, 1], 1300)
     check(f"{name}: stereo, no voice in the screen", min(left, right) > 0.9, f"{left:.3f}, {right:.3f}")
     check(f"{name}: microphone stays separate", share(peer.since(time.time() - 1), 440) > 0.95)
+    n.say("lower quality")
+    await asyncio.sleep(1.5)
+    first, start = len(peer.pictures), time.monotonic()
+    await asyncio.sleep(2)
+    smaller = peer.pictures[first:]
+    check(f"{name}: live switch to 720p at up to 15 fps",
+          0 < len(smaller) <= (time.monotonic() - start) * 15 + 3 and
+          all(p[2:4] == (1280, 720) for p in smaller) and
+          all(t in tracks() and t in sharing and tracks()[t].sid == sharing[t].sid for t in (video, sound, mic)),
+          f"{len(smaller)} pictures, last {smaller[-1:]}")
+    n.say("normal quality")
+    await asyncio.sleep(1.5)
+    check(f"{name}: live switch back to 1080p", bool(peer.pictures) and peer.pictures[-1][2:4] == (1920, 1080))
     n.say("stop")
     await asyncio.sleep(2)
     after = Cost(n.p.pid)

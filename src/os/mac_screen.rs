@@ -2,6 +2,7 @@
 //! only when sharing and look up the macOS 14 picker separately.
 use super::mac_pixels::{Image, BGRA};
 use super::Desktop;
+use crate::voice::Quality;
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
 use objc2::rc::{autoreleasepool, Allocated, Retained};
@@ -24,13 +25,12 @@ const OLD: &str = "Sharing a screen needs macOS 12.3 or later.";
 const ACCESS: &str = "Allow nyxr in System Settings, Privacy & Security, Screen Recording, then reopen nyxr.";
 const POLL: Duration = Duration::from_millis(100);
 
-fn size(w: f64, h: f64) -> Res<(usize, usize)> {
+fn size(w: f64, h: f64, quality: Quality) -> Res<(usize, usize)> {
     if !w.is_finite() || !h.is_finite() || w < 1.0 || h < 1.0 {
         return Err("Choose a visible screen or window.".into());
     }
-    let scale = (1920.0 / w).min(1080.0 / h).min(1.0);
-    let even = |n: f64| ((n * scale) as usize & !1).max(2);
-    Ok((even(w), even(h)))
+    let (w, h) = quality.fit(w as i32, h as i32);
+    Ok((w as usize, h as usize))
 }
 
 struct Choice {
@@ -246,8 +246,8 @@ fn stopped(error: &NSError) -> Res<()> {
     }
 }
 
-fn configuration(w: f64, h: f64) -> Res<Obj> {
-    let (width, height) = size(w, h)?;
+fn configuration(w: f64, h: f64, quality: Quality) -> Res<Obj> {
+    let (width, height) = size(w, h, quality)?;
     let class = AnyClass::get(c"SCStreamConfiguration").ok_or(OLD)?;
     // SAFETY: properties of SCStreamConfiguration from 12.3. Audio is off by default.
     unsafe {
@@ -256,13 +256,19 @@ fn configuration(w: f64, h: f64) -> Res<Obj> {
         let _: () = msg_send![&config, setHeight: height];
         let _: () = msg_send![&config, setPixelFormat: BGRA];
         let _: () = msg_send![&config, setQueueDepth: 3isize];
-        let _: () = msg_send![&config, setMinimumFrameInterval: CMTime::new(1, 30)];
+        let _: () = msg_send![&config, setMinimumFrameInterval: CMTime::new(1, quality.fps as i32)];
         Ok(config)
     }
 }
 
-fn stream(choice: Choice, stop: &AtomicBool, mut take: impl FnMut(Option<Desktop>) -> Res<()>) -> Res<()> {
-    let config = configuration(choice.width, choice.height)?;
+fn stream(
+    choice: Choice,
+    stop: &AtomicBool,
+    quality: &std::sync::Mutex<Quality>,
+    mut take: impl FnMut(Option<Desktop>) -> Res<()>,
+) -> Res<()> {
+    let mut active = *quality.lock().unwrap();
+    let config = configuration(choice.width, choice.height, active)?;
     let class = AnyClass::get(c"SCStream").ok_or(OLD)?;
     let (frames, rx) = mpsc::sync_channel(1);
     let (end, ended) = mpsc::channel();
@@ -297,6 +303,15 @@ fn stream(choice: Choice, stop: &AtomicBool, mut take: impl FnMut(Option<Desktop
             if let Ok(result) = ended.try_recv() {
                 break result;
             }
+            let wanted = *quality.lock().unwrap();
+            if wanted != active {
+                let config = match configuration(choice.width, choice.height, wanted) {
+                    Ok(c) => c,
+                    Err(e) => break Err(e),
+                };
+                let _: () = msg_send![&stream, updateConfiguration: &*config, completionHandler: &*start];
+                active = wanted;
+            }
             let step = match rx.recv_timeout(POLL) {
                 Ok(image) => {
                     seen = true;
@@ -320,7 +335,11 @@ fn stream(choice: Choice, stop: &AtomicBool, mut take: impl FnMut(Option<Desktop
     }
 }
 
-pub fn capture(stop: &AtomicBool, take: impl FnMut(Option<Desktop>) -> Res<()>) -> Res<()> {
+pub fn capture(
+    stop: &AtomicBool,
+    quality: &std::sync::Mutex<Quality>,
+    take: impl FnMut(Option<Desktop>) -> Res<()>,
+) -> Res<()> {
     static SHARING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     // A quick restart must wait for the old observer to leave the shared picker.
     let _guard = SHARING.lock().unwrap();
@@ -338,7 +357,7 @@ pub fn capture(stop: &AtomicBool, take: impl FnMut(Option<Desktop>) -> Res<()>) 
         };
         while !stop.load(Relaxed) {
             match rx.recv_timeout(POLL) {
-                Ok(Ok(Some(choice))) if !stop.load(Relaxed) => return stream(choice, stop, take),
+                Ok(Ok(Some(choice))) if !stop.load(Relaxed) => return stream(choice, stop, quality, take),
                 Ok(Err(e)) => return Err(e),
                 Err(mpsc::RecvTimeoutError::Timeout) => continue,
                 _ => break,
@@ -371,7 +390,7 @@ mod tests {
         }
         load().unwrap();
         autoreleasepool(|_| unsafe {
-            let config = configuration(2560., 1440.).unwrap();
+            let config = configuration(2560., 1440., Quality::default()).unwrap();
             let width: usize = msg_send![&config, width];
             let height: usize = msg_send![&config, height];
             let format: u32 = msg_send![&config, pixelFormat];
@@ -389,10 +408,10 @@ mod tests {
 
     #[test]
     fn fit_a_display_or_window_without_upscaling() {
-        assert_eq!(size(3840., 2160.).unwrap(), (1920, 1080));
-        assert_eq!(size(1080., 1920.).unwrap(), (606, 1080));
-        assert_eq!(size(721., 501.).unwrap(), (720, 500));
-        assert!(size(f64::NAN, 720.).is_err());
-        assert!(size(0., 720.).is_err());
+        assert_eq!(size(3840., 2160., Quality::default()).unwrap(), (1920, 1080));
+        assert_eq!(size(1080., 1920., Quality::default()).unwrap(), (606, 1080));
+        assert_eq!(size(721., 501., Quality::default()).unwrap(), (720, 500));
+        assert!(size(f64::NAN, 720., Quality::default()).is_err());
+        assert!(size(0., 720., Quality::default()).is_err());
     }
 }
