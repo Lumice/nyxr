@@ -271,6 +271,10 @@ pub enum Act {
     /// What can be done with a file that waits to be sent.
     /// A received file to put on disk: its address and name.
     Save(String, String),
+    #[cfg(target_os = "android")]
+    ShareFile(String, String),
+    #[cfg(target_os = "android")]
+    PickFile(i32),
     FileMenu(u64),
     FileSpoiler(u64),
     AttachText,
@@ -4508,6 +4512,8 @@ impl App {
             Act::Open(c) if matches!(self.popup, Some(Popup::Switcher { .. })) && !self.d.sees(c) => {
                 self.say("That channel is no longer available.");
             }
+            #[cfg(target_os = "android")]
+            Act::Open(c) if self.sharing() && matches!(self.popup, Some(Popup::Switcher { .. })) => self.share_here(c),
             Act::Open(c) => self.open(c),
             Act::Travel(by) => self.travel(by),
             Act::Tab(action) => self.tab_action(action),
@@ -4540,6 +4546,8 @@ impl App {
             Act::Audio(url, bar) => self.audio_click(url, bar),
             Act::Movie(control) => self.control_film(control),
             Act::Film(url, original) => self.start_film(url, original),
+            #[cfg(target_os = "android")]
+            Act::Play(u) if crate::web(&u) => self.play_file(u),
             Act::Play(u) => crate::play(&u),
             Act::Out(w) => self.over(Popup::Way(w)),
             Act::Go(w, always) => self.go(w, always),
@@ -4828,9 +4836,16 @@ impl App {
             Act::HookCopy(id) => self.hook_copy(id),
             Act::HookPicture(id, choose) => self.hook_picture(id, choose),
             Act::Attach if self.headless => self.pick(true, crate::attach::attached),
+            #[cfg(target_os = "android")]
+            Act::Attach => self.poll_act(crate::polls::PollAct::Plus),
+            #[cfg(target_os = "android")]
+            Act::PickFile(code) => self.pick_attachment(code),
+            #[cfg(not(target_os = "android"))]
             Act::Attach => crate::pick_files(self.input_tx(), true, None),
             Act::ShowFile(id) => self.show_waiting(id),
             Act::Save(url, name) => self.save_file(url, name),
+            #[cfg(target_os = "android")]
+            Act::ShareFile(url, name) => self.export(url, name, crate::os::Export::Share),
             Act::FileMenu(id) => self.file_menu(id),
             Act::FileSpoiler(id) => self.file_spoiler(id),
             Act::AttachText => self.attach_text(),
@@ -5233,6 +5248,8 @@ impl App {
             if a.media.content_type.starts_with("video/") {
                 items.push(("Open in another app".into(), self.original(&a.media.url, &a.media.proxy_url, true)));
             }
+            #[cfg(target_os = "android")]
+            items.push((format!("Share {short}"), Act::ShareFile(a.media.url.clone(), a.filename.clone())));
             items.push((format!("Save {short}"), Act::Save(a.media.url.clone(), a.filename.clone())));
         }
         items
@@ -6227,6 +6244,10 @@ impl App {
 
     /// What Ctrl+K lists. "draft:" looks through unfinished messages instead.
     pub fn switch_items(&self, q: &str) -> Vec<crate::switcher::Choice> {
+        #[cfg(target_os = "android")]
+        if self.sharing() {
+            return self.destinations(q);
+        }
         match q.trim_start().strip_prefix("draft:") {
             Some(q) => self.drafts_like(q).into_iter().map(crate::switcher::Choice::Channel).collect(),
             None => crate::switcher::choices(&self.d, self.trail.iter().map(|v| v.chan), self.chan, q),

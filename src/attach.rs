@@ -181,6 +181,16 @@ pub fn read_picked(paths: &[PathBuf], tx: &Tx, to: Option<Picked>) {
     }
 }
 
+fn stream_file(path: &std::path::Path, size: u64) -> bool {
+    #[cfg(target_os = "android")]
+    return crate::os::stream(path, size);
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = path;
+        size > HUGE
+    }
+}
+
 fn read_paths(paths: &[PathBuf], tx: &Tx, to: impl Fn(String, Vec<u8>) -> Ev, stream: bool) {
     for path in paths {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -188,7 +198,7 @@ fn read_paths(paths: &[PathBuf], tx: &Tx, to: impl Fn(String, Vec<u8>) -> Ev, st
             Ok(m) if m.is_dir() => tx(Ev::Failed(format!("{name} is a folder. Only files can be attached."))),
             // Pipes and devices have no size and may never end.
             Ok(m) if !m.is_file() => tx(Ev::Failed(format!("{name} is not an ordinary file."))),
-            Ok(m) if m.len() > HUGE && stream => match std::fs::File::open(path) {
+            Ok(m) if stream && stream_file(path, m.len()) => match std::fs::File::open(path) {
                 Ok(file) => tx(Ev::LargeFile(name, Source::Disk(Arc::new(file), m.len(), m.modified().ok()))),
                 Err(e) => tx(Ev::Failed(format!("{name}: {e}"))),
             },
@@ -259,7 +269,7 @@ impl App {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         match &data {
-            Source::Disk(..) if !self.net.http.presigned => {
+            Source::Disk(..) if !self.net.http.presigned && data.len() > HUGE => {
                 return self.say("This server has large uploads turned off.")
             }
             Source::Memory(bytes) if is_picture(bytes) => {

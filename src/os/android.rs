@@ -2,7 +2,7 @@
 
 use super::unix::dlopen;
 use crate::calls::Device;
-use crate::net::{Clip, Ev, Tx};
+use crate::net::{Ev, Tx};
 use crate::notify::Notice;
 use jni::objects::{JByteArray, JClass, JValue};
 use jni::refs::Global;
@@ -13,6 +13,9 @@ use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use winit::platform::android::activity::AndroidApp;
 use zeroize::Zeroizing;
+
+mod files;
+pub use files::{attachment_items, copy_picture, paste, pick, sound_message, stream, Export, Incoming};
 
 pub const NAME: &str = "Android";
 
@@ -30,6 +33,8 @@ pub enum Told {
     Field(Zeroizing<String>, usize, usize, i32),
     /// The key of the keyboard that sends.
     Enter,
+    Incoming(i32, bool),
+    Share(Incoming),
 }
 
 /// What Java is asked for, by the numbers it knows.
@@ -44,6 +49,12 @@ enum Ask {
     Leave = 7,
     Say = 8,
     System = 9,
+    Pick = 30,
+    Clipboard = 31,
+    Incoming = 32,
+    Files = 33,
+    Limit = 34,
+    Export = 35,
 }
 
 #[no_mangle]
@@ -75,6 +86,7 @@ pub fn listen(tx: Tx) {
     *TX.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
     // It may have told something before anyone listened.
     ask(Ask::System, &[], 1, 0, 0);
+    ask(Ask::Files, &[], 0, 0, 0);
 }
 
 fn tell(t: Told) {
@@ -227,23 +239,9 @@ pub fn copy(s: &str) {
     ask(Ask::Copy, s.as_bytes(), 0, 0, 0);
 }
 
-pub fn copy_picture(_: Vec<u8>) -> Result<(), &'static str> {
-    Err("nyxr can't copy pictures on Android yet.")
-}
-
 pub fn private_text() -> Option<Zeroizing<String>> {
     let got = Zeroizing::new(ask(Ask::Paste, &[], 0, 0, 0)?);
     Some(Zeroizing::new(std::str::from_utf8(&got).ok().filter(|s| s.len() <= 1024)?.to_owned()))
-}
-
-pub fn paste(tx: &Tx) {
-    if let Some(got) = ask(Ask::Paste, &[], 0, 0, 0) {
-        tx(Ev::Clipboard(Clip::Text(String::from_utf8_lossy(&got).into_owned())));
-    }
-}
-
-pub fn pick(_: bool) -> Result<Vec<PathBuf>, String> {
-    Err("nyxr can't attach files on Android yet.".into())
 }
 
 // ---- notifications ----

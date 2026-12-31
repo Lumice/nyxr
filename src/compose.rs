@@ -331,7 +331,8 @@ impl App {
             let tx = self.net.tx.clone();
             let channel = p.channel;
             p.gone = 0;
-            p.cancel = files.iter().any(|f| matches!(f.1, Source::Disk(..))).then(|| Arc::new(Cancel::default()));
+            p.cancel = (self.net.http.presigned && files.iter().any(|f| matches!(f.1, Source::Disk(..))))
+                .then(|| Arc::new(Cancel::default()));
             let cancel = p.cancel.clone();
             self.net.side(move |h| {
                 let tell = |pct| tx(Ev::Progress { nonce: nonce.clone(), pct });

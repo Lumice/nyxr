@@ -530,10 +530,20 @@ impl Http {
                     let names: Vec<String> = (0..files.len()).map(|i| format!("files[{i}]")).collect();
                     let mut form = ureq::unversioned::multipart::Form::new().text("payload_json", &p);
                     for (n, (name, data)) in names.iter().zip(*files) {
-                        let crate::upload::Source::Memory(data) = data else {
-                            return Err("Send large files in a message.".into());
+                        use crate::upload::Source;
+                        use ureq::unversioned::multipart::Part;
+                        let part = match data {
+                            Source::Memory(data) => Part::bytes(data),
+                            #[cfg(target_os = "android")]
+                            Source::Disk(file, ..) => {
+                                // Reopen the unlinked file at offset zero, with its exact length.
+                                use std::os::fd::AsRawFd;
+                                Part::file(format!("/proc/self/fd/{}", file.as_raw_fd())).map_err(|e| e.to_string())?
+                            }
+                            #[cfg(not(target_os = "android"))]
+                            Source::Disk(..) => return Err("Send large files in a message.".into()),
                         };
-                        form = form.part(n, ureq::unversioned::multipart::Part::bytes(data).file_name(name));
+                        form = form.part(n, part.file_name(name));
                     }
                     // A large file on a slow line takes longer than any request
                     // should, so the limit grows with what there is to send.

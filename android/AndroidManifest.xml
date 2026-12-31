@@ -9,6 +9,8 @@
         android:allowBackup="false"
         android:extractNativeLibs="false"
         android:enableOnBackInvokedCallback="false">
+        <provider android:name=".Offered" android:authorities="io.github.lumice.nyxr.offered"
+            android:exported="false" android:grantUriPermissions="true" />
         <activity
             android:name=".Main"
             android:exported="true"
@@ -20,6 +22,12 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
     </application>

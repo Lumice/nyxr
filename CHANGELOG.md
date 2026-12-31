@@ -3,8 +3,13 @@
 ## Unreleased
 
 - A first version for Android, to try: sign in, read, write, react and look around, laid out
-  for a phone. Swipe between channels, chat and members. Calls, notifications and sending
-  files are not in it yet.
+  for a phone. Swipe between channels, chat and members. Calls and notifications are not in
+  it yet.
+  - Attach photos, videos and files, take a photo, or paste a picture. Share from another
+    app to a conversation and check the message before sending it.
+  - Pinch or double tap a picture to zoom, swipe across for the next one or down to close.
+    Save files under nyxr in Pictures or Downloads, or share them with another app.
+  - Listen to sound messages in the chat. Videos open in the phone's player.
 - "Roles" in the menu on a person also shows for people whose highest role is not below yours.
   You can give and take every role below your own highest one, as in Fluxer.
 - A profile no longer stays on "Checking status…" now and then for someone who is offline.

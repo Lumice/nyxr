@@ -178,6 +178,7 @@ impl Win {
     #[cfg(target_os = "android")]
     fn settle_phone(&mut self) {
         let (a, p) = (&mut self.app, &mut self.phone);
+        a.settle_files();
         let dark = a.theme.dark();
         if p.dark.replace(dark) != Some(dark) {
             crate::os::bars(dark);
@@ -210,6 +211,8 @@ impl Win {
                 self.phone.count = count;
                 self.app.rewrite(s.to_string(), at, from);
             }
+            Told::Incoming(id, keyboard) => self.app.incoming(id, keyboard),
+            Told::Share(got) => self.app.touch.share = Some(got),
             Told::Enter => {
                 // Messages have a button to send them with, so there it begins a new line.
                 let shift = self.app.in_messages();

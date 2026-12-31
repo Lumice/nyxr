@@ -46,6 +46,10 @@ struct Finger {
 pub struct Touch {
     /// Whether fingers are what this is used with.
     pub on: bool,
+    #[cfg(target_os = "android")]
+    pub share: Option<crate::os::Incoming>,
+    #[cfg(target_os = "android")]
+    pub file_limit: u64,
     pub page: Page,
     finger: Option<Finger>,
     picture: picture::Gesture,
@@ -301,7 +305,8 @@ impl App {
         self.pointer(at.0, at.1);
         // Sending must not put the keyboard away.
         let sends = matches!(act, Some(Act::SendIt)) && self.touch.typing;
-        self.touch.typing = sends || self.on_text() || self.on_line();
+        let find = matches!(self.popup, Some(Popup::Switcher { .. })) && self.line.r.contains(at.0, at.1);
+        self.touch.typing = sends || self.on_text() || self.on_line() || find;
         self.down();
         self.up();
         // Looking for something begins with writing.

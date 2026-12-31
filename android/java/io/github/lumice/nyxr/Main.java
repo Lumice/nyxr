@@ -41,13 +41,17 @@ public final class Main extends NativeActivity {
 
     private static Main main;
     private Field field;
+    private Files files;
     private int top = -1, foot = -1;
     private boolean keys;
 
     @Override
     protected void onCreate(Bundle state) {
+        files = new Files(this, state);
         main = this;
         super.onCreate(state);
+        if (state == null && (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0)
+            files.receive(getIntent());
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         getWindow().setDecorFitsSystemWindows(false);
         getWindow().setStatusBarColor(0);
@@ -66,6 +70,21 @@ public final class Main extends NativeActivity {
         });
     }
 
+    @Override protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        files.receive(i);
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        files.save(state);
+    }
+
+    @Override protected void onActivityResult(int code, int result, Intent i) {
+        if (code >= 30 && code <= 32) files.result(code, result, i);
+        else super.onActivityResult(code, result, i);
+    }
+
     @Override
     protected void onDestroy() {
         // The Rust side has saved everything when the window went away, and can't begin twice.
@@ -80,6 +99,7 @@ public final class Main extends NativeActivity {
             return null;
         }
         String text = new String(data, StandardCharsets.UTF_8);
+        if (what >= 30 && what <= 39) return m.files.asked(what, text, a, b, c);
         switch (what) {
             case 3:
                 return m.clipboard();
@@ -140,7 +160,7 @@ public final class Main extends NativeActivity {
         if (d == null || d.getItemCount() == 0) {
             return null;
         }
-        CharSequence s = d.getItemAt(0).coerceToText(this);
+        CharSequence s = d.getItemAt(0).getText();
         return s == null ? null : s.toString().getBytes(StandardCharsets.UTF_8);
     }
 
@@ -243,12 +263,18 @@ public final class Main extends NativeActivity {
                     : InputType.TYPE_NULL;
             if (words && lines) {
                 e.inputType |= InputType.TYPE_TEXT_FLAG_MULTI_LINE;
+                e.contentMimeTypes = new String[]{"image/*"};
             }
             e.initialSelStart = Math.max(0, Selection.getSelectionStart(text));
             e.initialSelEnd = Math.max(0, Selection.getSelectionEnd(text));
             e.setInitialSurroundingText(text);
             return new BaseInputConnection(this, words) {
                 private int deep;
+
+                @Override
+                public boolean commitContent(android.view.inputmethod.InputContentInfo content, int flags, Bundle opts) {
+                    return words && lines && main.files.commit(content, flags);
+                }
 
                 @Override
                 public Editable getEditable() {
