@@ -601,7 +601,7 @@ impl App {
         self.panes.clear();
         self.texts.clear();
         self.dots.clear();
-        self.minute = None;
+        let (due, began) = (self.minute.take(), Instant::now());
         self.polls_unseen();
         if let Some(p) = &mut self.player {
             p.area = Rect::default();
@@ -715,6 +715,10 @@ impl App {
         }
         self.imgs.only(&self.anims);
         self.imgs.evict();
+        // What became due just now may lie outside the repainted part, or be half drawn.
+        if due.is_some_and(|t| t <= Instant::now() && (!whole || t > began)) {
+            self.all();
+        }
         let frame = self.imgs.frame;
         self.lay.lays.retain(|_, l| l.2 + 1 >= frame);
         self.lay.cards.retain(|_, l| l.used + 1 >= frame);

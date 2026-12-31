@@ -3187,6 +3187,22 @@ fn a_profile_ends_its_wait_by_itself() {
 }
 
 #[test]
+fn a_wait_that_ends_while_something_else_is_drawn_still_shows() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.act(Act::Profile(MIRA));
+    profile_came(&mut d, TEA, json!({"user": {"id": "2"}, "guild_member": {"user": {"id": "2"}}}));
+    d.paint();
+    no_answer(&mut d);
+    d.a.minute = Some(Instant::now());
+    let (w, h) = d.a.size;
+    let mut buf = vec![0; (w * h) as usize];
+    d.a.dirty = Rect::default();
+    d.a.paint(&mut Canvas { buf: &mut buf, w, clip: Rect::new(0, 0, 4, 4) });
+    assert_eq!(d.a.dirty, Rect::new(0, 0, w, h));
+}
+
+#[test]
 fn outside_a_server_a_common_one_tells() {
     let mut d = desk();
     d.a.chan = 0;

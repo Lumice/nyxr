@@ -495,11 +495,14 @@ def trouble_kept(where, session):
     if any(not (r / "screen.png").read_bytes().startswith(b"\x89PNG") for r in reports):
         bad.append("a report has no picture")
     said = [(r / "report.md").read_text() for r in reports]
-    for i, words in ((0, "### What did you expect?\n\nMessages\n"), (0, "again?\n\nOpen general\nWait\n"), (0, "NOT an official release"),
+    for i, words in ((0, "### What did you expect?\n\nMessages\n"), (0, "again?\n\nOpen general\nWait\n"),
                      (0, "channel: channel-A\n"), (0, "POST /channels/channel-A/messages 403 "), (1, "What happened?\n\nKept when closed\n"),
                      (1, "open on top: a menu"), (3, "open on top: nothing"), (3, "button was off")):
         if words not in said[i]:
             bad.append(f"no {words!r} in report {i}: {said[i]!r}")
+    # The Mac app is toured as it is published.
+    if not re.search(r"^nyxr [\d.]+, (NOT an )?official release", said[0], re.M):
+        bad.append(f"report 0 doesn't say which build it is: {said[0]!r}")
     events = (reports[0] / "events.txt").read_text()
     for line in (r"POST /channels/\d+/messages 200 ", r"POST /channels/\d+/messages 403 ", r"gateway: connection lost after", r"gateway: (resumed|ready)",
                  r"voice: /users/1005 came back to /channels/\d+, dropped connection …-one", r"voice: /users/1005 left /channels/\d+, connection …-one, 0 of theirs there now"):
