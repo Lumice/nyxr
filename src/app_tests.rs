@@ -3726,3 +3726,54 @@ fn a_closed_strip_is_of_one_account_and_of_one_pause() {
     d.a.cfg.settle(Default::default());
     assert!(d.a.cfg.shut.is_empty());
 }
+
+#[test]
+fn picture_follows_fingers_until_release() {
+    use winit::event::TouchPhase::{Cancelled, Ended, Moved, Started};
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let a = &mut d.a;
+    a.touch.on = true;
+    a.resize(400, 800, 1.);
+    for id in ["72", "73"] {
+        let url = format!("http://127.0.0.1:1/{id}");
+        a.log().msgs.last_mut().unwrap().attachments.push(from(json!({
+            "id":id, "url":url, "proxy_url":url, "width":840, "height":920,
+            "filename":"post.png", "content_type":"image/png"
+        })));
+    }
+    a.popup = Some(Popup::Zoom(Zoom { attachment: 72, w: 840, h: 920, ..Default::default() }));
+    let zoom = |a: &App| match &a.popup {
+        Some(Popup::Zoom(z)) => z.clone(),
+        _ => panic!("closed"),
+    };
+    let mid = (200, 400);
+    a.hits.push(Hit { r: zoom(a).rect(a.size, a.scale), act: Act::Grab, alt: None });
+    for expected in [0., 2.5] {
+        a.finger(Started, 1, mid);
+        a.finger(Ended, 1, mid);
+        assert_eq!(zoom(a).k, expected);
+    }
+    a.finger(Started, 1, (150, 400));
+    a.finger(Started, 2, (250, 400));
+    a.finger(Moved, 2, (300, 400));
+    assert!(zoom(a).k > 3.);
+    a.finger(Ended, 1, (150, 400));
+    let was = zoom(a).off;
+    a.finger(Moved, 2, (240, 400));
+    assert!(zoom(a).off.0 < was.0);
+    a.finger(Ended, 2, (240, 400));
+    a.zoom_by(0., mid);
+    a.finger(Started, 1, mid);
+    a.finger(Moved, 1, (40, 400));
+    assert_eq!(zoom(a).off.0, -160.);
+    a.finger(Ended, 1, (40, 400));
+    assert_eq!(zoom(a).attachment, 73);
+    for phase in [Cancelled, Ended] {
+        a.finger(Started, 1, mid);
+        a.finger(Moved, 1, (200, 530));
+        assert_eq!(zoom(a).off.1, 130.);
+        a.finger(phase, 1, (200, 530));
+        assert_eq!(a.popup.is_none(), phase == Ended);
+    }
+}

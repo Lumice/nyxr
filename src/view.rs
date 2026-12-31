@@ -5182,11 +5182,8 @@ impl App {
         }
     }
 
-    fn zoom_view(&mut self, cv: &mut Canvas, z: &Zoom) {
+    fn zoom_image(&mut self, cv: &mut Canvas, z: &Zoom) {
         let c = self.theme.colors.clone();
-        let (w, h) = self.size;
-        cv.fill(Rect::new(0, 0, w, h), with_alpha(c.bg, 235));
-        let bar = self.px(52.0);
         let (iw, ih) = z.fitted(self.size, self.scale);
         let r = z.rect(self.size, self.scale);
         let local = z.proxy.starts_with("waiting:");
@@ -5217,6 +5214,23 @@ impl App {
                 self.net.image(req);
             }
         }
+    }
+
+    fn zoom_view(&mut self, cv: &mut Canvas, z: &Zoom) {
+        let c = self.theme.colors.clone();
+        let (w, h) = self.size;
+        cv.fill(Rect::new(0, 0, w, h), with_alpha(c.bg, 235));
+        let bar = self.px(52.0);
+        let local = z.proxy.starts_with("waiting:");
+        let r = z.rect(self.size, self.scale);
+        if self.touch.on && z.k <= 1. && z.off.0 != 0. {
+            let step = if z.off.0 < 0. { 1 } else { -1 };
+            if let Some(mut next) = self.beside_picture(z.attachment, step) {
+                next.off.0 = z.off.0 + (step * w) as f32;
+                self.zoom_image(cv, &next);
+            }
+        }
+        self.zoom_image(cv, z);
         self.on(r, Act::Grab);
         self.picture_head(cv, z);
         // The controls stay readable on top of a large picture.

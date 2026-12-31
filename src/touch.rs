@@ -1,5 +1,6 @@
 //! Fingers instead of a mouse, and one part of the window at a time where there is no
 //! room for more.
+mod picture;
 use crate::app::*;
 use crate::motion::Slide;
 use std::time::{Duration, Instant};
@@ -47,6 +48,7 @@ pub struct Touch {
     pub on: bool,
     pub page: Page,
     finger: Option<Finger>,
+    picture: picture::Gesture,
     /// A second one, to make a picture larger.
     other: Option<(u64, (i32, i32))>,
     /// A text field was tapped, so the keyboard should come.
@@ -141,6 +143,10 @@ impl App {
 
     /// A finger came down, moved or left.
     pub fn finger(&mut self, phase: TouchPhase, id: u64, at: (i32, i32)) {
+        if self.touch.on && self.zooming() && self.touch.finger.is_none() {
+            return self.picture_touch(phase, id, at);
+        }
+        self.touch.picture = picture::Gesture::default();
         match phase {
             TouchPhase::Started => self.finger_down(id, at),
             TouchPhase::Moved => self.finger_move(id, at),
