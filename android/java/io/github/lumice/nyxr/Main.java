@@ -83,6 +83,8 @@ public final class Main extends NativeActivity {
         }
         String text = new String(data, StandardCharsets.UTF_8);
         switch (what) {
+            case 42:
+                return m.calls.routes.devices();
             case 40:
                 return m.calls.microphone(text);
             case 3:
@@ -110,6 +112,9 @@ public final class Main extends NativeActivity {
 
     private void doIt(int what, String text, int a, int b, int c) {
         switch (what) {
+            case 43:
+                calls.routes.select(a);
+                break;
             case 41:
                 calls.active(a != 0);
                 break;

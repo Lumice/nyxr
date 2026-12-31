@@ -1097,6 +1097,10 @@ impl App {
 
     /// Takes another microphone or other speakers, also in the middle of a call.
     pub fn set_device(&mut self, d: Device) {
+        if crate::os::route().is_some() {
+            crate::os::select(&d.id);
+            return;
+        }
         let current = if d.mic { &mut self.cfg.mic } else { &mut self.cfg.out };
         if *current == d.id {
             return;

@@ -18,6 +18,17 @@ pub fn microphone(_: u64) -> bool {
     true
 }
 
+#[cfg(not(target_os = "android"))]
+pub fn route() -> Option<String> {
+    None
+}
+#[cfg(not(target_os = "android"))]
+pub fn select(_: &str) {}
+#[cfg(not(target_os = "android"))]
+pub fn has_focus() -> bool {
+    true
+}
+
 mod awake;
 mod badge;
 #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]

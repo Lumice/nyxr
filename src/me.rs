@@ -751,18 +751,24 @@ impl App {
                 ] {
                     v.push(hint(switch(&name, on, act), about));
                 }
-                for (title, mic, now) in [("Microphone", true, &self.cfg.mic), ("Speakers", false, &self.cfg.out)] {
-                    v.push(heading(title));
-                    let device = |id: &str, name: &str| {
-                        let d = Device { mic, id: id.into(), name: name.into() };
-                        one(name, *now == id, Act::Device(Box::new(d)))
-                    };
-                    v.push(device("", "Same as the system"));
-                    let found = || self.voice.devices.iter().filter(|d| d.mic == mic);
-                    v.extend(found().map(|d| device(&d.id, &d.name)));
-                    if !now.is_empty() && !found().any(|d| d.id == *now) {
-                        let gone = !self.voice.devices.is_empty();
-                        v.push(device(now, &if gone { format!("{now} (not plugged in)") } else { now.clone() }));
+                if crate::os::route().is_some() {
+                    if self.voice.call.is_some() {
+                        v.push(one("Audio device", false, Act::PickDevice(false)));
+                    }
+                } else {
+                    for (title, mic, now) in [("Microphone", true, &self.cfg.mic), ("Speakers", false, &self.cfg.out)] {
+                        v.push(heading(title));
+                        let device = |id: &str, name: &str| {
+                            let d = Device { mic, id: id.into(), name: name.into() };
+                            one(name, *now == id, Act::Device(Box::new(d)))
+                        };
+                        v.push(device("", "Same as the system"));
+                        let found = || self.voice.devices.iter().filter(|d| d.mic == mic);
+                        v.extend(found().map(|d| device(&d.id, &d.name)));
+                        if !now.is_empty() && !found().any(|d| d.id == *now) {
+                            let gone = !self.voice.devices.is_empty();
+                            v.push(device(now, &if gone { format!("{now} (not plugged in)") } else { now.clone() }));
+                        }
                     }
                 }
             }

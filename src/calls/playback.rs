@@ -6,23 +6,29 @@ use crate::me::Page;
 
 impl App {
     pub fn call_sound(&mut self) {
-        let items = vec![
+        let mut items = vec![
             ("Call volume".into(), Act::Volume(OUTPUT)),
             ("Microphone volume".into(), Act::Volume(MIC)),
             ("Choose microphone".into(), Act::PickDevice(true)),
             ("Choose speakers".into(), Act::PickDevice(false)),
             ("Voice settings".into(), Act::Settings(Page::Voice)),
         ];
+        if crate::os::route().is_some() {
+            items.retain(|(_, act)| !matches!(act, Act::PickDevice(_)));
+            items.insert(0, ("Audio device".into(), Act::PickDevice(false)));
+        }
         self.popup = Some(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
     }
 
     pub fn pick_device(&mut self, mic: bool) {
+        let mic = mic && crate::os::route().is_none();
         self.find_devices();
         self.device_menu(mic, self.mouse);
     }
 
     fn device_menu(&mut self, mic: bool, (x, y): (i32, i32)) {
-        let now = if mic { &self.cfg.mic } else { &self.cfg.out };
+        let route = crate::os::route();
+        let now = route.as_ref().unwrap_or(if mic { &self.cfg.mic } else { &self.cfg.out });
         let default = Device { mic, name: "System default".into(), ..Default::default() };
         let items = std::iter::once(&default)
             .chain(self.voice.devices.iter().filter(|d| d.mic == mic))

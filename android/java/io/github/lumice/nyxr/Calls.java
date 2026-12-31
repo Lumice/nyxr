@@ -2,19 +2,18 @@ package io.github.lumice.nyxr;
 
 import android.Manifest;
 import android.content.pm.PackageManager;
-import android.media.AudioManager;
 
 /** The parts of a call that belong to the activity. */
 final class Calls {
     private static native void answer(long call, boolean granted);
 
     private final Main main;
-    private final AudioManager audio;
+    final Routes routes;
     private long asking;
 
     Calls(Main main) {
         this.main = main;
-        audio = main.getSystemService(AudioManager.class);
+        routes = new Routes(main);
     }
 
     byte[] microphone(String call) {
@@ -38,6 +37,6 @@ final class Calls {
     }
 
     void active(boolean on) {
-        audio.setMode(on ? AudioManager.MODE_IN_COMMUNICATION : AudioManager.MODE_NORMAL);
+        routes.active(on);
     }
 }

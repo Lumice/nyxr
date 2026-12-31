@@ -1,7 +1,6 @@
 //! Android: a small class in Java, `android/`, does what only Java can.
 
 use super::unix::dlopen;
-use crate::calls::Device;
 use crate::net::{Clip, Ev, Tx};
 use crate::notify::Notice;
 use jni::objects::{JByteArray, JClass, JValue};
@@ -31,6 +30,7 @@ pub enum Told {
     /// The key of the keyboard that sends.
     Enter,
     Microphone(u64, bool),
+    Routes,
 }
 
 /// What Java is asked for, by the numbers it knows.
@@ -47,6 +47,8 @@ enum Ask {
     System = 9,
     Microphone = 40,
     Call = 41,
+    Devices = 42,
+    Select = 43,
 }
 
 #[no_mangle]
@@ -301,9 +303,5 @@ pub fn library(names: &[&str], what: &str) -> Result<*mut c_void, String> {
     dlopen(names, what)
 }
 
-pub fn devices() -> Vec<Device> {
-    vec![]
-}
-
 mod audio;
-pub use audio::{microphone, Calls, Sound};
+pub use audio::{devices, has_focus, microphone, route, select, Calls, Sound};

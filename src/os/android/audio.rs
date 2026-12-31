@@ -3,7 +3,45 @@ use super::{ask, tell, Ask, Told};
 use jni::{objects::JClass, EnvUnowned};
 use ndk_sys::*;
 use std::ptr::null_mut;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
+
+static FOCUS: AtomicBool = AtomicBool::new(true);
+static ROUTE: AtomicI32 = AtomicI32::new(0);
+
+pub fn has_focus() -> bool {
+    FOCUS.load(Relaxed)
+}
+
+#[no_mangle]
+extern "system" fn Java_io_github_lumice_nyxr_Routes_focus(_: EnvUnowned, _: JClass, have: jni::sys::jboolean) {
+    FOCUS.store(have, Relaxed);
+}
+
+#[no_mangle]
+extern "system" fn Java_io_github_lumice_nyxr_Routes_changed(_: EnvUnowned, _: JClass, id: i32) {
+    ROUTE.store(id, Relaxed);
+    tell(Told::Routes);
+}
+
+pub fn route() -> Option<String> {
+    let id = ROUTE.load(Relaxed);
+    Some(if id == 0 { String::new() } else { id.to_string() })
+}
+
+pub fn select(id: &str) {
+    ask(Ask::Select, &[], id.parse().unwrap_or_default(), 0, 0);
+}
+
+pub fn devices() -> Vec<crate::calls::Device> {
+    let data = ask(Ask::Devices, &[], 0, 0, 0).unwrap_or_default();
+    String::from_utf8_lossy(&data)
+        .lines()
+        .filter_map(|line| {
+            let (id, name) = line.split_once(' ')?;
+            Some(crate::calls::Device { id: id.into(), name: name.into(), mic: false })
+        })
+        .collect()
+}
 
 static CALL: AtomicBool = AtomicBool::new(false);
 
@@ -17,6 +55,9 @@ impl Calls {
         let chan = a.voice.call.as_ref().map_or(0, |c| c.chan);
         if chan != self.chan {
             self.chan = chan;
+            if chan != 0 && !CALL.load(Relaxed) {
+                FOCUS.store(false, Relaxed);
+            }
             CALL.store(chan != 0, Relaxed);
             ask(Ask::Call, &[], (chan != 0) as i32, 0, 0);
         }

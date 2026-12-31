@@ -165,7 +165,8 @@ fn polish(step: &mut [f32; STEP], clean: &mut Option<Denoiser>, even: &mut Even,
 /// stopped, if that was a problem.
 pub fn listen(opus: Opus, sh: &Shared, turn: u32, mut send: impl FnMut(Frame)) -> Result<(), String> {
     // A phone can join before the microphone permission has been granted.
-    let ready = || sh.speak.load(Relaxed) && !(crate::os::CLOSE_MUTED_MIC && sh.muted.load(Relaxed));
+    let ready =
+        || sh.speak.load(Relaxed) && crate::os::has_focus() && !(crate::os::CLOSE_MUTED_MIC && sh.muted.load(Relaxed));
     while !ready() {
         if !sh.wants(turn) {
             return Ok(());
@@ -220,7 +221,7 @@ pub fn listen(opus: Opus, sh: &Shared, turn: u32, mut send: impl FnMut(Frame)) -
             held = Some(Instant::now());
         }
         let shut = sh.push.load(Relaxed) && held.is_none_or(|t| t.elapsed() > LINGER);
-        if sh.muted.load(Relaxed) || (shut && tail == 0) {
+        if !crate::os::has_focus() || sh.muted.load(Relaxed) || (shut && tail == 0) {
             tail = 0;
             if clean.is_some() || !frame.is_empty() || quiet == 0 {
                 quiet = 1;
@@ -358,6 +359,9 @@ pub fn play(sh: &Shared, turn: u32) -> Result<(), String> {
         }
         if let Some(air) = &mut *sh.air.lock().unwrap() {
             air.push(&mix);
+        }
+        if !crate::os::has_focus() {
+            mix.fill(0.);
         }
         out.write(&mix)?;
     }
