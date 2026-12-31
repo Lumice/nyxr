@@ -47,6 +47,7 @@ rm -rf "$work"
 mkdir -p "$work/lib/$abi" "$work/classes" "$work/res/mipmap-xxxhdpi"
 cp "$lib" "$work/lib/$abi/libnyxr.so"
 "$bin/llvm-strip" --strip-debug "$work/lib/$abi/libnyxr.so"
+cp -R android/res/. "$work/res/"
 # The largest picture in the icon is a PNG already.
 python3 - assets/nyxr.ico "$work/res/mipmap-xxxhdpi/icon.png" <<'PY'
 import struct, sys

@@ -1,11 +1,11 @@
 //! A NativeActivity lasts only as long as its window. Its looper forwards input and
 //! surfaces to the one thread that owns the app, even between activities. Winit's
 //! Android event loop drops wakeups while paused and can't be created twice.
-use super::{start, Ev, KeyIn, Phone, Rect, Win, K};
+use super::{start, Ev, KeyIn, Phone, Win, K};
 use crate::app::Screen;
 use crate::os;
+use jni::{objects::JClass, EnvUnowned};
 use ndk::native_window::NativeWindow;
-use std::num::NonZeroU32;
 use std::sync::{mpsc, Arc, OnceLock};
 use std::time::Instant;
 use winit::event::TouchPhase;
@@ -13,7 +13,6 @@ use winit::platform::android::activity::{
     input::{InputEvent, KeyAction, KeyMapChar, Keycode, MotionAction},
     AndroidApp, InputStatus, MainEvent, PollEvent,
 };
-use winit::raw_window_handle::DisplayHandle;
 
 enum Event {
     News(Ev),
@@ -24,6 +23,8 @@ enum Event {
     Touch(TouchPhase, u64, i32, i32),
     Key(KeyIn),
     Back,
+    Frame,
+    Edges(i32, i32, f32),
 }
 
 static EVENTS: OnceLock<mpsc::Sender<Event>> = OnceLock::new();
@@ -139,30 +140,31 @@ fn handle(app: &AndroidApp, event: &InputEvent, send: &impl Fn(Event)) -> InputS
     InputStatus::Handled
 }
 
-type Surface = softbuffer::Surface<DisplayHandle<'static>, NativeWindow>;
+#[no_mangle]
+extern "system" fn Java_io_github_lumice_nyxr_Look_frame(_: EnvUnowned<'_>, _: JClass<'_>) {
+    if let Some(tx) = EVENTS.get() {
+        let _ = tx.send(Event::Frame);
+    }
+}
 
-fn draw(a: &mut crate::app::App, surface: &mut Surface) {
-    if a.dirty.empty() {
-        return;
+#[no_mangle]
+extern "system" fn Java_io_github_lumice_nyxr_Look_edges(
+    _: EnvUnowned<'_>,
+    _: JClass<'_>,
+    left: i32,
+    right: i32,
+    font: f32,
+) {
+    if let Some(tx) = EVENTS.get() {
+        let _ = tx.send(Event::Edges(left, right, font));
     }
-    let (w, h) = a.whole();
-    let (Some(width), Some(height)) = (NonZeroU32::new(w as u32), NonZeroU32::new(h as u32)) else { return };
-    if surface.resize(width, height).is_err() {
-        return;
-    }
-    let Ok(mut buf) = surface.buffer_mut() else { return };
-    if buf.len() != w as usize * h as usize {
-        return;
-    }
-    a.dirty = Rect::default();
-    a.motion.kept = false;
-    let clip = a.motion.damage(Rect::new(0, -a.band.h, w, h)).down(a.band.h);
-    a.paint_whole(&mut buf, w, clip.intersect(&Rect::new(0, 0, w, h)));
-    let _ = buf.present();
 }
 
 fn run(mut w: Win, rx: mpsc::Receiver<Event>) {
-    let ctx = softbuffer::Context::new(DisplayHandle::android()).expect("display");
+    let mut display = os::Display::default();
+    let mut scale = 1.;
+    let mut frame = false;
+    w.app.motion.paced = true;
     let mut surface = None;
     let mut visible = false;
     let mut settings = None;
@@ -184,13 +186,28 @@ fn run(mut w: Win, rx: mpsc::Receiver<Event>) {
         for e in event.into_iter().chain(rx.try_iter()).take(128) {
             let a = &mut w.app;
             match e {
-                Event::Surface(win, scale) => {
-                    a.resize(win.width(), win.height(), scale);
-                    surface = Surface::new(&ctx, win).ok();
-                    a.all();
+                Event::Surface(win, density) => {
+                    scale = density;
+                    display.resize(a, win.width(), win.height(), scale);
+                    surface = Some(win);
+                    frame = true;
+                }
+                Event::Edges(left, right, font) => {
+                    if (display.left, display.right, display.font) != (left, right, font) {
+                        (display.left, display.right, display.font) = (left, right, font);
+                        if let Some(win) = &surface {
+                            display.resize(a, win.width(), win.height(), scale);
+                        }
+                    }
+                }
+                Event::Frame => {
+                    display.waiting = false;
+                    frame = true;
                 }
                 Event::Away(ack) => {
                     surface = None;
+                    display = Default::default();
+                    frame = false;
                     w.phone = Phone::default();
                     let _ = ack.send(());
                 }
@@ -199,6 +216,9 @@ fn run(mut w: Win, rx: mpsc::Receiver<Event>) {
                     settings = None;
                     a.video_hidden(!on);
                     if on {
+                        os::refresh_insets();
+                        frame = true;
+                        display.waiting = false;
                         a.all();
                     } else {
                         if a.recorder.is_some() {
@@ -219,6 +239,7 @@ fn run(mut w: Win, rx: mpsc::Receiver<Event>) {
                     }
                 }
                 Event::Touch(phase, id, x, y) => {
+                    let x = x - display.left;
                     if phase == TouchPhase::Started && a.band_point(x, y).is_some() {
                         a.band_click(true, true);
                         a.band_click(true, false);
@@ -258,9 +279,20 @@ fn run(mut w: Win, rx: mpsc::Receiver<Event>) {
         os::dismiss_read(a);
         if visible {
             if let Some(s) = &mut surface {
+                if frame && a.motion.at.is_some() {
+                    a.motion_step(Instant::now());
+                }
                 a.settled();
                 w.settle_phone();
-                draw(&mut w.app, s);
+                let a = &mut w.app;
+                if !a.dirty.empty() || a.motion.at.is_some() {
+                    // Posting the buffer can take until the following refresh.
+                    // Ask before drawing, so the two waits don't add up.
+                    display.schedule();
+                }
+                if std::mem::take(&mut frame) && !a.dirty.empty() {
+                    display.draw(a, s);
+                }
             }
         }
     }

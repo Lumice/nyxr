@@ -20,6 +20,8 @@ use zeroize::Zeroizing;
 
 mod files;
 pub use files::{attachment_items, copy_picture, paste, pick, sound_message, stream, Export, Incoming};
+mod look;
+pub use look::*;
 
 pub const NAME: &str = "Android";
 
@@ -74,6 +76,9 @@ enum Ask {
     Files = 33,
     Limit = 34,
     Export = 35,
+    Frame = 60,
+    Haptic = 61,
+    Select = 62,
 }
 
 #[no_mangle]
@@ -205,8 +210,8 @@ pub fn field(text: &str, at: usize, from: usize, count: i32) {
 // ---- the program ----
 
 /// How the bars of the system look over ours.
-pub fn bars(dark: bool) {
-    ask(Ask::Bars, &[], dark as i32, 0, 0);
+pub fn bars(top: bool, foot: bool) {
+    ask(Ask::Bars, &[], top as i32, foot as i32, 0);
 }
 
 /// Back to where the person came from. nyxr stays.

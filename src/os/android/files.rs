@@ -133,8 +133,14 @@ impl App {
     }
 
     pub fn destinations(&self, q: &str) -> Vec<Choice> {
-        let mut items = crate::switcher::choices(&self.d, self.opened_last().into_iter().rev(), self.chan, q);
-        items.retain(|c| matches!(c, Choice::Channel(id) if self.destination(*id)));
+        let mut items = crate::switcher::ranked(
+            &self.d,
+            self.opened_last().into_iter().rev(),
+            self.chan,
+            q,
+            64,
+            |choice| matches!(choice,Choice::Channel(id) if self.destination(id)),
+        );
         if q.trim().is_empty() && self.destination(self.chan) {
             items.retain(|c| *c != Choice::Channel(self.chan));
             items.insert(0, Choice::Channel(self.chan));

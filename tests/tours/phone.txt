@@ -46,12 +46,38 @@ wait 200
 shot phone-menu.png
 back menu
 page menu closed
+wait 400
+touch 170 400 265 403
+page replying
+wait 300
+shot phone-reply.png
+back reply
+page reply closed
+wait 250
 tap Picker(Emoji
 wait 500
 shot phone-picker.png
 back picker
+wait 300
+size 910 480
+wait 200
+tap Editor
+rewrite wide draft
+page wide
+shot phone-wide.png
+check wide
+rewrite draft
+size 411 860
+wait 300
 touch 60 400 360 410
 page swiped
+wait 500
+tap Switcher
+wait 400
+shot phone-find.png
+check find
+back find
+wait 250
 tap Settings(
 wait 500
 page settings

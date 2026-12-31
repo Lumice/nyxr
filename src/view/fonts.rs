@@ -56,7 +56,11 @@ impl App {
     pub(super) fn font_list(&mut self, cv: &mut Canvas, list: &mut FontList) {
         let t = self.theme.clone();
         let c = &t.colors;
-        let (p, fh, rh) = (self.px(12.), self.px(36.), self.px(34.));
+        let (p, fh, rh) = (
+            self.px(12.),
+            self.px(if self.touch.on { 44. } else { 36. }),
+            self.px(if self.touch.on { 48. } else { 34. }),
+        );
         let (r, _) = self.result_panel(list.names.len().min(12), 0, fh + 3 * p, rh);
         self.panel(cv, r);
         let field = Rect::new(r.x + p, r.y + p, r.w - 2 * p, fh);

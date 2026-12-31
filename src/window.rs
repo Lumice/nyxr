@@ -103,7 +103,7 @@ struct Phone {
     text: bool,
     /// The keyboard's last change.
     count: i32,
-    dark: Option<bool>,
+    dark: Option<(bool, bool)>,
 }
 
 #[cfg(not(target_os = "android"))]
@@ -226,18 +226,23 @@ impl Win {
     fn settle_phone(&mut self) {
         let (a, p) = (&mut self.app, &mut self.phone);
         a.settle_files();
-        let dark = a.theme.dark();
+        let (top, foot) = a.edge_colors();
+        let dark = (crate::tint::pole(top) == 0xffff_ffff, crate::tint::pole(foot) == 0xffff_ffff);
         if p.dark.replace(dark) != Some(dark) {
-            crate::os::bars(dark);
+            crate::os::bars(dark.0, dark.1);
+        }
+        if a.text_menu() {
+            return;
         }
         let now = if a.touch.typing { a.in_field() } else { None };
         let text = now.is_some();
-        if a.touch.typing && (!p.typing || text != p.text) || !a.touch.typing && p.typing {
+        let changed = a.touch.typing && (!p.typing || text != p.text);
+        if changed || !a.touch.typing && p.typing {
             crate::os::keyboard(a.touch.typing, text, a.in_messages());
             (p.typing, p.text) = (a.touch.typing, text);
             a.touch.known = Default::default();
         }
-        if let Some(now) = now.filter(|now| *now != a.touch.known) {
+        if let Some(now) = now.filter(|now| changed || *now != a.touch.known) {
             crate::os::field(&now.0, now.1, now.2, p.count);
             a.touch.known = now;
         }
@@ -256,7 +261,9 @@ impl Win {
             }
             Told::Field(s, at, from, count) => {
                 self.phone.count = count;
-                self.app.rewrite(s.to_string(), at, from);
+                if self.app.touch.typing && !self.app.text_menu() {
+                    self.app.rewrite(s.to_string(), at, from);
+                }
             }
             Told::Call(id, what) => self.calls.action(&mut self.app, id, what),
             Told::Routes => self.app.find_devices(),

@@ -3730,6 +3730,45 @@ fn a_closed_strip_is_of_one_account_and_of_one_pause() {
 }
 
 #[test]
+fn phone_reply_and_back_leave_the_channel_in_place() {
+    use crate::touch::Page;
+    use winit::event::TouchPhase::*;
+    let mut d = desk();
+    d.a.touch.on = true;
+    d.a.touch.page = Page::Chat;
+    d.a.resize(411, 820, 1.);
+    d.open(GENERAL, 951..1001);
+    d.paint();
+    let (at, id, _) = d.a.texts[d.a.texts.len() / 2];
+    let y = at.y + at.h / 2;
+    for phase in [Cancelled, Ended] {
+        d.a.finger(Started, 1, (164, y));
+        d.a.finger(Moved, 1, (260, y));
+        d.a.finger(phase, 1, (260, y));
+        assert_eq!(d.a.touch.page, Page::Chat);
+        assert_eq!(d.a.reply.map(|r| r.id()), (phase == Ended).then_some(id));
+    }
+    assert!(d.a.touch.typing && d.a.step_back());
+    assert!(d.a.reply.is_none());
+    assert_eq!(d.a.touch.page, Page::Chat);
+    d.a.finger(Started, 1, (40, y));
+    d.a.finger(Moved, 1, (344, y));
+    d.a.finger(Cancelled, 1, (344, y));
+    assert_eq!(d.a.touch.page, Page::Chat);
+    assert!(d.a.motion.slide.is_none());
+    d.a.resize(910, 480, 1.);
+    d.a.typed("ready");
+    d.paint();
+    assert!(!d.a.area_side.empty());
+    assert!(d.a.hits.iter().any(|h| matches!(h.act, Act::SendIt) && h.r.w >= 44 && h.r.h >= 44));
+    let (net, _, _) = fake("http://127.0.0.1:1".into());
+    d.a.succeed(net, Config::load());
+    assert!(d.a.touch.on);
+    assert!(!d.a.touch.typing);
+    assert_eq!(d.a.touch.page, Page::Lists);
+}
+
+#[test]
 fn picture_follows_fingers_until_release() {
     use winit::event::TouchPhase::{Cancelled, Ended, Moved, Started};
     let mut d = desk();

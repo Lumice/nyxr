@@ -109,11 +109,13 @@ impl App {
         for start in (0..gallery.built.len()).step_by(columns) {
             rows.push(Line { sample: Some(Sample::Row(start, columns)), ..Default::default() });
         }
-        rows.push(Line {
-            text: "Folder with your themes".into(),
-            now: theme::dir().display().to_string(),
-            ..Default::default()
-        });
+        if !self.touch.on {
+            rows.push(Line {
+                text: "Folder with your themes".into(),
+                now: theme::dir().display().to_string(),
+                ..Default::default()
+            });
+        }
         (name.clone(), top, rows)
     }
 

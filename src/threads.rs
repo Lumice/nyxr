@@ -1106,7 +1106,7 @@ impl App {
     fn tags_view(&mut self, cv: &mut Canvas, area: Rect, tags: &[(Tag, bool, bool)], new: bool) -> i32 {
         let t = self.theme.clone();
         let c = &t.colors;
-        let (h, gap) = (self.px(24.0), self.px(5.0));
+        let (h, gap) = (self.target_height(24.0), self.px(5.0));
         let rad = self.px(t.shape.radius as f32).min(h / 2);
         let (mut x, mut y) = (area.x, area.y);
         for (tag, on, ok) in tags {
@@ -1214,7 +1214,7 @@ impl App {
         let t = self.theme.clone();
         let c = &t.colors;
         let forum = self.d.channels.get(&f.id).cloned().unwrap_or_default();
-        let (pad, fh, gap) = (self.px(crate::view::EDGE), self.px(36.0), self.px(8.0));
+        let (pad, fh, gap) = (self.px(crate::view::EDGE), self.target_height(36.0), self.px(8.0));
         let old = cv.push_clip(area);
         let mut right = area.right() - pad;
         let y = area.y + self.px(12.0);

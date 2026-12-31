@@ -607,17 +607,21 @@ impl App {
                 }
                 v.push(heading("Buttons and pictures"));
                 v.push(switch("Icons instead of words", self.cfg.icons, Act::Flip(Flip::Icons)));
-                v.push(switch("Always show channel tabs", self.cfg.tab_bar, Act::Flip(Flip::TabBar)));
+                if !self.touch.on {
+                    v.push(switch("Always show channel tabs", self.cfg.tab_bar, Act::Flip(Flip::TabBar)));
+                }
                 v.push(switch(
                     "Quick reactions on messages",
                     self.cfg.quick_reactions,
                     Act::Flip(Flip::QuickReactions),
                 ));
-                let [left, right] = self.cfg.inbox_buttons;
-                v.push(switch("Inbox button at the bottom left", left, Act::Flip(Flip::InboxLeft)));
-                let hidden = "The inbox still opens with its keys, see Keys.";
-                let last = switch("Inbox button at the top right", right, Act::Flip(Flip::InboxRight));
-                v.push(if left || right { last } else { hint(last, hidden) });
+                if !self.touch.on {
+                    let [left, right] = self.cfg.inbox_buttons;
+                    v.push(switch("Inbox button at the bottom left", left, Act::Flip(Flip::InboxLeft)));
+                    let hidden = "The inbox still opens with its keys, see Keys.";
+                    let last = switch("Inbox button at the top right", right, Act::Flip(Flip::InboxRight));
+                    v.push(if left || right { last } else { hint(last, hidden) });
+                }
                 let shapes = [("As the theme", Faces::Theme), ("Round", Faces::Round), ("Square", Faces::Square)];
                 v.push(Line {
                     text: "Profile pictures".into(),
@@ -680,13 +684,15 @@ impl App {
                 #[cfg(target_os = "android")]
                 {
                     let state = if crate::os::quiet() { "Blocked" } else { "Allowed" };
-                    v.push(row("Android notifications", state.into(), vec![("Settings", Act::Flip(Flip::Alerts))]));
+                    v.push(row("System permission", state.into(), vec![("Settings", Act::Flip(Flip::Alerts))]));
                     let stay = switch("Stay connected in the background", crate::os::stay(), Act::Flip(Flip::Stay));
                     v.push(hint(stay, "Uses some battery to receive messages and calls."));
                 }
                 v.push(switch("Show notifications", self.cfg.notify, Act::Flip(Flip::Notify)));
                 v.push(switch("Show what the message says", self.cfg.preview, Act::Flip(Flip::Preview)));
-                v.push(switch("Show unread count on the app icon", self.cfg.app_badge, Act::Flip(Flip::AppBadge)));
+                if !self.touch.on {
+                    v.push(switch("Show unread count on the app icon", self.cfg.app_badge, Act::Flip(Flip::AppBadge)));
+                }
                 if self.cfg.accounts.list.len() > 1 {
                     let on = self.cfg.background;
                     let set = switch("Stay connected to my other accounts", on, Act::Flip(Flip::Background));
@@ -789,7 +795,7 @@ impl App {
                 }
             }
             Page::Privacy => {
-                v.push(heading("On this computer"));
+                v.push(heading(if self.touch.on { "On this device" } else { "On this computer" }));
                 let l = switch("Streamer mode", self.cfg.streamer, Act::Flip(Flip::Streamer));
                 v.push(hint(l, "Hides details, notes and invite links, and mutes alerts."));
                 v.push(heading("Who sees your whole profile"));
@@ -856,12 +862,14 @@ impl App {
                     hint: "While it is on, reports also have the last five minutes of requests, errors and who joined or left voice.".into(),
                     ..switch(text, self.cfg.trouble, Act::Flip(Flip::Trouble))
                 });
-                v.push(Line {
-                    text: "Saved reports".into(),
-                    hint: "Only on this computer. The ten newest are kept.".into(),
-                    acts: vec![("Open folder", Act::Trouble(Do::Folder))],
-                    ..Default::default()
-                });
+                if !self.touch.on {
+                    v.push(Line {
+                        text: "Saved reports".into(),
+                        hint: "Only on this computer. The ten newest are kept.".into(),
+                        acts: vec![("Open folder", Act::Trouble(Do::Folder))],
+                        ..Default::default()
+                    });
+                }
             }
             Page::Apps => return self.apps_listing(),
             Page::ProfileBadges => return self.badge_listing(),
@@ -879,10 +887,14 @@ impl App {
                 if self.d.me.claimed != Some(false) {
                     v.push(row("Linked accounts", none(), vec![("Manage", Act::Settings(Page::Connections))]));
                 }
-                v.push(heading("This computer"));
+                v.push(heading(if self.touch.on { "This device" } else { "This computer" }));
                 let server = self.cfg.instance.clone();
                 v.push(row("Fluxer server", server, vec![("Switch server", Act::ChangeServer)]));
-                v.push(row("Signed in on this computer", none(), vec![("Sign out", Act::AskLogout)]));
+                v.push(row(
+                    if self.touch.on { "Signed in here" } else { "Signed in on this computer" },
+                    none(),
+                    vec![("Sign out", Act::AskLogout)],
+                ));
                 v.extend(self.device_lines());
             }
         }
@@ -987,7 +999,7 @@ impl App {
         }
         let local = local && !beside;
         let footer = f.sent.is_some() || f.changed();
-        let foot = if footer { self.px(44.0) } else { 0 };
+        let foot = if footer { self.px(if self.touch.on { 56. } else { 44. }) } else { 0 };
         let view = Rect::new(area.x, area.y, area.w, area.h - foot);
         let card = self.px(300.0);
         let wide = area.w > card + self.px(320.0);
@@ -996,9 +1008,17 @@ impl App {
         let lh = (size * 1.45).round() as i32;
         let (gap, label, inner) = (self.px(10.0), self.px(20.0), self.px(8.0));
         let bio_h = 6 * lh + 2 * inner;
-        let one = lh + 2 * inner;
-        let pics = (1 + i32::from(f.banner) + i32::from(local)) * self.px(34.0) + gap;
-        let title = if f.guild == 0 { 0 } else { self.px(58.0) };
+        let button = self.target_height(30.);
+        let step = if self.touch.on { button + self.px(4.) } else { self.px(34.) };
+        let one = if self.touch.on { (lh + 2 * inner).max(button) } else { lh + 2 * inner };
+        let pics = (1 + i32::from(f.banner) + i32::from(local)) * step + gap;
+        let title = if f.guild == 0 {
+            0
+        } else if self.touch.on {
+            step + self.px(24.)
+        } else {
+            self.px(58.)
+        };
         let mut total = title + pics;
         let mut scroll = scroll;
         for i in (0..4).filter(|i| f.may[*i]) {
@@ -1016,10 +1036,10 @@ impl App {
         if f.guild != 0 {
             let server = self.d.guild(f.guild).map(|g| g.name.clone()).unwrap_or_default();
             let bw = self.tw("Everywhere", Face::Ui) + self.px(24.0);
-            let b = Rect::new(view.x + fw - bw, y, bw, self.px(30.0));
+            let b = Rect::new(view.x + fw - bw, y, bw, button);
             self.button_in(cv, view, b, "Everywhere", Act::Settings(Page::Profile));
             self.txt(cv, &format!("Your profile in {server}"), view.x, y + b.h / 2, fw - bw, Face::Name, c.bright);
-            y += self.px(34.0);
+            y += step;
             let hint = "What is left empty shows as it does everywhere.";
             self.txt(cv, hint, view.x, y + label / 2, fw, Face::Small, c.muted);
             y += self.px(24.0);
@@ -1030,7 +1050,7 @@ impl App {
         for (name, which, has) in
             [("Picture", "avatar", avatar), ("Banner", "banner", banner)].into_iter().take(1 + usize::from(f.banner))
         {
-            let h = self.px(30.0);
+            let h = button;
             self.txt(cv, name, view.x, y + h / 2, fw / 3, Face::Ui, c.text);
             let b = Rect::new(view.x + fw - bw, y, bw, h);
             self.button_in(cv, view, b, "Change", Act::Picture(which));
@@ -1038,7 +1058,7 @@ impl App {
                 let act = Act::NoPicture(which, false);
                 self.button_in(cv, view, Rect::new(b.x - near - bw, y, bw, h), "Remove", act);
             }
-            y += self.px(34.0);
+            y += step;
         }
         if local {
             // On the same edge as the buttons above.
@@ -1046,11 +1066,11 @@ impl App {
             let mut x = view.x + fw;
             for (s, act) in more.into_iter().rev() {
                 let w = (self.tw(s, Face::Ui) + self.px(24.0)).min(half);
-                self.button_in(cv, view, Rect::new(x - w, y, w, self.px(30.0)), s, act);
+                self.button_in(cv, view, Rect::new(x - w, y, w, button), s, act);
                 x -= w + near;
             }
             self.txt(cv, "Also shown", view.x, y + self.px(15.0), x - view.x, Face::Ui, c.text);
-            y += self.px(34.0);
+            y += step;
         }
         y += gap;
         for (i, (name, _)) in FIELDS.iter().enumerate().filter(|x| f.may[x.0]) {
@@ -1087,7 +1107,7 @@ impl App {
         cv.clip = old;
 
         let y = area.bottom() - foot + self.px(8.0);
-        let h = self.px(32.0);
+        let h = self.target_height(32.0);
         if f.sent.is_some() {
             self.txt(cv, "Saving", area.x, y + h / 2, fw, Face::Ui, c.muted);
         } else if footer {

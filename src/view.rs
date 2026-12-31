@@ -593,6 +593,7 @@ impl App {
         self.fonts.previews(matches!(self.popup, Some(Popup::Fonts(_))));
         self.line_anew();
         self.hits.clear();
+        self.touch.filters = Rect::default();
         self.signs.clear();
         self.haul.spots.clear();
         self.watch_covers();
@@ -674,7 +675,7 @@ impl App {
         }
         if matches!(self.screen, Screen::Connecting | Screen::Incompatible) {
             let bw = self.px(220.0).min(w);
-            let line = self.px(36.0).min(h / 4);
+            let line = self.px(if self.touch.on { 48. } else { 36. }).min(h / 4);
             self.button(cv, Rect::new((w - bw) / 2, h / 2 + line, bw, line), "Change server", Act::ChangeServer, false);
             // Nobody should be stuck with a server that is gone.
             if self.offline.is_some() || self.screen == Screen::Incompatible {
@@ -731,11 +732,26 @@ impl App {
         let back = if self.undo.is_empty() { 0 } else { self.tw("Undo", Face::Ui) + self.px(28.0) };
         let w = (self.tw(&s, Face::Ui) + self.px(32.0) + back).min(max);
         // On the line of titles, where it covers neither messages nor a window.
-        let y = self.px(8.0) - (self.toast_off() * self.px(48.0) as f32) as i32;
-        let r = Rect::new((self.size.0 - w) / 2, y, w, self.px(32.0));
+        let lines = self.touch.on.then(|| self.wrap(&s, (w - back - self.px(20.)).max(1), Face::Ui));
+        let lh = self.px(t.fonts.size * 1.35);
+        let height = lines.as_ref().map_or_else(
+            || self.px(32.),
+            |lines| (lines.len() as i32 * lh + self.px(16.)).max(self.px(50.)).min(self.size.1),
+        );
+        let travel = if self.touch.on { height + self.px(8.) } else { self.px(48.) };
+        let y = self.px(8.0) - (self.toast_off() * travel as f32) as i32;
+        let r = Rect::new((self.size.0 - w) / 2, y, w, height);
         cv.boxed(r, self.px(t.shape.radius as f32), self.px(1.0), t.colors.accent, t.colors.raised);
         let text = Rect::new(r.x, r.y, r.w - back, r.h);
-        self.centre(cv, &s, text.inset(self.px(8.0)), Face::Ui, t.colors.bright);
+        if let Some(lines) = lines {
+            let mut line = Rect { y: y + (height - lh * lines.len() as i32) / 2, h: lh, ..text };
+            for s in lines.iter() {
+                self.centre(cv, s, line, Face::Ui, t.colors.bright);
+                line.y += lh;
+            }
+        } else {
+            self.centre(cv, &s, text.inset(self.px(8.0)), Face::Ui, t.colors.bright);
+        }
         if back > 0 {
             self.on(r, Act::Block);
             let b = Rect::new(r.right() - back, r.y, back, r.h).inset(self.px(3.0));
@@ -746,7 +762,7 @@ impl App {
     fn server_view(&mut self, cv: &mut Canvas, address: &str, error: Option<String>, warn: bool, busy: bool) {
         let c = self.theme.colors.clone();
         let (w, h) = self.size;
-        let line = self.px(40.0).min(h / 7);
+        let line = self.px(if self.touch.on { 48. } else { 40. }).min(h / 7);
         let width = self.px(360.0).min((w - self.px(24.0)).max(1));
         let mut r = Rect::new((w - width) / 2, h / 2 - 3 * line, width, line);
         self.centre(cv, "Fluxer server", r, Face::Name, c.bright);
@@ -781,7 +797,7 @@ impl App {
         let c = self.theme.colors.clone();
         let (w, h) = self.size;
         let fresh = self.first_look.is_some() && !busy && code.is_none();
-        let line = self.px(40.0).min(h / if fresh { 10 } else { 8 });
+        let line = self.px(if self.touch.on { 48. } else { 40. }).min(h / if fresh { 10 } else { 8 });
         let pad = self.px(12.0);
         let mut r = Rect::new(pad, h / 2 - if fresh { line * 19 / 4 } else { 3 * line }, (w - 2 * pad).max(1), line);
         self.centre(cv, "nyxr", r, Face::Big, c.bright);
@@ -883,7 +899,10 @@ impl App {
         let ch = self.d.channels.get(&self.chan);
         let many = ch.is_some_and(|c| c.guild_id != 0 || c.kind == 3);
         let mods = self.mod_open();
-        let list = self.search.is_none() && (self.cfg.people || page == Some(Page::People)) && many && !mods;
+        let list = self.search.is_none()
+            && (self.cfg.people || self.touch.on && self.touch.page == Page::People)
+            && many
+            && !mods;
         let mut right = match (self.search.is_some(), list) {
             (true, _) => self.px(340.0),
             _ if mods => self.mod_wide(),
@@ -900,11 +919,12 @@ impl App {
             // After a jump, show the conversation. Search brings the list back in place.
             right = if self.search.as_ref().is_some_and(|s| s.focus) { left } else { 0 };
         }
-        if page == Some(Page::People) && list {
+        let people = self.touch.on && self.touch.page == Page::People && many && self.search.is_none() && !mods;
+        if people || self.touch.on && mods && right == 0 {
             right = left;
         }
         let shared = list && self.fluxer() && self.chan != 0;
-        let shared = shared && page.is_none();
+        let shared = shared && page.is_none() && !self.touch.on;
         let top = if shared && right > 0 { (self.px(self.metrics().header) + self.px(1.)).min(h) } else { 0 };
         if right < left {
             let chat = Rect::new(x, 0, left - right, h);
@@ -931,7 +951,7 @@ impl App {
                 self.search_view(cv, area);
             } else if mods {
                 self.mod_view(cv, area);
-            } else if page.is_some() {
+            } else if people {
                 self.area_right = self.people_head(cv, area);
                 self.people_view(cv, self.area_right);
             } else {
@@ -1004,7 +1024,7 @@ impl App {
         let gap = if flux { self.px(m.pitch) - s } else { self.px(m.pitch - m.server) };
         let start = if flux { self.px(6.) } else { gap };
         let news = self.updates.news.is_some() || self.updates.since.is_some() && !self.updates.seen;
-        let inbox = self.cfg.inbox_buttons[0];
+        let inbox = self.touch.on || self.cfg.inbox_buttons[0];
         let count = 3 + i32::from(inbox) + i32::from(news) - i32::from(flux);
         let low = self.px(if self.paged() { 44. } else { 30. });
         let stride = low + self.px(4.);
@@ -1449,6 +1469,7 @@ impl App {
             y += nav;
         } else if rows.is_empty() {
             let s = match place {
+                Place::Favs if self.touch.on => "Hold a channel to add it here.",
                 Place::Favs => "Right-click a channel to add it here.",
                 Place::Dms => "Open Friends to start a chat.",
                 _ => "Nothing here yet.",
@@ -1768,7 +1789,12 @@ impl App {
                 self.centre(cv, &format!("Use {add} to join or create a server."), area, Face::Ui, c.muted);
                 return;
             }
-            let find = self.cfg.keys.of(crate::keys::Cmd::Find).map(|k| format!(", or press {k} to find one"));
+            let find = self
+                .cfg
+                .keys
+                .of(crate::keys::Cmd::Find)
+                .filter(|_| !self.touch.on)
+                .map(|k| format!(", or press {k} to find one"));
             let hint = format!("Pick a channel{}.", find.unwrap_or_default());
             self.centre(cv, &hint, area, Face::Ui, c.muted);
             return;
@@ -1845,7 +1871,7 @@ impl App {
             }
             _ => {}
         }
-        if self.paged() {
+        if self.touch.on {
             if flux {
                 tools.push(search);
             }
@@ -2064,7 +2090,7 @@ impl App {
         let m = self.metrics();
         let flux = self.fluxer();
         let pad = self.px(if flux { m.inset } else { EDGE });
-        let phone = self.paged();
+        let phone = self.touch.on;
         // What is said about typing and waiting stands above the box, not under it.
         let above = flux || phone;
         let foot = self.px(24.0);
@@ -2125,7 +2151,7 @@ impl App {
             self.record_view(cv, r);
             return r.y - self.px(8.0);
         }
-        let small = self.px(4.);
+        let small = self.px(if phone { 2. } else { 4. });
         // What is written stands below what was written.
         let ex = if phone { area.x + pad + btn } else { area.x + self.px(m.text) };
         let ex = if flux && !phone {
@@ -2133,7 +2159,7 @@ impl App {
         } else {
             ex
         };
-        let (iw, gw) = (self.px(if phone { 42.0 } else { 32.0 }), self.px(40.0));
+        let (iw, gw) = (self.px(if phone { 44.0 } else { 32.0 }), self.px(40.0));
         // The microphone makes way for what is written, but keeps the rest where it is.
         let voice = self.can_record();
         let mic = voice && self.files.is_empty() && self.ed_text.is_empty() && self.editing.is_none();
@@ -2156,7 +2182,13 @@ impl App {
         }
         let (lines, lh) =
             self.ed.with_buffer(|b| (b.layout_runs().count().max(1) as i32, b.metrics().line_height as i32));
-        let ctx_h = self.px(if flux { 40. } else { 30. });
+        let ctx_h = self.px(if phone {
+            48.
+        } else if flux {
+            40.
+        } else {
+            30.
+        });
         let has_ctx = self.reply.is_some() || self.editing.is_some();
         let files_w = area.w - 2 * pad - 2 * inner;
         let files_h = self.strip_height(files_w);
@@ -2172,7 +2204,7 @@ impl App {
         let mut y = outer.y;
         let tx = outer.x + inner + self.px(4.0);
         if has_ctx {
-            let (mut x, cy, mut end) = (tx, y + ctx_h / 2, outer.right() - self.px(40.0));
+            let (mut x, cy, mut end) = (tx, y + ctx_h / 2, outer.right() - self.px(if phone { 48. } else { 40. }));
             if let Some(crate::reply::Reply::Mention { on, .. }) = self.reply {
                 let w = self.tw("@ Off", Face::Ui).max(self.tw("@ On", Face::Ui)) + self.px(12.0);
                 let r = Rect::new(end - w, y + self.px(3.0), w, ctx_h - self.px(6.0));
@@ -2197,7 +2229,7 @@ impl App {
             }
             let one = self.px(1.0);
             cv.fill(Rect::new(outer.x + inner, y + ctx_h - one, outer.w - 2 * inner, one), c.border);
-            let k = self.px(24.0);
+            let k = self.px(if phone { 44. } else { 24. });
             let r = Rect::new(outer.right() - k - small, y + (ctx_h - k) / 2, k, k);
             self.cross(cv, r, Act::CancelCtx);
             y += ctx_h;
@@ -2396,14 +2428,29 @@ impl App {
         let stickers = comp.stickers;
         let t = self.theme.clone();
         let c = &t.colors;
-        let rh = self.px(28.0);
-        let h = items.len() as i32 * rh + self.px(8.0);
+        let rh = self.target_height(28.);
+        let p = self.px(4.);
+        let total = items.len() as i32 * rh;
+        let h =
+            if self.touch.on { (total + 2 * p).min((bottom - area.y).max(rh + 2 * p)) } else { total + self.px(8.) };
         let w = self.px(320.0).min(area.w - 2 * self.px(EDGE));
         let r = Rect::new(area.x + self.px(EDGE), bottom - h, w, h);
+        let view = r.inset(p);
+        let scroll = if self.touch.on { comp.scroll.clamp(0., (total - view.h).max(0) as f32) } else { 0. };
+        if let Some(comp) = self.comp.as_mut().filter(|_| self.touch.on) {
+            comp.area = r;
+            comp.scroll = scroll;
+        }
         self.panel(cv, r);
+        let old = cv.push_clip(if self.touch.on { view } else { cv.clip });
         for (i, item) in items.into_iter().enumerate() {
             let (s, e) = (item.label, item.emoji);
-            let row = Rect::new(r.x + self.px(4.0), r.y + self.px(4.0) + i as i32 * rh, r.w - self.px(8.0), rh);
+            let row = Rect::new(
+                r.x + self.px(4.0),
+                r.y + self.px(4.0) + i as i32 * rh - scroll as i32,
+                r.w - self.px(8.0),
+                rh,
+            );
             let on = i == sel;
             if on || self.hot(&row) {
                 cv.rrect(row, self.px(t.shape.radius as f32), if on { c.selected } else { c.hover });
@@ -2417,8 +2464,9 @@ impl App {
             }
             let col = if on { c.selected_text } else { c.text };
             self.txt(cv, &s, x, row.y + rh / 2, row.right() - x, Face::Ui, col);
-            self.on(row, Act::Complete(i));
+            self.on(if self.touch.on { row.intersect(&view) } else { row }, Act::Complete(i));
         }
+        cv.clip = old;
     }
 
     /// A floating surface that keeps clicks from reaching what is below.
@@ -2564,6 +2612,9 @@ impl App {
                 }
                 if i == 0 {
                     log.scroll = (log.scroll - (y - area.y - pad) as f32).max(0.0);
+                    if self.gliding() && self.popup.is_none() && !log.more {
+                        self.stop_wheel();
+                    }
                 }
             }
         }
@@ -2602,6 +2653,10 @@ impl App {
                 let r = Rect::new(area.x, y, area.w, h);
                 if self.message_view(cv, &log.msgs[i], r, &t) {
                     bar = Some((i, r));
+                }
+                let drag = self.reply_drag(log.msgs[i].id);
+                if drag > 0 {
+                    self.reply_swipe(cv, r, drag);
                 }
             }
             if y < area.y - self.px(500.0) {
@@ -2645,7 +2700,8 @@ impl App {
         }
         if log.scroll > area.h as f32 || log.newer {
             let w = self.px(150.0);
-            let r = Rect::new(area.right() - w - self.px(EDGE), area.bottom() - self.px(40.0), w, self.px(32.0));
+            let h = self.px(if self.touch.on { 44. } else { 32. });
+            let r = Rect::new(area.right() - w - self.px(EDGE), area.bottom() - h - self.px(8.), w, h);
             cv.boxed(r, self.px(t.shape.radius as f32), self.px(1.0), c.border, c.raised);
             self.button(cv, r, "Jump to latest", Act::Bottom, false);
         }
@@ -2712,7 +2768,7 @@ impl App {
         let t = self.theme.clone();
         let c = &t.colors;
         // From one side to the other: messages would be cut off beside a narrower one.
-        let r = Rect { h: self.px(30.0).min(area.h / 2), ..area };
+        let r = Rect { h: self.target_height(30.0).min(area.h / 2), ..area };
         cv.fill(r, crate::tint::over(c.bg, with_alpha(c.danger, 34)));
         let line = self.px(1.0);
         cv.fill(Rect::new(r.x, r.bottom() - line, r.w, line), c.danger);
@@ -3719,7 +3775,7 @@ impl App {
                 let r = Rect::new(x, y + self.px(2.0), w.min(self.px(380.0)), self.px(64.0));
                 let rad = self.px(t.shape.radius as f32);
                 out.push(Part { r, k: Pk::Box(c.border, c.raised, rad), act: Some(Act::Spoiler(msg)) });
-                let s = "Spoiler. Click to show.".to_string();
+                let s = if self.touch.on { "Spoiler. Tap to show." } else { "Spoiler. Click to show." }.to_string();
                 out.push(Part { r, k: Pk::Centre(s, Face::Ui, c.muted), act: None });
                 y = r.bottom() + self.px(6.0);
                 continue;
@@ -3949,7 +4005,12 @@ impl App {
         let when = if f & display::SAMPLE != 0 { self.cfg.display.time(15, 8, 23) } else { self.cfg.display.clock(at) };
         if m.webhook_id == 0 && self.d.blocked(m.author.id) && !self.revealed.contains(&m.id) {
             let r = Rect::new(x, y, w, self.px(24.0));
-            let s = "A message from someone you blocked. Click to read it.".to_string();
+            let s = if self.touch.on {
+                "Blocked message. Tap to read."
+            } else {
+                "A message from someone you blocked. Click to read it."
+            }
+            .to_string();
             out.push(Part { r, k: Pk::Label(s, Face::Small, c.faint), act: Some(Act::Spoiler(m.id)) });
             return Lay { h: y + self.px(26.0), parts: out };
         }
@@ -4709,8 +4770,8 @@ impl App {
         let c = &t.colors;
         let Some(mut s) = self.search.take() else { return Rect::default() };
         let pad = self.px(12.0);
-        let fh = self.px(34.0);
-        let close = self.px(28.0);
+        let fh = self.px(if self.touch.on { 44. } else { 34. });
+        let close = self.px(if self.touch.on { 44. } else { 28. });
         let f = Rect::new(area.x + pad, (self.px(48.0) - fh) / 2, area.w - 2 * pad - close, fh);
         if s.focus {
             self.field(cv, f, &s.q, "Search messages");
@@ -4722,7 +4783,8 @@ impl App {
         self.on(f, Act::SearchField);
         let cross = Rect::new(f.right() + self.px(8.0), f.y + (fh - close) / 2, close, close);
         self.cross(cv, cross, Act::CloseSearch);
-        let tools = Rect::new(f.x, f.bottom() + self.px(3.0), area.w - 2 * pad, self.px(28.0));
+        let tools =
+            Rect::new(f.x, f.bottom() + self.px(3.0), area.w - 2 * pad, self.px(if self.touch.on { 44. } else { 28. }));
         self.search_tools_view(cv, &s, tools);
         let top = tools.bottom() + self.px(3.0);
         self.rule(cv, area.x, top, area.w);
@@ -4732,6 +4794,7 @@ impl App {
         let note = match (&s.error, &s.done) {
             _ if list => "",
             (Some(e), _) => e,
+            (_, None) if self.touch.on => "",
             (_, None) if s.offers.is_empty() => "Enter searches this server or conversation.",
             _ if s.done.is_none() => "",
             _ if s.busy => "Searching",
@@ -4930,7 +4993,7 @@ impl App {
     fn menu_view(&mut self, cv: &mut Canvas, x: i32, y: i32, items: &[(String, Act)]) {
         let t = self.theme.clone();
         let c = &t.colors;
-        let phone = self.paged();
+        let phone = self.touch.on;
         let p = self.px(if phone { 8.0 } else { 5.0 });
         let gap = crate::admin::gap();
         let items = menu::rows(items, &gap);
@@ -5058,9 +5121,11 @@ impl App {
                 self.txt(cv, s, x, cy, room, face, col);
             }
             if let Act::Text(t, _) = a {
-                let w = self.tw(t.keys(), Face::Small);
-                let faint = if hot { col } else { c.faint };
-                self.txt(cv, t.keys(), row.right() - w - self.px(10.0), cy, w, Face::Small, faint);
+                if !phone {
+                    let w = self.tw(t.keys(), Face::Small);
+                    let faint = if hot { col } else { c.faint };
+                    self.txt(cv, t.keys(), row.right() - w - self.px(10.0), cy, w, Face::Small, faint);
+                }
             }
             if let Some(sign) = menu::glyph(s, a).filter(|_| icons) {
                 let left = if phone { row.x + self.px(10.0) } else { row.right() - side - self.px(8.0) };
@@ -5100,33 +5165,62 @@ impl App {
         use crate::switcher::Choice;
         let t = self.theme.clone();
         let c = &t.colors;
-        let rh = self.px(32.0);
-        let (p, fh) = (self.px(12.0), self.px(36.0));
-        let (r, rows) = self.result_panel(items.len(), sel, fh + 3 * p, rh);
-        let w = r.w;
-        self.panel(cv, r);
-        let mut field = Rect::new(r.x + p, r.y + p, w - 2 * p, fh);
         let drafts = q.trim_start().starts_with("draft:");
         #[cfg(target_os = "android")]
         let sharing = self.sharing();
         #[cfg(not(target_os = "android"))]
         let sharing = false;
+        let phone = self.touch.on;
+        let rh = self.px(if phone { 58. } else { 32. });
+        let (p, fh) = (self.px(12.0), self.target_height(36.0));
+        let (r, rows) = if phone {
+            let r = self.full_panel(cv);
+            (r, 0..items.len())
+        } else {
+            let (r, rows) = self.result_panel(items.len(), sel, fh + 3 * p, rh);
+            self.panel(cv, r);
+            (r, rows)
+        };
+        let w = r.w;
+        let mut field = Rect::new(r.x + p, r.y + p, w - 2 * p, fh);
+        if phone {
+            let back = Rect::new(self.px(4.), field.y, fh, fh);
+            self.sign_button(cv, back, Sign::Back, Act::Close);
+            field.x = back.right() + self.px(4.);
+            field.w = r.right() - p - field.x;
+        }
         if !sharing && (drafts || self.has_draft(self.chan) || !self.drafts.is_empty()) {
             let bw = self.tw("Drafts", Face::Ui) + 2 * p;
             let button = Rect::new(field.right() - bw, field.y, bw, fh);
             self.button(cv, button, "Drafts", if drafts { Act::Switcher } else { Act::Drafts }, drafts);
             field.w -= bw + p;
         }
-        let hint = if sharing { "Share to a conversation" } else { "Channels, people, settings or >commands" };
+        let hint = if sharing {
+            "Share to a conversation"
+        } else if phone {
+            "Find a conversation"
+        } else {
+            "Channels, people, settings or >commands"
+        };
         self.field(cv, field, q, hint);
         let mut y = r.y + 2 * p + fh;
         if items.is_empty() {
             self.txt(cv, "No matches. Try a shorter name.", r.x + 2 * p, y + rh / 2, w, Face::Ui, c.muted);
         }
+        let view = Rect::new(r.x, y, r.w, (r.bottom() - p - y).max(0));
+        let old = cv.push_clip(if phone { view } else { cv.clip });
+        if phone {
+            self.menu_scroll = self.menu_scroll.min((items.len() as i32 * rh - view.h).max(0) as f32);
+            y -= self.menu_scroll as i32;
+        }
         for i in rows {
             let choice = items[i];
             let row = Rect::new(r.x + p, y, w - 2 * p, rh);
-            let on = i == sel;
+            if phone && row.intersect(&view).empty() {
+                y += rh;
+                continue;
+            }
+            let on = !phone && i == sel;
             if on || self.hot(&row) {
                 cv.rrect(row, self.px(t.shape.radius as f32), if on { c.selected } else { c.hover });
             }
@@ -5139,7 +5233,12 @@ impl App {
                 Choice::Channel(_) => ("", "Unavailable".into(), String::new()),
                 Choice::Settings(name, _) => ("", name.into(), "Settings".into()),
                 Choice::Command(cmd) => {
-                    let key = self.cfg.keys.of(cmd).map_or_else(|| "Command".into(), |k| k.to_string());
+                    let key = self
+                        .cfg
+                        .keys
+                        .of(cmd)
+                        .filter(|_| !self.touch.on)
+                        .map_or_else(|| "Command".into(), |k| k.to_string());
                     (">", crate::keys::label(cmd).into(), key)
                 }
             };
@@ -5148,7 +5247,9 @@ impl App {
                 Choice::Channel(id) => self.d.channels.get(&id).filter(|c| c.is_dm() && self.d.sees(id)).cloned(),
                 _ => None,
             };
-            let side = self.px(if direct.is_some() {
+            let side = self.px(if phone {
+                32.
+            } else if direct.is_some() {
                 24.
             } else if self.cfg.icons {
                 16.
@@ -5170,6 +5271,31 @@ impl App {
                 _ => self.mark_txt(cv, mark, sign, ink),
             }
             let tx = sign.right() + self.px(if direct.is_some() { 8. } else { 4. });
+            if phone {
+                let room = row.right() - tx - p;
+                let who = direct
+                    .as_ref()
+                    .filter(|c| c.kind == 1)
+                    .and_then(|c| c.recipients.first())
+                    .map(|u| self.handle_of(u));
+                let about = who.as_deref().unwrap_or(&about);
+                let cy = y + rh / 2;
+                let lines = self.wrap(&name, room, Face::Name);
+                if lines.len() > 1 {
+                    let step = self.px(18.);
+                    let y = if about.is_empty() { cy - step / 2 } else { cy - step };
+                    self.txt(cv, &lines[0], tx, y, room, Face::Name, col);
+                    self.txt(cv, &lines[1], tx, y + step, room, Face::Name, col);
+                    self.txt(cv, about, tx, cy + step, room, Face::Small, c.muted);
+                } else {
+                    let up = if about.is_empty() { 0 } else { self.px(10.) };
+                    self.txt(cv, &name, tx, cy - up, room, Face::Name, col);
+                    self.txt(cv, about, tx, cy + self.px(11.), room, Face::Small, c.muted);
+                }
+                self.on(row.intersect(&view), choice.act());
+                y += rh;
+                continue;
+            }
             let gw = self.tw(&about, Face::Small).min(w / 3);
             let room = row.right() - gw - 2 * p - tx;
             // A long name leaves some room for the one it is known by.
@@ -5185,6 +5311,7 @@ impl App {
             self.on(row, choice.act());
             y += rh;
         }
+        cv.clip = old;
     }
 
     fn zoom_image(&mut self, cv: &mut Canvas, z: &Zoom) {
@@ -5274,7 +5401,7 @@ impl App {
         let p = self.px(10.0);
         let w = self.px(468.0).min(self.size.0 - 2 * p);
         let h = self.px(500.0).min(self.size.1 - self.px(90.0));
-        let phone = self.paged();
+        let phone = self.touch.on;
         let (r, w) = if phone {
             let h = (self.size.1 * 2 / 3).max(self.px(300.0)).min(self.size.1);
             (self.sheet_panel(cv, h), self.size.0)
@@ -5283,7 +5410,7 @@ impl App {
             self.panel(cv, r);
             (r, w)
         };
-        let th = self.px(if phone { 42.0 } else { 30.0 });
+        let th = self.px(if phone { 44.0 } else { 30.0 });
         let mut y = r.y + if phone { self.px(phone::HANDLE) } else { p };
         if react.is_none() && !self.choosing_status() {
             let tabs =
@@ -5309,10 +5436,10 @@ impl App {
             Tab::Emoji => "Search emoji",
             Tab::Stickers => "Search stickers",
         };
-        let line = self.px(if phone { 42.0 } else { 34.0 });
+        let line = self.px(if phone { 44.0 } else { 34.0 });
         self.field(cv, Rect::new(r.x + p, y, w - 2 * p, line), q, hint);
         y += line + self.px(8.0);
-        let foot = self.px(if phone { 36.0 } else { 24.0 });
+        let foot = self.px(if phone { 44.0 } else { 24.0 });
         let grid = Rect::new(r.x + p, y, w - 2 * p, r.bottom() - y - foot - self.px(4.0));
         let old = cv.push_clip(grid);
         let first = self.hits.len();
@@ -5346,6 +5473,7 @@ impl App {
             let hint = match tab {
                 _ if loading => "",
                 _ if !q.trim().is_empty() => "Try a shorter search.",
+                Tab::Favs if self.touch.on => "Hold a GIF to save it.",
                 Tab::Favs => "Right-click a GIF to add it here.",
                 _ => "",
             };
@@ -5418,6 +5546,8 @@ impl App {
         let mut note = match tab {
             _ if self.grid_busy => "Loading".into(),
             _ if cells.is_empty() => "Nothing found.".into(),
+            Tab::Favs if self.touch.on => "Hold to remove".into(),
+            _ if self.touch.on => "Hold to save".into(),
             Tab::Favs => "Click to send, right-click to remove".into(),
             _ => "Click to send, right-click to favourite".to_string(),
         };
@@ -5471,7 +5601,7 @@ impl App {
         let c = self.theme.colors.clone();
         let q = q.trim().trim_matches(':').to_lowercase();
         let here = self.guild_of(self.chan);
-        let cell = self.px(42.0);
+        let cell = self.px(if self.touch.on { 46. } else { 42. });
         let cols = (grid.w / cell).max(1);
         let head = self.px(26.0);
         let mut y = grid.y - scroll as i32;
@@ -5579,7 +5709,13 @@ impl App {
         v.sort_by_key(|s| (s.0, s.1));
         let cols = 4;
         let cell = grid.w / cols;
-        let mut note = if v.is_empty() { "No stickers.".to_string() } else { "Click to send".into() };
+        let mut note = if v.is_empty() {
+            "No stickers.".to_string()
+        } else if self.touch.on {
+            String::new()
+        } else {
+            "Click to send".into()
+        };
         let n = v.len() as i32;
         for (i, (other, _, s)) in v.into_iter().enumerate() {
             let (cx, cy) = (i as i32 % cols, i as i32 / cols);

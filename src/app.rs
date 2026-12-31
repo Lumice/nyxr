@@ -143,6 +143,8 @@ pub enum Act {
     Turn(crate::touch::Page),
     /// What Enter does in the box for messages.
     SendIt,
+    #[cfg(target_os = "android")]
+    SelectText(String),
     /// Takes the pointer without doing anything, such as a popup's background.
     Block,
     /// Only highlights, such as a message row.
@@ -1862,6 +1864,7 @@ impl App {
         let mut a = App::new(net, cfg, self.base);
         a.updates = std::mem::take(&mut self.updates);
         a.motion = self.motion.like();
+        a.touch.on = self.touch.on;
         a.save_to = self.save_to.take();
         a.beside = std::mem::take(&mut self.beside);
         a.bound = self.bound.take();
@@ -1959,6 +1962,7 @@ impl App {
         if self.touch.on && (self.whole().0 > self.whole().1) != (w > h) {
             self.watch_size(w > h);
         }
+        self.motion.slide = None;
         self.band.h = 0;
         self.size = (w, h - self.band.foot);
         self.base = scale;
@@ -4989,7 +4993,14 @@ impl App {
             }
             Act::Turn(page) => self.turn_to(page),
             Act::SendIt => self.send(),
-            Act::People if self.paged() => {
+            #[cfg(target_os = "android")]
+            Act::SelectText(s) => crate::os::select_text(&s, self.theme.dark()),
+            Act::People
+                if self.paged()
+                    || self.touch.on
+                        && self.area_msgs.w < self.px(340.) + self.px(self.cfg.lists[1] as f32)
+                        && self.area_right.empty() =>
+            {
                 self.popup = None;
                 self.search = None;
                 self.turn_to(crate::touch::Page::People);
@@ -5718,6 +5729,10 @@ impl App {
             return self.all();
         }
         match &mut self.popup {
+            Some(Popup::Switcher { .. }) if self.touch.on => {
+                self.menu_scroll = (self.menu_scroll - dy).max(0.);
+                return self.all();
+            }
             Some(Popup::Menu { .. }) => {
                 self.menu_scroll = (self.menu_scroll - dy).max(0.0);
                 return self.all();
@@ -6054,6 +6069,7 @@ impl App {
                 self.line.put(q, &line);
                 *sel = 0;
                 let q = q.clone();
+                self.menu_scroll = 0.;
                 let found = self.switch_items(&q);
                 if let Some(Popup::Switcher { items, .. }) = &mut self.popup {
                     *items = found;
@@ -6240,6 +6256,7 @@ impl App {
                 _ if self.line.edit(q, &e) => {
                     *sel = 0;
                     let q = q.clone();
+                    self.menu_scroll = 0.;
                     let found = self.switch_items(&q);
                     if let Some(Popup::Switcher { items, .. }) = &mut self.popup {
                         *items = found;
@@ -6287,6 +6304,14 @@ impl App {
         }
         match q.trim_start().strip_prefix("draft:") {
             Some(q) => self.drafts_like(q).into_iter().map(crate::switcher::Choice::Channel).collect(),
+            None if self.touch.on => crate::switcher::ranked(
+                &self.d,
+                self.trail.iter().map(|v| v.chan),
+                self.chan,
+                q,
+                48,
+                |c| !matches!(c, crate::switcher::Choice::Settings(_, p) if !self.has_page(p)),
+            ),
             None => crate::switcher::choices(&self.d, self.trail.iter().map(|v| v.chan), self.chan, q),
         }
     }

@@ -55,7 +55,8 @@ public final class Main extends NativeActivity {
         if (state == null) Alerts.open(getIntent());
         if (state == null && (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0)
             files.receive(getIntent());
-        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         getWindow().setDecorFitsSystemWindows(false);
         getWindow().setStatusBarColor(0);
         getWindow().setNavigationBarColor(0);
@@ -65,6 +66,7 @@ public final class Main extends NativeActivity {
         getWindow().getDecorView().setOnApplyWindowInsetsListener((v, all) -> {
             int bars = WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout();
             Insets a = all.getInsets(bars), b = all.getInsets(WindowInsets.Type.ime());
+            Look.edges(a.left, a.right, getResources().getConfiguration().fontScale);
             top = a.top;
             foot = Math.max(a.bottom, b.bottom);
             keys = all.isVisible(WindowInsets.Type.ime());
@@ -87,6 +89,12 @@ public final class Main extends NativeActivity {
     @Override protected void onActivityResult(int code, int result, Intent i) {
         if (code >= 30 && code <= 32) files.result(code, result, i);
         else super.onActivityResult(code, result, i);
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration config) {
+        super.onConfigurationChanged(config);
+        getWindow().getDecorView().requestApplyInsets();
     }
 
     @Override
@@ -118,6 +126,7 @@ public final class Main extends NativeActivity {
                 if (a == 1) {
                     m.runOnUiThread(() -> {
                         if (m.top >= 0) {
+                            m.getWindow().getDecorView().requestApplyInsets();
                             covers(m.top, m.foot, m.keys);
                         }
                     });
@@ -150,7 +159,12 @@ public final class Main extends NativeActivity {
             case 6:
                 int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                         | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-                getWindow().getInsetsController().setSystemBarsAppearance(a != 0 ? 0 : light, light);
+                int icons = (a != 0 ? 0 : WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS)
+                        | (b != 0 ? 0 : WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+                getWindow().getInsetsController().setSystemBarsAppearance(icons, light);
+                break;
+            case 60: case 61: case 62:
+                Look.handle(this, what, text, a);
                 break;
             case 7:
                 moveTaskToBack(true);
@@ -344,6 +358,11 @@ public final class Main extends NativeActivity {
                 @Override
                 public boolean setSelection(int a, int b) {
                     return done(super.setSelection(a, b));
+                }
+
+                @Override
+                public boolean performContextMenuAction(int id) {
+                    return words && done(Look.edit(getContext(), text, id));
                 }
 
                 @Override

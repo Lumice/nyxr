@@ -165,6 +165,10 @@ impl App {
         v.push(gap());
         let (plain, markdown): (Vec<_>, Vec<_>) =
             self.text_items(&m).into_iter().partition(|(s, _)| s != "Copy Markdown");
+        #[cfg(target_os = "android")]
+        if let Some((_, Act::CopyText(text))) = plain.iter().find(|(s, _)| s == "Copy text") {
+            v.push(("Select text".into(), Act::SelectText(text.clone())));
+        }
         v.extend(plain);
         let (pins, previews): (Vec<_>, Vec<_>) =
             self.message_items(&m).into_iter().partition(|(s, _)| s.ends_with("in message"));

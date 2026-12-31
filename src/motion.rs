@@ -19,9 +19,9 @@ const ROLL: f32 = 0.2;
 /// What moves towards a place gets two thirds nearer in this time.
 const PULL: f32 = 0.055;
 /// The same after a finger let go of a list.
-const GLIDE: f32 = 0.35;
+const GLIDE: f32 = 0.24;
 /// The same for a page.
-const SLIDE: f32 = 0.06;
+const SLIDE: f32 = 0.038;
 /// This near to where the middle button was pressed nothing scrolls, in points.
 const REST: f32 = 12.0;
 
@@ -425,7 +425,23 @@ impl App {
             m.wheel -= d;
             // The pointer may have moved on to something else since.
             let was = std::mem::replace(&mut self.mouse, self.motion.spot);
-            self.wheel(d);
+            let at = self.motion.spot;
+            let chat = self.motion.glides && self.popup.is_none() && self.area_msgs.contains(at.0, at.1);
+            let d = if chat && d < 0. {
+                // Brake as the newest line approaches, without leaving a gap after it.
+                let left = self.log().scroll;
+                if left <= 1. {
+                    self.stop_wheel();
+                    -left
+                } else {
+                    d.max(-left * (1. - (-secs / 0.04).exp()))
+                }
+            } else {
+                d
+            };
+            if d != 0. {
+                self.wheel(d);
+            }
             self.mouse = was;
         }
         let m = &mut self.motion;
@@ -510,7 +526,8 @@ impl App {
             let left = until.saturating_duration_since(now);
             let shown = self.toast_for.saturating_sub(left);
             if shown.as_secs_f32() < APPEAR + 0.05 || left.as_secs_f32() <= LEAVE {
-                self.dirty = self.dirty.union(&Rect::new(0, 0, self.size.0, self.px(100.0)));
+                let height = if self.touch.on { self.size.1 } else { self.px(100.) };
+                self.dirty = self.dirty.union(&Rect::new(0, 0, self.size.0, height));
                 busy = true;
             }
         }

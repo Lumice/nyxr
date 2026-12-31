@@ -335,7 +335,7 @@ impl App {
             let (hint, col) = if used > self.d.max_message.saturating_mul(4) / 5 {
                 (format!("{used}/{}", self.d.max_message), if used > self.d.max_message { c.danger } else { c.muted })
             } else {
-                ("Ctrl+Enter to forward".into(), c.muted)
+                (if self.touch.on { String::new() } else { "Ctrl+Enter to forward".into() }, c.muted)
             };
             self.txt(cv, &hint, area.x, area.bottom() + p + field / 2, area.w / 2, Face::Small, col);
         }

@@ -1037,7 +1037,7 @@ impl App {
         let many = pages > 5 && self.size.0 >= self.px(660.0);
         let most = if many { (1000.0, 800.0) } else { (820.0, 680.0) };
         let (w, h) = (self.px(most.0).min(self.size.0 - 2 * pad), self.px(most.1).min(self.size.1 - 2 * pad));
-        if self.paged() {
+        if self.touch.on && (!many || h < self.px(610.)) {
             return self.phone_shell(cv, title, tabs);
         }
         let r = Rect::new((self.size.0 - w) / 2, (self.size.1 - h) / 2, w, h);
@@ -1147,14 +1147,14 @@ impl App {
             };
             let act = Act::More(tabs.iter().cloned().map(menu).collect());
             let w = self.framed_width(&name, &act).min((right - x) * 2 / 3);
-            let (h, ink) = (self.px(38.0), self.ink());
+            let (h, ink) = (self.target_height(38.0), self.ink());
             right -= w;
             self.framed(cv, Rect::new(right, (hh - h) / 2, w, h), None, &name, act, ink);
             right -= self.px(8.0);
         }
         self.txt(cv, title, x, hh / 2, right - x, Face::Name, self.theme.colors.bright);
         if few && !tabs.is_empty() {
-            let (w, h) = ((r.w - 2 * pad) / tabs.len() as i32, self.px(40.0));
+            let (w, h) = ((r.w - 2 * pad) / tabs.len() as i32, self.target_height(40.0));
             for (i, (s, act, on)) in tabs.into_iter().enumerate() {
                 self.tab(cv, Rect::new(pad + i as i32 * w, y, w, h), s, act, on);
             }
@@ -1182,7 +1182,7 @@ impl App {
         if !strip.empty() {
             return strip;
         }
-        let r = Rect { h: self.px(36.0), ..*area };
+        let r = Rect { h: self.target_height(36.0), ..*area };
         let used = r.h + self.px(8.0);
         area.y += used;
         area.h -= used;
@@ -1302,7 +1302,7 @@ impl App {
     /// buttons go into one.
     fn fit(&mut self, l: &mut Line, area: Rect) -> Fit {
         let (gap, pad) = (self.px(6.0), self.px(EDGE));
-        let mut h = self.px(if self.paged() { 48.0 } else { 38.0 });
+        let mut h = self.px(if self.touch.on { 48.0 } else { 38.0 });
         if l.head {
             return Fit { h: self.px(48.0), below: false, x: area.x, wide: 0, bar: 0 };
         }
@@ -1362,7 +1362,12 @@ impl App {
             short || wide > 0 && free < most && free < self.tw(&l.text, Face::Ui)
         };
         if below {
-            h += self.px(34.0);
+            h += self.px(if self.touch.on { 48. } else { 34. });
+        }
+        if self.touch.on {
+            let width = room - if below { 0 } else { wide } - pad;
+            h += (self.para_h(&l.text, width, Face::Ui) - self.para_h("M", width, Face::Ui)).max(0);
+            h += (self.para_h(&l.hint, width, Face::Small) - self.para_h("M", width, Face::Small)).max(0);
         }
         Fit { h, below, x: area.x + lead, wide, bar }
     }
@@ -1401,13 +1406,22 @@ impl App {
         wide
     }
 
+    fn cell_width(&mut self, s: &str) -> i32 {
+        let w = self.tw(s, Face::Ui) + self.px(20.);
+        if self.touch.on {
+            w.max(self.px(44.))
+        } else {
+            w
+        }
+    }
+
     fn acts_width(&mut self, l: &Line) -> i32 {
         let gap = self.px(6.0);
         let cells = l.apart.0..l.acts.len() - l.apart.1;
         let mut wide = 0;
         for (i, (s, act)) in l.acts.iter().enumerate() {
             wide += if l.chosen.is_some() && cells.contains(&i) {
-                self.tw(s, Face::Ui) + self.px(20.0) + if i + 1 == cells.end { gap } else { 0 }
+                self.cell_width(s) + if i + 1 == cells.end { gap } else { 0 }
             } else {
                 self.framed_width(s, act) + gap
             };
@@ -1428,7 +1442,7 @@ impl App {
         if note.is_empty() && top.is_empty() {
             return 0;
         }
-        let (gap, pad, h) = (self.px(6.0), self.px(EDGE), self.px(30.0));
+        let (gap, pad, h) = (self.px(6.0), self.px(EDGE), self.target_height(30.0));
         let undo = |a: &Act| matches!(a, Act::Make(crate::maker::Do::Undo));
         let mut l = Line::default();
         // The way back from a broken theme is never put away.
@@ -1441,7 +1455,7 @@ impl App {
         // A long note has a line of its own.
         let apart = wide > 0 && words + wide > place.w;
         let first = if strip.empty() { Rect { h, ..area } } else { strip };
-        let below = Rect { h, y: area.y + if strip.empty() { self.px(30.0) } else { 0 }, ..area };
+        let below = Rect { h, y: area.y + if strip.empty() { h } else { 0 }, ..area };
         let line = if apart { below } else { first };
         let mut x = line.right();
         let y = line.y + (line.h - h) / 2;
@@ -1464,8 +1478,10 @@ impl App {
             self.framed(cv, r, None, s, act, ink);
         }
         match (strip.empty(), apart) {
+            (true, true) if self.touch.on => h * 2 + self.px(8.),
             (true, true) => self.px(68.0),
             (false, false) => 0,
+            _ if self.touch.on => h + self.px(8.),
             _ => self.px(38.0),
         }
     }
@@ -1565,7 +1581,8 @@ impl App {
         let hint = !l.hint.is_empty();
         // The middle of the text, and that of the controls.
         let mid = row.y + if hint || fit.below { self.px(18.0) } else { row.h / 2 };
-        let level = if fit.below { row.bottom() - self.px(20.0) } else { row.y + row.h / 2 };
+        let level =
+            if fit.below { row.bottom() - self.px(if self.touch.on { 24. } else { 20. }) } else { row.y + row.h / 2 };
         if l.load.is_some() && hot {
             // Dots to hold it by.
             let d = self.px(2.0);
@@ -1623,12 +1640,12 @@ impl App {
             self.mark_box(cv, Rect::new(right, level - h / 2, w, h), l.mark, on, live, ink);
             right -= gap;
         }
-        let h = self.px(30.0);
+        let h = self.target_height(30.0);
         let cells = if l.chosen.is_some() { l.apart.0..l.acts.len() - l.apart.1 } else { 0..0 };
         let shortcut = matches!(l.acts.last(), Some((_, Act::Rebind(_))));
         let mut widths = Vec::with_capacity(l.acts.len());
         for (i, (s, act)) in l.acts.iter().enumerate() {
-            let w = if cells.contains(&i) { self.tw(s, Face::Ui) + self.px(20.0) } else { self.framed_width(s, act) };
+            let w = if cells.contains(&i) { self.cell_width(s) } else { self.framed_width(s, act) };
             widths.push(w);
         }
         if !cells.is_empty() {
@@ -1718,6 +1735,12 @@ impl App {
             _ => room,
         };
         let face = if matches!(l.main, Some(Act::Device(_))) { Face::Device } else { Face::Ui };
+        if self.touch.on && (hint || self.tw(&l.text, face) > name) {
+            let y = row.y + self.px(10.);
+            let y = self.para(cv, &l.text, x, y, name, face, col);
+            self.para(cv, &l.hint, x, y, name, Face::Small, c.muted);
+            return;
+        }
         let tw = self.txt(cv, &l.text, x, mid, name, face, col);
         let sx = x + if shortcut && !fit.below { name } else { tw } + pad;
         let space = end - sx - pad / 2;
@@ -1858,6 +1881,7 @@ impl App {
             }
             Page::AsRole(_) => ("View as role".into(), "What someone with only this role can see and do."),
             Page::Person(_) => ("Roles of a member".into(), ""),
+            Page::Channels if self.touch.on => ("Channels".into(), "Tap a channel to change it."),
             Page::Channels => ("Channels".into(), "Click a channel to change it. Drag it to move it."),
             Page::Channel(id) => (chan(id), self.d.channels.get(&id).map_or("", Self::kind_name)),
             Page::ChanInvites(id) => {
