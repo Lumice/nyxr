@@ -358,7 +358,8 @@ impl App {
     }
 
     pub fn may_share(&self) -> bool {
-        self.voice.call.as_ref().is_some_and(|c| self.d.can_in(c.chan, STREAM))
+        !self.touch.on
+            && self.voice.call.as_ref().is_some_and(|c| self.d.can_in(c.chan, STREAM))
             && self.my_part().is_none_or(|p| p == crate::stage::Part::Speaks)
     }
 
@@ -1464,6 +1465,9 @@ impl App {
     }
 
     fn call_height(&self) -> i32 {
+        if self.touch.on {
+            return self.px(88.);
+        }
         self.px(if self.size.1 < self.px(430.) { 62. } else { self.metrics().call })
     }
 
@@ -1563,7 +1567,7 @@ impl App {
         let (m, d) = (self.voice.muted || self.voice.deaf, self.voice.deaf);
         // Listeners have nothing to mute.
         let mut acts = if part.is_some() { stage } else { Vec::new() };
-        if self.area_side.w == 0 {
+        if self.area_side.w == 0 || self.touch.on {
             if part.is_none() {
                 acts.push((if m { Sign::Unmute } else { Sign::Mute }, Act::Mute, m));
             }
@@ -1596,7 +1600,13 @@ impl App {
         }
         // Words take more room than icons. Keep Leave in reach even in a narrow list.
         let room = area.w - self.px(16.);
-        if !self.cfg.icons || room < (acts.len() + 1) as i32 * self.px(21.) {
+        if self.touch.on {
+            let slots = (area.w / self.px(48.)).max(3) as usize;
+            if acts.len() + 1 > slots {
+                let more = acts.drain(slots - 2..).map(|(s, a, _)| (s.words().into(), a)).collect();
+                acts.push((Sign::More, Act::More(more), false));
+            }
+        } else if !self.cfg.icons || room < (acts.len() + 1) as i32 * self.px(21.) {
             let leave = self.sign_w(Sign::Leave);
             self.fit_tools(&mut acts, room - leave);
         }
@@ -1609,6 +1619,28 @@ impl App {
         let t = self.theme.clone();
         let c = &t.colors;
         cv.fill(Rect::new(r.x, r.y, r.w, self.px(1.0)), c.border);
+        if self.touch.on {
+            let pad = self.px(12.);
+            let title = Rect { h: self.px(40.), ..r };
+            let mid = title.y + title.h / 2;
+            let info = (self.tw(state, Face::Small) + pad).min(r.w / 2);
+            self.txt(cv, name, r.x + pad, mid, r.w - info - 2 * pad, Face::Name, c.bright);
+            self.txt(cv, state, r.right() - info, mid, info - pad, Face::Small, c.muted);
+            self.hits.push(Hit { r: title, act: Act::Open(id), alt: Some(Act::ChanMenu(id)) });
+            let n = acts.len() as i32;
+            for (i, (s, act, on)) in acts.into_iter().enumerate() {
+                let x = r.x + i as i32 * r.w / n;
+                let b = Rect::new(x, title.bottom(), r.x + (i as i32 + 1) * r.w / n - x, r.h - title.h);
+                let col = match s {
+                    Sign::Leave | Sign::Ignore => c.danger,
+                    _ if on => c.accent,
+                    _ => c.bright,
+                };
+                self.drawing(cv, s, b, self.px(23.), col);
+                self.on(b, act);
+            }
+            return;
+        }
         let tall = r.h > self.px(62.);
         let pad = self.px(crate::view::EDGE);
         let cy = r.y + self.px(if tall && state.is_empty() { 25. } else { 16. });
@@ -1710,6 +1742,31 @@ mod tests {
         fn choose_and_share(&mut self) {
             let c = self.voice.call.as_ref().unwrap();
             self.share_screen(true, c.chan, c.no);
+        }
+    }
+
+    #[test]
+    fn phone_call_controls_fit_and_leave_room_to_hang_up() {
+        let (mut a, _) = sharing();
+        a.touch.on = true;
+        a.stop_camera();
+        a.stop_sharing();
+        for w in [192, 240, 360] {
+            a.hits.clear();
+            let h = a.call_height();
+            let mut buf = vec![0; (w * h) as usize];
+            let r = Rect::new(0, 0, w, h);
+            let mut cv = Canvas { buf: &mut buf, w, clip: r };
+            a.bars_view(&mut cv, r);
+            for hit in &a.hits {
+                if matches!(hit.act, Act::Open(_)) {
+                    continue;
+                }
+                assert!(hit.r.w >= 48 && hit.r.h >= 48 && hit.r.right() <= w && hit.r.bottom() <= h);
+                assert!(!matches!(hit.act, Act::Camera | Act::ShareScreen));
+            }
+            assert!(a.hits.iter().any(|hit| matches!(hit.act, Act::Leave)));
+            assert!(a.hits.iter().any(|hit| matches!(hit.act, Act::Mute)));
         }
     }
 

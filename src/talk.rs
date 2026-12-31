@@ -68,7 +68,7 @@ impl App {
     /// Whether a key has to be held in this channel. Some channels demand it.
     pub fn must_hold(&self, chan: Id) -> bool {
         let voice = self.d.channels.get(&chan).is_some_and(|c| c.kind == 2);
-        self.cfg.push || voice && !self.d.can_in(chan, VAD)
+        self.cfg.push && !self.touch.on || voice && !self.d.can_in(chan, VAD)
     }
 
     /// The hint in the bar of a call.
@@ -224,6 +224,10 @@ impl App {
                 ..Default::default()
             },
         ];
+        if self.touch.on {
+            v.pop();
+            return v;
+        }
         if self.cfg.push {
             let choosing = self.talk.choosing;
             v.push(Line {

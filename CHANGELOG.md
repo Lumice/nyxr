@@ -6,7 +6,7 @@
   for a phone. Swipe between channels, chat and members. Join voice calls, even without
   microphone access. Switch between the earpiece, speaker and headsets during the call.
   Calls continue with the screen off. Answer or decline from a notification, and mute
-  or hang up there too. Sending files is not in it yet.
+  or hang up there too. The call controls fit under the chat. Sending files is not in it yet.
 - "Roles" in the menu on a person also shows for people whose highest role is not below yours.
   You can give and take every role below your own highest one, as in Fluxer.
 - A profile no longer stays on "Checking status…" now and then for someone who is offline.

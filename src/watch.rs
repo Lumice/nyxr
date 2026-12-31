@@ -458,7 +458,7 @@ impl App {
 
     /// The pointer moved. Says whether it has hold of the screen.
     pub fn watch_pull(&mut self) -> bool {
-        let ((x, y), far, bar) = (self.mouse, self.px(5.0), self.px(BAR));
+        let ((x, y), far, bar) = (self.mouse, self.px(5.0), self.px(if self.touch.on { 48. } else { BAR }));
         let (least, near, pad) = (self.px(220.0), self.px(14.0), self.px(8.0));
         let (size, wide) = (self.size, self.px(480.0));
         let Some(w) = &mut self.watch else { return false };
@@ -612,7 +612,9 @@ impl App {
             return;
         }
         if w.screen.rated() {
-            self.dirty = self.dirty.union(&Rect { h: (BAR * self.scale).ceil() as i32, ..w.all });
+            self.dirty = self
+                .dirty
+                .union(&Rect { h: (if self.touch.on { 48. } else { BAR } * self.scale).ceil() as i32, ..w.all });
         }
         let p = w.screen.frame();
         if w.screen.state() == State::Playing && w.of == (p.w, p.h) {
@@ -650,6 +652,9 @@ impl App {
             ("Open in its own window".into(), Act::WatchPop(true)),
             ("Stop watching".into(), Act::StopWatching),
         ];
+        if self.touch.on {
+            items.retain(|(_, act)| !matches!(act, Act::WatchFloat(_) | Act::WatchPop(_)));
+        }
         if let Some(screen) = w.heard() {
             items.splice(..0, self.stream_controls(screen.user));
         }
@@ -688,7 +693,7 @@ impl App {
             self.watch = Some(w);
             return 0;
         }
-        let bar = self.px(BAR);
+        let bar = self.px(if self.touch.on { 48. } else { BAR });
         // In the chat it leaves room for what is written.
         let most = if w.full { room.h } else { ((room.h as f32 * w.share) as i32).max(self.px(60.0) + bar) };
         self.watch_fit_tiles(&mut w, (room.w, most - bar));
@@ -711,7 +716,7 @@ impl App {
         if !self.watch_floats() {
             return;
         }
-        let (size, bar) = (self.size, self.px(BAR));
+        let (size, bar) = (self.size, self.px(if self.touch.on { 48. } else { BAR }));
         let (Some(mut w), Some(mut f)) = (self.watch.take(), self.floats) else { return };
         self.watch_fit_tiles(&mut w, (f.w, f.w * 9 / 16));
         w.read();
@@ -750,7 +755,7 @@ impl App {
         let t = self.theme.clone();
         let c = &t.colors;
         w.painted = true;
-        let bar = self.px(BAR);
+        let bar = self.px(if self.touch.on { 48. } else { BAR });
         w.all = all;
         let room = Rect { y: all.y + bar, h: (all.h - bar).max(1), ..all };
         cv.fill(Rect { h: bar, ..all }, c.sidebar);
@@ -773,22 +778,26 @@ impl App {
         let mut signs = vec![
             (Sign::Stop, Act::StopWatching),
             (if full { Sign::Smaller } else { Sign::Larger }, Act::WatchFull(!full)),
-            (if w.pop.is_some() { Sign::BringBack } else { Sign::PopOut }, Act::WatchPop(w.pop.is_none())),
         ];
-        if !w.full && w.pop.is_none() {
-            let up = self.floats.is_some();
-            signs.push((if up { Sign::Dock } else { Sign::Float }, Act::WatchFloat(!up)));
-        }
-        if !w.grid && w.tiles.iter().any(|t| t.camera) {
-            signs.push(self.grid_act(w.everyone));
-        } else if !w.grid && w.tiles.len() > 1 {
-            signs.push((Sign::Streams, Act::WatchGrid));
-        }
-        if self.may_choose(Some(w)) {
-            signs.push((Sign::ChooseStreams, Act::ChooseStreams));
-        }
-        if w.everyone && w.grid {
-            signs.push((Sign::Overview, Act::OverviewMenu));
+        if self.touch.on {
+            signs.push((Sign::More, Act::WatchMenu));
+        } else {
+            signs.push((if w.pop.is_some() { Sign::BringBack } else { Sign::PopOut }, Act::WatchPop(w.pop.is_none())));
+            if !w.full && w.pop.is_none() {
+                let up = self.floats.is_some();
+                signs.push((if up { Sign::Dock } else { Sign::Float }, Act::WatchFloat(!up)));
+            }
+            if !w.grid && w.tiles.iter().any(|t| t.camera) {
+                signs.push(self.grid_act(w.everyone));
+            } else if !w.grid && w.tiles.len() > 1 {
+                signs.push((Sign::Streams, Act::WatchGrid));
+            }
+            if self.may_choose(Some(w)) {
+                signs.push((Sign::ChooseStreams, Act::ChooseStreams));
+            }
+            if w.everyone && w.grid {
+                signs.push((Sign::Overview, Act::OverviewMenu));
+            }
         }
         let x = all.x + self.px(EDGE);
         let left = x + if w.grid && w.tiles.len() > w.per { self.px(88.) } else { 0 };
@@ -797,11 +806,20 @@ impl App {
         let compact =
             !self.cfg.icons && signs.iter().map(|(s, _)| self.sign_w(*s)).sum::<i32>() + reserve > right - left;
         for (s, act) in signs {
-            let sw = if compact { self.px(30.) } else { self.sign_w(s) };
+            let sw = if self.touch.on {
+                bar
+            } else if compact {
+                self.px(30.)
+            } else {
+                self.sign_w(s)
+            };
             right -= sw;
-            let r = Rect::new(right, mid - self.px(13.0), sw, self.px(26.0));
+            let h = if self.touch.on { bar } else { self.px(26.) };
+            let r = Rect::new(right, mid - h / 2, sw, h);
             let col = if self.hot(&r) { c.bright } else { c.muted };
-            if compact {
+            if self.touch.on {
+                self.drawing(cv, s, r, self.px(22.), col);
+            } else if compact {
                 self.drawing(cv, s, r, self.px(18.), col);
             } else {
                 self.sign(cv, s, r, Face::Small, col);
@@ -812,7 +830,13 @@ impl App {
             let u = screen.user | SCREEN;
             let v = self.volume(u);
             let sign = if v == 0 { Sign::UnmuteStream } else { Sign::MuteStream };
-            let sw = if compact { self.px(30.) } else { self.sign_w(sign) };
+            let sw = if self.touch.on {
+                bar
+            } else if compact {
+                self.px(30.)
+            } else {
+                self.sign_w(sign)
+            };
             let pad = self.px(12.);
             let long = self.tw("Volume 200%", Face::Small) + pad;
             let (label, width) = if right - left >= sw + long + self.px(88.) {
@@ -836,7 +860,9 @@ impl App {
                 } else {
                     c.muted
                 };
-                if compact {
+                if self.touch.on {
+                    self.drawing(cv, sign, r, self.px(22.), col);
+                } else if compact {
                     self.drawing(cv, sign, r, self.px(18.), col);
                 } else {
                     self.sign(cv, sign, r, Face::Small, col);
