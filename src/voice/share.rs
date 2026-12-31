@@ -11,7 +11,7 @@ use std::sync::{
 use std::time::{Duration, Instant};
 
 /// So many spoilt pictures in a row, about two seconds, and the camera is of no use.
-#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos", target_os = "android"))]
 const SPOILT: u32 = 60;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -106,7 +106,7 @@ impl Slot {
         crate::os::screen_sound(&self.stop, take)
     }
 
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos", target_os = "android"))]
     fn camera(
         &self,
         wake: &Wake,
@@ -122,6 +122,11 @@ impl Slot {
         let take = |pic: crate::os::CameraFrame| {
             if self.stop.load(Relaxed) || self.frame.lock().unwrap().is_some() {
                 return Ok(());
+            }
+            #[cfg(target_os = "android")]
+            if encoder.as_ref().is_some_and(|e: &Encoder| e.size != pic.size) {
+                encoder = None;
+                refresh = Instant::now();
             }
             if encoder.is_none() {
                 encoder = Some(Encoder::camera(pic.size)?);
@@ -164,9 +169,9 @@ impl Slot {
 
     fn run(&self, wake: &Wake, request: Request, tell: &dyn Fn(News)) -> Result<(), String> {
         if let Some((device, preview)) = request.camera {
-            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos", target_os = "android"))]
             return self.camera(wake, &device, preview, tell);
-            #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+            #[cfg(not(any(windows, target_os = "linux", target_os = "macos", target_os = "android")))]
             {
                 let _ = (device, preview, tell);
                 return Err(crate::os::NO_CAMERA.into());

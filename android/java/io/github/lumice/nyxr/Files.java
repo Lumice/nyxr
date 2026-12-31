@@ -194,12 +194,22 @@ final class Files {
         return i;
     }
 
+    void cameraPermission(boolean yes) {
+        if (yes) launch(CAMERA);
+        else result(CAMERA, Main.RESULT_CANCELED, null);
+    }
+
     private void launch(int code) {
         boolean photos = code == PHOTOS && (Build.VERSION.SDK_INT >= 33
                 || android.os.ext.SdkExtensions.getExtensionVersion(Build.VERSION_CODES.R) >= 2);
         try {
             Intent i;
             if (code == CAMERA) {
+                // Android also requires the declared camera permission for the capture intent.
+                if (main.checkSelfPermission(android.Manifest.permission.CAMERA) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    main.requestPermissions(new String[]{android.Manifest.permission.CAMERA}, 46);
+                    return;
+                }
                 camera = Offered.offer(main, null, "photo.jpg");
                 i = new Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, camera)
                         .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);

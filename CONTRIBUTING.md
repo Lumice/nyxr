@@ -60,7 +60,10 @@ Android uses the same VP8 decoder as Windows, which provides the three planes
 directly. MediaCodec decodes H.264 to an image reader. Check the two picture
 sizes in `tests/frames.txt` as some devices keep the first crop when the size
 changes. Turn a phone sideways during a stream, pinch to zoom, then hide the
-app and check that it stops requesting pictures.
+app and check that it stops requesting pictures. Camera2 supplies one YUV
+picture at a time to the VP8 encoder. On a phone check portrait and landscape,
+the mirrored front preview and the unmirrored back camera. Leaving the app
+closes the camera while the call continues.
 
 On Linux, use `-o cameras` for the encrypted camera tests. Generated frames
 go both ways, including four small simulcast layers, a screen alongside a

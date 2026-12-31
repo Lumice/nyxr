@@ -11,6 +11,8 @@ pub struct Encoder {
     pixels: Vec<u8>,
     columns: Vec<usize>,
     encoder: vp8_encoder::Encoder,
+    #[cfg(target_os = "android")]
+    front: bool,
 }
 
 impl Encoder {
@@ -22,7 +24,7 @@ impl Encoder {
         Self::start(source, quality.fit(w, h), quality.fps, quality.bitrate)
     }
 
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "android"))]
     pub fn camera((w, h): (i32, i32)) -> Res<Self> {
         if !(32..=1280).contains(&w) || !(32..=720).contains(&h) || (w | h) & 1 != 0 {
             return Err("Unsupported camera size.".into());
@@ -35,6 +37,8 @@ impl Encoder {
         Ok(Self {
             source,
             size: (x, y),
+            #[cfg(target_os = "android")]
+            front: false,
             pixels: vec![0; (x * y * 3 / 2) as usize],
             columns: (0..x).map(|i| (sample(i, source.0, x)) as usize).collect(),
             encoder: vp8_encoder::Encoder::new(config).map_err(|e| format!("Could not start VP8 ({e})."))?,
@@ -151,6 +155,16 @@ impl Encoder {
         self.picture(pic.data, pic.stride)
     }
 
+    #[cfg(target_os = "android")]
+    pub fn convert(&mut self, pic: crate::os::CameraFrame) -> Res<()> {
+        if pic.size != self.size || pic.data.len() != self.pixels.len() {
+            return Err("Incomplete camera picture.".into());
+        }
+        self.front = pic.front;
+        std::mem::swap(&mut self.pixels, pic.data);
+        Ok(())
+    }
+
     pub fn small(&self, p: &mut super::Picture) {
         let (w, h) = (self.size.0 as usize, self.size.1 as usize);
         let (y, colour) = self.pixels.split_at(w * h);
@@ -158,7 +172,7 @@ impl Encoder {
         p.shrink((w, h), [(y, w), (u, w / 2), (v, w / 2)]);
     }
 
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "android"))]
     pub fn mirror(&self, p: &mut super::Picture) {
         (p.w, p.h, p.full) = (self.size.0 as usize, self.size.1 as usize, false);
         let mut src = &self.pixels[..];
@@ -166,6 +180,10 @@ impl Encoder {
             let (w, h) = if i == 0 { (p.w, p.h) } else { (p.w / 2, p.h / 2) };
             plane.clear();
             plane.extend_from_slice(&src[..w * h]);
+            #[cfg(target_os = "android")]
+            if !self.front {
+                continue;
+            }
             for row in plane.chunks_exact_mut(w) {
                 row.reverse();
             }

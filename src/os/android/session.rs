@@ -221,6 +221,7 @@ fn run(mut w: Win, rx: mpsc::Receiver<Event>) {
                         display.waiting = false;
                         a.all();
                     } else {
+                        a.stop_camera();
                         if a.recorder.is_some() {
                             a.record_click(crate::audio::Record::Stop);
                         }

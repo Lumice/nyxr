@@ -105,7 +105,10 @@ public final class Main extends NativeActivity {
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] grants) {
+        boolean yes = grants.length > 0 && grants[0] == android.content.pm.PackageManager.PERMISSION_GRANTED;
         if (code == 40) Calls.result(grants);
+        else if (code == 45) Cameras.allowed(yes);
+        else if (code == 46) files.cameraPermission(yes);
         else super.onRequestPermissionsResult(code, permissions, grants);
     }
 

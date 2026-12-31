@@ -42,6 +42,7 @@ pub enum Told {
     Microphone(u64, bool),
     Routes,
     Call(i32, i32),
+    Camera(bool),
     Incoming(i32, bool),
     Share(Incoming),
 }
@@ -62,6 +63,9 @@ enum Ask {
     Call = 41,
     Devices = 42,
     Route = 43,
+    Cameras = 44,
+    CameraPermission = 45,
+    Camera = 46,
     Allowed = 20,
     Post = 21,
     Clear = 22,
@@ -305,6 +309,8 @@ pub fn library(names: &[&str], what: &str) -> Result<*mut c_void, String> {
     dlopen(names, what)
 }
 
+mod camera;
+pub use camera::{camera, camera_allowed, cameras, CameraFrame};
 mod video;
 pub use video::H264;
 

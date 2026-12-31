@@ -359,13 +359,13 @@ impl App {
             if c.live {
                 v.push(("Voice overview".into(), Act::CallGrid));
             }
-            if self.may_share() {
+            if (!self.touch.on || c.live) && self.may_share() {
                 v.push(c.camera_item());
             }
             if c.screen_sound {
                 v.push(("Stop sharing sound".into(), Act::StopScreenSound));
             }
-            if self.may_share() {
+            if !self.touch.on && self.may_share() {
                 if c.sharing() {
                     v.push(("Stream quality".into(), Act::ShareScreen));
                 }

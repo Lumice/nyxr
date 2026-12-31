@@ -31,6 +31,8 @@ final class Calls {
     static byte[] asked(int what, byte[] data, int a, int b) {
         Context c = app;
         if (c == null) return null;
+        if (what == 44) return Cameras.list(c);
+        if (what == 45) return Cameras.permission(c);
         if (what == 42) return routes.devices();
         String text = new String(data, StandardCharsets.UTF_8);
         if (what == 40 && c.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
@@ -51,6 +53,9 @@ final class Calls {
                 case 41:
                     routes.active(a != 0);
                     CallService.update(c, text, a, b != 0);
+                    break;
+                case 46:
+                    Cameras.change(text, a, b != 0);
                     break;
                 case 43:
                     routes.select(a);

@@ -587,7 +587,7 @@ impl Screen {
     pub fn fresh(&self) -> bool {
         self.fresh.load(Relaxed)
     }
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos", target_os = "android"))]
     pub fn preview(&self) -> bool {
         self.set(State::Playing);
         !self.fresh.swap(true, Relaxed)

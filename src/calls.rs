@@ -358,8 +358,7 @@ impl App {
     }
 
     pub fn may_share(&self) -> bool {
-        !self.touch.on
-            && self.voice.call.as_ref().is_some_and(|c| self.d.can_in(c.chan, STREAM))
+        self.voice.call.as_ref().is_some_and(|c| self.d.can_in(c.chan, STREAM))
             && self.my_part().is_none_or(|p| p == crate::stage::Part::Speaks)
     }
 
@@ -377,6 +376,9 @@ impl App {
         let Some(c) = &self.voice.call else { return };
         if !c.live || self.offline.is_some() {
             return self.say("Wait for the call to connect.");
+        }
+        if !self.headless && !crate::os::camera_allowed() {
+            return;
         }
         let list = if self.headless {
             vec![("test".into(), "Built-in camera".into()), ("test2".into(), "USB camera".into())]
@@ -1590,7 +1592,7 @@ impl App {
         }
         if c.camera.is_some() {
             acts.push((Sign::CameraOff, Act::CameraOff, true));
-        } else if self.may_share() {
+        } else if (!self.touch.on || live) && self.may_share() {
             acts.push((Sign::Camera, Act::Camera, false));
         }
         if c.share.is_some() {
@@ -1598,7 +1600,7 @@ impl App {
                 acts.push((Sign::ScreenSound, Act::StopScreenSound, true));
             }
             acts.push((Sign::StopSharing, Act::StopSharing, true));
-        } else if self.may_share() {
+        } else if !self.touch.on && self.may_share() {
             acts.push((Sign::ShareScreen, Act::ShareScreen, false));
         }
         // Words take more room than icons. Keep Leave in reach even in a narrow list.
@@ -1766,7 +1768,7 @@ mod tests {
                     continue;
                 }
                 assert!(hit.r.w >= 48 && hit.r.h >= 48 && hit.r.right() <= w && hit.r.bottom() <= h);
-                assert!(!matches!(hit.act, Act::Camera | Act::ShareScreen));
+                assert!(!matches!(hit.act, Act::ShareScreen));
             }
             assert!(a.hits.iter().any(|hit| matches!(hit.act, Act::Leave)));
             assert!(a.hits.iter().any(|hit| matches!(hit.act, Act::Mute)));

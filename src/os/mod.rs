@@ -33,6 +33,15 @@ pub fn has_focus() -> bool {
 #[path = "android/sps.rs"]
 mod sps;
 
+#[cfg(any(test, target_os = "android"))]
+#[path = "android/turn.rs"]
+mod turn;
+
+#[cfg(not(target_os = "android"))]
+pub fn camera_allowed() -> bool {
+    true
+}
+
 mod awake;
 mod badge;
 #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
@@ -134,9 +143,9 @@ mod mac_camera;
 mod mac_pixels;
 #[cfg(target_os = "macos")]
 pub use mac_camera::{camera, cameras, CameraFrame};
-#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos", target_os = "android")))]
 pub const NO_CAMERA: &str = "nyxr can't use a camera on this system yet.";
-#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos", target_os = "android")))]
 pub fn cameras() -> Result<Vec<(String, String)>, String> {
     Err(NO_CAMERA.into())
 }

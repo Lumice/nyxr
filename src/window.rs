@@ -266,6 +266,13 @@ impl Win {
                 }
             }
             Told::Call(id, what) => self.calls.action(&mut self.app, id, what),
+            Told::Camera(yes) => {
+                if !yes {
+                    self.app.say("Allow camera access to share video.");
+                } else if self.app.voice.call.is_some() {
+                    self.app.choose_camera();
+                }
+            }
             Told::Routes => self.app.find_devices(),
             Told::Microphone(0, yes) => {
                 self.app.say(if yes { "Tap the microphone to record." } else { "Allow microphone access to record." })
