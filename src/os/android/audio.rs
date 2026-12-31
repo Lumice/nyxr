@@ -56,21 +56,20 @@ pub struct Calls {
     muted: bool,
     private: bool,
     live: i32,
-    ring: Option<(u64, std::time::Instant)>,
-    incoming: i32,
+    accept: Option<(super::Notice, std::time::Instant)>,
 }
 
 impl Calls {
-    pub fn update(&mut self, a: &crate::app::App) {
-        let v = &a.voice;
-        let ring = v.ring.as_ref().filter(|_| a.cfg.notify && !a.cfg.streamer).map(|r| (r.0, r.1));
-        if self.ring != ring {
-            self.ring = ring;
-            self.incoming += 1;
-            let name = ring.map(|r| a.d.chan_name(r.0)).unwrap_or_default();
-            let sound = a.cfg.call_sounds && a.cfg.sound_volume > 0;
-            ask(Ask::Ring, name.as_bytes(), if ring.is_some() { self.incoming } else { 0 }, sound as i32, 0);
+    pub fn update(&mut self, a: &mut crate::app::App) {
+        if let Some((n, until)) = self.accept {
+            if std::time::Instant::now() >= until {
+                self.accept = None;
+            } else if a.ours(&n) && a.d.channels.contains_key(&n.chan) {
+                self.accept = None;
+                a.join(n.chan);
+            }
         }
+        let v = &a.voice;
         let chan = v.call.as_ref().map_or(0, |c| c.chan);
         let muted = v.muted || v.deaf;
         if chan != self.chan || chan != 0 && (muted != self.muted || a.cfg.streamer != self.private) {
@@ -87,21 +86,29 @@ impl Calls {
         }
     }
 
-    pub fn action(&self, a: &mut crate::app::App, id: i32, what: i32) {
-        if id == self.live && a.voice.call.as_ref().is_some_and(|c| c.chan == self.chan) {
+    pub fn action(&mut self, a: &mut crate::app::App, id: i32, what: i32) {
+        if matches!(what, 3 | 4) {
+            let Some(n) = super::ringing(id) else { return };
+            if a.ours(&n) {
+                if !a.voice.ring.as_ref().is_some_and(|r| r.0 == n.chan && std::time::Instant::now() < r.1) {
+                    return;
+                }
+                if what == 3 {
+                    a.clicked_notice(n);
+                    a.join(n.chan);
+                } else {
+                    a.ignore();
+                }
+            } else if a.beside_call(&n, what == 4) && what == 3 {
+                a.clicked_notice(n);
+                self.accept = Some((n, std::time::Instant::now() + std::time::Duration::from_secs(15)));
+            }
+            super::end_ring(n.server, n.account, n.chan);
+        } else if id == self.live && a.voice.call.as_ref().is_some_and(|c| c.chan == self.chan) {
             match what {
                 1 => a.hush_self(false),
                 2 => a.leave(),
                 _ => {}
-            }
-        }
-        if let Some((chan, until, _)) = &a.voice.ring {
-            if id == self.incoming && self.ring == Some((*chan, *until)) && std::time::Instant::now() < *until {
-                match what {
-                    3 => a.join(*chan),
-                    4 => a.ignore(),
-                    _ => {}
-                }
             }
         }
     }

@@ -3,6 +3,9 @@
 
 mod placement;
 mod popout;
+#[cfg(target_os = "android")]
+#[path = "os/android/session.rs"]
+pub mod session;
 
 use crate::app::{App, Config, KeyIn, Sz, K};
 use crate::attach::Drag;
@@ -11,11 +14,12 @@ use crate::net::Ev;
 use crate::os::tray::{Command, State, Tray};
 use std::num::NonZeroU32;
 use std::rc::Rc;
+#[cfg(not(target_os = "android"))]
 use std::sync::Arc;
 use std::time::Instant;
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, StartCause, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHandle};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, OwnedDisplayHandle};
 use winit::keyboard::{Key, ModifiersState, NamedKey, PhysicalKey};
 #[cfg(target_os = "linux")]
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
@@ -76,6 +80,8 @@ struct Win {
     down: bool,
     #[cfg(target_os = "android")]
     phone: Phone,
+    #[cfg(target_os = "android")]
+    calls: crate::os::Calls,
     /// The left button counts as the right one until it is let go: Ctrl+click on a Mac.
     other: bool,
     /// Ctrl+wheel travel that has not become a zoom step yet.
@@ -91,7 +97,6 @@ struct Win {
 #[cfg(target_os = "android")]
 #[derive(Default)]
 struct Phone {
-    calls: crate::os::Calls,
     typing: bool,
     /// The keyboard is on the screen.
     shown: bool,
@@ -101,10 +106,9 @@ struct Phone {
     dark: Option<bool>,
 }
 
+#[cfg(not(target_os = "android"))]
 pub fn run(link: String, login: bool) {
-    let mut builder = EventLoop::<Ev>::with_user_event();
-    #[cfg(target_os = "android")]
-    winit::platform::android::EventLoopBuilderExtAndroid::with_android_app(&mut builder, crate::os::app());
+    let mut builder = winit::event_loop::EventLoop::<Ev>::with_user_event();
     let Ok(el) = builder.build() else {
         crate::os::complain("No display to open a window on.");
         std::process::exit(1);
@@ -117,6 +121,13 @@ pub fn run(link: String, login: bool) {
         Err(e) if e.kind() == std::io::ErrorKind::TimedOut => return crate::os::complain(&e.to_string()),
         Err(_) => None,
     };
+    let mut w = start(tx, link, login);
+    if let Err(e) = el.run_app(&mut w) {
+        eprintln!("nyxr: {e}");
+    }
+}
+
+fn start(tx: crate::net::Tx, link: String, login: bool) -> Win {
     let cfg = Config::load();
     crate::os::startup::init(cfg.autostart);
     let wait_tray = (login && cfg.autostart && cfg.tray && cfg.start_hidden)
@@ -128,7 +139,7 @@ pub fn run(link: String, login: bool) {
     app.ask_motion();
     app.touch.on = cfg!(target_os = "android");
     app.updates = crate::updates::Updates::start(app.cfg.auto_update);
-    let mut w = Win {
+    Win {
         app,
         placement: placement::Placement::load(),
         notice: None,
@@ -154,14 +165,13 @@ pub fn run(link: String, login: bool) {
         down: false,
         #[cfg(target_os = "android")]
         phone: Phone::default(),
+        #[cfg(target_os = "android")]
+        calls: Default::default(),
         other: false,
         turn: 0.0,
         dropped: Vec::new(),
         #[cfg(target_os = "linux")]
         dnd: None,
-    };
-    if let Err(e) = el.run_app(&mut w) {
-        eprintln!("nyxr: {e}");
     }
 }
 
@@ -175,11 +185,47 @@ fn listen_for_drops(el: &ActiveEventLoop, win: &Window, tx: crate::net::Tx) -> O
 }
 
 impl Win {
+    fn deliver(&mut self, e: Ev) {
+        // A notification or a launch from another program can precede READY.
+        if self.app.screen != crate::app::Screen::Main {
+            match e {
+                Ev::ReplyNotice(n, text) => {
+                    self.replies.push((n, text));
+                    return;
+                }
+                Ev::Notice(n) => {
+                    self.notice = Some(n);
+                    return;
+                }
+                Ev::Launch(link) => {
+                    if !link.is_empty() {
+                        self.link = link;
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
+        let ready = matches!(e, Ev::Ready(_));
+        self.app.on_ev(e);
+        if ready {
+            if !self.link.is_empty() {
+                self.app.on_ev(Ev::Launch(std::mem::take(&mut self.link)));
+            }
+            for (n, text) in self.replies.drain(..) {
+                self.app.on_ev(Ev::ReplyNotice(n, text));
+            }
+            if let Some(n) = self.notice.take() {
+                self.app.clicked_notice(n);
+            }
+        }
+    }
+
     /// Keeps the keyboard on the screen and the bars of the system up to date.
     #[cfg(target_os = "android")]
     fn settle_phone(&mut self) {
         let (a, p) = (&mut self.app, &mut self.phone);
-        p.calls.update(a);
+        a.settle_files();
         let dark = a.theme.dark();
         if p.dark.replace(dark) != Some(dark) {
             crate::os::bars(dark);
@@ -212,9 +258,11 @@ impl Win {
                 self.phone.count = count;
                 self.app.rewrite(s.to_string(), at, from);
             }
-            Told::Call(id, what) => self.phone.calls.action(&mut self.app, id, what),
+            Told::Call(id, what) => self.calls.action(&mut self.app, id, what),
             Told::Routes => self.app.find_devices(),
             Told::Microphone(no, yes) => self.app.mic_answer(no, yes),
+            Told::Incoming(id, keyboard) => self.app.incoming(id, keyboard),
+            Told::Share(got) => self.app.touch.share = Some(got),
             Told::Enter => {
                 // Messages have a button to send them with, so there it begins a new line.
                 let shift = self.app.in_messages();
@@ -383,15 +431,6 @@ impl Win {
             }
         }
         let wake = self.app.next_wake().into_iter().chain(self.wait_tray).min();
-        // winit ignores proxy wakeups while Android has paused the activity. Drain
-        // notification actions even with no surface, only for the life of a call.
-        #[cfg(target_os = "android")]
-        let wake = if self.win.is_none() && (self.app.voice.call.is_some() || self.app.voice.ring.is_some()) {
-            let check = Instant::now() + std::time::Duration::from_millis(300);
-            Some(wake.map_or(check, |w| w.min(check)))
-        } else {
-            wake
-        };
         el.set_control_flow(wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 }
@@ -497,39 +536,7 @@ impl ApplicationHandler<Ev> for Win {
             }
             _ => {}
         }
-        // A notification or a launch from another program can precede READY.
-        if self.app.screen != crate::app::Screen::Main {
-            match e {
-                Ev::ReplyNotice(n, text) => {
-                    self.replies.push((n, text));
-                    return;
-                }
-                Ev::Notice(n) => {
-                    self.notice = Some(n);
-                    return;
-                }
-                Ev::Launch(link) => {
-                    if !link.is_empty() {
-                        self.link = link;
-                    }
-                    return;
-                }
-                _ => {}
-            }
-        }
-        let ready = matches!(e, Ev::Ready(_));
-        self.app.on_ev(e);
-        if ready {
-            if !self.link.is_empty() {
-                self.app.on_ev(Ev::Launch(std::mem::take(&mut self.link)));
-            }
-            for (n, text) in self.replies.drain(..) {
-                self.app.on_ev(Ev::ReplyNotice(n, text));
-            }
-            if let Some(n) = self.notice.take() {
-                self.app.clicked_notice(n);
-            }
-        }
+        self.deliver(e);
     }
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {

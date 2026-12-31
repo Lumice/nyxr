@@ -1,55 +1,68 @@
 package io.github.lumice.nyxr;
 
 import android.Manifest;
+import android.content.Context;
 import android.content.pm.PackageManager;
+import android.os.Handler;
+import java.nio.charset.StandardCharsets;
 
-/** The parts of a call that belong to the activity. */
+/** Audio and the service belong to the session. Only permission prompts need an activity. */
 final class Calls {
     private static native void answer(long call, boolean granted);
 
-    private final Main main;
-    final Routes routes;
-    private long asking;
-    private boolean active, asked;
+    private static volatile Context app;
+    private static Routes routes;
+    private static long asking;
+    private static boolean pending;
 
-    Calls(Main main) {
-        this.main = main;
-        routes = new Routes(main);
+    static void attach(Main main) {
+        if (app == null) {
+            Context c = main.getApplicationContext();
+            routes = new Routes(c);
+            app = c;
+        }
+        routes.volume(main);
     }
 
-    byte[] microphone(String call) {
-        if (main.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+    static boolean ready() {
+        return app != null;
+    }
+
+    static byte[] asked(int what, byte[] data, int a, int b) {
+        Context c = app;
+        if (c == null) return null;
+        if (what == 42) return routes.devices();
+        String text = new String(data, StandardCharsets.UTF_8);
+        if (what == 40 && c.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
             return new byte[0];
-        }
-        main.runOnUiThread(() -> {
-            boolean pending = asking != 0;
-            asking = Long.parseLong(call);
-            if (!pending) {
-                main.requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 40);
+        new Handler(c.getMainLooper()).post(() -> {
+            switch (what) {
+                case 40:
+                    Main m = Main.main;
+                    long no = Long.parseLong(text);
+                    if (m == null || m.isFinishing()) {
+                        answer(no, false);
+                    } else if (!pending) {
+                        pending = true;
+                        asking = no;
+                        m.requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 40);
+                    }
+                    break;
+                case 41:
+                    routes.active(a != 0);
+                    CallService.update(c, text, a, b != 0);
+                    break;
+                case 43:
+                    routes.select(a);
+                    break;
+                default:
             }
         });
         return null;
     }
 
-    void result(int[] grants) {
-        long call = asking;
-        asking = 0;
-        answer(call, grants.length > 0 && grants[0] == PackageManager.PERMISSION_GRANTED);
-        notifications();
-    }
-
-    private void notifications() {
-        if (active && !asked && asking == 0 && android.os.Build.VERSION.SDK_INT >= 33
-                && main.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            asked = true;
-            main.requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 41);
-        }
-    }
-
-    void active(String name, int id, boolean muted) {
-        active = id != 0;
-        routes.active(active);
-        CallService.update(main, name, id, muted);
-        notifications();
+    static void result(int[] grants) {
+        pending = false;
+        answer(asking, grants.length > 0 && grants[0] == PackageManager.PERMISSION_GRANTED);
     }
 }

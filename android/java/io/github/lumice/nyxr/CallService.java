@@ -12,21 +12,19 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
-import android.media.AudioAttributes;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
-import android.provider.Settings;
 import android.widget.Toast;
 import java.util.UUID;
 
 /** The native call lives on its own threads. Keep them awake only until it ends. */
 public final class CallService extends Service {
-    private static final int LIVE = 410, RING = 411;
-    private static final String TALK = "voice", INCOMING = "incoming", QUIET = "quiet-calls";
+    private static final int LIVE = 410;
+    private static final String TALK = "voice";
     private static final int MUTE = 1, LEAVE = 2, ANSWER = 3, DECLINE = 4;
-    private static int active, ringing;
-    private static String ticket;
+    private static int active;
+    private static final String ticket = UUID.randomUUID().toString();
     private PowerManager.WakeLock awake;
 
     private static native void action(int generation, int what);
@@ -49,64 +47,48 @@ public final class CallService extends Service {
     public static final class Controls extends BroadcastReceiver {
         @Override public void onReceive(Context c, Intent i) {
             int id = i.getIntExtra("generation", 0), what = i.getIntExtra("what", 0);
-            if (id != 0 && id == (what == DECLINE ? ringing : active)) action(id, what);
+            if (id != 0 && (what == DECLINE ? Calls.ready() : id == active)) action(id, what);
         }
     }
 
     // Main is exported. Only accept the pending intent we made for this ring.
     static void opened(Intent i) {
-        if (ticket != null && ticket.equals(i.getStringExtra("nyxr.answer"))) {
-            ticket = null;
-            action(ringing, ANSWER);
+        if (ticket.equals(i.getStringExtra("nyxr.answer"))) {
+            action(i.getIntExtra("generation", 0), ANSWER);
         }
     }
 
-    static void ring(Main main, String name, int id, boolean sound) {
-        NotificationManager nm = main.getSystemService(NotificationManager.class);
-        ringing = id;
-        ticket = null;
-        nm.cancel(RING);
-        if (id == 0 || !nm.areNotificationsEnabled()) return;
-        ticket = UUID.randomUUID().toString();
-        NotificationChannel channel = new NotificationChannel(sound ? INCOMING : QUIET,
-                sound ? "Incoming calls" : "Silent calls", NotificationManager.IMPORTANCE_HIGH);
-        AudioAttributes attrs = new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build();
-        channel.setSound(sound ? Settings.System.DEFAULT_RINGTONE_URI : null, attrs);
-        nm.createNotificationChannel(channel);
-        PendingIntent accept = button(main, id, ANSWER), decline = button(main, id, DECLINE);
-        PendingIntent open = button(main, id, 0);
+    static void ring(Context app, Notification.Builder b, String name, String tag, int id, boolean sound) {
+        NotificationManager nm = app.getSystemService(NotificationManager.class);
+        PendingIntent accept = button(app, id, ANSWER), decline = button(app, id, DECLINE);
+        b.setTimeoutAfter(30000).setOngoing(true).setAutoCancel(false);
         // Outside a foreground service Android requires a full-screen intent for CallStyle.
         boolean full = Build.VERSION.SDK_INT >= 34 ? nm.canUseFullScreenIntent()
-                : main.checkSelfPermission(Manifest.permission.USE_FULL_SCREEN_INTENT) == PackageManager.PERMISSION_GRANTED;
+                : app.checkSelfPermission(Manifest.permission.USE_FULL_SCREEN_INTENT) == PackageManager.PERMISSION_GRANTED;
         if (full && Build.VERSION.SDK_INT >= 31) {
             Person who = new Person.Builder().setName(name.isEmpty() ? "nyxr" : name).setImportant(true).build();
-            Notification notice = incoming(main, channel, name, open).setFullScreenIntent(open, true)
+            Notification notice = b.setFullScreenIntent(button(app, id, 0), true)
                     .setStyle(Notification.CallStyle.forIncomingCall(who, decline, accept)).build();
-            if (post(nm, notice, sound)) return;
+            if (post(nm, tag, notice, sound)) return;
+            b.setStyle(null).setFullScreenIntent(null, false);
         }
-        Notification notice = incoming(main, channel, name, open)
+        Notification notice = b.setContentText("Incoming call")
                 .addAction(new Notification.Action.Builder(null, "Decline", decline).build())
                 .addAction(new Notification.Action.Builder(null, "Accept", accept).build()).build();
-        post(nm, notice, sound);
+        post(nm, tag, notice, sound);
     }
 
-    private static Notification.Builder incoming(Main main, NotificationChannel channel, String name, PendingIntent open) {
-        return new Notification.Builder(main, channel.getId()).setSmallIcon(icon(main))
-                .setContentTitle(name).setContentText("Incoming call").setCategory(Notification.CATEGORY_CALL)
-                .setOngoing(true).setTimeoutAfter(30000).setContentIntent(open);
-    }
-
-    private static boolean post(NotificationManager nm, Notification notice, boolean sound) {
+    private static boolean post(NotificationManager nm, String tag, Notification notice, boolean sound) {
         if (sound) notice.flags |= Notification.FLAG_INSISTENT;
         try {
-            nm.notify(RING, notice);
+            nm.notify(tag, 21, notice);
             return true;
         } catch (IllegalArgumentException | SecurityException e) {
             return false;
         }
     }
 
-    static void update(Main main, String name, int id, boolean muted) {
+    static void update(Context main, String name, int id, boolean muted) {
         active = id;
         Intent i = new Intent(main, CallService.class);
         if (id == 0) {

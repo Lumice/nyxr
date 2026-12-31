@@ -119,6 +119,10 @@ impl App {
         if self.recorder.is_some() {
             return self.say("Stop recording before playing video.");
         }
+        #[cfg(target_os = "android")]
+        if crate::web(&url) {
+            return self.play_file(url);
+        }
         self.stop_audio();
         let shared = Arc::new(Shared::default());
         shared.state.lock().unwrap().volume = self.cfg.movie_volume;

@@ -994,17 +994,20 @@ impl App {
             Some((r, ..)) if *r == id && !rings => self.voice.ring = None,
             None if fresh && rings && !here && self.d.set.status != "dnd" => {
                 self.voice.alerted = Some((id, c.message_id));
-                let quiet = self.headless || self.cfg.streamer || !self.cfg.call_sounds || self.cfg.sound_volume == 0;
-                let sound = if quiet || crate::os::CALL_NOTICE {
+                // On Android the incoming call channel owns the sound.
+                let quiet = cfg!(target_os = "android")
+                    || self.headless
+                    || self.cfg.streamer
+                    || !self.cfg.call_sounds
+                    || self.cfg.sound_volume == 0;
+                let sound = if quiet {
                     None
                 } else {
                     voice::Chime::ring(&self.cfg.out, self.cfg.sound_volume, self.cfg.fluxer_sounds)
                 };
                 self.voice.ring = Some((id, Instant::now() + RING, sound));
-                if !crate::os::CALL_NOTICE {
-                    let who = self.d.chan_name(id);
-                    self.ring_notice(&who, id);
-                }
+                let who = self.d.chan_name(id);
+                self.ring_notice(&who, id);
             }
             _ => {}
         }

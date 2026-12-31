@@ -5107,13 +5107,18 @@ impl App {
         self.panel(cv, r);
         let mut field = Rect::new(r.x + p, r.y + p, w - 2 * p, fh);
         let drafts = q.trim_start().starts_with("draft:");
-        if drafts || self.has_draft(self.chan) || !self.drafts.is_empty() {
+        #[cfg(target_os = "android")]
+        let sharing = self.sharing();
+        #[cfg(not(target_os = "android"))]
+        let sharing = false;
+        if !sharing && (drafts || self.has_draft(self.chan) || !self.drafts.is_empty()) {
             let bw = self.tw("Drafts", Face::Ui) + 2 * p;
             let button = Rect::new(field.right() - bw, field.y, bw, fh);
             self.button(cv, button, "Drafts", if drafts { Act::Switcher } else { Act::Drafts }, drafts);
             field.w -= bw + p;
         }
-        self.field(cv, field, q, "Channels, people, settings or >commands");
+        let hint = if sharing { "Share to a conversation" } else { "Channels, people, settings or >commands" };
+        self.field(cv, field, q, hint);
         let mut y = r.y + 2 * p + fh;
         if items.is_empty() {
             self.txt(cv, "No matches. Try a shorter name.", r.x + 2 * p, y + rh / 2, w, Face::Ui, c.muted);
@@ -5182,11 +5187,8 @@ impl App {
         }
     }
 
-    fn zoom_view(&mut self, cv: &mut Canvas, z: &Zoom) {
+    fn zoom_image(&mut self, cv: &mut Canvas, z: &Zoom) {
         let c = self.theme.colors.clone();
-        let (w, h) = self.size;
-        cv.fill(Rect::new(0, 0, w, h), with_alpha(c.bg, 235));
-        let bar = self.px(52.0);
         let (iw, ih) = z.fitted(self.size, self.scale);
         let r = z.rect(self.size, self.scale);
         let local = z.proxy.starts_with("waiting:");
@@ -5217,6 +5219,23 @@ impl App {
                 self.net.image(req);
             }
         }
+    }
+
+    fn zoom_view(&mut self, cv: &mut Canvas, z: &Zoom) {
+        let c = self.theme.colors.clone();
+        let (w, h) = self.size;
+        cv.fill(Rect::new(0, 0, w, h), with_alpha(c.bg, 235));
+        let bar = self.px(52.0);
+        let local = z.proxy.starts_with("waiting:");
+        let r = z.rect(self.size, self.scale);
+        if self.touch.on && z.k <= 1. && z.off.0 != 0. {
+            let step = if z.off.0 < 0. { 1 } else { -1 };
+            if let Some(mut next) = self.beside_picture(z.attachment, step) {
+                next.off.0 = z.off.0 + (step * w) as f32;
+                self.zoom_image(cv, &next);
+            }
+        }
+        self.zoom_image(cv, z);
         self.on(r, Act::Grab);
         self.picture_head(cv, z);
         // The controls stay readable on top of a large picture.

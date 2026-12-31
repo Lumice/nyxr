@@ -1,16 +1,14 @@
 //! Everything that depends on the system. Each one offers the same names, so the
 //! rest of nyxr doesn't ask where it runs.
 
-/// Native notification sounds follow Focus and the system volume on macOS.
-pub const SYSTEM_SOUND: bool = cfg!(target_os = "macos");
+/// Native notification sounds follow Focus and the system volume on macOS and Android.
+pub const SYSTEM_SOUND: bool = cfg!(any(target_os = "macos", target_os = "android"));
 
 #[cfg(any(windows, target_os = "android"))]
 mod opus;
 #[cfg(windows)]
 pub use opus::symbol;
 
-// The phone rings and offers to answer in one notification.
-pub const CALL_NOTICE: bool = cfg!(target_os = "android");
 // Android's voice communication preset lets the device remove echo.
 pub const SYSTEM_ECHO: bool = cfg!(target_os = "android");
 pub const CLOSE_MUTED_MIC: bool = cfg!(target_os = "android");

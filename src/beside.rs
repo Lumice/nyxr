@@ -440,13 +440,17 @@ impl App {
                 one.count();
                 if let Some((title, body)) = told {
                     let sound = self.notice_sounds();
-                    self.beside_notice(&key, title, &body, (m.channel_id, m.id), sound);
+                    self.beside_notice(&key, title, &body, m.channel_id, Some(&m), sound);
                 }
             }
             Ev::Call(c, over) => {
+                #[cfg(target_os = "android")]
+                if over || !c.ringing.contains(&key.user) {
+                    crate::os::end_ring(crate::instance::mark(&key.instance), key.user, c.channel_id);
+                }
                 if let Some(who) = one.rings(&c, over) {
                     let sound = self.notice_sounds();
-                    self.beside_notice(&key, format!("{who} is calling"), "", (c.channel_id, 0), sound);
+                    self.beside_notice(&key, format!("{who} is calling"), "", c.channel_id, None, sound);
                 }
             }
             ev => {
@@ -460,7 +464,8 @@ impl App {
     }
 
     /// Says which account it is for. A click changes to that one.
-    fn beside_notice(&mut self, key: &Key, title: String, body: &str, (chan, message): (Id, Id), sound: bool) {
+    fn beside_notice(&mut self, key: &Key, title: String, body: &str, chan: Id, msg: Option<&Message>, sound: bool) {
+        let message = msg.map_or(0, |m| m.id);
         let a = &self.cfg.accounts;
         let Some(label) = a.list.iter().position(|l| l.key == *key).map(|i| a.label(i)) else { return };
         let Some(one) = self.beside.list.iter().find(|o| o.key == *key) else { return };
@@ -478,7 +483,37 @@ impl App {
             can_reply: message != 0 && one.http.is_some() && one.d.can_answer(chan),
         };
         let Some(alive) = one.line.as_ref().map(Line::lifetime) else { return };
-        self.show_notice(title, body, notice, sound, alive);
+        self.show_notice(
+            title,
+            body,
+            notice,
+            sound,
+            alive,
+            #[cfg(target_os = "android")]
+            msg.filter(|m| !m.author.avatar.is_empty()).and_then(|m| {
+                let h = one.http.as_ref()?;
+                Some((
+                    h.origin.clone(),
+                    format!("{}/avatars/{}/{}.webp?size=128&animated=false", h.media, m.author.id, m.author.avatar),
+                ))
+            }),
+        );
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn beside_call(&self, n: &Notice, decline: bool) -> bool {
+        let Some(o) = self.beside.whose(n) else { return false };
+        if !o.rang.is_some_and(|r| r.0 == n.chan) {
+            return false;
+        }
+        if decline {
+            let Some(h) = o.http.clone() else { return false };
+            let path = format!("/channels/{}/call/stop-ringing", n.chan);
+            crate::net::spawn("decline", move || {
+                let _ = h.call("POST", &path, Some(json!({})));
+            });
+        }
+        true
     }
 
     /// Answers from a notification, as the account it was for. Says whether it could.

@@ -25,7 +25,7 @@ final class Routes extends AudioDeviceCallback {
     private static native void focus(boolean have);
     private static native void changed(int selected);
 
-    private final Main main;
+    private final Context main;
     private final AudioManager audio;
     private final AudioFocusRequest request;
     private final PowerManager.WakeLock near;
@@ -41,7 +41,7 @@ final class Routes extends AudioDeviceCallback {
         }
     };
 
-    Routes(Main main) {
+    Routes(Context main) {
         this.main = main;
         audio = main.getSystemService(AudioManager.class);
         modern = Build.VERSION.SDK_INT >= 31 ? new Modern() : null;
@@ -63,11 +63,15 @@ final class Routes extends AudioDeviceCallback {
         update();
     }
 
+    void volume(Main m) {
+        if (m != null) m.setVolumeControlStream(active ? STREAM_VOICE_CALL : USE_DEFAULT_STREAM_TYPE);
+    }
+
     void active(boolean on) {
         if (active == on) return;
         active = on;
         if (on) {
-            main.setVolumeControlStream(STREAM_VOICE_CALL);
+            volume(Main.main);
             audio.setMode(MODE_IN_COMMUNICATION);
             audio.registerAudioDeviceCallback(this, null);
             if (modern != null) modern.watch(true);
@@ -80,7 +84,7 @@ final class Routes extends AudioDeviceCallback {
             select(0);
             audio.abandonAudioFocusRequest(request);
             audio.setMode(MODE_NORMAL);
-            main.setVolumeControlStream(USE_DEFAULT_STREAM_TYPE);
+            volume(Main.main);
             listen(true);
         }
     }

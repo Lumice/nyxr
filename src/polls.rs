@@ -906,9 +906,14 @@ impl App {
             PollAct::Plus => {
                 let mut items = Vec::new();
                 if self.d.can_attach(channel) {
+                    #[cfg(target_os = "android")]
+                    items.extend(crate::os::attachment_items());
+                    #[cfg(not(target_os = "android"))]
                     items.push(("Attach files".into(), Act::Attach));
                 }
-                items.push(("Create a poll".into(), Act::Poll(PollAct::New)));
+                if self.can_poll(channel) {
+                    items.push(("Create a poll".into(), Act::Poll(PollAct::New)));
+                }
                 let (x, y) = self.mouse;
                 self.popup = Some(Popup::Menu { x, y, items });
             }

@@ -109,7 +109,7 @@ mod watch;
 mod webhooks;
 mod window;
 
-use net::{Ev, Tx};
+use net::Tx;
 pub use os::{cache_dir, config_dir, give_back_memory, local};
 
 const MONTHS: [&str; 12] = [
@@ -170,9 +170,12 @@ pub fn paste(tx: Tx) {
 }
 
 pub fn pick_files(tx: Tx, many: bool, to: Option<attach::Picked>) {
+    #[cfg(target_os = "android")]
+    net::spawn("files", move || os::pick(many, &tx, to));
+    #[cfg(not(target_os = "android"))]
     net::spawn("files", move || match os::pick(many) {
         Ok(paths) => attach::read_picked(&paths, &tx, to),
-        Err(e) => tx(Ev::Failed(e)),
+        Err(e) => tx(net::Ev::Failed(e)),
     });
 }
 
