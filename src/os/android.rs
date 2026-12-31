@@ -300,5 +300,8 @@ pub fn library(names: &[&str], what: &str) -> Result<*mut c_void, String> {
     dlopen(names, what)
 }
 
+mod video;
+pub use video::H264;
+
 mod audio;
 pub use audio::{devices, has_focus, microphone, route, select, Calls, Sound};

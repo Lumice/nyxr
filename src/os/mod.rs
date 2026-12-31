@@ -29,6 +29,10 @@ pub fn has_focus() -> bool {
     true
 }
 
+#[cfg(any(test, target_os = "android"))]
+#[path = "android/sps.rs"]
+mod sps;
+
 mod awake;
 mod badge;
 #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]

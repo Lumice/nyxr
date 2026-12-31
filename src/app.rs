@@ -1132,7 +1132,7 @@ impl Config {
             preview: on("notify_text"),
             mic: s("microphone").unwrap_or_default(),
             out: s("speakers").unwrap_or_default(),
-            clean: on("noise_removal"),
+            clean: t.get("noise_removal").and_then(|v| v.as_bool()).unwrap_or(!crate::os::SYSTEM_ECHO),
             strength: loud("noise_strength").min(100),
             echo: on("echo_removal"),
             icons: on("icons"),
@@ -1956,6 +1956,9 @@ impl App {
 
     /// To this size of the whole window.
     pub fn resize(&mut self, w: i32, h: i32, scale: f32) {
+        if self.touch.on && (self.whole().0 > self.whole().1) != (w > h) {
+            self.watch_size(w > h);
+        }
         self.band.h = 0;
         self.size = (w, h - self.band.foot);
         self.base = scale;

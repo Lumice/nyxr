@@ -2,7 +2,7 @@
 use super::{Codec, Picture, Res, MOST, TINY};
 
 enum Unpack {
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "android"))]
     H264(crate::os::H264),
     Vp8(Box<vp8_decoder::Decoder>),
 }
@@ -16,9 +16,9 @@ pub(super) struct Decoder {
 impl Decoder {
     pub fn new(codec: Codec) -> Res<Self> {
         let unpack = match codec {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "android"))]
             Codec::H264 => Unpack::H264(crate::os::H264::new(MOST)),
-            #[cfg(not(any(windows, target_os = "macos")))]
+            #[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
             Codec::H264 => return Err("Only VP8 can be shown here.".into()),
             #[cfg(windows)]
             Codec::H264 => Unpack::H264(crate::os::H264::new(MOST).map_err(|e| {
@@ -40,7 +40,7 @@ impl Decoder {
             Unpack::H264(d) => {
                 return d.decode(data, &mut self.next).map_err(|e| format!("Windows could not decode H.264 ({e:#x})."))
             }
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "android"))]
             Unpack::H264(d) => return d.decode(data, &mut self.next),
             Unpack::Vp8(d) => d.decode(data).map_err(|e| e.to_string())?,
         };
@@ -121,7 +121,7 @@ mod tests {
         use std::sync::{mpsc, Arc};
         use std::time::Duration;
 
-        #[cfg(not(any(windows, target_os = "macos")))]
+        #[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
         if !formats().contains(&Codec::Vp8) {
             return;
         }
@@ -166,7 +166,7 @@ mod tests {
         assert!(d.decode(&bad.unwrap()).is_err());
     }
 
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "android"))]
     #[test]
     fn livekit_h264_changes_size() {
         #[cfg(windows)]

@@ -1,17 +1,17 @@
-//! Pictures of a call. The system codecs and, on Windows and macOS, built-in VP8.
+//! Pictures of a call. The system codecs and, on Windows, macOS and Android, built-in VP8.
 //! Each job has a thread of its own while sharing or watching.
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
 pub mod encode;
-#[cfg(any(windows, target_os = "macos", test))]
+#[cfg(any(windows, target_os = "macos", target_os = "android", test))]
 pub mod pack;
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "android"))]
 pub use pack as encode;
 mod meter;
 mod pace;
-#[cfg(any(windows, target_os = "macos", test))]
+#[cfg(any(windows, target_os = "macos", target_os = "android", test))]
 mod unpack;
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "android"))]
 use unpack::Decoder;
 
 use super::crypto::Secret;
@@ -23,10 +23,10 @@ use std::collections::VecDeque;
 use std::ffi::c_int;
 #[cfg(not(any(windows, target_os = "macos")))]
 use std::ffi::{c_char, c_void};
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, AtomicUsize, Ordering::Relaxed};
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "android")))]
 use std::sync::OnceLock;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -65,7 +65,7 @@ pub enum Codec {
 }
 
 impl Codec {
-    #[cfg(any(test, not(any(windows, target_os = "macos"))))]
+    #[cfg(any(test, not(any(windows, target_os = "macos", target_os = "android"))))]
     pub const ALL: [Codec; 5] = [Codec::H264, Codec::Vp8, Codec::Av1, Codec::H265, Codec::Vp9];
     /// What Fluxer calls it.
     pub fn name(self) -> &'static str {
@@ -78,7 +78,7 @@ impl Codec {
         }
     }
     /// What libavcodec calls what unpacks it, the best first. Its own "av1" needs a graphics card.
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
     fn decoders(self) -> &'static [&'static std::ffi::CStr] {
         match self {
             Codec::H264 => &[c"h264"],
@@ -108,25 +108,22 @@ pub fn formats() -> &'static [Codec] {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "android"))]
 pub fn formats() -> &'static [Codec] {
     &[Codec::H264, Codec::Vp8]
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "android"))]
 pub fn look() -> Vec<Codec> {
     formats().to_vec()
 }
 
 /// What this computer can unpack. Loading the library to find out would keep a few
 /// megabytes for the rest of the time, so a short run of nyxr itself looks.
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
 pub fn formats() -> &'static [Codec] {
     static FOUND: OnceLock<Vec<Codec>> = OnceLock::new();
     FOUND.get_or_init(|| {
-        if cfg!(not(target_os = "linux")) {
-            return vec![];
-        }
         if cfg!(test) {
             return look();
         }
@@ -140,7 +137,7 @@ pub fn formats() -> &'static [Codec] {
 }
 
 /// The same, by loading the library.
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
 pub fn look() -> Vec<Codec> {
     let Ok(av) = Av::load() else { return vec![] };
     // The newer ones look better, but are more work. Whoever shares has the others too.
@@ -265,7 +262,7 @@ impl Av {
     }
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
 struct Decoder {
     av: Av,
     codec: Option<Codec>,
@@ -276,7 +273,7 @@ struct Decoder {
     next: *mut Frame,
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
 impl Decoder {
     fn new(av: Av, codec: Codec) -> Res<Decoder> {
         Self::named(av, Some(codec))
@@ -377,7 +374,7 @@ impl Decoder {
     }
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
 impl Drop for Decoder {
     fn drop(&mut self) {
         // SAFETY: each was made by the library, is freed once, and may be null.
@@ -893,19 +890,25 @@ impl<T: Fn(), N: Fn()> Player<T, N> {
     }
 
     fn decode(&mut self, codec: Codec, data: &[u8]) -> Res<bool> {
-        #[cfg(not(any(windows, target_os = "macos")))]
+        #[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
         let same = self.dec.as_ref().is_some_and(|d| d.codec == Some(codec));
-        #[cfg(any(windows, target_os = "macos"))]
+        #[cfg(any(windows, target_os = "macos", target_os = "android"))]
         let same = self.dec.as_ref().is_some_and(|d| d.codec == codec);
         if !same {
             self.dec = None;
-            #[cfg(not(any(windows, target_os = "macos")))]
+            #[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
             let d = Decoder::new(Av::load()?, codec)?;
-            #[cfg(any(windows, target_os = "macos"))]
+            #[cfg(any(windows, target_os = "macos", target_os = "android"))]
             let d = Decoder::new(codec)?;
             self.dec = Some(d);
         }
-        self.dec.as_mut().map_or(Ok(false), |d| d.decode(data))
+        let result = self.dec.as_mut().map_or(Ok(false), |d| d.decode(data));
+        // A failed MediaCodec can still own the input slot. Start over at the next keyframe.
+        #[cfg(target_os = "android")]
+        if result.is_err() && codec == Codec::H264 {
+            self.dec = None;
+        }
+        result
     }
 
     fn refuse_unfit(&self, codec: Codec) {
@@ -994,7 +997,7 @@ impl<T: Fn(), N: Fn()> Player<T, N> {
     }
 }
 
-#[cfg(all(test, not(any(windows, target_os = "macos"))))]
+#[cfg(all(test, not(any(windows, target_os = "macos", target_os = "android"))))]
 mod tests {
     use super::super::crypto::tests::{frames, noise};
     use super::*;

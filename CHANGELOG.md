@@ -7,6 +7,7 @@
   - Join voice calls, even without microphone access. Switch between the earpiece, speaker
     and headsets during the call. Calls continue with the screen off. Answer or decline
     from a notification, and mute or hang up there too.
+  - Watch streams and cameras. Turn the phone sideways to fill the screen or pinch to zoom.
   - Open a message or reply from its notification. To save battery, turn off "Stay connected
     in the background" under Notifications.
   - Attach photos, videos and files, take a photo, or paste a picture. Share from another

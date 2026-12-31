@@ -47,11 +47,20 @@ buttons and gateway messages. Neither opens the desktop picker.
 
 Android uses the NDK's AAudio streams at 48 kHz. The phone knows the route and
 its delay, so we ask for voice communication processing and leave nyxr's echo
-removal off. The effect available depends on the device. Opus builds from the
-same source as on Windows, with CMake and the NDK selected by `tools/android.sh`.
+removal off. The effect available depends on the device. Its noise processing
+also makes the extra software filter optional. We leave that off by default
+on phones. In unoptimised builds it can fall behind real time.
+Opus builds from the same source as on Windows. `tools/android.sh` selects
+the NDK for CMake.
 Try joining without microphone access, then unmute and allow it. With a second
 client check that muting releases the microphone, and unplug a headset mid-call.
 The emulator and the fake gateway alone cannot check how a call sounds.
+
+Android uses the same VP8 decoder as Windows, which provides the three planes
+directly. MediaCodec decodes H.264 to an image reader. Check the two picture
+sizes in `tests/frames.txt` as some devices keep the first crop when the size
+changes. Turn a phone sideways during a stream, pinch to zoom, then hide the
+app and check that it stops requesting pictures.
 
 On Linux, use `-o cameras` for the encrypted camera tests. Generated frames
 go both ways, including four small simulcast layers, a screen alongside a

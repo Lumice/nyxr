@@ -160,7 +160,8 @@ impl App {
 
     fn finger_down(&mut self, id: u64, at: (i32, i32)) {
         if self.touch.finger.is_some() {
-            if self.zooming() && self.touch.other.is_none() {
+            let video = self.over_video(at) && self.touch.finger.as_ref().is_some_and(|f| self.over_video(f.from));
+            if (self.zooming() || video) && self.touch.other.is_none() {
                 self.touch.other = Some((id, at));
             }
             return;
@@ -172,7 +173,7 @@ impl App {
         if self.motion.slide.take_if(|s| s.goal.is_some()).is_some() {
             self.all();
         }
-        let holds = self.zooming() || self.hit(at.0, at.1).is_some_and(|h| holds(&h.act));
+        let holds = self.zooming() || self.can_pan_video(at) || self.hit(at.0, at.1).is_some_and(|h| holds(&h.act));
         let want = if glided {
             Want::Still
         } else if holds {
@@ -201,7 +202,12 @@ impl App {
             f.want = Want::Done;
             self.press = None;
             if before > slop {
-                self.zoom_by(far(a, b) / before, ((a.0 + b.0) / 2, (a.1 + b.1) / 2));
+                let mid = ((a.0 + b.0) / 2, (a.1 + b.1) / 2);
+                if self.zooming() {
+                    self.zoom_by(far(a, b) / before, mid);
+                } else {
+                    self.pinch_video(far(a, b) / before, mid);
+                }
             }
             return;
         }

@@ -432,6 +432,33 @@ mod tests {
     }
 
     #[test]
+    fn turning_and_pinching_a_stream_on_a_phone() {
+        use winit::event::TouchPhase::*;
+        let mut a = watching();
+        a.touch.on = true;
+        a.resize(360, 720, 1.);
+        a.resize(720, 360, 1.);
+        assert!(a.watch_fills());
+        let r = Rect::new(0, 0, 720, 360);
+        let mut pixels = vec![0; 720 * 360];
+        a.watch_view(&mut Canvas { buf: &mut pixels, w: 720, clip: r }, r);
+        a.request_video();
+        assert_eq!(a.watch.as_ref().unwrap().wanted().len(), 1);
+        a.finger(Started, 1, (260, 180));
+        a.finger(Started, 2, (460, 180));
+        a.finger(Moved, 2, (560, 180));
+        a.finger(Ended, 2, (560, 180));
+        a.finger(Ended, 1, (260, 180));
+        assert_eq!(a.watch.as_ref().unwrap().zoom, 1.5);
+        assert!(a.watch_fills());
+        assert!(!a.watch_items().iter().any(|(_, act)| matches!(act, Act::WatchPop(_) | Act::WatchFloat(_))));
+        a.video_hidden(true);
+        assert!(a.watch.as_ref().unwrap().wanted().is_empty());
+        a.resize(360, 720, 1.);
+        assert!(!a.watch_fills());
+    }
+
+    #[test]
     fn closing_returns_the_same_picture_and_ending_the_share_closes_the_window() {
         let mut a = watching();
         let first = a.watch.as_ref().unwrap().screen.clone();

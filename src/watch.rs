@@ -180,7 +180,7 @@ impl App {
             painted: false,
             cells: vec![],
             changed: None,
-            full: false,
+            full: self.touch.on && self.whole().0 > self.whole().1,
             pop,
             area: Rect::default(),
             of: (0, 0),
@@ -388,6 +388,25 @@ impl App {
         self.all();
     }
 
+    pub(crate) fn over_video(&self, (x, y): (i32, i32)) -> bool {
+        self.popup.is_none()
+            && self.watch.as_ref().is_some_and(|w| !w.grid && !w.screen.portrait && w.area.contains(x, y))
+    }
+
+    pub(crate) fn can_pan_video(&self, at: (i32, i32)) -> bool {
+        self.over_video(at) && self.watch.as_ref().is_some_and(|w| w.zoom > 1.)
+    }
+
+    pub(crate) fn pinch_video(&mut self, k: f32, (x, y): (i32, i32)) {
+        if let Some(w) = &mut self.watch {
+            w.grip = None;
+            w.pressed = None;
+            w.back = None;
+            w.enlarge(x, y, k);
+            self.all();
+        }
+    }
+
     pub fn watch_fit(&mut self) {
         if let Some(w) = &mut self.watch {
             w.zoom = 1.0;
@@ -423,6 +442,9 @@ impl App {
         }
         if w.zoom > 1.0 && w.area.contains(x, y) {
             return Some(Hold::Pan);
+        }
+        if self.touch.on {
+            return None;
         }
         Some(Hold::Move(x - r.x, y - r.y))
     }
