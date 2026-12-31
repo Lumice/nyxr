@@ -5165,33 +5165,62 @@ impl App {
         use crate::switcher::Choice;
         let t = self.theme.clone();
         let c = &t.colors;
-        let rh = self.px(32.0);
-        let (p, fh) = (self.px(12.0), self.px(36.0));
-        let (r, rows) = self.result_panel(items.len(), sel, fh + 3 * p, rh);
-        let w = r.w;
-        self.panel(cv, r);
-        let mut field = Rect::new(r.x + p, r.y + p, w - 2 * p, fh);
         let drafts = q.trim_start().starts_with("draft:");
         #[cfg(target_os = "android")]
         let sharing = self.sharing();
         #[cfg(not(target_os = "android"))]
         let sharing = false;
+        let phone = self.touch.on;
+        let rh = self.px(if phone { 58. } else { 32. });
+        let (p, fh) = (self.px(12.0), self.target_height(36.0));
+        let (r, rows) = if phone {
+            let r = self.full_panel(cv);
+            (r, 0..items.len())
+        } else {
+            let (r, rows) = self.result_panel(items.len(), sel, fh + 3 * p, rh);
+            self.panel(cv, r);
+            (r, rows)
+        };
+        let w = r.w;
+        let mut field = Rect::new(r.x + p, r.y + p, w - 2 * p, fh);
+        if phone {
+            let back = Rect::new(self.px(4.), field.y, fh, fh);
+            self.sign_button(cv, back, Sign::Back, Act::Close);
+            field.x = back.right() + self.px(4.);
+            field.w = r.right() - p - field.x;
+        }
         if !sharing && (drafts || self.has_draft(self.chan) || !self.drafts.is_empty()) {
             let bw = self.tw("Drafts", Face::Ui) + 2 * p;
             let button = Rect::new(field.right() - bw, field.y, bw, fh);
             self.button(cv, button, "Drafts", if drafts { Act::Switcher } else { Act::Drafts }, drafts);
             field.w -= bw + p;
         }
-        let hint = if sharing { "Share to a conversation" } else { "Channels, people, settings or >commands" };
+        let hint = if sharing {
+            "Share to a conversation"
+        } else if phone {
+            "Find a conversation"
+        } else {
+            "Channels, people, settings or >commands"
+        };
         self.field(cv, field, q, hint);
         let mut y = r.y + 2 * p + fh;
         if items.is_empty() {
             self.txt(cv, "No matches. Try a shorter name.", r.x + 2 * p, y + rh / 2, w, Face::Ui, c.muted);
         }
+        let view = Rect::new(r.x, y, r.w, (r.bottom() - p - y).max(0));
+        let old = cv.push_clip(if phone { view } else { cv.clip });
+        if phone {
+            self.menu_scroll = self.menu_scroll.min((items.len() as i32 * rh - view.h).max(0) as f32);
+            y -= self.menu_scroll as i32;
+        }
         for i in rows {
             let choice = items[i];
             let row = Rect::new(r.x + p, y, w - 2 * p, rh);
-            let on = i == sel;
+            if phone && row.intersect(&view).empty() {
+                y += rh;
+                continue;
+            }
+            let on = !phone && i == sel;
             if on || self.hot(&row) {
                 cv.rrect(row, self.px(t.shape.radius as f32), if on { c.selected } else { c.hover });
             }
@@ -5218,7 +5247,9 @@ impl App {
                 Choice::Channel(id) => self.d.channels.get(&id).filter(|c| c.is_dm() && self.d.sees(id)).cloned(),
                 _ => None,
             };
-            let side = self.px(if direct.is_some() {
+            let side = self.px(if phone {
+                32.
+            } else if direct.is_some() {
                 24.
             } else if self.cfg.icons {
                 16.
@@ -5240,6 +5271,31 @@ impl App {
                 _ => self.mark_txt(cv, mark, sign, ink),
             }
             let tx = sign.right() + self.px(if direct.is_some() { 8. } else { 4. });
+            if phone {
+                let room = row.right() - tx - p;
+                let who = direct
+                    .as_ref()
+                    .filter(|c| c.kind == 1)
+                    .and_then(|c| c.recipients.first())
+                    .map(|u| self.handle_of(u));
+                let about = who.as_deref().unwrap_or(&about);
+                let cy = y + rh / 2;
+                let lines = self.wrap(&name, room, Face::Name);
+                if lines.len() > 1 {
+                    let step = self.px(18.);
+                    let y = if about.is_empty() { cy - step / 2 } else { cy - step };
+                    self.txt(cv, &lines[0], tx, y, room, Face::Name, col);
+                    self.txt(cv, &lines[1], tx, y + step, room, Face::Name, col);
+                    self.txt(cv, about, tx, cy + step, room, Face::Small, c.muted);
+                } else {
+                    let up = if about.is_empty() { 0 } else { self.px(10.) };
+                    self.txt(cv, &name, tx, cy - up, room, Face::Name, col);
+                    self.txt(cv, about, tx, cy + self.px(11.), room, Face::Small, c.muted);
+                }
+                self.on(row.intersect(&view), choice.act());
+                y += rh;
+                continue;
+            }
             let gw = self.tw(&about, Face::Small).min(w / 3);
             let room = row.right() - gw - 2 * p - tx;
             // A long name leaves some room for the one it is known by.
@@ -5255,6 +5311,7 @@ impl App {
             self.on(row, choice.act());
             y += rh;
         }
+        cv.clip = old;
     }
 
     fn zoom_image(&mut self, cv: &mut Canvas, z: &Zoom) {

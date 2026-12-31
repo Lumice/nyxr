@@ -55,14 +55,30 @@ pub(crate) fn keywords(page: Page) -> &'static str {
 type Rank = (u8, Reverse<usize>, Reverse<Id>, Id);
 
 pub fn choices(d: &Data, trail: impl IntoIterator<Item = Id>, here: Id, q: &str) -> Vec<Choice> {
+    ranked(d, trail, here, q, LIMIT, |_| true)
+}
+
+/// Filter before keeping the best matches. A read-only channel must not
+/// displace a conversation someone can actually share to.
+pub(crate) fn ranked(
+    d: &Data,
+    trail: impl IntoIterator<Item = Id>,
+    here: Id,
+    q: &str,
+    limit: usize,
+    accept: impl Fn(Choice) -> bool,
+) -> Vec<Choice> {
+    if limit == 0 {
+        return vec![];
+    }
     let q = q.trim().to_lowercase();
     let prefix = q.chars().next();
     let q = q.trim_start_matches(['#', '@', '>']).trim();
     let words: Vec<_> = q.split_whitespace().collect();
     let id = crate::find::an_id(q);
-    let mut best: Vec<(Rank, Choice)> = Vec::with_capacity(LIMIT + 1);
+    let mut best: Vec<(Rank, Choice)> = Vec::with_capacity(limit + 1);
     let mut add = |rank, choice| {
-        if best.len() == LIMIT && best[LIMIT - 1].0 <= rank {
+        if best.len() == limit && best[limit - 1].0 <= rank || !accept(choice) {
             return;
         }
         if let Choice::Channel(id) = choice {
@@ -72,7 +88,7 @@ pub fn choices(d: &Data, trail: impl IntoIterator<Item = Id>, here: Id, q: &str)
         }
         let at = best.partition_point(|v| v.0 <= rank);
         best.insert(at, (rank, choice));
-        best.truncate(LIMIT);
+        best.truncate(limit);
     };
 
     if prefix != Some('>') {
@@ -202,6 +218,8 @@ mod tests {
         let pick = |q| choices(&d, [1, 2, 1, 2, 3], 3, q);
         use Choice::Channel as C;
         assert_eq!(pick("")[..2], [C(2), C(1)]);
+        let writable = ranked(&d, [1, 2, 1, 2, 3], 3, "#garden", 1, |c| c != C(1));
+        assert_eq!(writable, [C(3)]);
         assert_eq!(pick("#garden")[..3], [C(1), C(3), C(2)]);
         assert_eq!(pick("gar night"), [C(2), C(1), C(3)]);
         assert_eq!(pick("@gard"), [C(4)]);

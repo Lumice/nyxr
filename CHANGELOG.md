@@ -16,6 +16,7 @@
     to select, cut or copy words.
   - Larger buttons, settings that wrap and a Mod view that fits on a phone. Turning the
     phone sideways keeps the send button and makes room for the lists beside the chat.
+  - Find a conversation or choose where to share from a list that fills the screen.
   - The phone's text size, light and dark bars, and an icon for themed home screens.
 - "Roles" in the menu on a person also shows for people whose highest role is not below yours.
   You can give and take every role below your own highest one, as in Fluxer.

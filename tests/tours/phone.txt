@@ -71,6 +71,13 @@ size 411 860
 wait 300
 touch 60 400 360 410
 page swiped
+wait 500
+tap Switcher
+wait 400
+shot phone-find.png
+check find
+back find
+wait 250
 tap Settings(
 wait 500
 page settings

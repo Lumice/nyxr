@@ -5726,6 +5726,10 @@ impl App {
             return self.all();
         }
         match &mut self.popup {
+            Some(Popup::Switcher { .. }) if self.touch.on => {
+                self.menu_scroll = (self.menu_scroll - dy).max(0.);
+                return self.all();
+            }
             Some(Popup::Menu { .. }) => {
                 self.menu_scroll = (self.menu_scroll - dy).max(0.0);
                 return self.all();
@@ -6062,6 +6066,7 @@ impl App {
                 self.line.put(q, &line);
                 *sel = 0;
                 let q = q.clone();
+                self.menu_scroll = 0.;
                 let found = self.switch_items(&q);
                 if let Some(Popup::Switcher { items, .. }) = &mut self.popup {
                     *items = found;
@@ -6248,6 +6253,7 @@ impl App {
                 _ if self.line.edit(q, &e) => {
                     *sel = 0;
                     let q = q.clone();
+                    self.menu_scroll = 0.;
                     let found = self.switch_items(&q);
                     if let Some(Popup::Switcher { items, .. }) = &mut self.popup {
                         *items = found;
@@ -6295,6 +6301,14 @@ impl App {
         }
         match q.trim_start().strip_prefix("draft:") {
             Some(q) => self.drafts_like(q).into_iter().map(crate::switcher::Choice::Channel).collect(),
+            None if self.touch.on => crate::switcher::ranked(
+                &self.d,
+                self.trail.iter().map(|v| v.chan),
+                self.chan,
+                q,
+                48,
+                |c| !matches!(c, crate::switcher::Choice::Settings(_, p) if !self.has_page(p)),
+            ),
             None => crate::switcher::choices(&self.d, self.trail.iter().map(|v| v.chan), self.chan, q),
         }
     }

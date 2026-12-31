@@ -684,13 +684,15 @@ impl App {
                 #[cfg(target_os = "android")]
                 {
                     let state = if crate::os::quiet() { "Blocked" } else { "Allowed" };
-                    v.push(row("Android notifications", state.into(), vec![("Settings", Act::Flip(Flip::Alerts))]));
+                    v.push(row("System permission", state.into(), vec![("Settings", Act::Flip(Flip::Alerts))]));
                     let stay = switch("Stay connected in the background", crate::os::stay(), Act::Flip(Flip::Stay));
                     v.push(hint(stay, "Uses some battery to receive messages and calls."));
                 }
                 v.push(switch("Show notifications", self.cfg.notify, Act::Flip(Flip::Notify)));
                 v.push(switch("Show what the message says", self.cfg.preview, Act::Flip(Flip::Preview)));
-                v.push(switch("Show unread count on the app icon", self.cfg.app_badge, Act::Flip(Flip::AppBadge)));
+                if !self.touch.on {
+                    v.push(switch("Show unread count on the app icon", self.cfg.app_badge, Act::Flip(Flip::AppBadge)));
+                }
                 if self.cfg.accounts.list.len() > 1 {
                     let on = self.cfg.background;
                     let set = switch("Stay connected to my other accounts", on, Act::Flip(Flip::Background));
