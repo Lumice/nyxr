@@ -131,7 +131,7 @@ impl Call {
         shared.muted.store(choice.muted || choice.deaf, Relaxed);
         shared.deaf.store(choice.deaf, Relaxed);
         shared.clean.store(choice.clean, Relaxed);
-        shared.echo.store(choice.echo, Relaxed);
+        shared.echo.store(choice.echo && !crate::os::SYSTEM_ECHO, Relaxed);
         shared.push.store(choice.push, Relaxed);
         shared.gain.store(choice.gain, Relaxed);
         shared.output.store(choice.output, Relaxed);
@@ -197,7 +197,7 @@ impl Call {
         self.shared.clean.store(percent, Relaxed);
     }
     pub fn echo(&self, on: bool) {
-        self.shared.echo.store(on, Relaxed);
+        self.shared.echo.store(on && !crate::os::SYSTEM_ECHO, Relaxed);
     }
     /// Whether a key has to be held to be heard.
     pub fn push(&self, on: bool) {

@@ -1,0 +1,110 @@
+//! AAudio, in blocking mode on the two sound threads.
+use super::{ask, tell, Ask, Told};
+use jni::{objects::JClass, EnvUnowned};
+use ndk_sys::*;
+use std::ptr::null_mut;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+static CALL: AtomicBool = AtomicBool::new(false);
+
+#[derive(Default)]
+pub struct Calls {
+    chan: u64,
+}
+
+impl Calls {
+    pub fn update(&mut self, a: &crate::app::App) {
+        let chan = a.voice.call.as_ref().map_or(0, |c| c.chan);
+        if chan != self.chan {
+            self.chan = chan;
+            CALL.store(chan != 0, Relaxed);
+            ask(Ask::Call, &[], (chan != 0) as i32, 0, 0);
+        }
+    }
+}
+
+/// Join muted while the system asks. A late answer mustn't unmute another call.
+pub fn microphone(no: u64) -> bool {
+    ask(Ask::Microphone, no.to_string().as_bytes(), 0, 0, 0).is_some()
+}
+
+#[no_mangle]
+extern "system" fn Java_io_github_lumice_nyxr_Calls_answer(_: EnvUnowned, _: JClass, no: i64, yes: jni::sys::jboolean) {
+    tell(Told::Microphone(no as u64, yes));
+}
+
+pub struct Sound {
+    stream: *mut AAudioStream,
+    mic: bool,
+}
+
+impl Sound {
+    pub fn open(mic: bool, _: &str) -> Result<Self, String> {
+        let mut b = null_mut();
+        let mut stream = null_mut();
+        // SAFETY: sole owner of the builder and then of the stream. No callbacks.
+        unsafe {
+            if AAudio_createStreamBuilder(&mut b) != 0 {
+                return Err("Can't set up sound.".into());
+            }
+            AAudioStreamBuilder_setSampleRate(b, 48000);
+            AAudioStreamBuilder_setChannelCount(b, if mic { 1 } else { 2 });
+            AAudioStreamBuilder_setFormat(b, AAUDIO_FORMAT_PCM_FLOAT);
+            if mic {
+                AAudioStreamBuilder_setDirection(b, AAUDIO_DIRECTION_INPUT as i32);
+                AAudioStreamBuilder_setInputPreset(b, AAUDIO_INPUT_PRESET_VOICE_COMMUNICATION as i32);
+            } else if CALL.load(Relaxed) {
+                AAudioStreamBuilder_setUsage(b, AAUDIO_USAGE_VOICE_COMMUNICATION as i32);
+                AAudioStreamBuilder_setContentType(b, AAUDIO_CONTENT_TYPE_SPEECH as i32);
+            }
+            let err = AAudioStreamBuilder_openStream(b, &mut stream);
+            AAudioStreamBuilder_delete(b);
+            if err != 0 {
+                return Err(format!("Can't open sound ({err})."));
+            }
+            let sound = Sound { stream, mic };
+            if !mic {
+                let burst = AAudioStream_getFramesPerBurst(stream);
+                AAudioStream_setBufferSizeInFrames(stream, (2 * burst).max(960));
+            }
+            if AAudioStream_requestStart(stream) != 0 {
+                return Err("Can't start sound.".into());
+            }
+            Ok(sound)
+        }
+    }
+
+    pub fn read(&mut self, mut out: &mut [f32]) -> bool {
+        assert!(self.mic);
+        while !out.is_empty() {
+            // SAFETY: mono floats. A timeout or disconnect lets the worker reopen the default device.
+            let n = unsafe { AAudioStream_read(self.stream, out.as_mut_ptr().cast(), out.len() as i32, 500_000_000) };
+            if n <= 0 {
+                return false;
+            }
+            out = &mut out[n as usize..];
+        }
+        true
+    }
+
+    pub fn write(&mut self, mut samples: &[f32]) -> bool {
+        assert!(!self.mic && samples.len().is_multiple_of(2));
+        while !samples.is_empty() {
+            let frames = (samples.len() / 2) as i32;
+            // SAFETY: two floats per frame, and the write is synchronous.
+            let n = unsafe { AAudioStream_write(self.stream, samples.as_ptr().cast(), frames, 500_000_000) };
+            if n <= 0 {
+                return false;
+            }
+            samples = &samples[2 * n as usize..];
+        }
+        true
+    }
+}
+
+impl Drop for Sound {
+    fn drop(&mut self) {
+        // SAFETY: opened here and no other thread uses it.
+        unsafe { AAudioStream_close(self.stream) };
+    }
+}

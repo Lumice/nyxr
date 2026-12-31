@@ -30,6 +30,7 @@ pub enum Told {
     Field(Zeroizing<String>, usize, usize, i32),
     /// The key of the keyboard that sends.
     Enter,
+    Microphone(u64, bool),
 }
 
 /// What Java is asked for, by the numbers it knows.
@@ -44,6 +45,8 @@ enum Ask {
     Leave = 7,
     Say = 8,
     System = 9,
+    Microphone = 40,
+    Call = 41,
 }
 
 #[no_mangle]
@@ -292,6 +295,9 @@ pub fn cjk(region: &str) -> Vec<String> {
 // ---- calls ----
 
 pub fn library(names: &[&str], what: &str) -> Result<*mut c_void, String> {
+    if names[0].starts_with("libopus") {
+        return Ok(std::ptr::null_mut());
+    }
     dlopen(names, what)
 }
 
@@ -299,16 +305,5 @@ pub fn devices() -> Vec<Device> {
     vec![]
 }
 
-pub struct Sound;
-
-impl Sound {
-    pub fn open(_: bool, _: &str) -> Result<Sound, String> {
-        Err("nyxr can't use sound on Android yet.".into())
-    }
-    pub fn read(&mut self, _: &mut [f32]) -> bool {
-        false
-    }
-    pub fn write(&mut self, _: &[f32]) -> bool {
-        false
-    }
-}
+mod audio;
+pub use audio::{microphone, Calls, Sound};

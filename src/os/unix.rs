@@ -173,6 +173,10 @@ pub(super) fn dlopen(names: &[&str], what: &str) -> Result<*mut c_void, String> 
 
 /// Finds a function in a library, or null.
 pub fn symbol(lib: *mut c_void, name: &str) -> *mut c_void {
+    #[cfg(target_os = "android")]
+    if lib.is_null() {
+        return super::opus::symbol(lib, name);
+    }
     let Ok(c) = CString::new(name) else { return std::ptr::null_mut() };
     // SAFETY: a library from `library`, which stays open, and a C string.
     unsafe { libc::dlsym(lib, c.as_ptr()) }

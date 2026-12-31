@@ -91,6 +91,7 @@ struct Win {
 #[cfg(target_os = "android")]
 #[derive(Default)]
 struct Phone {
+    calls: crate::os::Calls,
     typing: bool,
     /// The keyboard is on the screen.
     shown: bool,
@@ -178,6 +179,7 @@ impl Win {
     #[cfg(target_os = "android")]
     fn settle_phone(&mut self) {
         let (a, p) = (&mut self.app, &mut self.phone);
+        p.calls.update(a);
         let dark = a.theme.dark();
         if p.dark.replace(dark) != Some(dark) {
             crate::os::bars(dark);
@@ -210,6 +212,7 @@ impl Win {
                 self.phone.count = count;
                 self.app.rewrite(s.to_string(), at, from);
             }
+            Told::Microphone(no, yes) => self.app.mic_answer(no, yes),
             Told::Enter => {
                 // Messages have a button to send them with, so there it begins a new line.
                 let shift = self.app.in_messages();

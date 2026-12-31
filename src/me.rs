@@ -722,8 +722,10 @@ impl App {
                 if self.cfg.clean {
                     v.push(slide("Strength of noise reduction", NOISE));
                 }
-                let echo = switch("Remove echo", self.cfg.echo, Act::Flip(Flip::Echo));
-                v.push(hint(echo, "Keeps what your speakers play out of your microphone."));
+                if !crate::os::SYSTEM_ECHO {
+                    let echo = switch("Remove echo", self.cfg.echo, Act::Flip(Flip::Echo));
+                    v.push(hint(echo, "Keeps what your speakers play out of your microphone."));
+                }
                 v.extend(self.talk_rows());
                 v.push(heading("What you hear"));
                 v.push(slide("Call volume", crate::talk::OUTPUT));

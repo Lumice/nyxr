@@ -164,7 +164,9 @@ fn polish(step: &mut [f32; STEP], clean: &mut Option<Denoiser>, even: &mut Even,
 /// Reads the microphone until the call is over or another is chosen. Returns why it
 /// stopped, if that was a problem.
 pub fn listen(opus: Opus, sh: &Shared, turn: u32, mut send: impl FnMut(Frame)) -> Result<(), String> {
-    while !sh.speak.load(Relaxed) {
+    // A phone can join before the microphone permission has been granted.
+    let ready = || sh.speak.load(Relaxed) && !(crate::os::CLOSE_MUTED_MIC && sh.muted.load(Relaxed));
+    while !ready() {
         if !sh.wants(turn) {
             return Ok(());
         }
@@ -186,7 +188,7 @@ pub fn listen(opus: Opus, sh: &Shared, turn: u32, mut send: impl FnMut(Frame)) -
     let mut tail = 0;
     // Another device has another clock.
     *sh.played.lock().unwrap() = Played::default();
-    while sh.wants(turn) && sh.speak.load(Relaxed) {
+    while sh.wants(turn) && ready() {
         match &mut mic {
             Some(m) => {
                 if !m.read(&mut step) {

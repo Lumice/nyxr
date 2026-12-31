@@ -40,12 +40,14 @@ public final class Main extends NativeActivity {
     static native void field(byte[] text, int at, int from, int count);
 
     private static Main main;
+    private Calls calls;
     private Field field;
     private int top = -1, foot = -1;
     private boolean keys;
 
     @Override
     protected void onCreate(Bundle state) {
+        calls = new Calls(this);
         main = this;
         super.onCreate(state);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
@@ -81,6 +83,8 @@ public final class Main extends NativeActivity {
         }
         String text = new String(data, StandardCharsets.UTF_8);
         switch (what) {
+            case 40:
+                return m.calls.microphone(text);
             case 3:
                 return m.clipboard();
             case 9:
@@ -98,8 +102,17 @@ public final class Main extends NativeActivity {
         }
     }
 
+    @Override
+    public void onRequestPermissionsResult(int code, String[] permissions, int[] grants) {
+        if (code == 40) calls.result(grants);
+        else super.onRequestPermissionsResult(code, permissions, grants);
+    }
+
     private void doIt(int what, String text, int a, int b, int c) {
         switch (what) {
+            case 41:
+                calls.active(a != 0);
+                break;
             case 1:
                 try {
                     startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(text)));

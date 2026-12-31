@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the Android app: tools/android.sh [x86_64|arm64] [debug|release]
-# Needs Android's SDK with build-tools, a platform and the NDK, a JDK, and Rust with the
-# target. It lands in target/android/.
+# Needs Android's SDK with build-tools, a platform and the NDK, CMake, a JDK and Rust
+# with the target. It lands in target/android/.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 arch=${1:-arm64} mode=${2:-release}
@@ -19,6 +19,11 @@ version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 IFS=. read -r a b c <<<"$version"
 
 api=30 up=$(tr a-z- A-Z_ <<<"$target") low=${target//-/_}
+# opusic-sys picks the ABI from Cargo's target and uses the NDK's CMake toolchain.
+export ANDROID_NDK_HOME="$ndk" ANDROID_PLATFORM=android-$api ANDROID_STL=none
+if ! command -v cmake >/dev/null; then
+    export PATH="$(newest "$sdk/cmake")/bin:$PATH"
+fi
 export "CC_$low=$bin/$target$api-clang" "AR_$low=$bin/llvm-ar"
 export "CARGO_TARGET_${up}_LINKER=$bin/$target$api-clang"
 # Newer phones have pages of 16 KB.

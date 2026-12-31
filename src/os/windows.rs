@@ -497,22 +497,6 @@ pub fn library(names: &[&str], what: &str) -> Result<*mut c_void, String> {
     Err(format!("{what} is not part of nyxr for Windows"))
 }
 
-/// Finds a function of Opus, or null.
-pub fn symbol(_: *mut c_void, name: &str) -> *mut c_void {
-    use opusic_sys::*;
-    match name {
-        "opus_encoder_create" => opus_encoder_create as *mut c_void,
-        "opus_encoder_ctl" => opus_encoder_ctl as *mut c_void,
-        "opus_encode_float" => opus_encode_float as *mut c_void,
-        "opus_encoder_destroy" => opus_encoder_destroy as *mut c_void,
-        "opus_decoder_create" => opus_decoder_create as *mut c_void,
-        "opus_decode_float" => opus_decode_float as *mut c_void,
-        "opus_decoder_destroy" => opus_decoder_destroy as *mut c_void,
-        "opus_packet_get_nb_samples" => opus_packet_get_nb_samples as *mut c_void,
-        _ => null_mut(),
-    }
-}
-
 /// Everyone a file allows anything, as Windows writes them.
 #[cfg(test)]
 pub fn readers(path: &Path) -> Vec<String> {

@@ -45,6 +45,14 @@ Add `-o sending` to check just screen sharing. The test binary generates a
 moving picture and a second client decodes it. The sharing tour checks the
 buttons and gateway messages. Neither opens the desktop picker.
 
+Android uses the NDK's AAudio streams at 48 kHz. The phone knows the route and
+its delay, so we ask for voice communication processing and leave nyxr's echo
+removal off. The effect available depends on the device. Opus builds from the
+same source as on Windows, with CMake and the NDK selected by `tools/android.sh`.
+Try joining without microphone access, then unmute and allow it. With a second
+client check that muting releases the microphone, and unplug a headset mid-call.
+The emulator and the fake gateway alone cannot check how a call sounds.
+
 On Linux, use `-o cameras` for the encrypted camera tests. Generated frames
 go both ways, including four small simulcast layers, a screen alongside a
 camera, and stopping only the camera. The test paints into a 640 by 360

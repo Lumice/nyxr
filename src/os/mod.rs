@@ -4,6 +4,20 @@
 /// Native notification sounds follow Focus and the system volume on macOS.
 pub const SYSTEM_SOUND: bool = cfg!(target_os = "macos");
 
+#[cfg(any(windows, target_os = "android"))]
+mod opus;
+#[cfg(windows)]
+pub use opus::symbol;
+
+// Android's voice communication preset lets the device remove echo.
+pub const SYSTEM_ECHO: bool = cfg!(target_os = "android");
+pub const CLOSE_MUTED_MIC: bool = cfg!(target_os = "android");
+
+#[cfg(not(target_os = "android"))]
+pub fn microphone(_: u64) -> bool {
+    true
+}
+
 mod awake;
 mod badge;
 #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]

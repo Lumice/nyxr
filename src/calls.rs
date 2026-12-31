@@ -587,6 +587,13 @@ impl App {
                 });
             }
         }
+        if !self.voice.muted
+            && !self.voice.deaf
+            && self.d.can_in(chan, SPEAK)
+            && !crate::os::microphone(self.voice.count)
+        {
+            self.voice.muted = true;
+        }
         self.voice.talking.clear();
         self.tell_voice();
         let stage = self.d.channels.get(&chan).is_some_and(|c| c.kind == 13);
@@ -657,6 +664,18 @@ impl App {
         self.say(why);
     }
 
+    #[cfg(any(target_os = "android", test))]
+    pub fn mic_answer(&mut self, no: u64, yes: bool) {
+        if self.voice.call.as_ref().is_none_or(|c| c.no != no) {
+            return;
+        }
+        if !yes {
+            self.say("You can listen. Allow microphone access to speak.");
+        } else if self.voice.muted && !self.voice.deaf {
+            self.hush_self(false);
+        }
+    }
+
     /// Mutes and unmutes the microphone, or everything.
     pub fn hush_self(&mut self, all: bool) {
         let v = &mut self.voice;
@@ -666,6 +685,9 @@ impl App {
             // Speaking to people one can't hear makes no sense.
             (false, true) => (v.deaf, v.muted) = (false, false),
             (false, false) => v.muted = !v.muted,
+        }
+        if !v.deaf && !v.muted && v.call.as_ref().is_some_and(|c| !crate::os::microphone(c.no)) {
+            v.muted = true;
         }
         let cue = match (was, v.deaf, v.muted) {
             (_, true, _) => Cue::Deafen,
@@ -1683,6 +1705,21 @@ mod tests {
             let c = self.voice.call.as_ref().unwrap();
             self.share_screen(true, c.chan, c.no);
         }
+    }
+
+    #[test]
+    fn microphone_permission_only_unmutes_the_call_that_asked() {
+        let (mut a, _sent) = sharing();
+        let no = a.voice.call.as_ref().unwrap().no;
+        a.hush_self(false);
+        a.mic_answer(no, false);
+        assert!(a.voice.muted);
+        a.mic_answer(no, true);
+        assert!(!a.voice.muted);
+        a.hush_self(false);
+        a.join(2);
+        a.mic_answer(no, true);
+        assert!(a.voice.muted);
     }
 
     pub(super) fn sharing() -> (App, std::sync::mpsc::Receiver<Value>) {

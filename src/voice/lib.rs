@@ -1,6 +1,6 @@
 //! Opus, which packs the sound of a call. On Linux it is loaded when a call starts,
 //! so nyxr runs without it, builds without it, and has nothing of it in memory
-//! outside a call. On Windows it is part of the program.
+//! outside a call. On Windows and Android it is part of the program.
 
 use crate::os::{find, library};
 use std::ffi::{c_int, c_void};

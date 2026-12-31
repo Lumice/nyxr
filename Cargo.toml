@@ -71,6 +71,8 @@ wayland-client = "0.31"
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.22"
+ndk-sys = { version = "0.6", features = ["audio"] }
+opusic-sys = "0.7"
 winit = { version = "0.30", default-features = false, features = ["android-native-activity"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
