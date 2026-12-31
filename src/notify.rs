@@ -96,6 +96,44 @@ pub struct Notice {
     pub can_reply: bool,
 }
 
+#[cfg(any(target_os = "android", test))]
+impl Notice {
+    pub fn key(self) -> String {
+        format!("{}/{}/{}/{}", self.server, self.account, self.chan, self.message)
+    }
+
+    pub fn parse(key: &str) -> Option<Self> {
+        let mut parts = key.split('/');
+        let n = Notice {
+            server: parts.next()?.parse().ok()?,
+            account: parts.next()?.parse().ok()?,
+            chan: parts.next()?.parse().ok()?,
+            message: parts.next()?.parse().ok()?,
+            ..Default::default()
+        };
+        parts.next().is_none().then_some(n)
+    }
+
+    pub fn same_chat(self, other: Self) -> bool {
+        self.server == other.server
+            && self.account == other.account
+            && self.chan == other.chan
+            && (self.message == 0) == (other.message == 0)
+    }
+}
+
+#[test]
+fn android_notices_keep_accounts_and_calls_apart() {
+    let n = Notice { server: u128::MAX, account: 1, chan: 2, message: u64::MAX, ..Default::default() };
+    assert_eq!(Notice::parse(&n.key()), Some(n));
+    assert_eq!(Notice::parse("1/2/3/4/5"), None);
+    assert_eq!(Notice::parse("1/2/-3/4"), None);
+    assert!(n.same_chat(Notice { message: 5, ..n }));
+    assert!(!n.same_chat(Notice { message: 0, ..n }));
+    assert!(!n.same_chat(Notice { account: 2, ..n }));
+    assert!(!n.same_chat(Notice { server: 2, ..n }));
+}
+
 impl Data {
     /// Whether an answer can be written in a chat, apart from slow mode.
     pub fn can_answer(&self, chan: Id) -> bool {
@@ -174,6 +212,13 @@ impl App {
         self.all();
     }
 
+    /// On a phone the selected conversation can be behind a different page.
+    pub(crate) fn reading_chat(&self) -> bool {
+        self.focused
+            && (!self.touch.on
+                || self.popup.is_none() && (!self.paged() || self.touch.page == crate::touch::Page::Chat))
+    }
+
     pub fn clicked_notice(&mut self, n: Notice) {
         if self.screen == Screen::Main && !self.ours(&n) {
             if n.read {
@@ -187,6 +232,12 @@ impl App {
         if self.screen != Screen::Main || !self.ours(&n) || !self.d.sees(n.chan) {
             return;
         }
+        if !n.read && self.touch.on {
+            self.touch.typing = false;
+            if self.popup.is_some() {
+                self.close();
+            }
+        }
         if n.read {
             // An older notification must not clear newer messages.
             if self.d.channels[&n.chan].last_message_id == n.message && self.d.read_to(n.chan) < n.message {
@@ -196,6 +247,9 @@ impl App {
             self.open(n.chan);
         } else {
             self.act(Act::Goto(n.chan, n.message));
+        }
+        if !n.read && self.touch.on && self.chan == n.chan {
+            self.turn_to(crate::touch::Page::Chat);
         }
     }
 }

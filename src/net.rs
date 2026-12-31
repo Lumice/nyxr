@@ -530,10 +530,20 @@ impl Http {
                     let names: Vec<String> = (0..files.len()).map(|i| format!("files[{i}]")).collect();
                     let mut form = ureq::unversioned::multipart::Form::new().text("payload_json", &p);
                     for (n, (name, data)) in names.iter().zip(*files) {
-                        let crate::upload::Source::Memory(data) = data else {
-                            return Err("Send large files in a message.".into());
+                        use crate::upload::Source;
+                        use ureq::unversioned::multipart::Part;
+                        let part = match data {
+                            Source::Memory(data) => Part::bytes(data),
+                            #[cfg(target_os = "android")]
+                            Source::Disk(file, ..) => {
+                                // Reopen the unlinked file at offset zero, with its exact length.
+                                use std::os::fd::AsRawFd;
+                                Part::file(format!("/proc/self/fd/{}", file.as_raw_fd())).map_err(|e| e.to_string())?
+                            }
+                            #[cfg(not(target_os = "android"))]
+                            Source::Disk(..) => return Err("Send large files in a message.".into()),
                         };
-                        form = form.part(n, ureq::unversioned::multipart::Part::bytes(data).file_name(name));
+                        form = form.part(n, part.file_name(name));
                     }
                     // A large file on a slow line takes longer than any request
                     // should, so the limit grows with what there is to send.
@@ -888,6 +898,8 @@ pub struct Net {
     post: mpsc::Sender<Job>,
     img: mpsc::Sender<ImgReq>,
     cmd: Option<(mpsc::Sender<Value>, Wake)>,
+    #[cfg(target_os = "android")]
+    probe: Option<Wake>,
     held: Mutex<Option<Vec<Value>>>,
     live: Arc<Live>,
     /// For what belongs to the account: a late answer reaches nobody after a change.
@@ -943,7 +955,15 @@ impl Line {
         });
         let started = spawn("beside", move || {
             let mut delay = 1;
+            #[cfg(target_os = "android")]
+            let Ok(mut network) = crate::os::Network::new() else {
+                return;
+            };
             let http = loop {
+                #[cfg(target_os = "android")]
+                if !network.wait(&wake, Instant::now(), false) {
+                    return;
+                }
                 if wake.drain() {
                     return;
                 }
@@ -951,6 +971,11 @@ impl Line {
                     break h;
                 }
                 let until = Instant::now() + Duration::from_secs(delay);
+                #[cfg(target_os = "android")]
+                if !network.wait(&wake, until, false) {
+                    return;
+                }
+                #[cfg(not(target_os = "android"))]
                 while Instant::now() < until {
                     poll(&mut [wake.watch()], until.saturating_duration_since(Instant::now()));
                     if wake.drain() {
@@ -999,6 +1024,8 @@ impl Net {
             post,
             img,
             cmd: None,
+            #[cfg(target_os = "android")]
+            probe: None,
             held: Default::default(),
             live: Default::default(),
             tx,
@@ -1011,14 +1038,33 @@ impl Net {
         Arc::downgrade(&self.scope)
     }
 
-    pub fn probe(&self, server: String, startup: bool) {
+    pub fn probe(&mut self, server: String, startup: bool) {
+        #[cfg(target_os = "android")]
+        let wake = {
+            let Ok((ring, wake)) = Wake::pair() else { return };
+            self.probe = Some(ring);
+            wake
+        };
         let (tx, alive) = (self.tx.clone(), self.lifetime());
         spawn("discovery", move || {
             let mut delay = 1;
+            #[cfg(target_os = "android")]
+            let Ok(mut network) = crate::os::Network::new() else {
+                return;
+            };
             while alive.strong_count() != 0 {
+                #[cfg(target_os = "android")]
+                if startup && !network.wait(&wake, Instant::now(), false) {
+                    return;
+                }
                 let result = Http::discover(&server).map(Box::new);
                 if startup && matches!(&result, Err(e) if e == discovery::OFFLINE) {
                     tx(Ev::Offline(Some(discovery::OFFLINE.into())));
+                    #[cfg(target_os = "android")]
+                    if !network.wait(&wake, Instant::now() + Duration::from_secs(delay), false) {
+                        return;
+                    }
+                    #[cfg(not(target_os = "android"))]
                     std::thread::sleep(Duration::from_secs(delay));
                     delay = (delay * 2).min(60);
                 } else {
@@ -1055,6 +1101,8 @@ impl Net {
             spawn("image", move || loop {
                 let next = rx.lock().unwrap().recv();
                 let Ok(req) = next else { return };
+                #[cfg(target_os = "android")]
+                crate::os::wait_picture();
                 if alive.strong_count() == 0 {
                     return;
                 }
@@ -1268,13 +1316,33 @@ struct Session {
 fn gateway(url: String, token: String, rx: mpsc::Receiver<Value>, wake: Wake, tx: Tx, live: Arc<Live>) {
     let mut ses = Session::default();
     let mut delay = 1;
+    #[cfg(target_os = "android")]
+    let Ok(mut network) = crate::os::Network::new() else {
+        return;
+    };
     while !wake.drain() {
+        #[cfg(target_os = "android")]
+        if !network.wait(&wake, Instant::now(), false) {
+            return;
+        }
         let began = Instant::now();
-        let end = run_gateway(&url, &token, &rx, &wake, &tx, &mut ses, &live);
+        let end = run_gateway(
+            &url,
+            &token,
+            &rx,
+            &wake,
+            &tx,
+            &mut ses,
+            &live,
+            #[cfg(target_os = "android")]
+            &mut network,
+        );
         if wake.drain() {
             return;
         }
         trace::note(|| format!("gateway: {} after {} s", end.says(), began.elapsed().as_secs()));
+        #[cfg(target_os = "android")]
+        let limited = matches!(end, End::Limited);
         match end {
             End::Left => return,
             End::Fatal => {
@@ -1299,6 +1367,11 @@ fn gateway(url: String, token: String, rx: mpsc::Receiver<Value>, wake: Wake, tx
         ses.lost.get_or_insert_with(SystemTime::now);
         // Something to send rings as well, and isn't a reason to try sooner.
         let until = Instant::now() + Duration::from_secs(delay);
+        #[cfg(target_os = "android")]
+        if !network.wait(&wake, until, limited) {
+            return;
+        }
+        #[cfg(not(target_os = "android"))]
         while Instant::now() < until {
             poll(&mut [wake.watch()], until.saturating_duration_since(Instant::now()));
             if wake.drain() {
@@ -1356,6 +1429,7 @@ fn run_gateway(
     tx: &Tx,
     ses: &mut Session,
     live: &Arc<Live>,
+    #[cfg(target_os = "android")] network: &mut crate::os::Network,
 ) -> End {
     // A reverse proxy can serve /gateway and /gateway/ differently.
     let sep = if url.contains('?') {
@@ -1406,6 +1480,10 @@ fn run_gateway(
                                 *ses = Session::default();
                             }
                             every = Duration::from_millis(h.heartbeat_interval.clamp(1000, 300_000));
+                            #[cfg(target_os = "android")]
+                            {
+                                network.heartbeat = every;
+                            }
                             beat = Instant::now() + every;
                             let hello = if ses.id.is_empty() {
                                 ses.begin(token, live)
@@ -1493,7 +1571,20 @@ fn run_gateway(
             until = until.min(t + HEARTBEAT_GRACE);
         }
         let before = SystemTime::now();
-        poll(&mut [watch(fd, blocked), wake.watch()], until.saturating_duration_since(Instant::now()));
+        poll(
+            &mut [
+                watch(fd, blocked),
+                wake.watch(),
+                #[cfg(target_os = "android")]
+                network.watch(),
+            ],
+            until.saturating_duration_since(Instant::now()),
+        );
+        #[cfg(target_os = "android")]
+        if network.changed() {
+            let _ = ws.close(None);
+            return End::Retry("network changed".into());
+        }
         if wake.drain() {
             // Such as that a call was left.
             while let Some(v) = rx.try_recv().ok().filter(|_| ready) {

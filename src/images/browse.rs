@@ -57,13 +57,18 @@ impl App {
         Some((i, i + 1 + files.count()))
     }
 
-    pub fn step_picture(&mut self, step: i32) {
-        let Some(Popup::Zoom(z)) = &self.popup else { return };
-        let Some((i, _)) = self.picture_index(z.attachment) else { return };
-        let Some(next) = i.checked_add_signed(step as isize) else { return };
-        let Some(a) = self.pictures().nth(next) else { return };
+    pub(crate) fn beside_picture(&self, id: Id, step: i32) -> Option<Zoom> {
+        let (i, _) = self.picture_index(id)?;
+        let next = i.checked_add_signed(step as isize)?;
+        let a = self.pictures().nth(next)?;
         let mut z = Zoom::picture(&a.media, &a.media.url, false);
         z.attachment = a.id;
+        Some(z)
+    }
+
+    pub fn step_picture(&mut self, step: i32) {
+        let Some(Popup::Zoom(z)) = &self.popup else { return };
+        let Some(z) = self.beside_picture(z.attachment, step) else { return };
         self.popup = Some(Popup::Zoom(z));
         self.all();
     }

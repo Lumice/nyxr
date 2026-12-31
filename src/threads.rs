@@ -904,7 +904,8 @@ impl App {
         // Kept until it worked, so a refused post can be sent again.
         let files: Vec<_> = self.files.iter().map(|f| (f.name.clone(), f.data.clone())).collect();
         let list: Vec<Value> = crate::attach::listed(&self.files);
-        let cancel = files.iter().any(|f| matches!(f.1, Source::Disk(..))).then(|| Arc::new(Cancel::default()));
+        let cancel = (self.net.http.presigned && files.iter().any(|f| matches!(f.1, Source::Disk(..))))
+            .then(|| Arc::new(Cancel::default()));
         self.posting.insert(
             id,
             Sending {

@@ -1,10 +1,10 @@
 //! Android asks for damage when the buffer is locked. Keep the last picture in
 //! nyxr's colour order, and copy just the rectangle the system gives back.
-use super::{app, ask, tell, Ask, Told};
+use super::{ask, Ask};
 use crate::app::App;
 use crate::canvas::Rect;
-use jni::{objects::JClass, EnvUnowned};
-use winit::platform::android::activity::ndk::{hardware_buffer_format::HardwareBufferFormat, native_window};
+
+use ndk::{hardware_buffer_format::HardwareBufferFormat, native_window};
 
 #[derive(Default)]
 pub struct Display {
@@ -31,8 +31,7 @@ impl Display {
         }
     }
 
-    pub fn draw(&mut self, a: &mut App) {
-        let Some(win) = app().native_window() else { return };
+    pub fn draw(&mut self, a: &mut App, win: &native_window::NativeWindow) {
         let (w, h) = a.whole();
         let top = a.band.h;
         if w <= 0 || h <= 0 || a.size.1 <= 0 || top < 0 {
@@ -107,22 +106,6 @@ impl Display {
 fn rgba(pixel: u32) -> [std::mem::MaybeUninit<u8>; 4] {
     let [b, g, r, _] = pixel.to_le_bytes();
     [r, g, b, 255].map(std::mem::MaybeUninit::new)
-}
-
-#[no_mangle]
-extern "system" fn Java_io_github_lumice_nyxr_Look_frame(_: EnvUnowned<'_>, _: JClass<'_>) {
-    tell(Told::Frame);
-}
-
-#[no_mangle]
-extern "system" fn Java_io_github_lumice_nyxr_Look_edges(
-    _: EnvUnowned<'_>,
-    _: JClass<'_>,
-    left: i32,
-    right: i32,
-    font: f32,
-) {
-    tell(Told::Edges(left, right, font));
 }
 
 pub fn select_text(s: &str, dark: bool) {

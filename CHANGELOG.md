@@ -3,8 +3,14 @@
 ## Unreleased
 
 - A first version for Android, to try: sign in, read, write, react and look around, laid out
-  for a phone. Swipe between channels, chat and members. Calls, notifications and sending
-  files are not in it yet.
+  for a phone. Swipe between channels, chat and members. Calls are not in it yet.
+  - Open a message or reply from its notification. To save battery, turn off "Stay connected
+    in the background" under Notifications.
+  - Attach photos, videos and files, take a photo, or paste a picture. Share from another
+    app to a conversation and check the message before sending it.
+  - Pinch or double tap a picture to zoom, swipe across for the next one or down to close.
+    Save files under nyxr in Pictures or Downloads, or share them with another app.
+  - Listen to sound messages in the chat. Videos open in the phone's player.
   - Swipe a message to the right to reply, or swipe from the left edge to see channels.
     Hold a message and choose "Select text" to copy part of it. Drag across a draft
     to select, cut or copy words.

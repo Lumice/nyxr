@@ -96,6 +96,10 @@ fn fetch(http: &Http, url: &str, to: &Path) -> Result<(), String> {
 impl App {
     /// Asks where to put a file, then fetches it there.
     pub fn save_file(&mut self, url: String, name: String) {
+        #[cfg(target_os = "android")]
+        if self.save_to.is_none() {
+            return self.export(url, safe_name(&name), crate::os::Export::Save);
+        }
         let (http, tx) = (self.net.http.clone(), self.net.tx.clone());
         let fixed = self.save_to.clone();
         spawn("save", move || {

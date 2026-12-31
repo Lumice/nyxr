@@ -796,6 +796,12 @@ class H(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         path = unquote(u.path)
+        # A message from the other end, even while the phone is put away.
+        if method == "POST" and path == "/incoming":
+            dm = DMS[b.get("dm", 0)]
+            msg = message(dm["id"], dm["recipients"][0], b["content"])
+            self.post(msg)
+            return self.out({"channel": dm["id"], "message": msg["id"], "connections": len(SOCKS)})
         if path == "/.well-known/fluxer":
             if self.headers.get("Authorization"):
                 LOG.append("Token sent during discovery")

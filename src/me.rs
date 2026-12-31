@@ -65,6 +65,10 @@ pub enum Flip {
     Animate,
     Notify,
     AppBadge,
+    #[cfg(target_os = "android")]
+    Stay,
+    #[cfg(target_os = "android")]
+    Alerts,
     Background,
     Tabs,
     Tray,
@@ -418,6 +422,10 @@ impl App {
             }
             Flip::AutoUpdate => self.toggle_updates(),
             Flip::Notify => self.cfg.notify = !self.cfg.notify,
+            #[cfg(target_os = "android")]
+            Flip::Stay => crate::os::toggle_stay(),
+            #[cfg(target_os = "android")]
+            Flip::Alerts => crate::os::alert_settings(),
             Flip::AppBadge => self.cfg.app_badge = !self.cfg.app_badge,
             Flip::Background => self.cfg.background = !self.cfg.background,
             Flip::Tabs => self.cfg.account_tabs = !self.cfg.account_tabs,
@@ -671,7 +679,15 @@ impl App {
                 }
             }
             Page::Alerts => {
-                v.push(heading(if self.touch.on { "On this device" } else { "On this computer" }));
+                #[cfg(not(target_os = "android"))]
+                v.push(heading("On this computer"));
+                #[cfg(target_os = "android")]
+                {
+                    let state = if crate::os::quiet() { "Blocked" } else { "Allowed" };
+                    v.push(row("Android notifications", state.into(), vec![("Settings", Act::Flip(Flip::Alerts))]));
+                    let stay = switch("Stay connected in the background", crate::os::stay(), Act::Flip(Flip::Stay));
+                    v.push(hint(stay, "Uses some battery to receive messages and calls."));
+                }
                 v.push(switch("Show notifications", self.cfg.notify, Act::Flip(Flip::Notify)));
                 v.push(switch("Show what the message says", self.cfg.preview, Act::Flip(Flip::Preview)));
                 v.push(switch("Show unread count on the app icon", self.cfg.app_badge, Act::Flip(Flip::AppBadge)));

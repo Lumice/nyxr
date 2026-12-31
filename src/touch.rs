@@ -1,5 +1,6 @@
 //! Fingers instead of a mouse, and one part of the window at a time where there is no
 //! room for more.
+mod picture;
 use crate::app::*;
 use crate::motion::Slide;
 use std::time::{Duration, Instant};
@@ -48,8 +49,13 @@ struct Finger {
 pub struct Touch {
     /// Whether fingers are what this is used with.
     pub on: bool,
+    #[cfg(target_os = "android")]
+    pub share: Option<crate::os::Incoming>,
+    #[cfg(target_os = "android")]
+    pub file_limit: u64,
     pub page: Page,
     finger: Option<Finger>,
+    picture: picture::Gesture,
     /// A second one, to make a picture larger.
     other: Option<(u64, (i32, i32))>,
     /// A text field was tapped, so the keyboard should come.
@@ -154,6 +160,10 @@ impl App {
 
     /// A finger came down, moved or left.
     pub fn finger(&mut self, phase: TouchPhase, id: u64, at: (i32, i32)) {
+        if self.touch.on && self.zooming() && self.touch.finger.is_none() {
+            return self.picture_touch(phase, id, at);
+        }
+        self.touch.picture = picture::Gesture::default();
         match phase {
             TouchPhase::Started => self.finger_down(id, at),
             TouchPhase::Moved => self.finger_move(id, at),
@@ -394,7 +404,8 @@ impl App {
         // Sending must not put the keyboard away.
         let sends = matches!(act, Some(Act::SendIt | Act::Complete(_) | Act::ReplyMention(_) | Act::Text(..)))
             && self.touch.typing;
-        self.touch.typing = sends || self.on_text() || self.on_line();
+        let find = matches!(self.popup, Some(Popup::Switcher { .. })) && self.line.r.contains(at.0, at.1);
+        self.touch.typing = sends || self.on_text() || self.on_line() || find;
         self.down();
         self.up();
         // Looking for something begins with writing.

@@ -1,8 +1,13 @@
 //! Android: a small class in Java, `android/`, does what only Java can.
 
+mod alerts;
+mod background;
+pub use alerts::*;
+pub use background::*;
+
 use super::unix::dlopen;
 use crate::calls::Device;
-use crate::net::{Clip, Ev, Tx};
+use crate::net::{Ev, Tx};
 use crate::notify::Notice;
 use jni::objects::{JByteArray, JClass, JValue};
 use jni::refs::Global;
@@ -14,12 +19,14 @@ use std::sync::{Mutex, OnceLock};
 use winit::platform::android::activity::AndroidApp;
 use zeroize::Zeroizing;
 
+mod files;
+pub use files::{attachment_items, copy_picture, paste, pick, sound_message, stream, Export, Incoming};
 mod look;
 pub use look::*;
 
 pub const NAME: &str = "Android";
 
-static APP: OnceLock<AndroidApp> = OnceLock::new();
+static START: std::sync::Once = std::sync::Once::new();
 static MAIN: OnceLock<Global<JClass<'static>>> = OnceLock::new();
 static TX: Mutex<Option<Tx>> = Mutex::new(None);
 
@@ -33,8 +40,8 @@ pub enum Told {
     Field(Zeroizing<String>, usize, usize, i32),
     /// The key of the keyboard that sends.
     Enter,
-    Frame,
-    Edges(i32, i32, f32),
+    Incoming(i32, bool),
+    Share(Incoming),
 }
 
 /// What Java is asked for, by the numbers it knows.
@@ -49,6 +56,20 @@ enum Ask {
     Leave = 7,
     Say = 8,
     System = 9,
+    Allowed = 20,
+    Post = 21,
+    Clear = 22,
+    Clicks = 23,
+    Signed = 24,
+    Stay = 25,
+    Settings = 26,
+    Active = 27,
+    Pick = 30,
+    Clipboard = 31,
+    Incoming = 32,
+    Files = 33,
+    Limit = 34,
+    Export = 35,
     Frame = 60,
     Haptic = 61,
     Select = 62,
@@ -56,26 +77,22 @@ enum Ask {
 
 #[no_mangle]
 fn android_main(app: AndroidApp) {
-    let home = app.internal_data_path().unwrap_or_default();
-    // SAFETY: nothing else of ours runs yet that reads these.
-    unsafe {
-        std::env::set_var("HOME", &home);
-        std::env::set_var("TMPDIR", cache_dir_in(&home));
-    }
-    let _ = std::fs::create_dir_all(cache_dir_in(&home));
-    std::panic::set_hook(Box::new(|p| complain(&p.to_string())));
-    if APP.set(app).is_err() {
-        // The window was closed for good and opened again, and the first one never ends.
-        std::process::exit(0);
-    }
-    #[allow(deprecated)]
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    crate::window::run(String::new(), false);
-    std::process::exit(0);
+    prepare(app.internal_data_path().unwrap_or_default());
+    crate::window::session::activity(app);
 }
 
-pub fn app() -> AndroidApp {
-    APP.get().expect("started by Android").clone()
+fn prepare(home: PathBuf) {
+    START.call_once(|| {
+        // SAFETY: nothing else of ours runs yet that reads these.
+        unsafe {
+            std::env::set_var("HOME", &home);
+            std::env::set_var("TMPDIR", cache_dir_in(&home));
+        }
+        let _ = std::fs::create_dir_all(cache_dir_in(&home));
+        std::panic::set_hook(Box::new(|p| complain(&p.to_string())));
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    });
 }
 
 /// Where Java's news go from here on.
@@ -83,6 +100,7 @@ pub fn listen(tx: Tx) {
     *TX.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
     // It may have told something before anyone listened.
     ask(Ask::System, &[], 1, 0, 0);
+    ask(Ask::Files, &[], 0, 0, 0);
 }
 
 fn tell(t: Told) {
@@ -235,35 +253,10 @@ pub fn copy(s: &str) {
     ask(Ask::Copy, s.as_bytes(), 0, 0, 0);
 }
 
-pub fn copy_picture(_: Vec<u8>) -> Result<(), &'static str> {
-    Err("nyxr can't copy pictures on Android yet.")
-}
-
 pub fn private_text() -> Option<Zeroizing<String>> {
     let got = Zeroizing::new(ask(Ask::Paste, &[], 0, 0, 0)?);
     Some(Zeroizing::new(std::str::from_utf8(&got).ok().filter(|s| s.len() <= 1024)?.to_owned()))
 }
-
-pub fn paste(tx: &Tx) {
-    if let Some(got) = ask(Ask::Paste, &[], 0, 0, 0) {
-        tx(Ev::Clipboard(Clip::Text(String::from_utf8_lossy(&got).into_owned())));
-    }
-}
-
-pub fn pick(_: bool) -> Result<Vec<PathBuf>, String> {
-    Err("nyxr can't attach files on Android yet.".into())
-}
-
-// ---- notifications ----
-
-pub fn quiet() -> bool {
-    true
-}
-pub fn notify(_: &str, _: &str, _: Notice, _: bool, _: bool) -> Option<Ev> {
-    None
-}
-pub fn hear_clicks(_: Tx) {}
-pub fn clear_notifications() {}
 
 pub fn complain(msg: &str) {
     ask(Ask::Say, msg.as_bytes(), 0, 0, 0);

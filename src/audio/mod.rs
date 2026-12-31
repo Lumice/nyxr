@@ -224,6 +224,22 @@ impl App {
                 let result = if url.is_empty() {
                     take.ok_or_else(|| "Recording discarded.".to_string()).and_then(|b| play(&b, &ports, &ctl))
                 } else {
+                    #[cfg(target_os = "android")]
+                    if crate::web(&url) {
+                        let result = crate::os::sound_message(
+                            &http,
+                            &url,
+                            || ctl.stop.load(Relaxed),
+                            |pos, len| {
+                                ctl.pos.store(pos, Relaxed);
+                                ctl.len.store(len, Relaxed);
+                                let seek = ctl.seek.swap(BEGIN, Relaxed);
+                                (ctl.speed.load(Relaxed), (seek != BEGIN).then_some(seek))
+                            },
+                        );
+                        let _ = tx.send(result);
+                        return;
+                    }
                     fetch(&http, &url, &ctl).and_then(|b| play(&b, &ports, &ctl))
                 };
                 let _ = tx.send(result);

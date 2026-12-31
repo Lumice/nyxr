@@ -3,6 +3,9 @@
 
 mod placement;
 mod popout;
+#[cfg(target_os = "android")]
+#[path = "os/android/session.rs"]
+pub mod session;
 
 use crate::app::{App, Config, KeyIn, Sz, K};
 use crate::attach::Drag;
@@ -11,11 +14,12 @@ use crate::net::Ev;
 use crate::os::tray::{Command, State, Tray};
 use std::num::NonZeroU32;
 use std::rc::Rc;
+#[cfg(not(target_os = "android"))]
 use std::sync::Arc;
 use std::time::Instant;
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, StartCause, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHandle};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, OwnedDisplayHandle};
 use winit::keyboard::{Key, ModifiersState, NamedKey, PhysicalKey};
 #[cfg(target_os = "linux")]
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
@@ -98,13 +102,11 @@ struct Phone {
     /// The keyboard's last change.
     count: i32,
     dark: Option<(bool, bool)>,
-    display: crate::os::Display,
 }
 
+#[cfg(not(target_os = "android"))]
 pub fn run(link: String, login: bool) {
-    let mut builder = EventLoop::<Ev>::with_user_event();
-    #[cfg(target_os = "android")]
-    winit::platform::android::EventLoopBuilderExtAndroid::with_android_app(&mut builder, crate::os::app());
+    let mut builder = winit::event_loop::EventLoop::<Ev>::with_user_event();
     let Ok(el) = builder.build() else {
         crate::os::complain("No display to open a window on.");
         std::process::exit(1);
@@ -117,6 +119,13 @@ pub fn run(link: String, login: bool) {
         Err(e) if e.kind() == std::io::ErrorKind::TimedOut => return crate::os::complain(&e.to_string()),
         Err(_) => None,
     };
+    let mut w = start(tx, link, login);
+    if let Err(e) = el.run_app(&mut w) {
+        eprintln!("nyxr: {e}");
+    }
+}
+
+fn start(tx: crate::net::Tx, link: String, login: bool) -> Win {
     let cfg = Config::load();
     crate::os::startup::init(cfg.autostart);
     let wait_tray = (login && cfg.autostart && cfg.tray && cfg.start_hidden)
@@ -128,7 +137,7 @@ pub fn run(link: String, login: bool) {
     app.ask_motion();
     app.touch.on = cfg!(target_os = "android");
     app.updates = crate::updates::Updates::start(app.cfg.auto_update);
-    let mut w = Win {
+    Win {
         app,
         placement: placement::Placement::load(),
         notice: None,
@@ -159,9 +168,6 @@ pub fn run(link: String, login: bool) {
         dropped: Vec::new(),
         #[cfg(target_os = "linux")]
         dnd: None,
-    };
-    if let Err(e) = el.run_app(&mut w) {
-        eprintln!("nyxr: {e}");
     }
 }
 
@@ -175,10 +181,47 @@ fn listen_for_drops(el: &ActiveEventLoop, win: &Window, tx: crate::net::Tx) -> O
 }
 
 impl Win {
+    fn deliver(&mut self, e: Ev) {
+        // A notification or a launch from another program can precede READY.
+        if self.app.screen != crate::app::Screen::Main {
+            match e {
+                Ev::ReplyNotice(n, text) => {
+                    self.replies.push((n, text));
+                    return;
+                }
+                Ev::Notice(n) => {
+                    self.notice = Some(n);
+                    return;
+                }
+                Ev::Launch(link) => {
+                    if !link.is_empty() {
+                        self.link = link;
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
+        let ready = matches!(e, Ev::Ready(_));
+        self.app.on_ev(e);
+        if ready {
+            if !self.link.is_empty() {
+                self.app.on_ev(Ev::Launch(std::mem::take(&mut self.link)));
+            }
+            for (n, text) in self.replies.drain(..) {
+                self.app.on_ev(Ev::ReplyNotice(n, text));
+            }
+            if let Some(n) = self.notice.take() {
+                self.app.clicked_notice(n);
+            }
+        }
+    }
+
     /// Keeps the keyboard on the screen and the bars of the system up to date.
     #[cfg(target_os = "android")]
     fn settle_phone(&mut self) {
         let (a, p) = (&mut self.app, &mut self.phone);
+        a.settle_files();
         let (top, foot) = a.edge_colors();
         let dark = (crate::tint::pole(top) == 0xffff_ffff, crate::tint::pole(foot) == 0xffff_ffff);
         if p.dark.replace(dark) != Some(dark) {
@@ -205,30 +248,6 @@ impl Win {
     fn told(&mut self, t: crate::os::Told) {
         use crate::os::Told;
         match t {
-            Told::Frame => {
-                self.phone.display.waiting = false;
-                if let Some((win, _)) = &self.win {
-                    if self.app.motion.at.is_some() {
-                        self.app.motion_step(Instant::now());
-                    }
-                    if !self.app.dirty.empty() {
-                        // Posting a buffer can take until the next refresh. Ask for
-                        // that refresh now. A clean frame won't be drawn.
-                        self.phone.display.schedule();
-                        win.request_redraw();
-                    }
-                }
-            }
-            Told::Edges(left, right, font) => {
-                let d = &mut self.phone.display;
-                if (d.left, d.right, d.font) != (left, right, font) {
-                    (d.left, d.right, d.font) = (left, right, font);
-                    if let Some((win, _)) = &self.win {
-                        let s = win.inner_size();
-                        d.resize(&mut self.app, s.width as i32, s.height as i32, win.scale_factor() as f32);
-                    }
-                }
-            }
             Told::Covers(top, foot, keys) => {
                 self.app.covered(top, foot);
                 // The person put it away.
@@ -242,6 +261,8 @@ impl Win {
                     self.app.rewrite(s.to_string(), at, from);
                 }
             }
+            Told::Incoming(id, keyboard) => self.app.incoming(id, keyboard),
+            Told::Share(got) => self.app.touch.share = Some(got),
             Told::Enter => {
                 // Messages have a button to send them with, so there it begins a new line.
                 let shift = self.app.in_messages();
@@ -298,12 +319,6 @@ impl Win {
         }
     }
 
-    #[cfg(target_os = "android")]
-    fn draw(&mut self) {
-        self.phone.display.draw(&mut self.app);
-    }
-
-    #[cfg(not(target_os = "android"))]
     fn draw(&mut self) {
         let Some((win, surf)) = &mut self.win else { return };
         let ((w, h), top) = (self.app.whole(), self.app.band.h);
@@ -380,9 +395,6 @@ impl Win {
         if let Some((win, _)) = &self.win {
             let m = &self.app.motion;
             if !self.hidden && (!self.app.dirty.empty() || m.paced && m.at.is_some()) {
-                #[cfg(target_os = "android")]
-                self.phone.display.schedule();
-                #[cfg(not(target_os = "android"))]
                 win.request_redraw();
             }
             let private = matches!(self.app.popup, Some(crate::app::Popup::Verify(_)));
@@ -445,13 +457,6 @@ impl ApplicationHandler<Ev> for Win {
         let ctx = softbuffer::Context::new(el.owned_display_handle()).expect("display");
         let surf = Surface::new(&ctx, win.clone()).expect("window surface");
         let s = win.inner_size();
-        #[cfg(target_os = "android")]
-        {
-            self.app.motion.paced = true;
-            crate::os::refresh_insets();
-            self.phone.display.resize(&mut self.app, s.width as i32, s.height as i32, win.scale_factor() as f32);
-        }
-        #[cfg(not(target_os = "android"))]
         self.app.resize(s.width as i32, s.height as i32, win.scale_factor() as f32);
         #[cfg(target_os = "linux")]
         {
@@ -473,11 +478,6 @@ impl ApplicationHandler<Ev> for Win {
         self.app.focus(false);
         self.app.video_hidden(true);
         self.app.save_drafts();
-        #[cfg(target_os = "android")]
-        {
-            self.phone.display = Default::default();
-            self.phone.dark = None;
-        }
         self.win = None;
         self.title.clear();
         self.dark = None;
@@ -536,39 +536,7 @@ impl ApplicationHandler<Ev> for Win {
             }
             _ => {}
         }
-        // A notification or a launch from another program can precede READY.
-        if self.app.screen != crate::app::Screen::Main {
-            match e {
-                Ev::ReplyNotice(n, text) => {
-                    self.replies.push((n, text));
-                    return;
-                }
-                Ev::Notice(n) => {
-                    self.notice = Some(n);
-                    return;
-                }
-                Ev::Launch(link) => {
-                    if !link.is_empty() {
-                        self.link = link;
-                    }
-                    return;
-                }
-                _ => {}
-            }
-        }
-        let ready = matches!(e, Ev::Ready(_));
-        self.app.on_ev(e);
-        if ready {
-            if !self.link.is_empty() {
-                self.app.on_ev(Ev::Launch(std::mem::take(&mut self.link)));
-            }
-            for (n, text) in self.replies.drain(..) {
-                self.app.on_ev(Ev::ReplyNotice(n, text));
-            }
-            if let Some(n) = self.notice.take() {
-                self.app.clicked_notice(n);
-            }
-        }
+        self.deliver(e);
     }
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
@@ -595,7 +563,7 @@ impl ApplicationHandler<Ev> for Win {
             WindowEvent::CloseRequested if self.tray.can_hide(a.cfg.tray && a.cfg.close_to_tray) => self.hide(),
             WindowEvent::CloseRequested => el.exit(),
             WindowEvent::RedrawRequested => {
-                if !a.touch.on && a.motion.paced && a.motion.at.is_some() {
+                if a.motion.paced && a.motion.at.is_some() {
                     a.motion_step(Instant::now());
                     // Without a new picture the screen would not ask for the next one.
                     if a.dirty.empty() {
@@ -612,26 +580,11 @@ impl ApplicationHandler<Ev> for Win {
             WindowEvent::Resized(s) if s.width == 0 || s.height == 0 => a.video_hidden(true),
             WindowEvent::Resized(s) => {
                 a.video_hidden(false);
-                #[cfg(target_os = "android")]
-                self.phone.display.resize(
-                    a,
-                    s.width as i32,
-                    s.height as i32,
-                    self.win.as_ref().unwrap().0.scale_factor() as f32,
-                );
-                #[cfg(not(target_os = "android"))]
-                a.resize(s.width as i32, s.height as i32, a.base);
+                let k = a.base;
+                a.resize(s.width as i32, s.height as i32, k);
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 let (w, h) = a.whole();
-                #[cfg(target_os = "android")]
-                self.phone.display.resize(
-                    a,
-                    w + self.phone.display.left + self.phone.display.right,
-                    h,
-                    scale_factor as f32,
-                );
-                #[cfg(not(target_os = "android"))]
                 a.resize(w, h, scale_factor as f32);
             }
             WindowEvent::HoveredFile(_) => a.file_drag(Drag::Over),
@@ -682,8 +635,6 @@ impl ApplicationHandler<Ev> for Win {
             }
             WindowEvent::Touch(t) => {
                 let (x, y) = (t.location.x as i32, t.location.y as i32);
-                #[cfg(target_os = "android")]
-                let x = x - self.phone.display.left;
                 let tab = t.phase == winit::event::TouchPhase::Started && a.band_point(x, y).is_some();
                 if tab {
                     a.band_click(true, true);
