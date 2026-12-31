@@ -9,7 +9,6 @@ import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Process;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.Selection;
@@ -35,11 +34,12 @@ public final class Main extends NativeActivity {
     }
 
     private static native void hello();
+    static native boolean reply(byte[] home, byte[] key, byte[] text);
     static native void covers(int top, int foot, boolean keys);
     static native void enter();
     static native void field(byte[] text, int at, int from, int count);
 
-    private static Main main;
+    static volatile Main main;
     private Field field;
     private int top = -1, foot = -1;
     private boolean keys;
@@ -47,7 +47,9 @@ public final class Main extends NativeActivity {
     @Override
     protected void onCreate(Bundle state) {
         main = this;
+        Alerts.create(this);
         super.onCreate(state);
+        if (state == null) Alerts.open(getIntent());
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         getWindow().setDecorFitsSystemWindows(false);
         getWindow().setStatusBarColor(0);
@@ -67,14 +69,20 @@ public final class Main extends NativeActivity {
     }
 
     @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        Alerts.open(intent);
+    }
+
+    @Override
     protected void onDestroy() {
-        // The Rust side has saved everything when the window went away, and can't begin twice.
-        Process.killProcess(Process.myPid());
+        if (main == this) main = null;
         super.onDestroy();
     }
 
     /** Called by Rust, from any of its threads. The numbers are those of `Ask` in android.rs. */
     static byte[] asked(int what, byte[] data, int a, int b, int c) {
+        if (what >= 20 && what < 30) return Alerts.asked(what, data, a, b);
         Main m = main;
         if (m == null) {
             return null;

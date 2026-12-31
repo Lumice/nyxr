@@ -3,8 +3,9 @@
 ## Unreleased
 
 - A first version for Android, to try: sign in, read, write, react and look around, laid out
-  for a phone. Swipe between channels, chat and members. Calls, notifications and sending
-  files are not in it yet.
+  for a phone. Swipe between channels, chat and members. Open a message or reply from
+  its notification. To save battery, turn off "Stay connected in the background" under
+  Notifications. Calls and sending files are not in it yet.
 - "Roles" in the menu on a person also shows for people whose highest role is not below yours.
   You can give and take every role below your own highest one, as in Fluxer.
 - A profile no longer stays on "Checking status…" now and then for someone who is offline.

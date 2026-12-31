@@ -3,12 +3,20 @@
     <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="34" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <application
         android:label="nyxr"
         android:icon="@mipmap/icon"
         android:allowBackup="false"
         android:extractNativeLibs="false"
         android:enableOnBackInvokedCallback="false">
+        <service android:name=".Connection" android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-enabled live chat socket to receive messages and incoming calls without a push provider" />
+        </service>
+        <receiver android:name=".Alerts$Reply" android:exported="false" />
         <activity
             android:name=".Main"
             android:exported="true"

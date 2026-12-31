@@ -14,7 +14,7 @@ use crate::mark::Mark;
 use crate::me;
 use crate::mention::Item;
 use crate::model::*;
-use crate::net::{enc, At, Clip, Ev, Net, Tx};
+use crate::net::{enc, At, Clip, Ev, Net};
 use crate::prefs::{self, Prefs};
 use crate::text::{self, Fonts, Span};
 use crate::theme::{self, Theme};
@@ -1862,6 +1862,7 @@ impl App {
         a.beside = std::mem::take(&mut self.beside);
         a.bound = self.bound.take();
         a.band = std::mem::take(&mut self.band);
+        a.touch.on = self.touch.on;
         a.voice.hidden = self.voice.hidden;
         (a.headless, a.focused, a.mouse, a.shift) = (self.headless, self.focused, self.mouse, self.shift);
         a.system_dark = self.system_dark;
@@ -2844,11 +2845,11 @@ impl App {
         }
     }
 
-    fn want_ack(&mut self) {
+    pub(crate) fn want_ack(&mut self) {
         if self.kept == self.chan {
             return;
         }
-        if self.focused && self.d.fresh(self.chan) || self.d.mentions(self.chan) > 0 && self.focused {
+        if self.reading_chat() && (self.d.fresh(self.chan) || self.d.mentions(self.chan) > 0) {
             self.ack_at.get_or_insert(Instant::now() + Duration::from_millis(700));
         }
     }
@@ -4195,7 +4196,7 @@ impl App {
         if skip {
             self.ack(chan);
         }
-        let looking = self.focused && self.chan == chan;
+        let looking = self.reading_chat() && self.chan == chan;
         if self.cfg.notify && !self.cfg.streamer && !looking && self.d.calls_for(&m, &c, ping) {
             if self.headless {
                 self.cue(crate::voice::Cue::Message);
@@ -4283,7 +4284,7 @@ impl App {
     /// Tells about something that is not a message.
     pub fn tell(&self, title: &str, body: &str) {
         if self.d.set.status != "dnd" {
-            self.toast(title.into(), body, 0, 0, false);
+            self.toast(title.into(), body, 0, None, false);
         }
     }
 
@@ -4291,7 +4292,7 @@ impl App {
         let title = crate::notify::heading(&self.d, m, c);
         let body = crate::notify::preview(&self.d, m, self.cfg.preview, &self.cfg.display);
         let sound = self.notice_sounds();
-        self.toast(title, &body, c.id, m.id, sound);
+        self.toast(title, &body, c.id, Some(m), sound);
     }
 
     /// Whether the next notification makes a sound.
@@ -4303,11 +4304,12 @@ impl App {
 
     /// Tells about a call that rings.
     pub fn ring_notice(&self, who: &str, chan: Id) {
-        self.toast(format!("{who} is calling"), "", chan, 0, false);
+        self.toast(format!("{who} is calling"), "", chan, None, false);
     }
 
     /// A desktop notification. A click opens the message or the call.
-    fn toast(&self, title: String, body: &str, chan: Id, message: Id, sound: bool) {
+    fn toast(&self, title: String, body: &str, chan: Id, msg: Option<&Message>, sound: bool) {
+        let message = msg.map_or(0, |m| m.id);
         let can_reply = message != 0 && self.can_reply_from_notice(chan);
         let notice = crate::notify::Notice {
             server: self.notice_server(),
@@ -4317,7 +4319,16 @@ impl App {
             read: false,
             can_reply,
         };
-        self.show_notice(title, body, notice, sound, self.net.lifetime());
+        self.show_notice(
+            title,
+            body,
+            notice,
+            sound,
+            self.net.lifetime(),
+            #[cfg(target_os = "android")]
+            msg.and_then(|m| self.avatar_url(&m.author, m.guild_id, 128))
+                .map(|url| (self.net.http.origin.clone(), url)),
+        );
     }
 
     /// Shows it, if the account it is about is still connected by then.
@@ -4328,13 +4339,36 @@ impl App {
         notice: crate::notify::Notice,
         sound: bool,
         alive: std::sync::Weak<()>,
+        #[cfg(target_os = "android")] face: Option<(String, String)>,
     ) {
         if self.headless || !self.cfg.notify || self.cfg.streamer {
             return;
         }
         let title = text::line(&title).into_owned();
         let body: String = text::line(body).chars().take(200).collect();
-        let tx: Tx = self.net.desktop.clone();
+        #[cfg(target_os = "android")]
+        if alive.strong_count() != 0 {
+            let sound = if notice.message == 0 && notice.chan != 0 {
+                self.cfg.call_sounds && self.cfg.sound_volume > 0
+            } else {
+                sound
+            };
+            crate::os::notify(&title, &body, notice, face, sound);
+        }
+        #[cfg(not(target_os = "android"))]
+        self.desktop_notice(title, body, notice, sound, alive);
+    }
+
+    #[cfg(not(target_os = "android"))]
+    fn desktop_notice(
+        &self,
+        title: String,
+        body: String,
+        notice: crate::notify::Notice,
+        sound: bool,
+        alive: std::sync::Weak<()>,
+    ) {
+        let tx = self.net.desktop.clone();
         // While it waits for a click it takes a process and a thread. With many, the
         // rest is only shown.
         let waits = Waits::new();
@@ -6384,7 +6418,7 @@ impl App {
             let c = self.chan;
             // What is kept from before doesn't show what is new until the answer comes.
             let at_end = self.logs.get(&c).is_some_and(|l| l.loaded && l.old.is_none() && !l.newer && l.scroll < 40.0);
-            if self.focused && (at_end || self.in_forum()) && (self.d.fresh(c) || self.d.mentions(c) > 0) {
+            if self.reading_chat() && (at_end || self.in_forum()) && (self.d.fresh(c) || self.d.mentions(c) > 0) {
                 self.ack(c);
             }
         }

@@ -1,5 +1,10 @@
 //! Android: a small class in Java, `android/`, does what only Java can.
 
+mod alerts;
+mod background;
+pub use alerts::*;
+pub use background::*;
+
 use super::unix::dlopen;
 use crate::calls::Device;
 use crate::net::{Clip, Ev, Tx};
@@ -16,7 +21,7 @@ use zeroize::Zeroizing;
 
 pub const NAME: &str = "Android";
 
-static APP: OnceLock<AndroidApp> = OnceLock::new();
+static START: std::sync::Once = std::sync::Once::new();
 static MAIN: OnceLock<Global<JClass<'static>>> = OnceLock::new();
 static TX: Mutex<Option<Tx>> = Mutex::new(None);
 
@@ -44,30 +49,34 @@ enum Ask {
     Leave = 7,
     Say = 8,
     System = 9,
+    Allowed = 20,
+    Post = 21,
+    Clear = 22,
+    Clicks = 23,
+    Signed = 24,
+    Stay = 25,
+    Settings = 26,
+    Active = 27,
 }
 
 #[no_mangle]
 fn android_main(app: AndroidApp) {
-    let home = app.internal_data_path().unwrap_or_default();
-    // SAFETY: nothing else of ours runs yet that reads these.
-    unsafe {
-        std::env::set_var("HOME", &home);
-        std::env::set_var("TMPDIR", cache_dir_in(&home));
-    }
-    let _ = std::fs::create_dir_all(cache_dir_in(&home));
-    std::panic::set_hook(Box::new(|p| complain(&p.to_string())));
-    if APP.set(app).is_err() {
-        // The window was closed for good and opened again, and the first one never ends.
-        std::process::exit(0);
-    }
-    #[allow(deprecated)]
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    crate::window::run(String::new(), false);
-    std::process::exit(0);
+    prepare(app.internal_data_path().unwrap_or_default());
+    crate::window::session::activity(app);
 }
 
-pub fn app() -> AndroidApp {
-    APP.get().expect("started by Android").clone()
+fn prepare(home: PathBuf) {
+    START.call_once(|| {
+        // SAFETY: nothing else of ours runs yet that reads these.
+        unsafe {
+            std::env::set_var("HOME", &home);
+            std::env::set_var("TMPDIR", cache_dir_in(&home));
+        }
+        let _ = std::fs::create_dir_all(cache_dir_in(&home));
+        std::panic::set_hook(Box::new(|p| complain(&p.to_string())));
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    });
 }
 
 /// Where Java's news go from here on.
@@ -245,17 +254,6 @@ pub fn paste(tx: &Tx) {
 pub fn pick(_: bool) -> Result<Vec<PathBuf>, String> {
     Err("nyxr can't attach files on Android yet.".into())
 }
-
-// ---- notifications ----
-
-pub fn quiet() -> bool {
-    true
-}
-pub fn notify(_: &str, _: &str, _: Notice, _: bool, _: bool) -> Option<Ev> {
-    None
-}
-pub fn hear_clicks(_: Tx) {}
-pub fn clear_notifications() {}
 
 pub fn complain(msg: &str) {
     ask(Ask::Say, msg.as_bytes(), 0, 0, 0);

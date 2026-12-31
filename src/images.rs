@@ -197,6 +197,12 @@ fn stored(path: &Path) -> Option<Vec<u8>> {
 
 static NEW: AtomicU64 = AtomicU64::new(0);
 
+#[cfg(target_os = "android")]
+pub fn cached(origin: &str, url: &str) -> Option<Vec<u8>> {
+    let path = place(origin, url);
+    (path.metadata().ok()?.len() <= 512 * 1024).then(|| stored(&path))?
+}
+
 /// Sound that was played before.
 pub fn sound(origin: &str, url: &str) -> Option<Vec<u8>> {
     stored(&place(origin, url))
