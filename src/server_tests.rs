@@ -98,6 +98,27 @@ fn losing_manage_roles_disables_the_open_page_and_an_unfinished_drag() {
 }
 
 #[test]
+fn roles_below_ours_can_be_taken_from_someone_who_is_above_us() {
+    let mut d = desk();
+    let g = d.a.d.guilds.iter_mut().find(|g| g.id == TEA).unwrap();
+    g.owner = 0;
+    for (id, permissions) in [(40, 0), (41, 1 << crate::admin::ROLES), (42, 0)] {
+        g.roles.insert(id, Role { id, position: id as i32, permissions, ..Default::default() });
+    }
+    g.members.insert(ME, Mem { roles: vec![41], ..Default::default() });
+    g.members.insert(MIRA, Mem { roles: vec![40, 42], ..Default::default() });
+    let items = d.a.person_items(MIRA, TEA);
+    assert!(items.iter().any(|(_, a)| matches!(a, Act::Admin(TEA, Page::Person(MIRA)))));
+    // Their name is still out of reach, and so is the role above ours.
+    assert!(!items.iter().any(|(s, _)| s == "Change nickname"));
+    d.a.admin(TEA, Page::Person(MIRA));
+    d.paint();
+    let asks: Vec<&str> =
+        d.a.hits.iter().filter_map(|h| if let Act::Sure(s, _) = &h.act { Some(s.as_str()) } else { None }).collect();
+    assert_eq!(asks.len(), 1, "{asks:?}");
+}
+
+#[test]
 fn a_departing_member_cannot_be_edited_from_a_pending_role_dialog() {
     let mut d = desk();
     let g = d.a.d.guilds.iter_mut().find(|g| g.id == TEA).unwrap();

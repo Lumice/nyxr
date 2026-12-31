@@ -646,7 +646,8 @@ impl App {
                 ask(format!("Nickname of {name} in {place}"), &nick, "Empty for none", "nick", r),
             ));
         }
-        if g != 0 && (above || me) && self.d.can(g, ROLES) {
+        // Only the role has to be below ours, not the person who has it.
+        if g != 0 && self.d.can(g, ROLES) {
             v.push(("Roles".into(), Act::Admin(g, Page::Person(u))));
         }
         v.extend(self.deed_items(g, u));

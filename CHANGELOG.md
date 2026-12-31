@@ -5,6 +5,8 @@
 - A first version for Android, to try: sign in, read, write, react and look around, laid out
   for a phone. Swipe between channels, chat and members. Calls, notifications and sending
   files are not in it yet.
+- "Roles" in the menu on a person also shows for people whose highest role is not below yours.
+  You can give and take every role below your own highest one, as in Fluxer.
 
 ## 0.10.0
 

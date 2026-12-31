@@ -298,7 +298,7 @@ pub fn run(path: &str) {
                     std::process::exit(1);
                 };
                 a.pointer(r.x + r.w / 2, r.y + r.h / 2);
-                if cmd == "long" {
+                if cmd == "hold" {
                     a.down();
                 } else if cmd == "pull" {
                     a.pull();
