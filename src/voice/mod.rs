@@ -25,7 +25,7 @@ pub use sound::{soft, Check, Chime, Microphone, Ports, Speakers, SCREEN};
 pub use video::look;
 pub use video::{formats, Picture, Screen, State};
 
-use crate::net::{dial, spawn, Sock};
+use crate::net::{spawn, Sock};
 use crate::os::{poll, raw, watch, Wake};
 use detour::Detour;
 pub(crate) use lib::{Decoder, Opus};
@@ -276,6 +276,10 @@ impl Call {
 impl Drop for Call {
     fn drop(&mut self) {
         self.shared.over.store(true, Relaxed);
+        #[cfg(target_os = "android")]
+        if let Some(socket) = self.shared.opening.lock().unwrap().take() {
+            let _ = socket.shutdown(std::net::Shutdown::Both);
+        }
         self.wake.ring();
     }
 }
@@ -607,7 +611,25 @@ impl Run {
             grant.token,
             crate::os::NAME
         );
-        let mut ws = match dial(&url) {
+        #[cfg(not(target_os = "android"))]
+        let result = crate::net::dial(&url);
+        #[cfg(target_os = "android")]
+        let result = {
+            let result = crate::net::dial_with(&url, |socket| {
+                let mut opening = self.shared.opening.lock().unwrap();
+                if self.shared.over.load(Relaxed) {
+                    return Err("The call ended.".into());
+                }
+                *opening = Some(socket.try_clone().map_err(|e| e.to_string())?);
+                Ok(())
+            });
+            self.shared.opening.lock().unwrap().take();
+            if self.shared.over.load(Relaxed) {
+                return End::Over;
+            }
+            result
+        };
+        let mut ws = match result {
             Ok(w) => w,
             Err(e) if e.contains("401") || e.contains("403") => {
                 return End::Failed("the voice server refused the invitation".into())

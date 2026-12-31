@@ -1386,6 +1386,11 @@ pub type Sock = WebSocket<MaybeTlsStream<TcpStream>>;
 
 /// Opens a web socket.
 pub fn dial(url: &str) -> Res<Sock> {
+    dial_with(url, |_| Ok(()))
+}
+
+/// A call can keep a handle to interrupt the blocking TLS and WebSocket handshakes.
+pub(crate) fn dial_with(url: &str, connected: impl FnOnce(&TcpStream) -> Res<()>) -> Res<Sock> {
     let uri: tungstenite::http::Uri = url.parse().map_err(|_| "bad address".to_string())?;
     let port = uri.port_u16().unwrap_or(if uri.scheme_str() == Some("ws") { 80 } else { 443 });
     let host = uri.host().unwrap_or_default().to_string();
@@ -1394,6 +1399,7 @@ pub fn dial(url: &str) -> Res<Sock> {
     for a in (host.trim_matches(['[', ']']), port).to_socket_addrs().map_err(|e| e.to_string())? {
         match TcpStream::connect_timeout(&a, Duration::from_secs(8)) {
             Ok(s) => {
+                connected(&s)?;
                 let _ = s.set_nodelay(true);
                 let _ = s.set_read_timeout(Some(Duration::from_secs(15)));
                 // With many servers, READY may be longer than the usual 16 MB.

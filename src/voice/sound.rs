@@ -27,6 +27,8 @@ pub const SCREEN: u64 = 1 << 62;
 #[derive(Default)]
 pub struct Shared {
     pub over: AtomicBool,
+    #[cfg(target_os = "android")]
+    pub opening: Mutex<Option<std::net::TcpStream>>,
     pub muted: AtomicBool,
     pub deaf: AtomicBool,
     /// Whether the server lets us speak. Until then the microphone stays closed.
