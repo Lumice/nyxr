@@ -10,6 +10,7 @@ final class Calls {
     private final Main main;
     final Routes routes;
     private long asking;
+    private boolean active, asked;
 
     Calls(Main main) {
         this.main = main;
@@ -34,9 +35,21 @@ final class Calls {
         long call = asking;
         asking = 0;
         answer(call, grants.length > 0 && grants[0] == PackageManager.PERMISSION_GRANTED);
+        notifications();
     }
 
-    void active(boolean on) {
-        routes.active(on);
+    private void notifications() {
+        if (active && !asked && asking == 0 && android.os.Build.VERSION.SDK_INT >= 33
+                && main.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            asked = true;
+            main.requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 41);
+        }
+    }
+
+    void active(String name, int id, boolean muted) {
+        active = id != 0;
+        routes.active(active);
+        CallService.update(main, name, id, muted);
+        notifications();
     }
 }

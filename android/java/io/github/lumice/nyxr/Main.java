@@ -110,13 +110,22 @@ public final class Main extends NativeActivity {
         else super.onRequestPermissionsResult(code, permissions, grants);
     }
 
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        CallService.opened(intent);
+    }
+
     private void doIt(int what, String text, int a, int b, int c) {
         switch (what) {
             case 43:
                 calls.routes.select(a);
                 break;
             case 41:
-                calls.active(a != 0);
+                calls.active(text, a, b != 0);
+                break;
+            case 44:
+                CallService.ring(this, text, a, b != 0);
                 break;
             case 1:
                 try {

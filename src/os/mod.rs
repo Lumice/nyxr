@@ -9,6 +9,8 @@ mod opus;
 #[cfg(windows)]
 pub use opus::symbol;
 
+// The phone rings and offers to answer in one notification.
+pub const CALL_NOTICE: bool = cfg!(target_os = "android");
 // Android's voice communication preset lets the device remove echo.
 pub const SYSTEM_ECHO: bool = cfg!(target_os = "android");
 pub const CLOSE_MUTED_MIC: bool = cfg!(target_os = "android");

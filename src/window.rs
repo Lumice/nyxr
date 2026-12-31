@@ -212,6 +212,7 @@ impl Win {
                 self.phone.count = count;
                 self.app.rewrite(s.to_string(), at, from);
             }
+            Told::Call(id, what) => self.phone.calls.action(&mut self.app, id, what),
             Told::Routes => self.app.find_devices(),
             Told::Microphone(no, yes) => self.app.mic_answer(no, yes),
             Told::Enter => {

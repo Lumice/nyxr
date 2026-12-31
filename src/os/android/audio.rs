@@ -45,21 +45,64 @@ pub fn devices() -> Vec<crate::calls::Device> {
 
 static CALL: AtomicBool = AtomicBool::new(false);
 
+#[no_mangle]
+extern "system" fn Java_io_github_lumice_nyxr_CallService_action(_: EnvUnowned, _: JClass, id: i32, what: i32) {
+    tell(Told::Call(id, what));
+}
+
 #[derive(Default)]
 pub struct Calls {
     chan: u64,
+    muted: bool,
+    private: bool,
+    live: i32,
+    ring: Option<(u64, std::time::Instant)>,
+    incoming: i32,
 }
 
 impl Calls {
     pub fn update(&mut self, a: &crate::app::App) {
-        let chan = a.voice.call.as_ref().map_or(0, |c| c.chan);
-        if chan != self.chan {
+        let v = &a.voice;
+        let ring = v.ring.as_ref().filter(|_| a.cfg.notify && !a.cfg.streamer).map(|r| (r.0, r.1));
+        if self.ring != ring {
+            self.ring = ring;
+            self.incoming += 1;
+            let name = ring.map(|r| a.d.chan_name(r.0)).unwrap_or_default();
+            let sound = a.cfg.call_sounds && a.cfg.sound_volume > 0;
+            ask(Ask::Ring, name.as_bytes(), if ring.is_some() { self.incoming } else { 0 }, sound as i32, 0);
+        }
+        let chan = v.call.as_ref().map_or(0, |c| c.chan);
+        let muted = v.muted || v.deaf;
+        if chan != self.chan || chan != 0 && (muted != self.muted || a.cfg.streamer != self.private) {
             self.chan = chan;
+            self.muted = muted;
+            self.private = a.cfg.streamer;
+            self.live += 1;
             if chan != 0 && !CALL.load(Relaxed) {
                 FOCUS.store(false, Relaxed);
             }
             CALL.store(chan != 0, Relaxed);
-            ask(Ask::Call, &[], (chan != 0) as i32, 0, 0);
+            let name = if a.cfg.streamer || chan == 0 { "nyxr".into() } else { a.d.chan_name(chan) };
+            ask(Ask::Call, name.as_bytes(), if chan != 0 { self.live } else { 0 }, muted as i32, 0);
+        }
+    }
+
+    pub fn action(&self, a: &mut crate::app::App, id: i32, what: i32) {
+        if id == self.live && a.voice.call.as_ref().is_some_and(|c| c.chan == self.chan) {
+            match what {
+                1 => a.hush_self(false),
+                2 => a.leave(),
+                _ => {}
+            }
+        }
+        if let Some((chan, until, _)) = &a.voice.ring {
+            if id == self.incoming && self.ring == Some((*chan, *until)) && std::time::Instant::now() < *until {
+                match what {
+                    3 => a.join(*chan),
+                    4 => a.ignore(),
+                    _ => {}
+                }
+            }
         }
     }
 }

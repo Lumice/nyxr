@@ -31,6 +31,7 @@ pub enum Told {
     Enter,
     Microphone(u64, bool),
     Routes,
+    Call(i32, i32),
 }
 
 /// What Java is asked for, by the numbers it knows.
@@ -49,6 +50,7 @@ enum Ask {
     Call = 41,
     Devices = 42,
     Select = 43,
+    Ring = 44,
 }
 
 #[no_mangle]
