@@ -1,0 +1,19 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="512" android:viewportHeight="512">
+    <!-- The two intersecting circles, bands and star of assets/nyxr.svg. -->
+    <group android:pivotX="256" android:pivotY="256" android:scaleX=".88" android:scaleY=".88">
+        <group>
+            <clip-path android:pathData="M0 0H512V278H0Z M0 300H512V326H0Z M0 343H512V367H0Z M0 389H512V512H0Z" />
+            <path android:pathData="M260.005 96.599A164 164 0 1 0 408.326 283.373A122 122 0 1 1 260.005 96.599Z">
+                <aapt:attr name="android:fillColor">
+                    <gradient android:startY="96" android:endY="424"
+                        android:startColor="#f4eeff" android:centerColor="#b39df2" android:endColor="#cda6dc" />
+                </aapt:attr>
+            </path>
+        </group>
+        <path android:fillColor="#f3c9a5"
+            android:pathData="M332 124c7 44 22 59 66 66-44 7-59 22-66 66-7-44-22-59-66-66 44-7 59-22 66-66Z" />
+    </group>
+</vector>

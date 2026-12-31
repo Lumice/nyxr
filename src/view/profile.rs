@@ -751,7 +751,7 @@ impl App {
             cv.fill(inner, self.theme.colors.border);
         }
         let gap = self.px(4.0);
-        let k = self.px(if phone { 40.0 } else { 32.0 });
+        let k = self.target_height(32.);
         let mut b = Rect::new(r.x + self.px(if s.full { 24.0 } else { 16.0 }), r.bottom() - buttons + m, 0, k);
         let end = r.right() - 2 * m - if s.full { k + gap } else { 0 };
         let labels: i32 = acts.iter().map(|(label, _)| self.tw(label, Face::Ui)).sum();

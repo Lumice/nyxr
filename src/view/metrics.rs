@@ -96,7 +96,7 @@ const PHONE: Metrics = Metrics {
     pitch: 58.,
     header: 56.,
     channel: 44.,
-    category: 40.,
+    category: 44.,
     voice: 44.,
     icon: 20.,
     step: 30.,
@@ -104,7 +104,7 @@ const PHONE: Metrics = Metrics {
     call: 90.,
     member: 54.,
     picture: 36.,
-    reaction: 34.,
+    reaction: 44.,
     button: 44.,
     composer: 48.,
     ..NYXR
@@ -120,7 +120,7 @@ const PHONE_FLUXER: Metrics = Metrics {
     user: 62.,
     member: 54.,
     picture: 36.,
-    reaction: 34.,
+    reaction: 44.,
     button: 44.,
     composer: 52.,
     ..FLUXER
@@ -137,7 +137,7 @@ impl Layout {
 
 impl App {
     pub(crate) fn metrics(&self) -> &'static Metrics {
-        match (self.paged(), self.cfg.layout) {
+        match (self.touch.on, self.cfg.layout) {
             (false, l) => l.metrics(),
             (_, Layout::Nyxr) => &PHONE,
             (_, Layout::Fluxer) => &PHONE_FLUXER,

@@ -828,13 +828,13 @@ pub struct Hint {
 
 impl App {
     fn icon_size(&self) -> i32 {
-        self.px(if self.paged() { 22.0 } else { 18.0 })
+        self.px(if self.touch.on { 22.0 } else { 18.0 })
     }
 
     /// How wide a button is: an icon, or its word with some room.
     pub fn sign_w(&mut self, s: Sign) -> i32 {
         if self.cfg.icons {
-            self.px(if self.paged() { 44.0 } else { 32.0 })
+            self.px(if self.touch.on { 44.0 } else { 32.0 })
         } else {
             self.tw(s.row().0, Face::Small) + self.px(16.0)
         }

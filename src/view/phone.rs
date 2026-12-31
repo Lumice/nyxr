@@ -13,6 +13,10 @@ pub(crate) const SHADE: u32 = 120;
 const BELOW: f32 = 0.3;
 
 impl App {
+    pub(crate) fn target_height(&self, normal: f32) -> i32 {
+        self.px(if self.touch.on { normal.max(44.) } else { normal })
+    }
+
     /// The top of a chat: the way back, its name, and what is needed most. The rest is
     /// in one menu.
     pub(super) fn phone_head(
@@ -34,9 +38,11 @@ impl App {
         let edge = area.right() - self.px(4.0);
         let button = |i: i32| Rect::new(edge - (i + 1) * side, (hh - side) / 2, side, side);
         let back = Rect::new(area.x + self.px(4.0), (hh - side) / 2, side, side);
-        self.sign_button(cv, back, Sign::Back, Act::Turn(Page::Lists));
+        if self.paged() {
+            self.sign_button(cv, back, Sign::Back, Act::Turn(Page::Lists));
+        }
         let n = self.title().1;
-        if n > 0 {
+        if self.paged() && n > 0 {
             self.badge(cv, back.right(), back.y + self.px(10.0), n);
         }
         // A call must not be hidden in a menu, and neither the way to look for something.
@@ -56,7 +62,7 @@ impl App {
             }
             right += 1;
         }
-        let mut x = back.right() + self.px(4.0);
+        let mut x = if self.paged() { back.right() + self.px(4.0) } else { area.x + self.px(12.0) };
         let end = area.right() - self.px(8.0) - right * side;
         let start = x;
         if matches!(ch.kind, 1 | 3) {
@@ -154,6 +160,23 @@ impl App {
         } else {
             plain
         }
+    }
+
+    /// Reveal the reply arrow under the message as the finger moves it.
+    pub(super) fn reply_swipe(&mut self, cv: &mut Canvas, r: Rect, drag: i32) {
+        let r = r.intersect(&cv.clip);
+        if r.empty() || drag >= r.w {
+            return;
+        }
+        for y in r.y..r.bottom() {
+            let at = (y * cv.w + r.x) as usize;
+            cv.buf.copy_within(at..at + (r.w - drag) as usize, at + drag as usize);
+        }
+        let slot = Rect { w: drag, ..r };
+        let c = &self.theme.colors;
+        cv.fill(slot, c.bg);
+        let col = if drag >= self.px(60.) { c.accent } else { c.muted };
+        self.drawing(cv, Sign::Reply, slot, self.px(24.).min(drag).min(r.h), col);
     }
 
     /// The two pages while one takes the place of the other.

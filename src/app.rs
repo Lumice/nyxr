@@ -143,6 +143,8 @@ pub enum Act {
     Turn(crate::touch::Page),
     /// What Enter does in the box for messages.
     SendIt,
+    #[cfg(target_os = "android")]
+    SelectText(String),
     /// Takes the pointer without doing anything, such as a popup's background.
     Block,
     /// Only highlights, such as a message row.
@@ -1858,6 +1860,7 @@ impl App {
         let mut a = App::new(net, cfg, self.base);
         a.updates = std::mem::take(&mut self.updates);
         a.motion = self.motion.like();
+        a.touch.on = self.touch.on;
         a.save_to = self.save_to.take();
         a.beside = std::mem::take(&mut self.beside);
         a.bound = self.bound.take();
@@ -1951,6 +1954,7 @@ impl App {
 
     /// To this size of the whole window.
     pub fn resize(&mut self, w: i32, h: i32, scale: f32) {
+        self.motion.slide = None;
         self.band.h = 0;
         self.size = (w, h - self.band.foot);
         self.base = scale;
@@ -4937,7 +4941,14 @@ impl App {
             }
             Act::Turn(page) => self.turn_to(page),
             Act::SendIt => self.send(),
-            Act::People if self.paged() => {
+            #[cfg(target_os = "android")]
+            Act::SelectText(s) => crate::os::select_text(&s, self.theme.dark()),
+            Act::People
+                if self.paged()
+                    || self.touch.on
+                        && self.area_msgs.w < self.px(340.) + self.px(self.cfg.lists[1] as f32)
+                        && self.area_right.empty() =>
+            {
                 self.popup = None;
                 self.search = None;
                 self.turn_to(crate::touch::Page::People);

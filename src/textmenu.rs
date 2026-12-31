@@ -57,7 +57,7 @@ impl App {
             let picked = |a: &App| a.ed.selection_bounds().is_some_and(|(a, b)| a != b);
             if !picked(self) {
                 let ((x, y), r) = (self.mouse, self.area_ed);
-                press_text(&mut self.ed, &mut self.fonts.fs, (x - r.x, y - r.y), 1);
+                press_text(&mut self.ed, &mut self.fonts.fs, (x - r.x, y - r.y), if self.touch.on { 2 } else { 1 });
                 self.snap(None);
             }
             if let Some(s) = &mut self.search {
@@ -78,6 +78,7 @@ impl App {
             entry("Paste", Do::Paste, true),
             entry("Select all", Do::All, any),
         ];
+        let items = items.into_iter().filter(|(_, a)| !self.touch.on || !matches!(a, Act::Text(_, false))).collect();
         self.over(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
         self.all();
     }

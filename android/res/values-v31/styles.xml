@@ -1,0 +1,6 @@
+<resources>
+    <style name="Nyxr" parent="BaseNyxr">
+        <item name="android:windowSplashScreenBackground">@color/night</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/mark</item>
+    </style>
+</resources>

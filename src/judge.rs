@@ -760,7 +760,9 @@ impl App {
         let cw = self.px(90.0);
         let cancel = Rect::new(b.x - cw - self.px(8.0), y, cw, b.h);
         self.button(cv, cancel, "Cancel", Act::Close, false);
-        self.txt(cv, "Ctrl+Enter does it", x, y + b.h / 2, cancel.x - x, Face::Small, col.faint);
+        if !self.touch.on {
+            self.txt(cv, "Ctrl+Enter does it", x, y + b.h / 2, cancel.x - x, Face::Small, col.faint);
+        }
     }
 
     /// Rows of choices, which wrap. Without a canvas it only measures. Gives the height.
@@ -919,7 +921,13 @@ impl App {
             self.button(cv, Rect::new(x, y, w, h), &s, a, false);
             x -= gap;
         }
-        let s = if n == 0 { "Click the messages to select".into() } else { format!("{n} selected") };
+        let s = if n == 0 && self.touch.on {
+            "Tap messages to select".into()
+        } else if n == 0 {
+            "Click the messages to select".into()
+        } else {
+            format!("{n} selected")
+        };
         self.txt(cv, &s, r.x + self.px(12.0), r.y + r.h / 2, x - r.x - self.px(12.0), Face::Ui, c.bright);
     }
 

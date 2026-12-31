@@ -24,6 +24,9 @@ enum Want {
     Still,
     Scroll,
     Swipe,
+    Reply(u64),
+    Lift,
+    Select,
     /// It moves something, as a mouse with its button down does.
     Hold,
     /// It has done what it was for.
@@ -51,8 +54,18 @@ pub struct Touch {
     other: Option<(u64, (i32, i32))>,
     /// A text field was tapped, so the keyboard should come.
     pub typing: bool,
+    pub(crate) filters: crate::canvas::Rect,
+    pub(crate) filter_scroll: f32,
+    pub(crate) filter_max: f32,
     /// What the keyboard believes is written, and where its cursor and the start of its selection are.
     pub known: (String, usize, usize),
+}
+
+// Input arrives in batches. Give short intervals proportionally less weight.
+fn velocity(speed: f32, distance: i32, secs: f32, scale: f32) -> f32 {
+    let secs = secs.clamp(0.001, 0.12);
+    let next = speed + (distance as f32 / secs - speed) * (1. - (-secs / 0.045).exp());
+    next.clamp(-6000. * scale, 6000. * scale)
 }
 
 const LONG: Duration = Duration::from_millis(450);
@@ -195,29 +208,68 @@ impl App {
             }
             return;
         }
-        let Some(f) = self.touch.finger.as_mut().filter(|f| f.id == id) else { return };
+        let Some(f) = self.touch.finger.as_ref().filter(|f| f.id == id) else { return };
+        let mut want = f.want;
+        if matches!(want, Want::Unknown | Want::Still) && far(at, f.from) >= slop {
+            let (dx, dy) = (at.0 - f.from.0, at.1 - f.from.1);
+            let across = dx.abs() * 2 > dy.abs() * 3;
+            let (x, y) = f.from;
+            want = if !across {
+                Want::Scroll
+            } else if self.popup.is_none() && self.hit(x, y).is_some_and(|h| matches!(h.act, Act::Editor(..))) {
+                Want::Select
+            } else if dx > 0
+                && self.popup.is_none()
+                && self.area_msgs.contains(x, y)
+                && (!self.paged() || x > self.px(72.))
+                && self.d.silenced(self.chan).is_none()
+                && !self.system_dm(self.chan)
+            {
+                self.hits
+                    .iter()
+                    .rev()
+                    .find_map(|h| match (&h.act, &h.alt) {
+                        (Act::Row, Some(Act::MsgMenu(id))) if h.r.contains(x, y) => Some(Want::Reply(*id)),
+                        _ => None,
+                    })
+                    .unwrap_or(Want::Swipe)
+            } else {
+                Want::Swipe
+            };
+            if want == Want::Select {
+                let r = self.area_ed;
+                press_text(&mut self.ed, &mut self.fonts.fs, (x - r.x, y - r.y), 1);
+            }
+        }
+        let Some(f) = self.touch.finger.as_mut() else { return };
+        f.want = want;
         let now = Instant::now();
         let was = std::mem::replace(&mut f.at, at);
-        if matches!(f.want, Want::Unknown | Want::Still) && far(at, f.from) >= slop {
-            let (dx, dy) = ((at.0 - f.from.0).abs(), (at.1 - f.from.1).abs());
-            f.want = if dx > dy * 3 / 2 { Want::Swipe } else { Want::Scroll };
-        }
         let (want, from) = (f.want, f.from);
         match want {
             Want::Scroll => {
                 let dy = (at.1 - was.1) as f32;
                 let secs = (now - f.last).as_secs_f32().max(0.001);
-                // One report alone is shaky.
-                f.speed = f.speed * 0.6 + dy / secs * 0.4;
+                f.speed = velocity(f.speed, at.1 - was.1, secs, self.scale);
                 f.last = now;
                 self.scroll_at(dy, from);
             }
             Want::Swipe => {
-                let dx = (at.0 - was.0) as f32;
                 let secs = (now - f.last).as_secs_f32().max(0.001);
-                f.speed = f.speed * 0.6 + dx / secs * 0.4;
+                f.speed = velocity(f.speed, at.0 - was.0, secs, self.scale);
                 f.last = now;
                 self.drag_page(at.0 - from.0);
+            }
+            Want::Select => {
+                let r = self.area_ed;
+                press_text(&mut self.ed, &mut self.fonts.fs, (at.0 - r.x, at.1 - r.y), 0);
+                self.snap(None);
+                self.all();
+            }
+            Want::Reply(_) => self.dirty = self.dirty.union(&self.area_msgs),
+            Want::Lift => {
+                self.pointer(at.0, at.1);
+                self.haul_on();
             }
             Want::Hold => {
                 self.pointer(at.0, at.1);
@@ -227,7 +279,19 @@ impl App {
         }
     }
 
+    pub(crate) fn reply_drag(&self, id: u64) -> i32 {
+        self.touch
+            .finger
+            .as_ref()
+            .filter(|f| f.want == Want::Reply(id))
+            .map_or(0, |f| (f.at.0 - f.from.0).clamp(0, self.px(84.)))
+    }
+
     fn scroll_at(&mut self, dy: f32, at: (i32, i32)) {
+        if self.popup.is_none() && self.touch.filters.contains(at.0, at.1) {
+            self.touch.filter_scroll = (self.touch.filter_scroll - dy).clamp(0., self.touch.filter_max);
+            return self.all();
+        }
         let was = std::mem::replace(&mut self.mouse, at);
         self.wheel(dy);
         self.mouse = was;
@@ -244,8 +308,38 @@ impl App {
         self.touch.other = None;
         match f.want {
             Want::Hold => self.up(),
+            Want::Lift => {
+                if cancelled || !self.haul.moves() {
+                    self.haul_cancel();
+                    if !cancelled {
+                        self.pointer(f.from.0, f.from.1);
+                        self.click(true);
+                    }
+                } else {
+                    self.haul_drop();
+                }
+            }
+            Want::Reply(id) => {
+                self.all();
+                if !cancelled
+                    && f.at.0 - f.from.0 >= self.px(60.)
+                    && self.popup.is_none()
+                    && self.log().msgs.iter().any(|m| m.id == id && !matches!(m.kind, 18 | 21 | 99))
+                {
+                    self.act(Act::Reply(id));
+                    self.touch.typing = true;
+                }
+            }
+            Want::Select if !cancelled => {
+                self.pointer(f.at.0, f.at.1);
+                self.open_text_menu();
+            }
+            Want::Swipe if cancelled => {
+                self.motion.slide = None;
+                self.all();
+            }
             Want::Swipe => {
-                let speed = if f.last.elapsed() < Duration::from_millis(80) && !cancelled { f.speed } else { 0.0 };
+                let speed = if f.last.elapsed() < Duration::from_millis(80) { f.speed } else { 0.0 };
                 self.drop_page(speed);
             }
             _ if cancelled => {}
@@ -254,7 +348,11 @@ impl App {
                 self.key(KeyIn { k: K::Esc, text: String::new(), ctrl: false, shift: false, alt: false });
             }
             Want::Unknown => return self.tap(f.at),
-            Want::Scroll if f.last.elapsed() < Duration::from_millis(60) => self.glide(f.speed, f.from),
+            Want::Scroll
+                if !self.touch.filters.contains(f.from.0, f.from.1) && f.last.elapsed() < Duration::from_millis(60) =>
+            {
+                self.glide(f.speed, f.from)
+            }
             _ => {}
         }
         self.pointer(-1, -1);
@@ -294,12 +392,14 @@ impl App {
         let chan = self.chan;
         self.pointer(at.0, at.1);
         // Sending must not put the keyboard away.
-        let sends = matches!(act, Some(Act::SendIt)) && self.touch.typing;
+        let sends = matches!(act, Some(Act::SendIt | Act::Complete(_) | Act::ReplyMention(_) | Act::Text(..)))
+            && self.touch.typing;
         self.touch.typing = sends || self.on_text() || self.on_line();
         self.down();
         self.up();
         // Looking for something begins with writing.
-        self.touch.typing |= matches!(act, Some(Act::Search)) && self.search.is_some();
+        self.touch.typing |= matches!(act, Some(Act::Search | Act::SearchField)) && self.search.is_some()
+            || matches!(act, Some(Act::Edit(_) | Act::Reply(_))) && self.in_messages();
         // A server brings its last channel along, but its list is what was asked for.
         let server = self.area_rail.contains(at.0, at.1);
         let opened = matches!(act, Some(Act::Open(_)));
@@ -323,6 +423,17 @@ impl App {
         f.want = Want::Done;
         let at = f.at;
         self.pointer(at.0, at.1);
+        #[cfg(target_os = "android")]
+        if self.on_line() || self.hit(at.0, at.1).is_some_and(|h| h.alt.is_some()) {
+            crate::os::haptic();
+        }
+        // Hold and release for the menu, or keep holding to move the row.
+        if self.haul.spots.iter().any(|s| s.own && s.seen.contains(at.0, at.1)) && self.haul_pick() {
+            if let Some(f) = &mut self.touch.finger {
+                f.want = Want::Lift;
+            }
+            return;
+        }
         self.click(true);
         self.pointer(-1, -1);
     }
@@ -331,11 +442,21 @@ impl App {
     pub fn step_back(&mut self) -> bool {
         self.touch.typing = false;
         let esc = KeyIn { k: K::Esc, text: String::new(), ctrl: false, shift: false, alt: false };
-        if self.popup.is_some() || self.search.is_some() {
+        if self.popup.is_some()
+            || self.search.is_some()
+            || self.comp.is_some()
+            || self.sel.is_some()
+            || self.reply.is_some()
+            || self.editing.is_some()
+            || matches!(self.screen, Screen::Server { .. })
+        {
             self.key(esc);
             return true;
         }
-        if self.screen != Screen::Main || !self.paged() {
+        if self.mod_escape() {
+            return true;
+        }
+        if self.screen != Screen::Main || !self.paged() && self.touch.page != Page::People {
             return false;
         }
         match self.touch.page {
@@ -426,6 +547,13 @@ fn holds(a: &Act) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flicks_do_not_depend_on_the_rate_of_input() {
+        let run = |n: i32| (0..n).fold(0., |v, _| velocity(v, 240 / n, 0.24 / n as f32, 1.));
+        assert!((run(12) - run(24)).abs() < 1.);
+        assert_eq!(velocity(0., 1000, 0., 2.), 12000.);
+    }
 
     #[test]
     fn a_change_is_found_between_two_texts() {

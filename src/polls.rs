@@ -1638,7 +1638,7 @@ impl App {
     fn chips(&mut self, cv: &mut Canvas, view: Rect, y: i32, items: &[(&str, bool, PollAct)]) -> i32 {
         let t = self.theme.clone();
         let c = &t.colors;
-        let (h, gap) = (self.px(28.0), self.px(4.0));
+        let (h, gap) = (self.target_height(28.0), self.px(4.0));
         let (mut x, mut y) = (view.x, y);
         for (s, on, act) in items {
             let w = self.tw(s, Face::Ui) + self.px(20.0);
@@ -1678,7 +1678,7 @@ impl App {
         let title = if d.picking.is_some() { "Choose an emoji" } else { "Create a poll" };
         self.txt(cv, title, r.x + pad, r.y + pad + self.px(10.0), inner, Face::Name, c.bright);
         let top = r.y + pad + head;
-        let foot = self.px(34.0);
+        let foot = self.target_height(34.0);
 
         if d.picking.is_some() {
             self.field(cv, Rect::new(r.x + pad, top, inner, self.px(34.0)), &d.q, "Search emoji");
@@ -1713,7 +1713,7 @@ impl App {
         let size = t.fonts.size * self.scale;
         let lh = (size * 1.45).round() as i32;
         let inset = self.px(7.0);
-        let side = self.px(34.0);
+        let side = self.target_height(34.0);
         let mut focus = (0, 0);
         for i in 0..d.fields.len() {
             let text = typed(&d.fields[i]);
@@ -1781,7 +1781,12 @@ impl App {
         }
         if d.emoji.len() < ANSWERS {
             let s = "Add an answer";
-            let br = Rect::new(view.x + side + self.px(4.0), y, self.tw(s, Face::Ui) + self.px(24.0), self.px(28.0));
+            let br = Rect::new(
+                view.x + side + self.px(4.0),
+                y,
+                self.tw(s, Face::Ui) + self.px(24.0),
+                self.target_height(28.0),
+            );
             self.button(cv, br, s, Act::Poll(PollAct::Add), false);
             y += br.h + self.px(6.0);
         }

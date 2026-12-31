@@ -402,6 +402,7 @@ impl Data {
 impl App {
     /// Renews what is offered after the text of the search changed.
     pub fn offer(&mut self) {
+        self.touch.filter_scroll = 0.;
         let (guild, chan) = (self.guild_of(self.chan), self.chan);
         let recent = Recent { people: self.talkers(), channels: self.opened_last() };
         let Some(s) = &self.search else { return };
@@ -521,7 +522,7 @@ impl App {
         let t = self.theme.clone();
         let c = &t.colors;
         let (p, gap, guild) = (self.px(4.0), self.px(8.0), self.guild_of(self.chan));
-        let (line, tall) = (self.px(28.0), self.px(36.0));
+        let (line, tall) = (self.target_height(28.0), self.target_height(36.0));
         let height = |o: &Offer| if o.who.is_some() { tall } else { line };
         // The people have a title above them.
         let first = offers.iter().position(|o| o.who.is_some());
@@ -538,11 +539,21 @@ impl App {
             h += height(&offers[end]);
             end += 1;
         }
+        if self.touch.on {
+            self.touch.filter_max = offers.len().saturating_sub(end - start) as f32 * line as f32;
+            self.touch.filter_scroll = self.touch.filter_scroll.min(self.touch.filter_max);
+            let count = end - start;
+            start = (self.touch.filter_scroll / line as f32).round() as usize;
+            end = start + count;
+        }
         let title = first.map(|f| f.max(start)).filter(|f| *f < end && offers[*f].who.is_some());
         h += if title.is_some() { line } else { 0 };
         let r = Rect::new(under.x, under.bottom() + p, under.w, h + 2 * p);
         self.panel(cv, r);
         let mut y = r.y + p;
+        if self.touch.on {
+            self.touch.filters = r;
+        }
         for (i, o) in offers.into_iter().enumerate().take(end).skip(start) {
             if title == Some(i) {
                 let s = self.px(14.0);

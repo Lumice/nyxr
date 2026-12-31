@@ -248,13 +248,13 @@ impl App {
     }
 
     /// How tall text is once it is broken into lines.
-    fn para_h(&mut self, s: &str, w: i32, f: Face) -> i32 {
+    pub(super) fn para_h(&mut self, s: &str, w: i32, f: Face) -> i32 {
         self.wrap(s, w, f).len() as i32 * self.line_height(f)
     }
 
     /// Text in several lines from `y` on. Returns where it ends.
     #[allow(clippy::too_many_arguments)]
-    fn para(&mut self, cv: &mut Canvas, s: &str, x: i32, y: i32, w: i32, f: Face, col: Color) -> i32 {
+    pub(super) fn para(&mut self, cv: &mut Canvas, s: &str, x: i32, y: i32, w: i32, f: Face, col: Color) -> i32 {
         let lh = self.line_height(f);
         let lines = self.wrap(s, w, f);
         for (i, l) in lines.iter().enumerate() {
@@ -291,9 +291,15 @@ impl App {
         self.strip = Rect::default();
         let (w, h) = (self.px(1100.0).min(self.size.0 - 2 * pad), self.px(840.0).min(self.size.1 - 2 * pad));
         let r = Rect::new((self.size.0 - w) / 2, (self.size.1 - h) / 2, w, h);
-        self.panel(cv, r);
+        let r = if self.paged() {
+            self.full_panel(cv)
+        } else {
+            self.panel(cv, r);
+            r
+        };
         let wide = self.size.0 >= self.px(720.0);
-        let close = Rect::new(r.right() - pad - self.px(28.0), r.y + self.px(12.0), self.px(28.0), self.px(28.0));
+        let side_button = self.target_height(28.);
+        let close = Rect::new(r.right() - pad - side_button, r.y + self.px(12.0), side_button, side_button);
         let mut x = r.x + pad;
         desk.side_at = Rect::default();
         if wide {
@@ -310,6 +316,7 @@ impl App {
         let mut y = r.y + self.px(12.0);
         let right = r.right() - if wide { self.px(28.0) } else { pad };
         let mut room = close.x - pad - x;
+        let mut heading = sheet.title.as_str();
         if !wide {
             // The list is a menu here.
             let mut items: Vec<(String, Act)> = Vec::new();
@@ -327,21 +334,24 @@ impl App {
                     Entry::Find { .. } => {}
                 }
             }
+            if self.touch.on && now == sheet.title {
+                heading = title;
+            }
             let act = Act::More(items);
             let bw = self.framed_width(&now, &act).min(room / 2);
             let ink = self.ink();
-            self.framed(cv, Rect::new(close.x - pad - bw, y, bw, self.px(28.0)), None, &now, act, ink);
+            self.framed(cv, Rect::new(close.x - pad - bw, y, bw, side_button), None, &now, act, ink);
             room -= bw + pad;
         }
-        let cy = y + self.px(14.0);
+        let cy = y + side_button / 2;
         let mut tx = x;
         if let Some(dot) = sheet.dot {
             let d = self.px(12.0);
             cv.rrect(Rect::new(tx, cy - d / 2, d, d), d / 2, dot);
             tx += d + self.px(8.0);
         }
-        self.txt(cv, &sheet.title, tx, cy, room - (tx - x), Face::Name, c.bright);
-        y += self.px(34.0);
+        self.txt(cv, heading, tx, cy, room - (tx - x), Face::Name, c.bright);
+        y += if self.touch.on { side_button + self.px(6.) } else { self.px(34.) };
         if !sheet.about.is_empty() && r.h > self.px(400.0) {
             y = self.para(cv, &sheet.about, x, y - self.px(3.0), right - x, Face::Small, c.muted) + self.px(10.0);
         }
@@ -539,12 +549,16 @@ impl App {
             Item::Gap(n) => self.px(*n),
             Item::Field { label: l, help, bad, .. } => {
                 let bad = if bad.is_empty() { 0 } else { self.px(20.0) };
-                label(self, l, help) + self.px(36.0) + bad + gap
+                label(self, l, help) + self.target_height(36.0) + bad + gap
             }
             Item::Area { label: l, help, .. } => label(self, l, help) + self.px(96.0) + gap,
-            Item::Switch { help, why, .. } => {
+            Item::Switch { text, help, why, .. } => {
                 let room = self.beside(w, 64.0);
-                let mut h = self.px(38.0);
+                let mut h = if self.touch.on {
+                    (self.para_h(text, room, Face::Ui) + self.px(18.)).max(self.px(44.))
+                } else {
+                    self.px(38.)
+                };
                 for s in [&*help, &*why].into_iter().filter(|s| !s.is_empty()) {
                     h += self.para_h(s, room, Face::Small);
                 }
@@ -568,9 +582,13 @@ impl App {
                 let (pw, ph) = (self.px(size.0).min(w), self.px(size.1));
                 if w - pw < self.px(200.0) {
                     // The words stand below it.
-                    return ph + self.px(66.0) + self.para_h(help, w, Face::Small) + 2 * gap;
+                    return ph
+                        + self.px(if self.touch.on { 80. } else { 66. })
+                        + self.para_h(help, w, Face::Small)
+                        + 2 * gap;
                 }
-                let text = self.px(62.0) + self.para_h(help, w - pw - self.px(20.0), Face::Small);
+                let text = self.px(if self.touch.on { 76. } else { 62. })
+                    + self.para_h(help, w - pw - self.px(20.0), Face::Small);
                 ph.max(text) + 2 * gap
             }
             Item::Colours(v) => {
@@ -579,8 +597,9 @@ impl App {
                 rows.max(1) * each + gap
             }
             Item::Buttons(v) => {
-                let rows = self.button_places(v, w).last().map_or(1, |r| r.y / self.px(38.0) + 1);
-                rows * self.px(38.0) + self.px(6.0)
+                let step = self.px(if self.touch.on { 50. } else { 38. });
+                let rows = self.button_places(v, w).last().map_or(1, |r| r.y / step + 1);
+                rows * step + self.px(6.0)
             }
             Item::Tabs(_) => self.px(46.0),
             Item::Rule { help, note, .. } => {
@@ -603,9 +622,9 @@ impl App {
         for (s, act, _) in v {
             let bw = self.framed_width(s, act).min(w);
             if x > 0 && x + bw > w {
-                (x, y) = (0, y + self.px(38.0));
+                (x, y) = (0, y + self.px(if self.touch.on { 50. } else { 38. }));
             }
-            out.push(Rect::new(x, y, bw, self.px(32.0)));
+            out.push(Rect::new(x, y, bw, self.target_height(32.0)));
             x += bw + self.px(8.0);
         }
         out
@@ -722,7 +741,7 @@ impl App {
             }
             Item::Field { label, help, q, hint, lead, focus, act, most, bad } => {
                 let y = self.label_view(cv, r, &label, &help, (units(&q), most));
-                let mut f = Rect::new(r.x, y, r.w, self.px(36.0));
+                let mut f = Rect::new(r.x, y, r.w, self.target_height(36.0));
                 if !lead.is_empty() {
                     let w = (self.tw(&lead, Face::Ui) + self.px(10.0)).min(f.w / 2);
                     self.txt(cv, &lead, f.x, f.y + f.h / 2, w, Face::Ui, c.muted);
@@ -771,8 +790,13 @@ impl App {
                     cv.rrect(wide, rad, c.hover);
                 }
                 let cy = r.y + self.px(19.0);
-                self.txt(cv, &text, r.x, cy, room, Face::Ui, if live { c.bright } else { c.muted });
-                let mut y = r.y + self.px(33.0);
+                let col = if live { c.bright } else { c.muted };
+                let mut y = if self.touch.on {
+                    self.para(cv, &text, r.x, r.y + self.px(9.), room, Face::Ui, col) + self.px(4.)
+                } else {
+                    self.txt(cv, &text, r.x, cy, room, Face::Ui, col);
+                    r.y + self.px(33.)
+                };
                 if !help.is_empty() {
                     y = self.para(cv, &help, r.x, y, room, Face::Small, c.muted);
                 }
@@ -825,7 +849,8 @@ impl App {
                 self.txt(cv, &text, r.x, cy, room, Face::Ui, if act.is_some() { c.bright } else { c.muted });
                 self.para(cv, &help, r.x, r.y + self.px(33.0), room, Face::Small, c.muted);
                 let w = self.px(220.0).min(r.w - room);
-                let b = Rect::new(r.right() - w, r.y + (r.h - self.px(32.0)) / 2, w, self.px(32.0));
+                let h = self.target_height(32.);
+                let b = Rect::new(r.right() - w, r.y + (r.h - h) / 2, w, h);
                 let live = act.is_some();
                 let hot = live && self.hot(&b.intersect(&view));
                 cv.boxed(b, rad, one, if hot { c.muted } else { ink.edge }, if live { c.input } else { c.bg });
@@ -877,7 +902,7 @@ impl App {
                 let mut bx = x;
                 for (s, act) in acts {
                     let w = self.framed_width(&s, &act);
-                    self.framed(cv, Rect::new(bx, y, w, self.px(30.0)), Some(&view), &s, act, ink);
+                    self.framed(cv, Rect::new(bx, y, w, self.target_height(30.0)), Some(&view), &s, act, ink);
                     bx += w + self.px(8.0);
                 }
             }

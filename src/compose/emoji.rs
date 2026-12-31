@@ -20,7 +20,7 @@ impl App {
     pub(crate) fn tones(&mut self, cv: &mut Canvas, area: Rect, note: &mut String) -> i32 {
         let c = self.theme.colors.clone();
         let names = ["Default", "Light", "Medium light", "Medium", "Medium dark", "Dark"];
-        let cell = self.px(32.0).min(area.w / 6);
+        let cell = self.px(if self.touch.on { 44. } else { 32. }).min(area.w / 6);
         let x = area.right() - 6 * cell;
         let mut show = self.d.prefs.tone;
         for (i, mark) in crate::prefs::TONES.iter().enumerate() {

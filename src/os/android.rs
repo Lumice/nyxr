@@ -14,6 +14,9 @@ use std::sync::{Mutex, OnceLock};
 use winit::platform::android::activity::AndroidApp;
 use zeroize::Zeroizing;
 
+mod look;
+pub use look::*;
+
 pub const NAME: &str = "Android";
 
 static APP: OnceLock<AndroidApp> = OnceLock::new();
@@ -30,6 +33,8 @@ pub enum Told {
     Field(Zeroizing<String>, usize, usize, i32),
     /// The key of the keyboard that sends.
     Enter,
+    Frame,
+    Edges(i32, i32, f32),
 }
 
 /// What Java is asked for, by the numbers it knows.
@@ -44,6 +49,9 @@ enum Ask {
     Leave = 7,
     Say = 8,
     System = 9,
+    Frame = 60,
+    Haptic = 61,
+    Select = 62,
 }
 
 #[no_mangle]
@@ -178,8 +186,8 @@ pub fn field(text: &str, at: usize, from: usize, count: i32) {
 // ---- the program ----
 
 /// How the bars of the system look over ours.
-pub fn bars(dark: bool) {
-    ask(Ask::Bars, &[], dark as i32, 0, 0);
+pub fn bars(top: bool, foot: bool) {
+    ask(Ask::Bars, &[], top as i32, foot as i32, 0);
 }
 
 /// Back to where the person came from. nyxr stays.

@@ -190,7 +190,7 @@ impl App {
         let Some(comp) = self.comp.take() else { return };
         let t = self.theme.clone();
         let c = &t.colors;
-        let (rh, p, gap) = (self.px(40.0), self.px(4.0), self.px(8.0));
+        let (rh, p, gap) = (self.px(if self.touch.on { 48. } else { 40. }), self.px(4.0), self.px(8.0));
         let (head, rule) = (self.px(30.0), self.px(9.0));
         let person = |i: &Item| matches!(i.means, Some(Means::User(_)));
         // Where each line is, below a title for the people and a rule between both kinds.

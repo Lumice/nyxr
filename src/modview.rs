@@ -545,8 +545,9 @@ impl App {
                     if matches!(d, Do::Key) {
                         self.mod_focus();
                     }
-                    if self.size.0
-                        < self.px(self.metrics().rail + self.cfg.lists[0] as f32 + 340.0) + self.px(WIDTHS.0 as f32)
+                    if !self.touch.on
+                        && self.size.0
+                            < self.px(self.metrics().rail + self.cfg.lists[0] as f32 + 340.0) + self.px(WIDTHS.0 as f32)
                     {
                         self.say("The mod view needs a wider window.");
                     }

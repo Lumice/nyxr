@@ -5,6 +5,12 @@
 - A first version for Android, to try: sign in, read, write, react and look around, laid out
   for a phone. Swipe between channels, chat and members. Calls, notifications and sending
   files are not in it yet.
+  - Swipe a message to the right to reply, or swipe from the left edge to see channels.
+    Hold a message and choose "Select text" to copy part of it. Drag across a draft
+    to select, cut or copy words.
+  - Larger buttons, settings that wrap and a Mod view that fits on a phone. Turning the
+    phone sideways keeps the send button and makes room for the lists beside the chat.
+  - The phone's text size, light and dark bars, and an icon for themed home screens.
 - "Roles" in the menu on a person also shows for people whose highest role is not below yours.
   You can give and take every role below your own highest one, as in Fluxer.
 - A profile no longer stays on "Checking status…" now and then for someone who is offline.

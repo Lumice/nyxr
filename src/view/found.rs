@@ -265,7 +265,14 @@ impl App {
         // A thread begins with the message it was started from.
         let first = m.referenced_message.as_ref().filter(|_| m.kind == 21);
         let (runs, act) = if blocked {
-            (plain("A message from someone you blocked. Click to read it."), Some(Act::Spoiler(m.id)))
+            (
+                plain(if self.touch.on {
+                    "Blocked message. Tap to read."
+                } else {
+                    "A message from someone you blocked. Click to read it."
+                }),
+                Some(Act::Spoiler(m.id)),
+            )
         } else if first.is_none() && crate::polls::brief(m).is_none() && system::is(m.kind) {
             (system::line(m, &self.d, guild), None)
         } else {
