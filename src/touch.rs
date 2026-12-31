@@ -470,6 +470,9 @@ impl App {
             self.key(esc);
             return true;
         }
+        if self.watch_size(false) {
+            return true;
+        }
         if self.mod_escape() {
             return true;
         }

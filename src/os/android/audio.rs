@@ -29,7 +29,7 @@ pub fn route() -> Option<String> {
 }
 
 pub fn select(id: &str) {
-    ask(Ask::Select, &[], id.parse().unwrap_or_default(), 0, 0);
+    ask(Ask::Route, &[], id.parse().unwrap_or_default(), 0, 0);
 }
 
 pub fn devices() -> Vec<crate::calls::Device> {
