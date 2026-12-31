@@ -152,6 +152,9 @@ impl App {
                 {
                     return;
                 }
+                if !crate::os::microphone(0) {
+                    return;
+                }
                 self.stop_audio();
                 let choice = self.choice(0);
                 let seconds = self.max_recording.min(1200);

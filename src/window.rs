@@ -260,6 +260,9 @@ impl Win {
             }
             Told::Call(id, what) => self.calls.action(&mut self.app, id, what),
             Told::Routes => self.app.find_devices(),
+            Told::Microphone(0, yes) => {
+                self.app.say(if yes { "Tap the microphone to record." } else { "Allow microphone access to record." })
+            }
             Told::Microphone(no, yes) => self.app.mic_answer(no, yes),
             Told::Incoming(id, keyboard) => self.app.incoming(id, keyboard),
             Told::Share(got) => self.app.touch.share = Some(got),

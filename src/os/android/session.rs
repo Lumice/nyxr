@@ -201,6 +201,9 @@ fn run(mut w: Win, rx: mpsc::Receiver<Event>) {
                     if on {
                         a.all();
                     } else {
+                        if a.recorder.is_some() {
+                            a.record_click(crate::audio::Record::Stop);
+                        }
                         a.focus(false);
                         a.save_drafts();
                     }
