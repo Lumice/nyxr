@@ -89,6 +89,43 @@ const FLUXER: Metrics = Metrics {
     tool_gap: 8.,
 };
 
+/// For fingers, which need about 44 points to hit something.
+const PHONE: Metrics = Metrics {
+    rail: 68.,
+    server: 48.,
+    pitch: 58.,
+    header: 56.,
+    channel: 44.,
+    category: 40.,
+    voice: 44.,
+    icon: 20.,
+    step: 30.,
+    user: 60.,
+    call: 90.,
+    member: 54.,
+    picture: 36.,
+    reaction: 34.,
+    button: 44.,
+    composer: 48.,
+    ..NYXR
+};
+
+const PHONE_FLUXER: Metrics = Metrics {
+    rail: 72.,
+    server: 48.,
+    pitch: 58.,
+    channel: 44.,
+    category: 44.,
+    voice: 44.,
+    user: 62.,
+    member: 54.,
+    picture: 36.,
+    reaction: 34.,
+    button: 44.,
+    composer: 52.,
+    ..FLUXER
+};
+
 impl Layout {
     pub(crate) fn metrics(self) -> &'static Metrics {
         match self {
@@ -100,7 +137,11 @@ impl Layout {
 
 impl App {
     pub(crate) fn metrics(&self) -> &'static Metrics {
-        self.cfg.layout.metrics()
+        match (self.paged(), self.cfg.layout) {
+            (false, l) => l.metrics(),
+            (_, Layout::Nyxr) => &PHONE,
+            (_, Layout::Fluxer) => &PHONE_FLUXER,
+        }
     }
 
     pub(crate) fn fluxer(&self) -> bool {

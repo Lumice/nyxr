@@ -6,9 +6,9 @@ pub const SYSTEM_SOUND: bool = cfg!(target_os = "macos");
 
 mod awake;
 mod badge;
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 mod bus;
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 mod inline;
 pub mod instance;
 #[cfg(windows)]
@@ -23,12 +23,17 @@ mod unix;
 #[cfg(unix)]
 pub use unix::*;
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 mod linux;
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 mod pulse;
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 pub use {linux::*, pulse::Sound};
+
+#[cfg(target_os = "android")]
+mod android;
+#[cfg(target_os = "android")]
+pub use android::*;
 
 #[cfg(target_os = "macos")]
 mod coreaudio;

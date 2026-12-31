@@ -30,7 +30,7 @@ enum Action {
 }
 
 fn write(action: Action) -> io::Result<()> {
-    if cfg!(test) {
+    if cfg!(any(test, target_os = "android")) {
         return Err(io::ErrorKind::Unsupported.into());
     }
     #[cfg(unix)]

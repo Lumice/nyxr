@@ -371,7 +371,9 @@ pub fn stand_ins(db: &mut cosmic_text::fontdb::Database) {
         named.filter(|f| db.with_face_data(f.id, blank) == Some(true)).map(|f| f.id).collect()
     };
     let bad = blanks(db, &[EMOJI_FONT]);
-    if bad.is_empty() {
+    // Without any other they are drawn by `colr`, which is slower.
+    let others = db.faces().any(|f| f.families.iter().any(|x| OTHERS.contains(&x.0.as_str())));
+    if bad.is_empty() || !others {
         return;
     }
     for id in bad.into_iter().chain(blanks(db, &OTHERS)) {

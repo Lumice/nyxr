@@ -2,6 +2,8 @@
 
 // Without this, Windows opens a console next to the window.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// What only `--script` uses.
+#![cfg_attr(target_os = "android", allow(dead_code))]
 
 mod accounts;
 mod admin;
@@ -17,6 +19,7 @@ mod beside;
 mod bookmarks;
 mod calls;
 mod canvas;
+mod colr;
 mod compose;
 mod counts;
 mod denoise;
@@ -94,6 +97,7 @@ mod theme;
 mod threads;
 mod tint;
 mod tips;
+mod touch;
 mod trace;
 mod trouble;
 mod undo;
@@ -172,6 +176,7 @@ pub fn pick_files(tx: Tx, many: bool, to: Option<attach::Picked>) {
     });
 }
 
+#[cfg(not(target_os = "android"))]
 fn main() {
     os::start();
     // ring needs far less memory than the default provider.

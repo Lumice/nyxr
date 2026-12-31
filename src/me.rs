@@ -871,7 +871,7 @@ impl App {
         let words: Vec<_> = q.split_whitespace().collect();
         let has = |s: &str| words.iter().all(|w| s.contains(w));
         let mut v = Vec::new();
-        for (name, page) in PAGES.into_iter().filter(|_| !words.is_empty()) {
+        for (name, page) in PAGES.into_iter().filter(|p| !words.is_empty() && self.has_page(p.1)) {
             let n = v.len();
             let (mut group, mut told) = (String::new(), None);
             for l in self.listing(page, "").2 {
@@ -907,6 +907,11 @@ impl App {
 
     // ---- drawing ----
 
+    /// A phone has neither keys to choose nor a tray.
+    pub(crate) fn has_page(&self, p: Page) -> bool {
+        !self.touch.on || !matches!(p, Page::Keys | Page::Desktop)
+    }
+
     pub fn settings_view(&mut self, cv: &mut Canvas, page: Page, scroll: f32, q: &str) -> f32 {
         let on = |p| {
             p == page
@@ -914,7 +919,7 @@ impl App {
                 || p == Page::Account && matches!(page, Page::Apps | Page::Connections)
         };
         let mut tabs = vec![("Find a setting", Act::Settings(Page::Find), page == Page::Find)];
-        for &(s, p) in &PAGES {
+        for &(s, p) in PAGES.iter().filter(|p| self.has_page(p.1)) {
             match p {
                 Page::Profile => tabs.push(("You", Act::Block, false)),
                 Page::Look => tabs.push(("App", Act::Block, false)),

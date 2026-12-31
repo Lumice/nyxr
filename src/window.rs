@@ -74,6 +74,8 @@ struct Win {
     scheme: Option<crate::os::Wake>,
     cursor: CursorIcon,
     down: bool,
+    #[cfg(target_os = "android")]
+    phone: Phone,
     /// The left button counts as the right one until it is let go: Ctrl+click on a Mac.
     other: bool,
     /// Ctrl+wheel travel that has not become a zoom step yet.
@@ -85,8 +87,24 @@ struct Win {
     dnd: Option<crate::dnd::Dnd>,
 }
 
+/// What Android was told last.
+#[cfg(target_os = "android")]
+#[derive(Default)]
+struct Phone {
+    typing: bool,
+    /// The keyboard is on the screen.
+    shown: bool,
+    text: bool,
+    /// The keyboard's last change.
+    count: i32,
+    dark: Option<bool>,
+}
+
 pub fn run(link: String, login: bool) {
-    let Ok(el) = EventLoop::<Ev>::with_user_event().build() else {
+    let mut builder = EventLoop::<Ev>::with_user_event();
+    #[cfg(target_os = "android")]
+    winit::platform::android::EventLoopBuilderExtAndroid::with_android_app(&mut builder, crate::os::app());
+    let Ok(el) = builder.build() else {
         crate::os::complain("No display to open a window on.");
         std::process::exit(1);
     };
@@ -103,8 +121,11 @@ pub fn run(link: String, login: bool) {
     let wait_tray = (login && cfg.autostart && cfg.tray && cfg.start_hidden)
         .then(|| Instant::now() + std::time::Duration::from_secs(3));
     crate::os::hear_clicks(tx.clone());
+    #[cfg(target_os = "android")]
+    crate::os::listen(tx.clone());
     let mut app = App::startup(cfg, tx);
     app.ask_motion();
+    app.touch.on = cfg!(target_os = "android");
     app.updates = crate::updates::Updates::start(app.cfg.auto_update);
     let mut w = Win {
         app,
@@ -130,6 +151,8 @@ pub fn run(link: String, login: bool) {
         scheme: None,
         cursor: CursorIcon::Default,
         down: false,
+        #[cfg(target_os = "android")]
+        phone: Phone::default(),
         other: false,
         turn: 0.0,
         dropped: Vec::new(),
@@ -151,6 +174,51 @@ fn listen_for_drops(el: &ActiveEventLoop, win: &Window, tx: crate::net::Tx) -> O
 }
 
 impl Win {
+    /// Keeps the keyboard on the screen and the bars of the system up to date.
+    #[cfg(target_os = "android")]
+    fn settle_phone(&mut self) {
+        let (a, p) = (&mut self.app, &mut self.phone);
+        let dark = a.theme.dark();
+        if p.dark.replace(dark) != Some(dark) {
+            crate::os::bars(dark);
+        }
+        let now = if a.touch.typing { a.in_field() } else { None };
+        let text = now.is_some();
+        if a.touch.typing && (!p.typing || text != p.text) || !a.touch.typing && p.typing {
+            crate::os::keyboard(a.touch.typing, text, a.in_messages());
+            (p.typing, p.text) = (a.touch.typing, text);
+            a.touch.known = Default::default();
+        }
+        if let Some(now) = now.filter(|now| *now != a.touch.known) {
+            crate::os::field(&now.0, now.1, now.2, p.count);
+            a.touch.known = now;
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    fn told(&mut self, t: crate::os::Told) {
+        use crate::os::Told;
+        match t {
+            Told::Covers(top, foot, keys) => {
+                self.app.covered(top, foot);
+                // The person put it away.
+                if std::mem::replace(&mut self.phone.shown, keys) && !keys {
+                    (self.app.touch.typing, self.phone.typing) = (false, false);
+                }
+            }
+            Told::Field(s, at, from, count) => {
+                self.phone.count = count;
+                self.app.rewrite(s.to_string(), at, from);
+            }
+            Told::Enter => {
+                // Messages have a button to send them with, so there it begins a new line.
+                let shift = self.app.in_messages();
+                let e = KeyIn { k: K::Enter, text: String::new(), ctrl: false, shift, alt: false };
+                self.app.key(e);
+            }
+        }
+    }
+
     fn hide(&mut self) {
         self.hidden = true;
         self.app.close_verification();
@@ -250,6 +318,8 @@ impl Win {
         self.app.beside_sync();
         self.app.settled();
         self.settle_pop(el);
+        #[cfg(target_os = "android")]
+        self.settle_phone();
         let (t, count) = self.app.title();
         let voice = &self.app.voice;
         let state = self.app.cfg.tray.then(|| State {
@@ -326,7 +396,7 @@ impl ApplicationHandler<Ev> for Win {
         #[cfg(not(windows))]
         let attrs = crate::os::dress(attrs);
         let win = Rc::new(el.create_window(attrs).expect("could not open a window"));
-        win.set_ime_allowed(true);
+        win.set_ime_allowed(cfg!(not(target_os = "android")));
         #[cfg(target_os = "macos")]
         {
             self.menu = crate::os::mac_menu::install(self.app.net.desktop.clone());
@@ -345,8 +415,20 @@ impl ApplicationHandler<Ev> for Win {
             self.app.motion.paced = matches!(win.window_handle().map(|h| h.as_raw()), Ok(RawWindowHandle::Wayland(_)));
         }
         self.app.motion.refresh(win.current_monitor().and_then(|m| m.refresh_rate_millihertz()));
+        self.app.video_hidden(false);
         self.win = Some((win, surf));
         self.settle(el);
+    }
+
+    /// Android takes the window away while something else is in front.
+    fn suspended(&mut self, _: &ActiveEventLoop) {
+        self.app.focus(false);
+        self.app.video_hidden(true);
+        self.app.save_drafts();
+        self.win = None;
+        self.title.clear();
+        self.dark = None;
+        self.last = Rect::default();
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
@@ -379,6 +461,8 @@ impl ApplicationHandler<Ev> for Win {
         let e = match e {
             Ev::From(scope, event) if scope.strong_count() != 0 => *event,
             Ev::From(..) => return,
+            #[cfg(target_os = "android")]
+            Ev::Android(t) => return self.told(t),
             e => e,
         };
         match &e {
@@ -526,6 +610,23 @@ impl ApplicationHandler<Ev> for Win {
                     if let Some((w, _)) = &self.win {
                         w.set_cursor(icon);
                     }
+                }
+            }
+            WindowEvent::Touch(t) => {
+                let (x, y) = (t.location.x as i32, t.location.y as i32);
+                let tab = t.phase == winit::event::TouchPhase::Started && a.band_point(x, y).is_some();
+                if tab {
+                    a.band_click(true, true);
+                    a.band_click(true, false);
+                    a.band_point(-1, -1);
+                } else {
+                    a.finger(t.phase, t.id, (x, y - a.band.h));
+                }
+            }
+            #[cfg(target_os = "android")]
+            WindowEvent::KeyboardInput { event, .. } if event.logical_key == Key::Named(NamedKey::BrowserBack) => {
+                if event.state == ElementState::Pressed && !event.repeat && !a.step_back() {
+                    crate::os::leave();
                 }
             }
             WindowEvent::CursorLeft { .. } => {

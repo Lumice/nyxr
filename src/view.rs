@@ -19,6 +19,7 @@ use crate::net::At;
 use crate::system::{self, Tap};
 use crate::text::{self, Kind, Look, Run, Span, TextBlock};
 use crate::theme::{Rule, Theme};
+use crate::touch::Page;
 use cosmic_text::{Cursor, Edit, Editor};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -36,6 +37,7 @@ mod inbox;
 mod long;
 pub(crate) mod menu;
 mod metrics;
+pub(crate) mod phone;
 mod profile;
 pub mod server;
 pub use metrics::Layout;
@@ -659,7 +661,13 @@ impl App {
                 self.centre(cv, &s, Rect::new(0, 0, w, h), Face::Ui, t.colors.muted);
             }
             Screen::Main => {
-                self.main_view(cv);
+                match self.motion.slide.take() {
+                    Some(mut s) => {
+                        self.slide_view(cv, &mut s);
+                        self.motion.slide = Some(s);
+                    }
+                    None => self.main_view(cv),
+                }
                 self.movie_over(cv);
                 self.watch_over(cv);
             }
@@ -832,9 +840,14 @@ impl App {
             self.watch_view(cv, Rect::new(0, 0, w, h));
             return;
         }
-        let rail = self.px(self.metrics().rail).min(w);
+        let page = self.paged().then_some(self.touch.page);
+        let rail = if matches!(page, None | Some(Page::Lists)) { self.px(self.metrics().rail).min(w) } else { 0 };
         // Narrow windows give the space to the conversation.
-        let side = if w < self.px(640.0) { 0 } else { self.px(self.cfg.lists[0] as f32).min(w / 3) };
+        let side = match page {
+            Some(Page::Lists) => w - rail,
+            _ if w < self.px(640.0) => 0,
+            _ => self.px(self.cfg.lists[0] as f32).min(w / 3),
+        };
         let side_area = Rect::new(rail, 0, side, h);
         let rail_h = if side > 0 && self.fluxer() {
             let rail_h = self.footer(side_area).0.y.max(0);
@@ -843,7 +856,11 @@ impl App {
         } else {
             h
         };
-        self.rail_view(cv, Rect::new(0, 0, rail, rail_h));
+        if rail > 0 {
+            self.rail_view(cv, Rect::new(0, 0, rail, rail_h));
+        } else {
+            self.area_rail = Rect::default();
+        }
         if side > 0 {
             self.side_view(cv, side_area);
         } else {
@@ -862,7 +879,7 @@ impl App {
         let ch = self.d.channels.get(&self.chan);
         let many = ch.is_some_and(|c| c.guild_id != 0 || c.kind == 3);
         let mods = self.mod_open();
-        let list = self.search.is_none() && self.cfg.people && many && !mods;
+        let list = self.search.is_none() && (self.cfg.people || page == Some(Page::People)) && many && !mods;
         let mut right = match (self.search.is_some(), list) {
             (true, _) => self.px(340.0),
             _ if mods => self.mod_wide(),
@@ -879,7 +896,11 @@ impl App {
             // After a jump, show the conversation. Search brings the list back in place.
             right = if self.search.as_ref().is_some_and(|s| s.focus) { left } else { 0 };
         }
+        if page == Some(Page::People) && list {
+            right = left;
+        }
         let shared = list && self.fluxer() && self.chan != 0;
+        let shared = shared && page.is_none();
         let top = if shared && right > 0 { (self.px(self.metrics().header) + self.px(1.)).min(h) } else { 0 };
         if right < left {
             let chat = Rect::new(x, 0, left - right, h);
@@ -906,10 +927,15 @@ impl App {
                 self.search_view(cv, area);
             } else if mods {
                 self.mod_view(cv, area);
+            } else if page.is_some() {
+                self.area_right = self.people_head(cv, area);
+                self.people_view(cv, self.area_right);
             } else {
                 self.people_view(cv, area);
             }
-            cv.fill(Rect::new(area.x, area.y, self.px(1.0), area.h), c.border);
+            if page.is_none() {
+                cv.fill(Rect::new(area.x, area.y, self.px(1.0), area.h), c.border);
+            }
             cv.clip = old;
         }
     }
@@ -976,7 +1002,8 @@ impl App {
         let news = self.updates.news.is_some() || self.updates.since.is_some() && !self.updates.seen;
         let inbox = self.cfg.inbox_buttons[0];
         let count = 3 + i32::from(inbox) + i32::from(news) - i32::from(flux);
-        let stride = self.px(30.) + self.px(4.);
+        let low = self.px(if self.paged() { 44. } else { 30. });
+        let stride = low + self.px(4.);
         let short = flux && area.h < count * stride + gap + s + start;
         let foot = (if short { stride } else { count * stride }) + gap;
         let list = Rect::new(area.x, 0, area.w, (area.h - foot).max(0));
@@ -1163,7 +1190,7 @@ impl App {
         self.lay.rail_edges.draw(self, cv, list, true);
         cv.clip = old;
         self.bar_beside(cv, Pane::Servers, list, total, self.rail_scroll);
-        let b = self.px(30.0);
+        let b = low;
         let mut r = Rect::new(area.x + self.px(6.0), area.bottom() - foot + gap / 2, area.w - self.px(13.0), b);
         if short {
             let mut items = vec![("Find".into(), Act::Switcher), ("Look".into(), Act::Settings(crate::me::Page::Look))];
@@ -1249,7 +1276,9 @@ impl App {
         let place = self.place;
         cv.fill(area, c.sidebar);
         let line = self.px(1.0);
-        cv.fill(Rect::new(area.right() - line, 0, line, area.h), c.border);
+        if !self.paged() {
+            cv.fill(Rect::new(area.right() - line, 0, line, area.h), c.border);
+        }
         let m = self.metrics();
         let flux = self.fluxer();
         let hh = self.px(m.header);
@@ -1369,7 +1398,7 @@ impl App {
                 if s == Sign::Group && self.d.dms_disabled {
                     continue;
                 }
-                let (w, h) = (self.sign_w(s), self.px(28.0));
+                let (w, h) = (self.sign_w(s), self.px(m.button));
                 right -= w;
                 self.sign_button(cv, Rect::new(right, (hh - h) / 2, w, h), s, act);
                 if s == Sign::Friends && n > 0 {
@@ -1812,170 +1841,179 @@ impl App {
             }
             _ => {}
         }
-        let gap = self.px(m.tool_gap);
-        let room = end - x - self.px(62.);
-        let mut search_w = 0;
-        if flux {
-            let inbox = (Sign::Inbox, Act::Inbox(crate::inbox::Do::Open), false);
-            let own = self.cfg.inbox_buttons[1];
-            let used: i32 = tools.iter().map(|t| self.sign_w(t.0) + gap).sum();
-            let free = room - used - if own { self.sign_w(inbox.0) + gap } else { 0 };
-            if free >= self.sign_w(Sign::Search) {
-                if self.search.is_none() {
-                    search_w = (free - self.px(96.)).min(self.px(244.));
-                }
+        if self.paged() {
+            if flux {
                 tools.push(search);
-            } else {
-                // In a narrow header keep search ahead of the overflow menu.
-                tools.insert(0, search);
             }
-            if own {
-                tools.push(inbox);
-            }
-        } else if self.cfg.inbox_buttons[1] {
-            let open = matches!(&self.popup, Some(Popup::Inbox(i)) if !i.left);
-            tools.push((Sign::Inbox, Act::Inbox(crate::inbox::Do::Open), open));
-        }
-        self.fit_spaced(&mut tools, room, gap);
-        for (s, act, on) in tools.into_iter().rev() {
-            if s == Sign::Search && search_w >= self.px(124.) {
-                let h = self.px(36.);
-                let r = Rect::new(right - search_w, (hh - h) / 2, search_w, h);
-                cv.rrect(r, self.px(12.), c.sidebar);
-                if self.hot(&r) {
-                    cv.rrect(r, self.px(12.), c.hover);
-                }
-                let mut tx = r.x + self.px(12.);
-                if self.cfg.icons {
-                    self.drawing(cv, Sign::Search, Rect { w: h, ..r }, self.px(16.), c.muted);
-                    tx = r.x + h;
-                }
-                let label = if search_w >= self.px(180.) { "Search messages" } else { "Search" };
-                self.txt(cv, label, tx, hh / 2, r.right() - tx - self.px(8.), Face::Small, c.muted);
-                tool_hits.push(Hit { r, act, alt: None });
-                right = r.x - gap;
-                continue;
-            }
-            let (w, h) = (self.sign_w(s), self.px(m.button));
-            let r = Rect::new(right - w, (hh - h) / 2, w, h);
-            let hot = self.hot(&r);
-            if hot {
-                cv.rrect(r, self.px(t.shape.radius as f32), c.hover);
-            }
-            let col = if on || hot { c.bright } else { c.muted };
-            if flux && self.cfg.icons {
-                self.signs.push((r, Caption::Icon(s)));
-                self.drawing(cv, s, r, self.px(24.), col);
-            } else {
-                self.sign(cv, s, r, Face::Small, col);
-            }
-            tool_hits.push(Hit { r, act, alt: None });
-            right -= w + gap;
-        }
-        right -= self.px(10.0);
-        if let Some(why) = self.offline.clone() {
-            let s = format!("offline: {why}");
-            let w = self.tw(&s, Face::Small).min((right - x - self.px(52.0)).max(0));
-            self.txt(cv, &s, right - w, hh / 2, w, Face::Small, c.danger);
-            right -= w + self.px(12.0);
-        }
-        if let Some(p) = self.d.channels.get(&ch.parent_id).filter(|_| ch.is_thread()) {
-            let (m, s, id, sign) = (p.mark(), p.name.clone(), p.id, self.channel_sign(p));
-            let side = self.px(16.);
-            let step = if sign.is_some() { side + self.px(4.) } else { self.tw(m, Face::Name) };
-            let r = Rect::new(x, 0, (step + self.tw(&s, Face::Name)).min((right - x) / 3), hh);
-            let col = if self.hot(&r) { c.bright } else { c.muted };
-            if let Some(sign) = sign {
-                self.drawing(cv, sign, Rect { w: side, ..r }, side.min(r.w).max(1), col);
-                self.txt(cv, &s, x + step, hh / 2, r.w - step, Face::Name, col);
-            } else {
-                self.marked(cv, m, &s, r, col);
-            }
-            tool_hits.push(Hit { r, act: Act::Open(id), alt: Some(Act::ChanMenu(id)) });
-            x = r.right() + self.px(8.0);
-        }
-        let nw = if flux && matches!(ch.kind, 1 | 3) {
-            let s = self.px(m.picture).min((right - x).max(0));
-            let av = Rect::new(x, (hh - s) / 2, s, s);
-            if s > 0 {
-                self.direct_picture(cv, &ch, av, &av, &name, c.bg);
-            }
-            x += s + self.px(12.);
-            self.txt(cv, &name, x, hh / 2, right - x, Face::Name, c.bright)
-        } else if (right - x > self.px(68.) || self.cfg.icons && right - x >= self.px(40.)) && (flux || !ch.is_dm()) {
-            let w = self.px(if flux { 24. } else { m.icon });
-            self.chan_mark(cv, &ch, Rect::new(x, 0, w, hh), c.muted);
-            x += if flux { w + self.px(12.) } else { self.px(m.step) };
-            // A long name must leave a way to open the full topic.
-            let room = right - x;
-            let reserved = if !flux && !topic.is_empty() && room >= self.px(148.) { self.px(76.) } else { 0 };
-            self.txt(cv, &name, x, hh / 2, room - reserved, Face::Name, c.bright)
+            self.phone_head(cv, area, &ch, &name, &topic, tools);
         } else {
-            self.marked(cv, ch.mark(), &name, Rect::new(x, 0, right - x, hh), c.bright)
-        };
-        let mut tx = x + nw + self.px(if flux { 16. } else { 12. });
-        for (_, s) in [(ch.archived(), "Closed"), (ch.locked(), "Locked")].into_iter().filter(|s| s.0 && ch.is_thread())
-        {
-            let w = self.tw(s, Face::Small) + self.px(14.);
-            if right - tx > w {
-                let h = self.px(22.);
-                let r = Rect::new(tx, (hh - h) / 2, w, h);
-                cv.boxed(r, self.px(t.shape.radius as f32).min(h / 3), self.px(1.), c.border, c.raised);
-                self.centre(cv, s, r, Face::Small, c.muted);
-                tx += w + self.px(8.);
-            }
-        }
-        if let Some((_, act)) = self.d.follow_item(ch.id) {
-            let w = self.tw("Follow", Face::Small) + self.px(18.);
-            if right - tx > w + self.px(12.) {
-                let h = self.px(26.);
-                let r = Rect::new(tx, (hh - h) / 2, w, h);
-                let rad = self.px(t.shape.radius as f32);
-                cv.boxed(r, rad, self.px(1.), c.border, if self.hot(&r) { c.hover } else { c.raised });
-                self.centre(cv, "Follow", r, Face::Small, c.bright);
-                tool_hits.push(Hit { r, act, alt: None });
-                tx += w + self.px(12.);
-            }
-        }
-        if !topic.is_empty() && right - tx > self.px(if flux { 40. } else { 32. }) {
-            let r = Rect::new(tx, 0, right - tx, hh);
-            let col = if self.hot(&r) { c.bright } else { c.muted };
-            // A dot divides it from the name.
-            let d = self.px(4.);
-            cv.rrect(Rect::new(tx, (hh - d) / 2, d, d), d / 2, c.faint);
-            let step = d + self.px(10.);
-            let r = Rect { x: tx + step, w: r.w - step, ..r };
-            // Laid out once, unless names or times in it can change.
-            let key = (self.veil(&about).into_owned(), ch.guild_id, col);
-            let b = match self.lay.topic.take().filter(|k| k.0 == key) {
-                Some((_, b)) => b,
-                None => {
-                    let runs = text::one_line(&self.cfg.display, &key.0);
-                    self.rich(&runs, t.fonts.size * 0.86, col, 20_000, ch.guild_id, false)
+            let gap = self.px(m.tool_gap);
+            let room = end - x - self.px(62.);
+            let mut search_w = 0;
+            if flux {
+                let inbox = (Sign::Inbox, Act::Inbox(crate::inbox::Do::Open), false);
+                let own = self.cfg.inbox_buttons[1];
+                let used: i32 = tools.iter().map(|t| self.sign_w(t.0) + gap).sum();
+                let free = room - used - if own { self.sign_w(inbox.0) + gap } else { 0 };
+                if free >= self.sign_w(Sign::Search) {
+                    if self.search.is_none() {
+                        search_w = (free - self.px(96.)).min(self.px(244.));
+                    }
+                    tools.push(search);
+                } else {
+                    // In a narrow header keep search ahead of the overflow menu.
+                    tools.insert(0, search);
                 }
+                if own {
+                    tools.push(inbox);
+                }
+            } else if self.cfg.inbox_buttons[1] {
+                let open = matches!(&self.popup, Some(Popup::Inbox(i)) if !i.left);
+                tools.push((Sign::Inbox, Act::Inbox(crate::inbox::Do::Open), open));
+            }
+            self.fit_spaced(&mut tools, room, gap);
+            for (s, act, on) in tools.into_iter().rev() {
+                if s == Sign::Search && search_w >= self.px(124.) {
+                    let h = self.px(36.);
+                    let r = Rect::new(right - search_w, (hh - h) / 2, search_w, h);
+                    cv.rrect(r, self.px(12.), c.sidebar);
+                    if self.hot(&r) {
+                        cv.rrect(r, self.px(12.), c.hover);
+                    }
+                    let mut tx = r.x + self.px(12.);
+                    if self.cfg.icons {
+                        self.drawing(cv, Sign::Search, Rect { w: h, ..r }, self.px(16.), c.muted);
+                        tx = r.x + h;
+                    }
+                    let label = if search_w >= self.px(180.) { "Search messages" } else { "Search" };
+                    self.txt(cv, label, tx, hh / 2, r.right() - tx - self.px(8.), Face::Small, c.muted);
+                    tool_hits.push(Hit { r, act, alt: None });
+                    right = r.x - gap;
+                    continue;
+                }
+                let (w, h) = (self.sign_w(s), self.px(m.button));
+                let r = Rect::new(right - w, (hh - h) / 2, w, h);
+                let hot = self.hot(&r);
+                if hot {
+                    cv.rrect(r, self.px(t.shape.radius as f32), c.hover);
+                }
+                let col = if on || hot { c.bright } else { c.muted };
+                if flux && self.cfg.icons {
+                    self.signs.push((r, Caption::Icon(s)));
+                    self.drawing(cv, s, r, self.px(24.), col);
+                } else {
+                    self.sign(cv, s, r, Face::Small, col);
+                }
+                tool_hits.push(Hit { r, act, alt: None });
+                right -= w + gap;
+            }
+            right -= self.px(10.0);
+            if let Some(why) = self.offline.clone() {
+                let s = format!("offline: {why}");
+                let w = self.tw(&s, Face::Small).min((right - x - self.px(52.0)).max(0));
+                self.txt(cv, &s, right - w, hh / 2, w, Face::Small, c.danger);
+                right -= w + self.px(12.0);
+            }
+            if let Some(p) = self.d.channels.get(&ch.parent_id).filter(|_| ch.is_thread()) {
+                let (m, s, id, sign) = (p.mark(), p.name.clone(), p.id, self.channel_sign(p));
+                let side = self.px(16.);
+                let step = if sign.is_some() { side + self.px(4.) } else { self.tw(m, Face::Name) };
+                let r = Rect::new(x, 0, (step + self.tw(&s, Face::Name)).min((right - x) / 3), hh);
+                let col = if self.hot(&r) { c.bright } else { c.muted };
+                if let Some(sign) = sign {
+                    self.drawing(cv, sign, Rect { w: side, ..r }, side.min(r.w).max(1), col);
+                    self.txt(cv, &s, x + step, hh / 2, r.w - step, Face::Name, col);
+                } else {
+                    self.marked(cv, m, &s, r, col);
+                }
+                tool_hits.push(Hit { r, act: Act::Open(id), alt: Some(Act::ChanMenu(id)) });
+                x = r.right() + self.px(8.0);
+            }
+            let nw = if flux && matches!(ch.kind, 1 | 3) {
+                let s = self.px(m.picture).min((right - x).max(0));
+                let av = Rect::new(x, (hh - s) / 2, s, s);
+                if s > 0 {
+                    self.direct_picture(cv, &ch, av, &av, &name, c.bg);
+                }
+                x += s + self.px(12.);
+                self.txt(cv, &name, x, hh / 2, right - x, Face::Name, c.bright)
+            } else if (right - x > self.px(68.) || self.cfg.icons && right - x >= self.px(40.)) && (flux || !ch.is_dm())
+            {
+                let w = self.px(if flux { 24. } else { m.icon });
+                self.chan_mark(cv, &ch, Rect::new(x, 0, w, hh), c.muted);
+                x += if flux { w + self.px(12.) } else { self.px(m.step) };
+                // A long name must leave a way to open the full topic.
+                let room = right - x;
+                let reserved = if !flux && !topic.is_empty() && room >= self.px(148.) { self.px(76.) } else { 0 };
+                self.txt(cv, &name, x, hh / 2, room - reserved, Face::Name, c.bright)
+            } else {
+                self.marked(cv, ch.mark(), &name, Rect::new(x, 0, right - x, hh), c.bright)
             };
-            let more = b.w > r.w;
-            let dots = if more { self.tw("…", Face::Small) } else { 0 };
-            let seen = Rect { w: (r.w - dots).max(0), ..r };
-            let old = cv.push_clip(seen);
-            let n = self.hits.len();
-            self.block_view(cv, &b, col, Rect::new(r.x, (hh - b.h) / 2, b.w, b.h), (0, ch.guild_id), seen, &[]);
-            cv.clip = old;
-            if more {
-                self.txt(cv, "…", seen.right(), hh / 2, dots, Face::Small, col);
+            let mut tx = x + nw + self.px(if flux { 16. } else { 12. });
+            for (_, s) in
+                [(ch.archived(), "Closed"), (ch.locked(), "Locked")].into_iter().filter(|s| s.0 && ch.is_thread())
+            {
+                let w = self.tw(s, Face::Small) + self.px(14.);
+                if right - tx > w {
+                    let h = self.px(22.);
+                    let r = Rect::new(tx, (hh - h) / 2, w, h);
+                    cv.boxed(r, self.px(t.shape.radius as f32).min(h / 3), self.px(1.), c.border, c.raised);
+                    self.centre(cv, s, r, Face::Small, c.muted);
+                    tx += w + self.px(8.);
+                }
             }
-            let same = |s: &Span| matches!(s, Span::Emoji(_) | Span::Link(_) | Span::External(_) | Span::Code);
-            if b.spans.iter().all(same) {
-                self.lay.topic = Some((key, b));
+            if let Some((_, act)) = self.d.follow_item(ch.id) {
+                let w = self.tw("Follow", Face::Small) + self.px(18.);
+                if right - tx > w + self.px(12.) {
+                    let h = self.px(26.);
+                    let r = Rect::new(tx, (hh - h) / 2, w, h);
+                    let rad = self.px(t.shape.radius as f32);
+                    cv.boxed(r, rad, self.px(1.), c.border, if self.hot(&r) { c.hover } else { c.raised });
+                    self.centre(cv, "Follow", r, Face::Small, c.bright);
+                    tool_hits.push(Hit { r, act, alt: None });
+                    tx += w + self.px(12.);
+                }
             }
-            tool_hits.push(Hit { r, act: Act::Topic, alt: Some(Act::ChanMenu(ch.id)) });
-            // Its links and mentions work here too. What is hidden shows in the full text.
-            let inside = self.hits.split_off(n);
-            tool_hits.extend(inside.into_iter().filter(|h| !h.r.empty() && !matches!(h.act, Act::Spoiler(_))));
+            if !topic.is_empty() && right - tx > self.px(if flux { 40. } else { 32. }) {
+                let r = Rect::new(tx, 0, right - tx, hh);
+                let col = if self.hot(&r) { c.bright } else { c.muted };
+                // A dot divides it from the name.
+                let d = self.px(4.);
+                cv.rrect(Rect::new(tx, (hh - d) / 2, d, d), d / 2, c.faint);
+                let step = d + self.px(10.);
+                let r = Rect { x: tx + step, w: r.w - step, ..r };
+                // Laid out once, unless names or times in it can change.
+                let key = (self.veil(&about).into_owned(), ch.guild_id, col);
+                let b = match self.lay.topic.take().filter(|k| k.0 == key) {
+                    Some((_, b)) => b,
+                    None => {
+                        let runs = text::one_line(&self.cfg.display, &key.0);
+                        self.rich(&runs, t.fonts.size * 0.86, col, 20_000, ch.guild_id, false)
+                    }
+                };
+                let more = b.w > r.w;
+                let dots = if more { self.tw("…", Face::Small) } else { 0 };
+                let seen = Rect { w: (r.w - dots).max(0), ..r };
+                let old = cv.push_clip(seen);
+                let n = self.hits.len();
+                self.block_view(cv, &b, col, Rect::new(r.x, (hh - b.h) / 2, b.w, b.h), (0, ch.guild_id), seen, &[]);
+                cv.clip = old;
+                if more {
+                    self.txt(cv, "…", seen.right(), hh / 2, dots, Face::Small, col);
+                }
+                let same = |s: &Span| matches!(s, Span::Emoji(_) | Span::Link(_) | Span::External(_) | Span::Code);
+                if b.spans.iter().all(same) {
+                    self.lay.topic = Some((key, b));
+                }
+                tool_hits.push(Hit { r, act: Act::Topic, alt: Some(Act::ChanMenu(ch.id)) });
+                // Its links and mentions work here too. What is hidden shows in the full text.
+                let inside = self.hits.split_off(n);
+                tool_hits.extend(inside.into_iter().filter(|h| !h.r.empty() && !matches!(h.act, Act::Spoiler(_))));
+            }
+            self.rule(cv, area.x, hh, area.w);
+            self.hits.push(Hit { r: Rect::new(area.x, 0, area.w, hh), act: Act::Row, alt: Some(Act::ChanMenu(ch.id)) });
+            self.hits.extend(tool_hits);
         }
-        self.rule(cv, area.x, hh, area.w);
-        self.hits.push(Hit { r: Rect::new(area.x, 0, area.w, hh), act: Act::Row, alt: Some(Act::ChanMenu(ch.id)) });
-        self.hits.extend(tool_hits);
         let area = chat;
         let mut below = hh + self.px(1.0);
         below += self.strips_view(cv, Rect::new(area.x, below, area.w, area.h - below));
@@ -2022,10 +2060,20 @@ impl App {
         let m = self.metrics();
         let flux = self.fluxer();
         let pad = self.px(if flux { m.inset } else { EDGE });
+        let phone = self.paged();
+        // What is said about typing and waiting stands above the box, not under it.
+        let above = flux || phone;
         let foot = self.px(24.0);
-        let btn = self.px(if flux { 40. } else { 36. });
-        let floor = self.px(m.inset);
-        let bottom = area.bottom() - if flux { floor } else { foot };
+        let btn = self.px(if phone {
+            48.
+        } else if flux {
+            40.
+        } else {
+            36.
+        });
+        let pad = if phone { self.px(8.) } else { pad };
+        let floor = self.px(if phone { 6. } else { m.inset });
+        let bottom = area.bottom() - if above { floor } else { foot };
         let rad = self.px(t.shape.radius as f32 + if flux { 2. } else { 0. });
         let inner = self.px(8.);
         if let Some(why) = self.why_silenced(self.chan) {
@@ -2075,22 +2123,27 @@ impl App {
         }
         let small = self.px(4.);
         // What is written stands below what was written.
-        let ex = area.x + self.px(m.text);
-        let ex = if flux { ex.min((area.right() - pad - inner - self.px(40.)).max(area.x + pad + inner)) } else { ex };
-        let (iw, gw) = (self.px(32.0), self.px(40.0));
+        let ex = if phone { area.x + pad + btn } else { area.x + self.px(m.text) };
+        let ex = if flux && !phone {
+            ex.min((area.right() - pad - inner - self.px(40.)).max(area.x + pad + inner))
+        } else {
+            ex
+        };
+        let (iw, gw) = (self.px(if phone { 42.0 } else { 32.0 }), self.px(40.0));
         // The microphone makes way for what is written, but keeps the rest where it is.
         let voice = self.can_record();
         let mic = voice && self.files.is_empty() && self.ed_text.is_empty() && self.editing.is_none();
         // All three tabs are also available from the emoji button.
         let room = area.right() - pad - inner - ex;
-        let tight = room - if voice { iw + small } else { 0 };
-        let compact = tight - 2 * iw - gw - 3 * small < self.px(72.0);
-        let separate = tight - iw - small < self.px(48.0) || flux && ex < area.x + self.px(m.text);
+        // With fingers there is a button to send with, where the microphone is until then.
+        let tight = room - if voice || phone { iw + small } else { 0 };
+        let compact = phone || tight - 2 * iw - gw - 3 * small < self.px(72.0);
+        let separate = !phone && (tight - iw - small < self.px(48.0) || flux && ex < area.x + self.px(m.text));
         let ew = if separate {
             room
         } else {
             let tools = if compact { iw + small } else { 2 * iw + gw + 3 * small };
-            (if mic { tight } else { room }) - tools
+            (if mic || phone { tight } else { room }) - tools
         };
         let changed = self.ed.with_buffer(|b| b.size().0 != Some(ew.max(40) as f32));
         if changed {
@@ -2155,7 +2208,7 @@ impl App {
         };
         let polls = self.can_poll(self.chan);
         if polls || self.d.can_attach(self.chan) {
-            let ax = if flux { area.x + self.px(EDGE) } else { outer.x };
+            let ax = if flux && !phone { area.x + self.px(EDGE) } else { outer.x };
             let r = Rect::new(ax + small, by + small, btn - 2 * small, btn - 2 * small);
             let (sign, act) = match polls {
                 true => (Sign::Plus, Act::Poll(crate::polls::PollAct::Plus)),
@@ -2164,6 +2217,17 @@ impl App {
             self.sign_button(cv, r, sign, act);
         }
         let mut bx = outer.right() - small;
+        if phone && !mic {
+            bx -= iw;
+            let r = Rect::new(bx, by + small, iw, btn - 2 * small);
+            let ready = !self.ed_text.is_empty() || !self.files.is_empty();
+            self.button(cv, r, "", Act::SendIt, false);
+            self.drawing(cv, Sign::Send, r, self.px(22.0), if ready { c.accent } else { c.faint });
+            bx -= small;
+        } else if phone {
+            // The microphone stands at the very end.
+            bx -= iw + small;
+        }
         for (s, tab) in [(Some(Sign::Emoji), Tab::Emoji), (None, Tab::Gifs), (Some(Sign::Saved), Tab::Favs)] {
             if tab == Tab::Gifs && !self.net.http.gifs {
                 continue;
@@ -2182,7 +2246,8 @@ impl App {
         }
 
         if mic {
-            let r = Rect::new(bx - iw, by + small, iw, btn - 2 * small);
+            let mx = if phone { outer.right() - small - iw } else { bx - iw };
+            let r = Rect::new(mx, by + small, iw, btn - 2 * small);
             self.sign_button(cv, r, Sign::Record, Act::Record(crate::audio::Record::Start));
         }
 
@@ -2219,7 +2284,8 @@ impl App {
         }
         let typing = !self.search.as_ref().is_some_and(|s| s.focus)
             && !self.forum.as_ref().is_some_and(|f| f.id == self.chan && f.in_title);
-        let caret = self.focused && self.popup.is_none() && typing && !self.mod_held();
+        let keys = !self.touch.on || self.touch.typing;
+        let caret = keys && self.focused && self.popup.is_none() && typing && !self.mod_held();
         self.draft_view(cv, (ex, vis.y - off), caret);
         cv.clip = old;
         // All of the box takes a click, not only the lines in it.
@@ -2236,9 +2302,9 @@ impl App {
                 (self.d.user_name(t.1, guild), col)
             })
             .collect();
-        let status_y = if flux { outer.y - foot } else { area.bottom() - foot };
+        let status_y = if above { outer.y - foot } else { area.bottom() - foot };
         let footer = Rect::new(outer.x + small, status_y, outer.w - 2 * small, foot);
-        let mid = if flux { status_y + foot / 2 } else { area.bottom() - foot / 2 };
+        let mid = if above { status_y + foot / 2 } else { area.bottom() - foot / 2 };
         self.lay.draft = vis.union(&footer);
         // What is on the left ends before what is on the right.
         let mut end = self.count_view(cv, footer);
@@ -2270,7 +2336,7 @@ impl App {
         for (s, col) in line {
             x += self.txt(cv, &s, x, mid, (end - x).max(0), Face::Small, col);
         }
-        if flux {
+        if above {
             status_y
         } else {
             outer.y - self.px(8.0)
@@ -4860,7 +4926,8 @@ impl App {
     fn menu_view(&mut self, cv: &mut Canvas, x: i32, y: i32, items: &[(String, Act)]) {
         let t = self.theme.clone();
         let c = &t.colors;
-        let p = self.px(5.0);
+        let phone = self.paged();
+        let p = self.px(if phone { 8.0 } else { 5.0 });
         let gap = crate::admin::gap();
         let items = menu::rows(items, &gap);
         // A volume needs room for both its label and its track. Only the other rows shrink.
@@ -4869,11 +4936,20 @@ impl App {
         let lines = items.iter().filter(|(_, a)| matches!(a, Act::Block)).count() as i32;
         let thirds = (items.len() as i32 - sliders - lines) * 3 + lines;
         let fit = (self.size.1 - 4 * p - sliders * volume) * 3 / thirds.max(3);
-        let rh = if fit >= self.px(t.fonts.size + 3.0) { fit.min(self.px(32.0)) } else { self.px(26.0) };
+        let rh = if phone {
+            self.px(48.0)
+        } else if fit >= self.px(t.fonts.size + 3.0) {
+            fit.min(self.px(32.0))
+        } else {
+            self.px(26.0)
+        };
         // A question has no use for them.
         let asking = matches!(items.last(), Some((_, Act::Close)));
-        let icons = self.cfg.icons && !asking && items.iter().any(|(s, a)| menu::glyph(s, a).is_some());
-        let side = self.px(18.0).min(rh);
+        let drawn = items.iter().filter(|(s, a)| menu::glyph(s, a).is_some()).count();
+        // One drawing alone would only push the words of all the others aside.
+        let enough = if phone { drawn * 2 > items.len() - lines as usize } else { drawn > 0 };
+        let icons = self.cfg.icons && !asking && enough;
+        let side = self.px(if phone { 22.0 } else { 18.0 }).min(rh);
         let tail = if icons { side + self.px(14.0) } else { 0 };
         let mut w = self.px(if icons { 200.0 } else { 150.0 });
         for (s, a) in &items {
@@ -4894,7 +4970,7 @@ impl App {
         if !asks {
             w = w.min(self.px(360.0));
         }
-        let w = w.min(self.size.0 - 2 * p);
+        let w = if phone { self.size.0 } else { w.min(self.size.0 - 2 * p) };
         let room = w - 2 * p - self.px(16.0) - tail;
         let split = if asks && self.size.1 >= 3 * rh + 4 * p && self.tw(&items[0].0, Face::Ui) > room {
             let question = &items[0].0;
@@ -4910,10 +4986,16 @@ impl App {
             _ => rh,
         };
         let total = items.iter().map(|(_, a)| tall(a)).sum::<i32>();
-        let h = (total + 2 * p).min(self.size.1 - 2 * p);
-        let r = Rect::new(x.min(self.size.0 - w - p).max(0), y.min(self.size.1 - h - p).max(0), w, h);
-        self.panel(cv, r);
-        let view = r.inset(p);
+        let (r, view) = if phone {
+            let grip = self.px(phone::HANDLE);
+            let r = self.sheet_panel(cv, (total + grip + p).min(self.size.1 * 4 / 5));
+            (r, Rect::new(r.x + p, r.y + grip, r.w - 2 * p, r.h - grip - p))
+        } else {
+            let h = (total + 2 * p).min(self.size.1 - 2 * p);
+            let r = Rect::new(x.min(self.size.0 - w - p).max(0), y.min(self.size.1 - h - p).max(0), w, h);
+            self.panel(cv, r);
+            (r, r.inset(p))
+        };
         self.menu_scroll = self.menu_scroll.min((total - view.h).max(0) as f32);
         let mut y = view.y - self.menu_scroll as i32;
         let old = cv.push_clip(view);
@@ -4961,7 +5043,9 @@ impl App {
             };
             let s = if let Act::LocalMute(u) = a { self.local_label(*u) } else { s };
             let face = if matches!(a, Act::Device(_)) { Face::Device } else { Face::Ui };
-            let x = row.x + self.px(10.0);
+            // With fingers the drawings are what is looked for, so they come first.
+            let lead = if phone { tail } else { 0 };
+            let x = row.x + self.px(10.0) + lead;
             let cy = row.y + rh / 2;
             if let Some(at) = split.filter(|_| i == 0) {
                 self.txt(cv, &s[..at], x, cy, room, face, col);
@@ -4975,7 +5059,8 @@ impl App {
                 self.txt(cv, t.keys(), row.right() - w - self.px(10.0), cy, w, Face::Small, faint);
             }
             if let Some(sign) = menu::glyph(s, a).filter(|_| icons) {
-                let at = Rect::new(row.right() - side - self.px(8.0), row.y, side, rh);
+                let left = if phone { row.x + self.px(10.0) } else { row.right() - side - self.px(8.0) };
+                let at = Rect::new(left, row.y, side, rh);
                 let faint = if hot || danger { col } else { c.muted };
                 self.drawing(cv, sign, at, side, faint);
             }
@@ -5166,10 +5251,17 @@ impl App {
         let p = self.px(10.0);
         let w = self.px(468.0).min(self.size.0 - 2 * p);
         let h = self.px(500.0).min(self.size.1 - self.px(90.0));
-        let r = Rect::new(self.size.0 - w - self.px(14.0), self.size.1 - h - self.px(66.0), w, h);
-        self.panel(cv, r);
-        let th = self.px(30.0);
-        let mut y = r.y + p;
+        let phone = self.paged();
+        let (r, w) = if phone {
+            let h = (self.size.1 * 2 / 3).max(self.px(300.0)).min(self.size.1);
+            (self.sheet_panel(cv, h), self.size.0)
+        } else {
+            let r = Rect::new(self.size.0 - w - self.px(14.0), self.size.1 - h - self.px(66.0), w, h);
+            self.panel(cv, r);
+            (r, w)
+        };
+        let th = self.px(if phone { 42.0 } else { 30.0 });
+        let mut y = r.y + if phone { self.px(phone::HANDLE) } else { p };
         if react.is_none() && !self.choosing_status() {
             let tabs =
                 [("Favourites", Tab::Favs), ("GIFs", Tab::Gifs), ("Emoji", Tab::Emoji), ("Stickers", Tab::Stickers)];
@@ -5194,9 +5286,10 @@ impl App {
             Tab::Emoji => "Search emoji",
             Tab::Stickers => "Search stickers",
         };
-        self.field(cv, Rect::new(r.x + p, y, w - 2 * p, self.px(34.0)), q, hint);
-        y += self.px(42.0);
-        let foot = self.px(24.0);
+        let line = self.px(if phone { 42.0 } else { 34.0 });
+        self.field(cv, Rect::new(r.x + p, y, w - 2 * p, line), q, hint);
+        y += line + self.px(8.0);
+        let foot = self.px(if phone { 36.0 } else { 24.0 });
         let grid = Rect::new(r.x + p, y, w - 2 * p, r.bottom() - y - foot - self.px(4.0));
         let old = cv.push_clip(grid);
         let first = self.hits.len();

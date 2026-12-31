@@ -647,6 +647,8 @@ impl App {
         let m = self.px(8.0);
         let (sw, sh) = self.size;
         let w = self.px(if s.full { 760.0 } else { 330.0 }).min(sw - if s.full { 4 * m } else { 0 });
+        let phone = self.paged();
+        let w = if phone { sw } else { w };
         let (out, y) = self.profile_parts(s, w, None);
         let y = y + self.px(8.0);
         let buttons = self.px(if s.full { 56.0 } else { 52.0 });
@@ -660,6 +662,10 @@ impl App {
         // A page has a steady height, so switching tabs doesn't move it.
         let steady = self.px(720.0).min(sh - 4 * m);
         let place = |y: i32| {
+            if phone {
+                let h = if full { sh } else { (y + foot).min(sh * 9 / 10) };
+                return Rect::new(0, sh - h, sw, h);
+            }
             if full {
                 return Rect::new((sw - w) / 2, (sh - steady) / 2, w, steady);
             }
@@ -681,7 +687,11 @@ impl App {
             }
             None => place(y),
         };
-        self.panel(cv, r);
+        match (phone, full) {
+            (true, true) => _ = self.full_panel(cv),
+            (true, false) => _ = self.sheet_panel(cv, r.h),
+            _ => self.panel(cv, r),
+        }
         let edge = self.px(3.0);
         let body = Rect::new(r.x, r.y + edge, r.w, r.h - foot - edge);
         let scroll = s.scroll.min((y - (r.h - foot)).max(0) as f32);
@@ -741,7 +751,7 @@ impl App {
             cv.fill(inner, self.theme.colors.border);
         }
         let gap = self.px(4.0);
-        let k = self.px(32.0);
+        let k = self.px(if phone { 40.0 } else { 32.0 });
         let mut b = Rect::new(r.x + self.px(if s.full { 24.0 } else { 16.0 }), r.bottom() - buttons + m, 0, k);
         let end = r.right() - 2 * m - if s.full { k + gap } else { 0 };
         let labels: i32 = acts.iter().map(|(label, _)| self.tw(label, Face::Ui)).sum();

@@ -15,6 +15,8 @@ const REST: Duration = Duration::from_millis(400);
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Sign {
+    Back,
+    Send,
     Notes,
     Dashed,
     Explore,
@@ -477,6 +479,11 @@ const DOTS: &[S] = &[
 
 impl Sign {
     /// The word for it, what it does, its key, and the drawing.
+    /// What it does, in words.
+    pub(crate) fn words(self) -> &'static str {
+        self.row().1
+    }
+
     fn row(self) -> (&'static str, &'static str, Option<Cmd>, &'static [S]) {
         match self {
             Sign::Notes => (
@@ -703,6 +710,15 @@ impl Sign {
             Sign::Whole => ("whole", "View whole file", None, OUTWARD),
             Sign::Tick => ("ok", "Chosen", None, TICK),
             Sign::More => ("more", "More", None, DOTS),
+            Sign::Back => {
+                ("back", "Back", None, &[Line(&[(20., 12.), (4.5, 12.)]), Line(&[(11., 5.), (4., 12.), (11., 19.)])])
+            }
+            Sign::Send => (
+                "send",
+                "Send",
+                None,
+                &[Line(&[(3.5, 4.), (21., 12.), (3.5, 20.), (6.5, 12.), (3.5, 4.)]), Line(&[(6.5, 12.), (13., 12.)])],
+            ),
             Sign::Bold => ("B", "Bold", Some(Cmd::Bold), HEAVY_B),
             Sign::Italic => (
                 "I",
@@ -812,13 +828,13 @@ pub struct Hint {
 
 impl App {
     fn icon_size(&self) -> i32 {
-        self.px(18.0)
+        self.px(if self.paged() { 22.0 } else { 18.0 })
     }
 
     /// How wide a button is: an icon, or its word with some room.
     pub fn sign_w(&mut self, s: Sign) -> i32 {
         if self.cfg.icons {
-            self.px(32.0)
+            self.px(if self.paged() { 44.0 } else { 32.0 })
         } else {
             self.tw(s.row().0, Face::Small) + self.px(16.0)
         }

@@ -21,6 +21,8 @@
 //! mods NAME (what the mod view shows), keys NAME (who its keys are for, and what is being written), joins (looks up who joined without waiting),
 //! field NAME (what the one-line field says and what is selected in it),
 //! account NAME (whose folder is in use, and all accounts), others NAME (the accounts beside it, and what they notified about),
+//! phone 1 (fingers, and one part at a time where it is narrow), touch X Y [X Y] (a finger, and where it goes), long X Y (it stays),
+//! tap ACTION, back NAME (the key that goes back), page NAME (what is on the screen), covers TOP FOOT, rewrite TEXT (from the keyboard on the screen),
 //! tabs NAME (the accounts at the top), press-tab N, hover-tab N (one of them, counted from 0),
 //! other-notice read|open (what the newest message for one of them would be answered with),
 //! edited (points at the mark of a changed message), time N (points at a time on show, 0 is the lowest), hint NAME (the name that shows under the pointer),
@@ -98,6 +100,47 @@ pub fn run(path: &str) {
                 let r = appear(&mut a, &rx, &mut buf, nth).expect("a time");
                 let (x, y) = middle(&r);
                 a.pointer(x, y);
+            }
+            "phone" => {
+                a.touch.on = n[0] != 0;
+                a.all();
+            }
+            // A finger, seen from below the tabs: touch X Y, and to where it goes, or long X Y.
+            "touch" | "long" => {
+                use winit::event::TouchPhase::*;
+                a.finger(Started, 1, (n[0], n[1]));
+                if let [x, y, to_x, to_y] = n[..] {
+                    for i in 1..=8 {
+                        a.finger(Moved, 1, (x + (to_x - x) * i / 8, y + (to_y - y) * i / 8));
+                    }
+                }
+                if cmd == "long" {
+                    let end = Instant::now() + Duration::from_millis(500);
+                    while Instant::now() < end {
+                        step(&mut a, &rx, &mut buf, end);
+                    }
+                }
+                a.finger(Ended, 1, (n[0], n[1]));
+            }
+            "tap" => {
+                let Some(r) = appear(&mut a, &rx, &mut buf, |a| target(a, "press", &fill(a, raw))) else {
+                    eprintln!("nothing to tap for {arg}");
+                    std::process::exit(1);
+                };
+                use winit::event::TouchPhase::*;
+                a.finger(Started, 1, middle(&r));
+                a.finger(Ended, 1, middle(&r));
+            }
+            "back" => println!("log back {arg}: {}", a.step_back()),
+            "page" => println!("log page {arg}: {:?}, keyboard {}", a.touch.page, a.touch.typing),
+            // What a phone covers: covers TOP FOOT.
+            "covers" => a.covered(n[0], n[1]),
+            // The keyboard on the screen makes the field say this.
+            "rewrite" => {
+                let arg = arg.replace("\\n", "\n");
+                a.touch.known = a.in_field().unwrap_or_default();
+                a.rewrite(arg.clone(), arg.len(), arg.len());
+                println!("log written: {:?}", a.in_field());
             }
             "tabs" => println!("log tabs {arg}: {}", a.band_words()),
             "press-tab" | "hover-tab" => {
@@ -255,7 +298,7 @@ pub fn run(path: &str) {
                     std::process::exit(1);
                 };
                 a.pointer(r.x + r.w / 2, r.y + r.h / 2);
-                if cmd == "hold" {
+                if cmd == "long" {
                     a.down();
                 } else if cmd == "pull" {
                     a.pull();

@@ -5,7 +5,8 @@ use crate::net::{Ev, Tx};
 
 #[cfg_attr(windows, path = "windows.rs")]
 #[cfg_attr(target_os = "macos", path = "mac.rs")]
-#[cfg_attr(all(unix, not(target_os = "macos")), path = "linux.rs")]
+#[cfg_attr(target_os = "android", path = "none.rs")]
+#[cfg_attr(all(unix, not(any(target_os = "macos", target_os = "android"))), path = "linux.rs")]
 mod native;
 
 #[derive(Clone, Copy, PartialEq, Debug)]

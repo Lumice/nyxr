@@ -98,7 +98,16 @@ fn why(p: Part) -> &'static str {
 
 /// Each desktop has some of these. The first that answers is enough. All of them last as
 /// long as the connection or the file they gave.
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(target_os = "android")]
+mod system {
+    pub struct Hold;
+
+    pub fn hold(_: super::Part) -> Option<Hold> {
+        None
+    }
+}
+
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 mod system {
     use super::super::bus::{check, Bus, Message, Result};
     use super::{why, Part, WHO};

@@ -21,7 +21,9 @@ mod wire;
 pub use cues::{Cue, Cues, TAIL};
 pub use quality::Quality;
 pub use sound::{soft, Check, Chime, Microphone, Ports, Speakers, SCREEN};
-pub use video::{formats, look, Picture, Screen, State};
+#[cfg(not(target_os = "android"))]
+pub use video::look;
+pub use video::{formats, Picture, Screen, State};
 
 use crate::net::{dial, spawn, Sock};
 use crate::os::{poll, raw, watch, Wake};

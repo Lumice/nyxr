@@ -15,8 +15,13 @@ const NARROW: f32 = 76.0;
 
 #[derive(Default)]
 pub struct Band {
-    /// How high it is, 0 without tabs.
+    /// How high it is, 0 without tabs or anything of the system above them.
     pub h: i32,
+    /// What the system covers at the top and at the bottom: its bars and the keyboard.
+    pub top: i32,
+    pub foot: i32,
+    /// The colours under the bars of the system.
+    edges: (u32, u32),
     mouse: Option<(i32, i32)>,
     /// A button went down below it and is still held, so what it drags may come up here.
     held: bool,
@@ -38,7 +43,7 @@ impl Band {
 impl App {
     /// The size of the window with the tabs.
     pub fn whole(&self) -> (i32, i32) {
-        (self.size.0, self.size.1 + self.band.h)
+        (self.size.0, self.size.1 + self.band.h + self.band.foot)
     }
 
     fn band_look(&self) -> u64 {
@@ -53,19 +58,34 @@ impl App {
     pub fn band_fit(&mut self) {
         let (w, whole) = self.whole();
         let wanted = self.cfg.account_tabs && self.cfg.accounts.list.len() > 1 && !self.watch_fills();
-        let h = if wanted && whole >= self.px(320.0) { self.px(HEIGHT) } else { 0 };
+        let h = self.band.top + if wanted && whole >= self.px(320.0) { self.px(HEIGHT) } else { 0 };
         if h != self.band.h {
             self.band.h = h;
-            self.size = (w, whole - h);
+            self.size = (w, whole - h - self.band.foot);
             self.band.tabs.clear();
             self.all();
         }
-        if h == 0 {
+        if self.band.top + self.band.foot > 0 {
+            let edges = self.edge_colors();
+            if std::mem::replace(&mut self.band.edges, edges) != edges {
+                self.all();
+            }
+        }
+        if h == self.band.top {
             return;
         }
         let look = self.band_look();
         if std::mem::replace(&mut self.band.look, look) != look {
             self.band_dirty();
+        }
+    }
+
+    /// The system covers something else than before.
+    pub fn covered(&mut self, top: i32, foot: i32) {
+        if (top, foot) != (self.band.top, self.band.foot) {
+            let (w, h) = self.whole();
+            (self.band.top, self.band.foot) = (top, foot);
+            self.resize(w, h, self.base);
         }
     }
 
@@ -116,7 +136,7 @@ impl App {
 
     /// Draws what lies in `clip` of the whole window.
     pub fn paint_whole(&mut self, buf: &mut [u32], w: i32, clip: Rect) {
-        let top = self.band.h;
+        let (top, clip_foot) = (self.band.h, clip);
         let (above, below) = buf.split_at_mut((top * w) as usize);
         let rest = clip.down(-top).intersect(&Rect::new(0, 0, w, self.size.1));
         if !rest.empty() {
@@ -126,6 +146,11 @@ impl App {
         if !clip.empty() {
             self.band_view(&mut Canvas { buf: above, w, clip });
         }
+        let foot = clip_foot.intersect(&Rect::new(0, top + self.size.1, w, self.band.foot));
+        if !foot.empty() {
+            let col = self.edge_colors().1;
+            Canvas { buf: below, w, clip: foot.down(-top) }.fill(foot.down(-top), col);
+        }
     }
 
     fn band_view(&mut self, cv: &mut Canvas) {
@@ -134,8 +159,14 @@ impl App {
         let (w, h) = (cv.w, self.band.h);
         let all = Rect::new(0, 0, w, h);
         cv.fill(all, c.bg);
-        cv.fill(all, c.rail);
-        let line = self.px(1.0);
+        cv.fill(all, if h == self.band.top { self.edge_colors().0 } else { c.rail });
+        let over = self.band.over();
+        self.band.tabs.clear();
+        self.band.faces.clear();
+        let (top, line) = (self.band.top, self.px(1.0));
+        if h == top {
+            return;
+        }
         self.rule(cv, 0, h - line, w);
         let (edge, gap, th) = (self.px(8.0), self.px(4.0), self.px(28.0));
         let rad = self.px(t.shape.radius as f32).min(th / 2);
@@ -143,10 +174,7 @@ impl App {
         let share = (w - 2 * edge - th) / n.max(1) as i32 - gap;
         let bare = share < self.px(NARROW);
         let tw = if bare { th } else { share.min(self.px(WIDE)) };
-        let mut r = Rect::new(edge, (h - line - th) / 2, tw, th);
-        let over = self.band.over();
-        self.band.tabs.clear();
-        self.band.faces.clear();
+        let mut r = Rect::new(edge, top + (h - top - line - th) / 2, tw, th);
         for i in 0..n {
             let active = self.cfg.accounts.is_active(i);
             let hot = over == Some(i);

@@ -4,6 +4,7 @@
 use crate::app::{App, Place, Popup};
 use crate::canvas::{with_alpha, Canvas, Rect};
 use crate::model::{Emoji, Id};
+use crate::touch::Page;
 use std::mem::{discriminant, Discriminant};
 use std::time::{Duration, Instant};
 
@@ -17,6 +18,10 @@ const FILL: f32 = 0.26;
 const ROLL: f32 = 0.2;
 /// What moves towards a place gets two thirds nearer in this time.
 const PULL: f32 = 0.055;
+/// The same after a finger let go of a list.
+const GLIDE: f32 = 0.35;
+/// The same for a page.
+const SLIDE: f32 = 0.06;
 /// This near to where the middle button was pressed nothing scrolls, in points.
 const REST: f32 = 12.0;
 
@@ -48,7 +53,24 @@ impl Reduce {
     }
 }
 
+/// One page of a small screen on its way to take the place of another.
+pub struct Slide {
+    pub from: Page,
+    pub to: Page,
+    /// How much of the way it has come.
+    pub part: f32,
+    /// Where it goes by itself, once the finger let go: 0 is back.
+    pub goal: Option<f32>,
+    /// How both look.
+    pub looks: Option<(Vec<u32>, Vec<u32>)>,
+}
+
 pub struct Motion {
+    pub slide: Option<Slide>,
+    /// A menu that comes from the bottom edge.
+    pub sheet: Option<Rect>,
+    /// A window that takes the whole screen.
+    pub filling: bool,
     reduced: bool,
     pending: bool,
     /// For scripts, where nothing moves unless asked to.
@@ -65,6 +87,8 @@ pub struct Motion {
     last: Option<Instant>,
     /// How far is left to scroll, and where the pointer was.
     wheel: f32,
+    /// It was let go of by a finger, and slows down more gently.
+    glides: bool,
     spot: (i32, i32),
     /// How far the messages still have to move up for new ones.
     pub rise: f32,
@@ -97,6 +121,9 @@ pub struct Motion {
 impl Default for Motion {
     fn default() -> Motion {
         Motion {
+            slide: None,
+            sheet: None,
+            filling: false,
             reduced: false,
             pending: false,
             test: false,
@@ -106,6 +133,7 @@ impl Default for Motion {
             at: None,
             last: None,
             wheel: 0.0,
+            glides: false,
             spot: (0, 0),
             rise: 0.0,
             steer: None,
@@ -128,6 +156,7 @@ impl Default for Motion {
 impl Motion {
     pub fn stop_wheel(&mut self) {
         self.wheel = 0.0;
+        self.glides = false;
     }
 
     /// Don't fade an old frame with private details over the new one.
@@ -174,11 +203,11 @@ fn pace(far: f32) -> f32 {
 }
 
 /// The part of the way to go in some time.
-fn part(way: f32, secs: f32) -> f32 {
+fn part(way: f32, secs: f32, takes: f32) -> f32 {
     if way.abs() < 1.0 {
         way
     } else {
-        way * (1.0 - (-secs / PULL).exp())
+        way * (1.0 - (-secs / takes).exp())
     }
 }
 
@@ -286,9 +315,23 @@ impl App {
             // The other way: at once.
             self.motion.wheel = 0.0;
         }
+        self.motion.glides = false;
         self.motion.wheel += dy;
         self.motion.spot = self.mouse;
         self.move_on();
+    }
+
+    /// A finger let go of something at this speed, in pixels a second.
+    pub fn glide(&mut self, speed: f32, at: (i32, i32)) {
+        if !self.moves() || speed.abs() < 60.0 * self.scale {
+            return;
+        }
+        (self.motion.wheel, self.motion.glides, self.motion.spot) = (speed * GLIDE, true, at);
+        self.move_on();
+    }
+
+    pub fn gliding(&self) -> bool {
+        self.motion.glides && self.motion.wheel.abs() > 60.0 * GLIDE * self.scale
     }
 
     /// Whether something under the pointer can be scrolled.
@@ -377,7 +420,7 @@ impl App {
         let due = m.at.filter(|at| *at <= now && now - *at < m.step).unwrap_or(now);
         (m.last, m.at) = (Some(now), Some(due + m.step));
         let mut busy = false;
-        let d = part(m.wheel, secs);
+        let d = part(m.wheel, secs, if m.glides { GLIDE } else { PULL });
         if d != 0.0 {
             m.wheel -= d;
             // The pointer may have moved on to something else since.
@@ -397,7 +440,7 @@ impl App {
         }
         let m = &mut self.motion;
         if m.rise != 0.0 {
-            m.rise -= part(m.rise, secs);
+            m.rise -= part(m.rise, secs, PULL);
             busy |= m.rise != 0.0;
             self.dirty = self.dirty.union(&self.area_msgs);
         }
@@ -413,9 +456,23 @@ impl App {
             m.rolls.retain(|r| r.4.elapsed().as_secs_f32() < ROLL);
             busy |= !m.rolls.is_empty();
         }
+        let mut arrived = false;
+        if let Some(s) = &mut m.slide {
+            if let Some(goal) = s.goal {
+                let wide = self.size.0.max(1) as f32;
+                s.part += part((goal - s.part) * wide, secs, SLIDE) / wide;
+                self.dirty = Rect::new(0, 0, self.size.0, self.size.1);
+                if (goal - s.part).abs() * wide < 1.0 {
+                    m.slide = None;
+                    arrived = true;
+                } else {
+                    busy = true;
+                }
+            }
+        }
         let mut turned = false;
         for b in m.bars.iter_mut().filter(|b| b.1 != b.2) {
-            b.1 += part(b.2 - b.1, secs);
+            b.1 += part(b.2 - b.1, secs, PULL);
             busy |= b.1 != b.2;
             turned = true;
         }
@@ -445,6 +502,9 @@ impl App {
             self.dirty = self.dirty.union(&m.card);
             m.filled = Some(t).filter(|t| t.elapsed().as_secs_f32() < FILL);
             busy |= m.filled.is_some();
+        }
+        if arrived {
+            self.all();
         }
         if let Some((_, until)) = &self.toast {
             let left = until.saturating_duration_since(now);
@@ -646,12 +706,16 @@ impl App {
     /// Only the popup on top moves, not the one below it.
     pub fn popup_uncover(&mut self) {
         (self.motion.covered, self.motion.panel) = (None, Rect::default());
+        (self.motion.sheet, self.motion.filling) = (None, false);
     }
 
     /// The popup is drawn: lets it shine through and lowers it a little.
     pub fn popup_fade(&mut self, cv: &mut Canvas) {
         let (Some((r, old)), Some(t)) = (self.motion.covered.take(), self.motion.popup) else { return };
         let done = along(t, APPEAR);
+        if let Some(sheet) = self.motion.sheet {
+            return rise(cv, r, &old, sheet, done);
+        }
         let (a, low) = ((done * 256.0) as u32, ((1.0 - done) * self.px(10.0) as f32) as i32);
         // From the bottom, because every row takes from one above it.
         for y in (0..r.h).rev() {
@@ -664,6 +728,25 @@ impl App {
             let from = to - (low * cv.w) as usize;
             for (x, u) in under.iter().enumerate() {
                 cv.buf[to + x] = mix(*u, cv.buf[from + x], a);
+            }
+        }
+    }
+}
+
+/// A menu comes up from the bottom edge, while what is behind it gets darker.
+fn rise(cv: &mut Canvas, all: Rect, old: &[u32], sheet: Rect, done: f32) {
+    let low = ((1.0 - done) * sheet.h as f32) as i32;
+    let dark = (done * crate::view::phone::SHADE as f32) as u32;
+    let w = all.w as usize;
+    for y in (all.y..all.bottom()).rev() {
+        let to = (y * cv.w + all.x) as usize;
+        if y - low >= sheet.y {
+            let from = to - (low * cv.w) as usize;
+            cv.buf.copy_within(from..from + w, to);
+        } else {
+            let under = &old[((y - all.y) * all.w) as usize..][..w];
+            for (o, u) in cv.buf[to..to + w].iter_mut().zip(under) {
+                *o = mix(*u, 0xff00_0000, dark);
             }
         }
     }
@@ -701,7 +784,7 @@ mod tests {
         for way in [60.0f32, -300.0, 0.4] {
             let (mut left, mut steps) = (way, 0);
             while left != 0.0 {
-                let d = part(left, 0.008);
+                let d = part(left, 0.008, PULL);
                 assert!(d.abs() <= left.abs() && d * way > 0.0);
                 left -= d;
                 steps += 1;

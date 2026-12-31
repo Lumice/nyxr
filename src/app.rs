@@ -139,6 +139,10 @@ pub enum Faces {
 /// What a click on a region does.
 #[derive(Clone, Debug)]
 pub enum Act {
+    /// Another page of a small screen.
+    Turn(crate::touch::Page),
+    /// What Enter does in the box for messages.
+    SendIt,
     /// Takes the pointer without doing anything, such as a popup's background.
     Block,
     /// Only highlights, such as a message row.
@@ -1437,7 +1441,7 @@ pub struct App {
     pub texts: Vec<(Rect, Id, usize)>,
     /// The message just jumped to, marked for a moment.
     pub flash: Option<(Id, Instant)>,
-    press: Option<(i32, i32)>,
+    pub(crate) press: Option<(i32, i32)>,
     dragged: bool,
     /// Whose volume is being dragged, and the line it moves along.
     pub slide: Option<(Id, Rect)>,
@@ -1518,6 +1522,7 @@ pub struct App {
     /// The other accounts that are signed in here.
     pub beside: crate::beside::Beside,
     pub band: crate::band::Band,
+    pub touch: crate::touch::Touch,
     /// The notification that was clicked for another account, until that is there.
     pub bound: Option<crate::notify::Notice>,
     /// The account to change to as soon as nothing else is going on.
@@ -1714,6 +1719,7 @@ impl App {
             adding: false,
             beside: Default::default(),
             band: Default::default(),
+            touch: Default::default(),
             bound: None,
             next: None,
             offline: None,
@@ -1946,7 +1952,7 @@ impl App {
     /// To this size of the whole window.
     pub fn resize(&mut self, w: i32, h: i32, scale: f32) {
         self.band.h = 0;
-        self.size = (w, h);
+        self.size = (w, h - self.band.foot);
         self.base = scale;
         self.rescale();
         self.band_fit();
@@ -2972,6 +2978,8 @@ impl App {
 
     pub fn on_ev(&mut self, ev: Ev) {
         match ev {
+            #[cfg(target_os = "android")]
+            Ev::Android(_) => {}
             Ev::Reduced(answer) => self.system_motion(answer),
             Ev::Scheme(dark) => self.system_scheme(dark),
             Ev::Film => self.film_event(),
@@ -4927,6 +4935,13 @@ impl App {
                 }
                 self.jump(id);
             }
+            Act::Turn(page) => self.turn_to(page),
+            Act::SendIt => self.send(),
+            Act::People if self.paged() => {
+                self.popup = None;
+                self.search = None;
+                self.turn_to(crate::touch::Page::People);
+            }
             Act::People => {
                 self.search = None;
                 // The mod view is where the members would be.
@@ -5419,7 +5434,7 @@ impl App {
     }
 
     /// Zooms the open picture around a point, or back to fitting with 0.
-    fn zoom_by(&mut self, f: f32, at: (i32, i32)) {
+    pub(crate) fn zoom_by(&mut self, f: f32, at: (i32, i32)) {
         let (size, scale) = (self.size, self.scale);
         if let Some(Popup::Zoom(z)) = &mut self.popup {
             z.by(f, at, size, scale);
@@ -6284,6 +6299,7 @@ impl App {
             self.updates.at,
             self.count_wake(),
             self.mod_wake(),
+            self.finger_wake(),
         ]
         .into_iter()
         .flatten()
@@ -6328,6 +6344,7 @@ impl App {
             self.send_asks();
         }
         self.count_people(now);
+        self.finger_tick(now);
         self.mod_tick(now);
         self.voice_tick(now);
         self.shots_tick(now);

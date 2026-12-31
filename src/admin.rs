@@ -1036,6 +1036,9 @@ impl App {
         let many = pages > 5 && self.size.0 >= self.px(660.0);
         let most = if many { (1000.0, 800.0) } else { (820.0, 680.0) };
         let (w, h) = (self.px(most.0).min(self.size.0 - 2 * pad), self.px(most.1).min(self.size.1 - 2 * pad));
+        if self.paged() {
+            return self.phone_shell(cv, title, tabs);
+        }
         let r = Rect::new((self.size.0 - w) / 2, (self.size.1 - h) / 2, w, h);
         self.panel(cv, r);
         let close = Rect::new(r.right() - pad - self.px(28.0), r.y + self.px(12.0), self.px(28.0), self.px(28.0));
@@ -1123,6 +1126,42 @@ impl App {
         self.rule(cv, r.x + pad, y, w - 2 * pad);
         y += self.px(8.0);
         Rect::new(r.x + pad, y, w - 2 * pad, r.bottom() - y - pad / 2)
+    }
+
+    /// The same on a small screen: the way back, the title, and the pages in one menu.
+    fn phone_shell(&mut self, cv: &mut Canvas, title: &str, tabs: Vec<(&str, Act, bool)>) -> Rect {
+        let r = self.full_panel(cv);
+        let (pad, side, hh) = (self.px(EDGE), self.px(44.0), self.px(56.0));
+        let back = Rect::new(self.px(4.0), (hh - side) / 2, side, side);
+        self.sign_button(cv, back, crate::icons::Sign::Back, Act::Close);
+        let x = back.right() + self.px(4.0);
+        let mut right = r.right() - pad;
+        let mut y = hh;
+        let few = tabs.len() <= 3;
+        if !tabs.is_empty() && !few {
+            let name = tabs.iter().find(|t| t.2).map_or("Pages", |t| t.0).to_string();
+            let menu = |(s, a, _): (&str, Act, bool)| match a {
+                Act::Block => gap(),
+                a => (s.to_string(), a),
+            };
+            let act = Act::More(tabs.iter().cloned().map(menu).collect());
+            let w = self.framed_width(&name, &act).min((right - x) * 2 / 3);
+            let (h, ink) = (self.px(38.0), self.ink());
+            right -= w;
+            self.framed(cv, Rect::new(right, (hh - h) / 2, w, h), None, &name, act, ink);
+            right -= self.px(8.0);
+        }
+        self.txt(cv, title, x, hh / 2, right - x, Face::Name, self.theme.colors.bright);
+        if few && !tabs.is_empty() {
+            let (w, h) = ((r.w - 2 * pad) / tabs.len() as i32, self.px(40.0));
+            for (i, (s, act, on)) in tabs.into_iter().enumerate() {
+                self.tab(cv, Rect::new(pad + i as i32 * w, y, w, h), s, act, on);
+            }
+            y += h + self.px(8.0);
+        }
+        self.rule(cv, 0, y, r.w);
+        y += self.px(8.0);
+        Rect::new(pad, y, r.w - 2 * pad, r.bottom() - y - pad / 2)
     }
 
     pub fn tab(&mut self, cv: &mut Canvas, r: Rect, s: &str, act: Act, on: bool) {
@@ -1262,7 +1301,7 @@ impl App {
     /// buttons go into one.
     fn fit(&mut self, l: &mut Line, area: Rect) -> Fit {
         let (gap, pad) = (self.px(6.0), self.px(EDGE));
-        let mut h = self.px(38.0);
+        let mut h = self.px(if self.paged() { 48.0 } else { 38.0 });
         if l.head {
             return Fit { h: self.px(48.0), below: false, x: area.x, wide: 0, bar: 0 };
         }

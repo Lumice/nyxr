@@ -24,6 +24,8 @@ pub type Tx = Arc<dyn Fn(Ev) + Send + Sync>;
 type Res<T> = Result<T, String>;
 
 pub enum Ev {
+    #[cfg(target_os = "android")]
+    Android(crate::os::Told),
     Input(crate::attach::Target, Box<Ev>),
     Reduced(Option<bool>),
     /// The desktop prefers dark, light, or has no preference.

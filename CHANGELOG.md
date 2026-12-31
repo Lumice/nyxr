@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- A first version for Android, to try: sign in, read, write, react and look around, laid out
+  for a phone. Swipe between channels, chat and members. Calls, notifications and sending
+  files are not in it yet.
+
 ## 0.10.0
 
 **Several accounts at once**
@@ -43,7 +49,7 @@
   to go there.
 - Ctrl+K shows the picture and the full username of people, and the picture of groups.
 - Resting the pointer on a link shows its address.
-- People a bot mentions no longer show as "@unknown user" while nyxr doesn't know them yet.
+- People a bot mentions no longer show as an unknown user while nyxr doesn't know them yet.
 
 **Closer to Fluxer**
 

@@ -1,0 +1,61 @@
+size 411 860
+phone 1
+covers 50 48
+press Login
+wait 3000
+key ctrl+k
+type general night
+key enter
+wait 1000
+page start
+wait 300
+shot phone-lists.png
+check lists
+tap Open($chan
+wait 1500
+page chat
+shot phone-chat.png
+check chat
+touch 200 300 210 500
+wait 900
+check scrolled
+tap Editor
+page writing
+covers 50 330
+rewrite helo you
+rewrite hello you
+rewrite hello, you
+wait 200
+shot phone-writing.png
+check writing
+tap SendIt
+wait 500
+covers 50 48
+tap More(
+wait 300
+shot phone-more.png
+tap People
+wait 600
+page people
+shot phone-people.png
+check people
+back people
+page back
+long 200 600
+wait 200
+shot phone-menu.png
+back menu
+page menu closed
+tap Picker(Emoji
+wait 500
+shot phone-picker.png
+back picker
+touch 60 400 360 410
+page swiped
+tap Settings(
+wait 500
+page settings
+shot phone-settings.png
+back settings
+back lists
+page end

@@ -319,6 +319,11 @@ impl App {
         }
     }
 
+    /// What the field says, with the cursor and the start of the selection.
+    pub fn line_written(&self) -> Option<(String, usize, usize)> {
+        self.lined().then(|| (self.line.was.clone(), self.line.at, self.line.from))
+    }
+
     /// The field and what is selected in it, in words, for the tests.
     pub fn line_words(&self) -> String {
         let l = &self.line;
