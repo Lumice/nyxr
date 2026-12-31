@@ -383,6 +383,15 @@ impl Win {
             }
         }
         let wake = self.app.next_wake().into_iter().chain(self.wait_tray).min();
+        // winit ignores proxy wakeups while Android has paused the activity. Drain
+        // notification actions even with no surface, only for the life of a call.
+        #[cfg(target_os = "android")]
+        let wake = if self.win.is_none() && (self.app.voice.call.is_some() || self.app.voice.ring.is_some()) {
+            let check = Instant::now() + std::time::Duration::from_millis(300);
+            Some(wake.map_or(check, |w| w.min(check)))
+        } else {
+            wake
+        };
         el.set_control_flow(wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 }

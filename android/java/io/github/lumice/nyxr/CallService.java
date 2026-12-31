@@ -74,19 +74,36 @@ public final class CallService extends Service {
         channel.setSound(sound ? Settings.System.DEFAULT_RINGTONE_URI : null, attrs);
         nm.createNotificationChannel(channel);
         PendingIntent accept = button(main, id, ANSWER), decline = button(main, id, DECLINE);
-        Notification.Builder b = new Notification.Builder(main, channel.getId()).setSmallIcon(icon(main))
-                .setContentTitle(name).setContentText("Incoming call").setCategory(Notification.CATEGORY_CALL)
-                .setOngoing(true).setTimeoutAfter(30000).setContentIntent(button(main, id, 0));
-        if (Build.VERSION.SDK_INT >= 31) {
+        PendingIntent open = button(main, id, 0);
+        // Outside a foreground service Android requires a full-screen intent for CallStyle.
+        boolean full = Build.VERSION.SDK_INT >= 34 ? nm.canUseFullScreenIntent()
+                : main.checkSelfPermission(Manifest.permission.USE_FULL_SCREEN_INTENT) == PackageManager.PERMISSION_GRANTED;
+        if (full && Build.VERSION.SDK_INT >= 31) {
             Person who = new Person.Builder().setName(name.isEmpty() ? "nyxr" : name).setImportant(true).build();
-            b.setStyle(Notification.CallStyle.forIncomingCall(who, decline, accept));
-        } else {
-            b.addAction(new Notification.Action.Builder(null, "Decline", decline).build())
-                    .addAction(new Notification.Action.Builder(null, "Accept", accept).build());
+            Notification notice = incoming(main, channel, name, open).setFullScreenIntent(open, true)
+                    .setStyle(Notification.CallStyle.forIncomingCall(who, decline, accept)).build();
+            if (post(nm, notice, sound)) return;
         }
-        Notification notice = b.build();
+        Notification notice = incoming(main, channel, name, open)
+                .addAction(new Notification.Action.Builder(null, "Decline", decline).build())
+                .addAction(new Notification.Action.Builder(null, "Accept", accept).build()).build();
+        post(nm, notice, sound);
+    }
+
+    private static Notification.Builder incoming(Main main, NotificationChannel channel, String name, PendingIntent open) {
+        return new Notification.Builder(main, channel.getId()).setSmallIcon(icon(main))
+                .setContentTitle(name).setContentText("Incoming call").setCategory(Notification.CATEGORY_CALL)
+                .setOngoing(true).setTimeoutAfter(30000).setContentIntent(open);
+    }
+
+    private static boolean post(NotificationManager nm, Notification notice, boolean sound) {
         if (sound) notice.flags |= Notification.FLAG_INSISTENT;
-        nm.notify(RING, notice);
+        try {
+            nm.notify(RING, notice);
+            return true;
+        } catch (IllegalArgumentException | SecurityException e) {
+            return false;
+        }
     }
 
     static void update(Main main, String name, int id, boolean muted) {
