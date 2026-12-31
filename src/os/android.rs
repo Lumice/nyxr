@@ -66,6 +66,7 @@ enum Ask {
     Cameras = 44,
     CameraPermission = 45,
     Camera = 46,
+    Project = 47,
     Allowed = 20,
     Post = 21,
     Clear = 22,
@@ -309,6 +310,8 @@ pub fn library(names: &[&str], what: &str) -> Result<*mut c_void, String> {
     dlopen(names, what)
 }
 
+mod projection;
+pub use projection::capture;
 mod camera;
 pub use camera::{camera, camera_allowed, cameras, CameraFrame};
 mod video;

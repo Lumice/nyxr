@@ -54,6 +54,9 @@ final class Calls {
                     routes.active(a != 0);
                     CallService.update(c, text, a, b != 0);
                     break;
+                case 47:
+                    Projection.request(a, b != 0);
+                    break;
                 case 46:
                     Cameras.change(text, a, b != 0);
                     break;

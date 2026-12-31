@@ -88,6 +88,7 @@ public final class Main extends NativeActivity {
 
     @Override protected void onActivityResult(int code, int result, Intent i) {
         if (code >= 30 && code <= 32) files.result(code, result, i);
+        else if (code == 47) Projection.result(this, result, i);
         else super.onActivityResult(code, result, i);
     }
 

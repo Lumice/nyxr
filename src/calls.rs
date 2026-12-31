@@ -1600,7 +1600,7 @@ impl App {
                 acts.push((Sign::ScreenSound, Act::StopScreenSound, true));
             }
             acts.push((Sign::StopSharing, Act::StopSharing, true));
-        } else if !self.touch.on && self.may_share() {
+        } else if (!self.touch.on || live) && self.may_share() {
             acts.push((Sign::ShareScreen, Act::ShareScreen, false));
         }
         // Words take more room than icons. Keep Leave in reach even in a narrow list.
@@ -1768,10 +1768,18 @@ mod tests {
                     continue;
                 }
                 assert!(hit.r.w >= 48 && hit.r.h >= 48 && hit.r.right() <= w && hit.r.bottom() <= h);
-                assert!(!matches!(hit.act, Act::ShareScreen));
+                assert!(!matches!(hit.act, Act::WatchFloat(_) | Act::WatchPop(_)));
             }
             assert!(a.hits.iter().any(|hit| matches!(hit.act, Act::Leave)));
             assert!(a.hits.iter().any(|hit| matches!(hit.act, Act::Mute)));
+            let offers = |matches: fn(&Act) -> bool| {
+                a.hits.iter().any(|h| match &h.act {
+                    Act::More(items) => items.iter().any(|(_, act)| matches(act)),
+                    act => matches(act),
+                })
+            };
+            assert!(offers(|act| matches!(act, Act::Camera)));
+            assert!(offers(|act| matches!(act, Act::ShareScreen)));
         }
     }
 

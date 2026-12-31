@@ -86,7 +86,12 @@ impl App {
     fn share_caps(&self) -> Quality {
         let guild = self.voice.call.as_ref().and_then(|c| self.d.guild(c.guild));
         let features = guild.map_or(&[][..], |g| g.features.as_slice());
-        caps(&self.net.http.limits, &self.voice.traits, features)
+        let mut cap = caps(&self.net.http.limits, &self.voice.traits, features);
+        if self.touch.on {
+            cap.height = cap.height.min(720);
+            cap.fps = cap.fps.min(30);
+        }
+        cap
     }
 
     pub(super) fn share_quality(&self) -> Option<Quality> {

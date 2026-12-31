@@ -200,7 +200,7 @@ mod mac_screen;
 #[cfg(target_os = "macos")]
 pub use mac_screen::capture;
 
-#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos", target_os = "android")))]
 pub fn capture(
     _: &std::sync::atomic::AtomicBool,
     _: &std::sync::Mutex<crate::voice::Quality>,

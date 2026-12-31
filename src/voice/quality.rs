@@ -26,7 +26,7 @@ impl Quality {
         (even(w), even(h))
     }
 
-    #[cfg(any(test, windows, target_os = "linux"))]
+    #[cfg(any(test, windows, target_os = "linux", target_os = "android"))]
     pub fn interval(self) -> std::time::Duration {
         std::time::Duration::from_secs_f64(1.0 / self.fps as f64)
     }

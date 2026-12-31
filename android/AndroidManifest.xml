@@ -17,12 +17,14 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <application
         android:label="nyxr"
         android:icon="@mipmap/icon"
         android:allowBackup="false"
         android:extractNativeLibs="false"
         android:enableOnBackInvokedCallback="false">
+        <service android:name=".Projection" android:exported="false" android:foregroundServiceType="mediaProjection" />
         <service android:name=".CallService" android:exported="false"
             android:foregroundServiceType="microphone|mediaPlayback" />
         <receiver android:name=".CallService$Controls" android:exported="false" />

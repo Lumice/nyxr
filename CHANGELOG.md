@@ -8,6 +8,7 @@
     and headsets during the call. Calls continue with the screen off. Answer or decline
     from a notification, and mute or hang up there too.
   - Use the front or back camera in a call. It turns off when you leave the app.
+  - Share an app or your screen, without sound. Stop sharing from the notification.
   - Watch streams and cameras. Turn the phone sideways to fill the screen or pinch to zoom.
   - Open a message or reply from its notification. To save battery, turn off "Stay connected
     in the background" under Notifications.

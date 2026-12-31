@@ -65,6 +65,11 @@ picture at a time to the VP8 encoder. On a phone check portrait and landscape,
 the mirrored front preview and the unmirrored back camera. Leaving the app
 closes the camera while the call continues.
 
+Android asks for a fresh MediaProjection grant for every share. It captures
+the picture only, up to 720p and 30 fps. Cancel the picker and check that no
+projection remains. Then share, turn the phone, stop from the notification
+and check that the call continues. Test again with background messages off.
+
 On Linux, use `-o cameras` for the encrypted camera tests. Generated frames
 go both ways, including four small simulcast layers, a screen alongside a
 camera, and stopping only the camera. The test paints into a 640 by 360
