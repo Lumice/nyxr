@@ -24,6 +24,7 @@ public final class CallService extends Service {
     private static final String TALK = "voice";
     private static final int MUTE = 1, LEAVE = 2, ANSWER = 3, DECLINE = 4;
     private static int active;
+    private static boolean up;
     private static final String ticket = UUID.randomUUID().toString();
     private PowerManager.WakeLock awake;
 
@@ -92,7 +93,9 @@ public final class CallService extends Service {
         active = id;
         Intent i = new Intent(main, CallService.class);
         if (id == 0) {
-            main.stopService(i);
+            // Android ends the whole program if a service stops before it came to the
+            // foreground. One that is still starting stops by itself.
+            if (up) main.stopService(i);
             return;
         }
         try {
@@ -107,7 +110,7 @@ public final class CallService extends Service {
     }
 
     @Override public int onStartCommand(Intent i, int flags, int start) {
-        if (i == null || active == 0 || active != i.getIntExtra("generation", 0)) {
+        if (i == null) {
             stopSelf(start);
             return START_NOT_STICKY;
         }
@@ -131,6 +134,11 @@ public final class CallService extends Service {
             stopSelf(start);
             return START_NOT_STICKY;
         }
+        up = true;
+        if (active == 0 || active != i.getIntExtra("generation", 0)) {
+            stopSelf(start);
+            return START_NOT_STICKY;
+        }
         if (awake == null) {
             awake = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "nyxr:call");
             awake.acquire();
@@ -139,6 +147,7 @@ public final class CallService extends Service {
     }
 
     @Override public void onDestroy() {
+        up = false;
         if (awake != null) awake.release();
         stopForeground(STOP_FOREGROUND_REMOVE);
         super.onDestroy();

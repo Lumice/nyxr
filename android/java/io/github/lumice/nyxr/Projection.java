@@ -82,29 +82,40 @@ public final class Projection extends Service {
 
     @Override public int onStartCommand(Intent i, int flags, int start) {
         int next = i == null ? 0 : i.getIntExtra("id", 0);
-        if (i == null || next == 0 || next != wanted || "stop".equals(i.getAction())) {
+        Intent grant = i == null ? null : i.getParcelableExtra("grant");
+        if (grant == null) {
             if (current == this && next == id) finish(false);
             else if (current == null) stopSelf(start);
             return START_NOT_STICKY;
         }
-        current = this;
-        id = next;
         try {
             NotificationChannel ch = new NotificationChannel("sharing", "Screen sharing", NotificationManager.IMPORTANCE_LOW);
             ch.setSound(null, null);
             getSystemService(NotificationManager.class).createNotificationChannel(ch);
-            Intent stop = new Intent(this, Projection.class).setAction("stop").putExtra("id", id);
-            PendingIntent end = PendingIntent.getService(this, id, stop, PendingIntent.FLAG_IMMUTABLE);
+            Intent stop = new Intent(this, Projection.class).setAction("stop").putExtra("id", next);
+            PendingIntent end = PendingIntent.getService(this, next, stop, PendingIntent.FLAG_IMMUTABLE);
             Notification n = new Notification.Builder(this, ch.getId()).setSmallIcon(android.R.drawable.ic_menu_view)
                     .setContentTitle("Sharing your screen").setOngoing(true)
                     .addAction(new Notification.Action.Builder(null, "Stop sharing", end).build()).build();
+            // Even if nobody wants it any more: Android ends the program if this is left out.
             startForeground(412, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
-            Intent grant = i.getParcelableExtra("grant");
+            if (next != wanted) {
+                if (current == null) stopSelf(start);
+                return START_NOT_STICKY;
+            }
+            current = this;
+            id = next;
             projection = getSystemService(MediaProjectionManager.class).getMediaProjection(Activity.RESULT_OK, grant);
             projection.registerCallback(callback, ui);
             bounds();
         } catch (RuntimeException e) {
-            finish(true);
+            if (current == this) {
+                finish(true);
+            } else {
+                if (next == wanted) wanted = 0;
+                ended(next, true);
+                stopSelf(start);
+            }
         }
         return START_NOT_STICKY;
     }

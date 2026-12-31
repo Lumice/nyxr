@@ -90,11 +90,9 @@ public final class Alerts {
         boolean enabled = manager.areNotificationsEnabled();
         // A service started before the first grant has no entry in the shade.
         if (stay != service || stay && enabled && !allowed) {
-            Intent i = new Intent(app, Connection.class);
             try {
                 if (stay && m == null) return;
-                if (stay) m.startForegroundService(i);
-                else app.stopService(i);
+                Connection.want(stay ? m : app, stay);
                 service = stay;
                 allowed = enabled;
             } catch (IllegalStateException | SecurityException e) {
