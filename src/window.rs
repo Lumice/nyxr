@@ -3,6 +3,9 @@
 
 mod placement;
 mod popout;
+#[cfg(target_os = "android")]
+#[path = "os/android/session.rs"]
+pub mod session;
 
 use crate::app::{App, Config, KeyIn, Sz, K};
 use crate::attach::Drag;
@@ -11,11 +14,12 @@ use crate::net::Ev;
 use crate::os::tray::{Command, State, Tray};
 use std::num::NonZeroU32;
 use std::rc::Rc;
+#[cfg(not(target_os = "android"))]
 use std::sync::Arc;
 use std::time::Instant;
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, StartCause, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHandle};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, OwnedDisplayHandle};
 use winit::keyboard::{Key, ModifiersState, NamedKey, PhysicalKey};
 #[cfg(target_os = "linux")]
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
@@ -100,10 +104,9 @@ struct Phone {
     dark: Option<bool>,
 }
 
+#[cfg(not(target_os = "android"))]
 pub fn run(link: String, login: bool) {
-    let mut builder = EventLoop::<Ev>::with_user_event();
-    #[cfg(target_os = "android")]
-    winit::platform::android::EventLoopBuilderExtAndroid::with_android_app(&mut builder, crate::os::app());
+    let mut builder = winit::event_loop::EventLoop::<Ev>::with_user_event();
     let Ok(el) = builder.build() else {
         crate::os::complain("No display to open a window on.");
         std::process::exit(1);
@@ -116,6 +119,13 @@ pub fn run(link: String, login: bool) {
         Err(e) if e.kind() == std::io::ErrorKind::TimedOut => return crate::os::complain(&e.to_string()),
         Err(_) => None,
     };
+    let mut w = start(tx, link, login);
+    if let Err(e) = el.run_app(&mut w) {
+        eprintln!("nyxr: {e}");
+    }
+}
+
+fn start(tx: crate::net::Tx, link: String, login: bool) -> Win {
     let cfg = Config::load();
     crate::os::startup::init(cfg.autostart);
     let wait_tray = (login && cfg.autostart && cfg.tray && cfg.start_hidden)
@@ -127,7 +137,7 @@ pub fn run(link: String, login: bool) {
     app.ask_motion();
     app.touch.on = cfg!(target_os = "android");
     app.updates = crate::updates::Updates::start(app.cfg.auto_update);
-    let mut w = Win {
+    Win {
         app,
         placement: placement::Placement::load(),
         notice: None,
@@ -158,9 +168,6 @@ pub fn run(link: String, login: bool) {
         dropped: Vec::new(),
         #[cfg(target_os = "linux")]
         dnd: None,
-    };
-    if let Err(e) = el.run_app(&mut w) {
-        eprintln!("nyxr: {e}");
     }
 }
 
@@ -174,6 +181,42 @@ fn listen_for_drops(el: &ActiveEventLoop, win: &Window, tx: crate::net::Tx) -> O
 }
 
 impl Win {
+    fn deliver(&mut self, e: Ev) {
+        // A notification or a launch from another program can precede READY.
+        if self.app.screen != crate::app::Screen::Main {
+            match e {
+                Ev::ReplyNotice(n, text) => {
+                    self.replies.push((n, text));
+                    return;
+                }
+                Ev::Notice(n) => {
+                    self.notice = Some(n);
+                    return;
+                }
+                Ev::Launch(link) => {
+                    if !link.is_empty() {
+                        self.link = link;
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
+        let ready = matches!(e, Ev::Ready(_));
+        self.app.on_ev(e);
+        if ready {
+            if !self.link.is_empty() {
+                self.app.on_ev(Ev::Launch(std::mem::take(&mut self.link)));
+            }
+            for (n, text) in self.replies.drain(..) {
+                self.app.on_ev(Ev::ReplyNotice(n, text));
+            }
+            if let Some(n) = self.notice.take() {
+                self.app.clicked_notice(n);
+            }
+        }
+    }
+
     /// Keeps the keyboard on the screen and the bars of the system up to date.
     #[cfg(target_os = "android")]
     fn settle_phone(&mut self) {
@@ -486,39 +529,7 @@ impl ApplicationHandler<Ev> for Win {
             }
             _ => {}
         }
-        // A notification or a launch from another program can precede READY.
-        if self.app.screen != crate::app::Screen::Main {
-            match e {
-                Ev::ReplyNotice(n, text) => {
-                    self.replies.push((n, text));
-                    return;
-                }
-                Ev::Notice(n) => {
-                    self.notice = Some(n);
-                    return;
-                }
-                Ev::Launch(link) => {
-                    if !link.is_empty() {
-                        self.link = link;
-                    }
-                    return;
-                }
-                _ => {}
-            }
-        }
-        let ready = matches!(e, Ev::Ready(_));
-        self.app.on_ev(e);
-        if ready {
-            if !self.link.is_empty() {
-                self.app.on_ev(Ev::Launch(std::mem::take(&mut self.link)));
-            }
-            for (n, text) in self.replies.drain(..) {
-                self.app.on_ev(Ev::ReplyNotice(n, text));
-            }
-            if let Some(n) = self.notice.take() {
-                self.app.clicked_notice(n);
-            }
-        }
+        self.deliver(e);
     }
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {

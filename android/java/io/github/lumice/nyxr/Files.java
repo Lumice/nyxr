@@ -33,13 +33,14 @@ final class Files {
     private static final int MOST = 10;
     private final Main main;
     private final File inbox;
-    private final HashMap<Integer, Batch> waiting = new HashMap<>();
-    private boolean ready;
-    private int next;
+    // The session outlives an activity, and listens only once.
+    private static final HashMap<Integer, Batch> waiting = new HashMap<>();
+    private static boolean ready, swept;
+    private static int next;
     private ArrayBlockingQueue<Batch> picker;
     private boolean several, attachment;
     private Uri camera;
-    private volatile long limit = 100L << 20;
+    private static volatile long limit = 100L << 20;
 
     private static native void incoming(int id, boolean keyboard);
 
@@ -51,6 +52,9 @@ final class Files {
             several = state.getBoolean("several");
             attachment = state.getBoolean("attachment");
         }
+        // Later activities may begin while files are still being read.
+        if (swept) return;
+        swept = true;
         remove(inbox);
         remove(new File(m.getCacheDir(), "outgoing"));
         Offered.sweep(m, camera);
@@ -80,22 +84,36 @@ final class Files {
         boolean picture, media, clipboard;
     }
 
-    private synchronized void put(Batch b) {
-        if (waiting.size() >= 4) {
-            if (b.key != null) b.key.releasePermission();
-            say("Still reading files.");
-            return;
+    private void put(Batch b) {
+        synchronized (waiting) {
+            if (waiting.size() >= 4) {
+                if (b.key != null) b.key.releasePermission();
+                say("Still reading files.");
+                return;
+            }
+            waiting.put(++next, b);
+            if (ready) incoming(next, b.key != null);
         }
-        waiting.put(++next, b);
-        if (ready) incoming(next, b.key != null);
     }
 
-    private synchronized void listen() {
-        ready = true;
-        waiting.forEach((id, batch) -> incoming(id, batch.key != null));
+    private static void listen() {
+        synchronized (waiting) {
+            ready = true;
+            waiting.forEach((id, batch) -> incoming(id, batch.key != null));
+        }
     }
 
-    private synchronized Batch take(int id) { return waiting.remove(id); }
+    private static Batch take(int id) {
+        synchronized (waiting) {
+            return waiting.remove(id);
+        }
+    }
+
+    /** Whoever waits for a choice learns that this activity can't give one any more. */
+    void close() {
+        if (picker != null) picker.offer(new Batch());
+        picker = null;
+    }
 
     private static void collect(Batch b, Intent i) {
         ClipData clip = i.getClipData();

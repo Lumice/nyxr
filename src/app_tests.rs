@@ -2556,10 +2556,12 @@ fn notice_opens_the_exact_message_for_its_account() {
         read: false,
         can_reply: true,
     };
+    d.a.touch.on = true;
     d.on(Ev::Notice(crate::notify::Notice { account: MIRA, ..n }));
     assert_eq!(d.a.chan, GENERAL);
     d.on(Ev::Notice(n));
     assert_eq!(d.a.chan, RANDOM);
+    assert!(d.a.touch.page == crate::touch::Page::Chat);
     assert_eq!(d.a.flash.map(|f| f.0), Some(989));
     d.page(At::Around(989), 980..1001);
     assert_eq!(d.a.lay.jump, Some((989, None)));
