@@ -708,6 +708,8 @@ pub struct Store {
 }
 
 const BUDGET: usize = 20 << 20;
+/// What the pictures of an account that isn't in use may take.
+const STILLS: usize = 4 << 20;
 /// Tiny pictures and failed requests cost little or nothing against the pixel budget.
 const ENTRIES: usize = 2048;
 /// The part of it that one step of an animation may take for a moment, and the part for
@@ -785,6 +787,30 @@ impl Store {
             if let Some(e) = from.map.remove(key).filter(|e| matches!(e.pic, Pic::Still(_))) {
                 self.map.insert(*key, Entry { used: self.frame, area: Rect::default(), ..e });
             }
+        }
+    }
+
+    /// Takes out the pictures of the last frame that don't move, as far as they are small
+    /// together, but not the ones in `except`.
+    pub fn stills(&mut self, except: &[u64]) -> Store {
+        let (mut left, mut out) = (STILLS, Store::default());
+        let frame = self.frame;
+        for (k, e) in self.map.extract_if(|k, e| e.used == frame && !except.contains(k)) {
+            if let Pic::Still(i) = &e.pic {
+                let size = i.px.len() * 4;
+                if size <= left {
+                    left -= size;
+                    out.map.insert(k, e);
+                }
+            }
+        }
+        out
+    }
+
+    /// Puts pictures back that `stills` took out.
+    pub fn adopt(&mut self, from: Store) {
+        for (k, e) in from.map {
+            self.map.entry(k).or_insert(Entry { used: self.frame, area: Rect::default(), ..e });
         }
     }
 

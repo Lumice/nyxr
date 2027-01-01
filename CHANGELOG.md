@@ -26,6 +26,9 @@
   - The phone's text size, light and dark bars, and an icon for themed home screens.
 - "Roles" in the menu on a person also shows for people whose highest role is not below yours.
   You can give and take every role below your own highest one, as in Fluxer.
+- Going back to an account shows at once the chat and lists you left, without "Connecting".
+  The last three accounts you used are kept this way until you quit.
+- More room above categories in the channel list.
 - A profile no longer stays on "Checking status…" now and then for someone who is offline.
 
 ## 0.10.0

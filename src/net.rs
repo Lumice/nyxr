@@ -453,6 +453,35 @@ impl Http {
         }
     }
 
+    /// The same server as a new visitor: nothing of the session goes along.
+    pub fn again(&self) -> Self {
+        Self {
+            agent: self.agent.clone(),
+            origin: self.origin.clone(),
+            newer: self.newer,
+            discovery: self.discovery,
+            emails: self.emails,
+            notice: self.notice.clone(),
+            voice: self.voice,
+            gifs: self.gifs,
+            presigned: self.presigned,
+            dms_disabled: self.dms_disabled,
+            enforced: self.enforced,
+            api: self.api.clone(),
+            media: self.media.clone(),
+            cdn: self.cdn.clone(),
+            gateway: self.gateway.clone(),
+            web: self.web.clone(),
+            invite: self.invite.clone(),
+            gift: self.gift.clone(),
+            hosts: self.hosts.clone(),
+            limits: self.limits.clone(),
+            auth: Mutex::default(),
+            expired: None,
+            per_server: self.per_server.clone(),
+        }
+    }
+
     pub fn set_token(&self, t: &str) {
         let mut auth = self.auth.lock().unwrap();
         if !auth.0.is_empty() && auth.0 != t {
@@ -1088,7 +1117,7 @@ impl Net {
         net
     }
 
-    fn workers(&mut self, mut http: Http) {
+    pub(crate) fn workers(&mut self, mut http: Http) {
         let tx = self.tx.clone();
         http.expired = Some(tx.clone());
         let http = Arc::new(http);

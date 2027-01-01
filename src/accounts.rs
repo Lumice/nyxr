@@ -580,6 +580,7 @@ impl App {
         self.give_up();
         self.upload_finish();
         self.net.disconnected();
+        self.park();
         if from.is_none() && !self.headless {
             // Nobody is left who could open them.
             crate::os::clear_notifications();
@@ -598,6 +599,8 @@ impl App {
             self.cfg.accounts.save();
         }
         let back = self.back.take().or(from);
+        let parked = self.cfg.accounts.active.clone().and_then(|k| self.parked.take(&k));
+        let parked = parked.filter(|_| self.cfg.accounts.token(&self.cfg.instance).is_some());
         let cfg = std::mem::take(&mut self.cfg);
         self.succeed(Net::opening(self.net.desktop.clone()), cfg);
         match next {
@@ -606,7 +609,15 @@ impl App {
                 // Nothing is asked of any server before one is chosen.
                 self.ask_server();
             }
-            _ => self.try_server(self.cfg.instance.clone(), self.cfg.allow_http),
+            _ => match parked {
+                Some(p) => {
+                    self.net.workers(p.http());
+                    self.net.want_live(self.cfg.mod_view);
+                    self.sign_in();
+                    self.unpark(p);
+                }
+                None => self.try_server(self.cfg.instance.clone(), self.cfg.allow_http),
+            },
         }
         if entered.is_err() {
             self.say("Couldn't save or load settings, so nothing was switched.");

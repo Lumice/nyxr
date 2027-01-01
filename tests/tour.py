@@ -173,7 +173,7 @@ EXPECT = {
               r'log back menu: true', r'log page menu closed: Chat',
               r'log page replying: Chat, keyboard true', r'log back reply: true', r'log page reply closed: Chat, keyboard false',
               r'log written: Some\(\("wide draft", 10, 10\)\)', r'log page wide: Chat, keyboard true', r'log page swiped: Lists', r'log back find: true', r'log page settings: Lists', r'log back settings: true', r'log back lists: false'],
-    "beside": [r'log others alone: \[\(1000, \d+, \d+\)\]', r'log others waiting: \[\(1000, [1-9]\d*, \d+\)\], shown \[".+ in #.+ · for Dice on 127.0.0.1:\d+: hey @\S+, a word for later"\], title "\(\d+\) ',
+    "beside": [r'log where returned: general', r'log others alone: \[\(1000, \d+, \d+\)\]', r'log others waiting: \[\(1000, [1-9]\d*, \d+\)\], shown \[".+ in #.+ · for Dice on 127.0.0.1:\d+: hey @\S+, a word for later"\], title "\(\d+\) ',
                r'log others read: .* shown \[\]', r'POST /channels/\d+/messages/\d+/ack ', r'log others again: .* shown \[".+ for Dice', r'log account opened: accounts/\S+/1000, dice of',
                r'log others swapped: \[\(1000, ', r'log others off: \[\]', r'WS 3 .*"afk": true',
                r'log tabs waiting: 40 high, \["\*.+ 0", "Dice [1-9]\d*"\]', r'log account tabbed: accounts/\S+/1000, (?!dice)', r'log tabs used: 40 high, \["\*', r'log tabs off: 0 high, \[\]'],

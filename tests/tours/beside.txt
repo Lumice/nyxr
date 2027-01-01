@@ -76,6 +76,8 @@ wait 100
 press Accounts(List
 wait 100
 press Accounts(Use(1
+shot account-returned.png
+where returned
 wait 1200
 type !soon
 key enter

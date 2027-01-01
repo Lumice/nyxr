@@ -139,6 +139,17 @@ impl Beside {
         self.list.iter().find(|o| o.key == *k).map_or(0, |o| o.unread)
     }
 
+    /// Brings what was kept of an account up to what its connection here has heard.
+    pub fn freshen(&self, k: &Key, d: &mut Data) {
+        let Some(one) = self.list.iter().find(|o| o.key == *k && o.d.me.id == k.user) else { return };
+        for (id, c) in &one.d.channels {
+            if let Some(mine) = d.channels.get_mut(id) {
+                mine.last_message_id = mine.last_message_id.max(c.last_message_id);
+            }
+        }
+        d.reads.clone_from(&one.d.reads);
+    }
+
     fn whose(&self, n: &Notice) -> Option<&One> {
         self.list.iter().find(|o| o.key.user == n.account && crate::instance::mark(&o.key.instance) == n.server)
     }
@@ -391,6 +402,7 @@ impl App {
                 && a.list.iter().any(|l| l.key == *k && !l.ended)
         };
         let before = self.beside.unread();
+        self.parked.only(&a.list);
         self.beside.list.retain(|o| wanted(&o.key));
         // The account in use goes first, unless its server doesn't answer.
         if self.screen != Screen::Connecting || self.offline.is_some() {
@@ -662,6 +674,63 @@ mod tests {
         fn d(&self) -> &Data {
             &self.a.beside.list[0].d
         }
+    }
+
+    #[test]
+    fn going_back_to_an_account_shows_at_once_what_was_there() {
+        let mut d = desk("back");
+        d.a.open(100);
+        let m: Message = from(json!({"id": "1000", "channel_id": "100", "guild_id": "10", "content": "tea is ready",
+            "author": {"id": "2", "username": "mira"}}));
+        let log = d.a.log();
+        (log.msgs, log.loaded, log.loading) = (vec![m], true, false);
+        d.a.set_editor("not sent yet");
+
+        d.a.accounts_act(Do::Use(0));
+        assert!(d.a.change_over());
+        // Nothing of it shows in the other one, which was never open before.
+        assert!(d.a.screen == Screen::Connecting && d.a.d.guilds.is_empty() && d.a.logs.is_empty());
+        assert!(d.a.ed_string().is_empty());
+        d.a.on_ev(ready("dice"));
+
+        // What the other connection hears meanwhile counts.
+        d.a.beside.list.clear();
+        let key = Key { instance: FIRST.into(), user: 1 };
+        d.a.beside.list.push(One { no: 1, key, line: None, http: None, d: Data::default(), unread: 0, rang: None });
+        d.on(ready("me"));
+        d.say(1005, 300, 2, json!({}));
+        assert!(!d.a.d.unread(300));
+
+        d.a.accounts_act(Do::Use(1));
+        assert!(d.a.change_over());
+        let a = &mut d.a;
+        assert!(a.screen == Screen::Main);
+        assert_eq!((a.cfg.instance.as_str(), a.d.me.username.as_str(), a.chan), (FIRST, "me", 100));
+        assert_eq!((a.d.guilds.len(), a.ed_string().as_str()), (1, "not sent yet"));
+        assert!(a.d.unread(300) && a.d.attention(&a.d.channels[&300]) == 1);
+        assert_eq!(a.log().msgs.iter().map(|m| m.id).collect::<Vec<_>>(), [1000]);
+        // It asks for what may have been missed, and the draft outlives the new session.
+        assert!(a.log().loading);
+        a.on_ev(ready("me"));
+        assert_eq!((a.chan, a.ed_string().as_str(), a.log().msgs.len()), (100, "not sent yet", 1));
+    }
+
+    #[test]
+    fn nothing_stays_of_an_account_that_is_gone() {
+        let mut d = desk("gone");
+        let key = Key { instance: FIRST.into(), user: 1 };
+        d.a.accounts_act(Do::Use(0));
+        assert!(d.a.change_over());
+        d.a.cfg.background = false;
+        d.a.beside_sync();
+        d.a.cfg.accounts.lapsed(&key);
+        d.a.beside_sync();
+        assert!(d.a.parked.take(&key).is_none());
+        // After signing out, neither.
+        let mut d = desk("left");
+        d.a.screen = Screen::Leaving;
+        d.a.park();
+        assert!(d.a.parked.take(&key).is_none());
     }
 
     #[test]
