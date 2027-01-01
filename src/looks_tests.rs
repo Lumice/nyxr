@@ -777,6 +777,22 @@ fn switching_servers_resets_an_unrelated_scroll_but_reveals_a_distant_channel() 
 }
 
 #[test]
+fn a_category_stands_apart_from_what_is_above_it() {
+    let mut d = desk();
+    d.a.d.channels.insert(55, Channel { id: 55, guild_id: TEA, kind: 4, position: 9, ..Default::default() });
+    d.a.d.channels.insert(56, Channel { id: 56, guild_id: TEA, parent_id: 55, ..Default::default() });
+    d.open(GENERAL, 990..1001);
+    d.paint();
+    let row = |act: fn(&Act) -> bool| d.a.hits.iter().find(|h| act(&h.act)).unwrap().r;
+    let category = row(|a| matches!(a, Act::Collapse(55)));
+    let above = d.a.hits.iter().filter(|h| matches!(h.act, Act::Open(_)) && h.r.x == category.x && h.r.y < category.y);
+    let above = above.map(|h| h.r.bottom()).max().unwrap();
+    let below = row(|a| matches!(a, Act::Open(56))).y;
+    assert!(category.y - above >= d.a.px(12.), "{above} {category:?}");
+    assert_eq!(below - category.bottom(), 1);
+}
+
+#[test]
 fn desktop_reaction_button_wraps_and_disappears_during_a_timeout() {
     let mut d = desk();
     d.a.act(Act::Layout(crate::view::Layout::Fluxer));

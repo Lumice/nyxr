@@ -1330,6 +1330,9 @@ impl App {
             8.
         } else if flux {
             4.
+        } else if guild && rows.first().is_some_and(|r| self.d.channels.get(&r.0).is_some_and(|c| c.kind == 4)) {
+            // A category brings its own room.
+            0.
         } else {
             7.
         });
@@ -1352,10 +1355,14 @@ impl App {
         let extra = banner.as_ref().map_or(0, |b| b.h as i32 - hh);
         let nav = if direct { (2 + i32::from(notes.is_some())) * rh } else { extra };
         let height = |a: &App, id, row: &Row| {
-            if !flux || !guild {
+            if !guild {
                 rh
             } else if matches!(row, Row::Faces(_)) {
-                a.px(32.)
+                if flux {
+                    a.px(32.)
+                } else {
+                    rh
+                }
             } else if *row != Row::Channel {
                 a.px(m.voice)
             } else if a.d.channels.get(&id).is_some_and(|c| c.kind == 4) {
@@ -1369,7 +1376,7 @@ impl App {
             self.side_scroll = 0.;
         }
         let mut total = rows.len() as i32 * rh;
-        if reveal || flux && guild {
+        if reveal || guild {
             total = 0;
             for (id, who) in &rows {
                 let h = height(self, *id, who);
