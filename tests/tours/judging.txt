@@ -140,7 +140,7 @@ press Admin(*Log(22, 0))
 wait 400
 theme wired
 key esc
-right 150 151
+right 150 163
 wait 100
 shot judge-channel.png
 press Judge(Slow(
@@ -148,13 +148,13 @@ wait 100
 shot judge-slow.png
 press Do(*rate_limit_per_user": Number(30
 wait 400
-right 150 151
+right 150 163
 wait 100
 press More(*Shut(
 wait 100
 press Judge(Shut(
 wait 500
-right 150 151
+right 150 163
 wait 100
 press Judge(Reopen(
 wait 500

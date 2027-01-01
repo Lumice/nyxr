@@ -83,7 +83,7 @@ wheel -9000
 shot oldlog.png
 check older
 key esc
-right 110 124
+right 110 136
 press Admin(*Access(
 press Admin(*AddRule(
 press Admin(*Access(*, 8000))
@@ -93,7 +93,7 @@ press Desk(Rule(*, 8000, 11, Some(false)
 press Desk(Save
 wait 500
 key esc
-right 110 151
+right 110 163
 press Admin(*Access(
 press Admin(*AddRule(
 press Admin(*Access(*, 8000))

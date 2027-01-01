@@ -6,25 +6,25 @@ key ctrl+k
 type off
 key enter
 wait 900
-hold 150 265
-pull 150 207
+hold 150 277
+pull 150 219
 shot carrying.png
 release
 wait 400
 check carried
 shot carried.png
-hold 150 293
-pull 150 123
+hold 150 305
+pull 150 135
 shot carrying-nowhere.png
 moving nowhere
 release
-hold 150 293
-pull 150 207
+hold 150 305
+pull 150 219
 key esc
 release
 wait 200
 check let-go
-hold 150 293
+hold 150 305
 release
 wait 300
 shot carrying-click.png

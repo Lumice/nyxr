@@ -7,18 +7,18 @@ type gen
 key enter
 wait 1000
 # A channel to the end of its category, and into another one.
-hold 150 151
-pull 150 160
-pull 150 188
+hold 150 163
+pull 150 172
+pull 150 200
 shot drag-channel.png
 check dragging
 release
 wait 400
 shot dragged-channel.png
 check dragged
-hold 150 151
-pull 150 325
-pull 150 328
+hold 150 163
+pull 150 349
+pull 150 352
 shot drag-into.png
 release
 wait 400
@@ -29,14 +29,14 @@ pull 500 300
 shot drag-out.png
 release
 hold 150 67
-pull 150 190
+pull 150 202
 key esc
 release
 wait 200
 # A category with all that is in it.
-hold 150 95
-pull 150 420
-pull 150 480
+hold 150 107
+pull 150 444
+pull 150 504
 shot drag-category.png
 release
 wait 500
