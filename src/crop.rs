@@ -528,6 +528,7 @@ impl App {
             cv.fill(preview, bg);
             cv.image(e.crop.placed(preview, p.source.dims, ratio), &p.image, 0);
             cv.corners(preview, radius(preview), c.raised | 0xff00_0000);
+            cv.outline(preview, radius(preview), self.px(1.0).max(1), c.border);
             cv.clip = old;
             let rotate = width(self.tw("Rotate", Face::Ui)).min(controls.w / 2 - gap);
             let rotate = Rect::new(controls.x, controls.y, rotate, row);

@@ -738,6 +738,9 @@ impl App {
     }
 
     fn toast_view(&mut self, cv: &mut Canvas) {
+        if self.cropping() {
+            return;
+        }
         let Some((s, _)) = self.toast.clone() else { return };
         let t = self.theme.clone();
         let max = self.size.0 - self.px(40.0);

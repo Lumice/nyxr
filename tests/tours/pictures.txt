@@ -31,6 +31,7 @@ press Crop(Save)
 wait 600
 size 390 800
 phone 1
+theme dusk
 tap Picture("avatar")
 hover Crop(Move)
 touch 170 380 205 425
