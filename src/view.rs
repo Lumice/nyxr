@@ -34,6 +34,8 @@ mod embeds;
 pub mod fonts;
 pub mod found;
 mod inbox;
+mod login;
+pub(crate) use login::Login;
 mod long;
 pub(crate) mod menu;
 mod metrics;
@@ -418,7 +420,7 @@ impl App {
     }
 
     /// Lights up something that is filled already.
-    pub fn glow(&mut self, cv: &mut Canvas, r: Rect, rad: i32, on: Color) {
+    pub fn glow(&self, cv: &mut Canvas, r: Rect, rad: i32, on: Color) {
         cv.rrect(r, rad, with_alpha(crate::tint::pole(on), 40));
     }
 
@@ -428,8 +430,14 @@ impl App {
 
     /// A clickable label with a hover background. Returns its rectangle.
     pub fn button(&mut self, cv: &mut Canvas, r: Rect, s: &str, act: Act, strong: bool) {
-        let c = self.theme.clone();
         let hot = self.hot(&r);
+        let col = self.button_ink(cv, r, hot, strong);
+        self.centre(cv, s, r, Face::Ui, col);
+        self.on(r, act);
+    }
+
+    fn button_ink(&self, cv: &mut Canvas, r: Rect, hot: bool, strong: bool) -> Color {
+        let c = &self.theme;
         let rad = self.px(c.shape.radius as f32);
         if strong {
             cv.rrect(r, rad, c.colors.accent);
@@ -439,15 +447,13 @@ impl App {
         } else if hot {
             cv.rrect(r, rad, c.colors.hover);
         }
-        let col = if strong {
+        if strong {
             c.colors.on_accent
         } else if hot {
             c.colors.bright
         } else {
             c.colors.muted
-        };
-        self.centre(cv, s, r, Face::Ui, col);
-        self.on(r, act);
+        }
     }
 
     fn still_picture(&self, req: &ImgReq) -> Option<ImgReq> {
@@ -593,6 +599,7 @@ impl App {
         self.fonts.previews(matches!(self.popup, Some(Popup::Fonts(_))));
         self.line_anew();
         self.hits.clear();
+        self.login.clear_hits();
         self.touch.filters = Rect::default();
         self.signs.clear();
         self.haul.spots.clear();
@@ -794,53 +801,6 @@ impl App {
             r.y += line;
             self.button(cv, r, "Back", Act::BackServer, false);
         }
-    }
-
-    fn login_view(&mut self, cv: &mut Canvas, code: Option<(String, String)>, error: Option<String>, busy: bool) {
-        let c = self.theme.colors.clone();
-        let (w, h) = self.size;
-        let fresh = self.first_look.is_some() && !busy && code.is_none();
-        let line = self.px(if self.touch.on { 48. } else { 40. }).min(h / if fresh { 10 } else { 8 });
-        let pad = self.px(12.0);
-        let mut r = Rect::new(pad, h / 2 - if fresh { line * 19 / 4 } else { 3 * line }, (w - 2 * pad).max(1), line);
-        self.centre(cv, "nyxr", r, Face::Big, c.bright);
-        r.y += line;
-        let server = self.cfg.instance.strip_prefix("https://").unwrap_or(&self.cfg.instance).to_owned();
-        self.centre(cv, &server, r, Face::Device, c.text);
-        r.y += line;
-        let bw = self.px(260.0).min(r.w);
-        let btn = |r: Rect| Rect::new((w - bw) / 2, r.y, bw, line);
-        if let Some((code, url)) = code {
-            self.centre(cv, "Approve this code in your browser.", r, Face::Ui, c.muted);
-            r.y += line;
-            self.centre(cv, &code, r, Face::Big, c.accent);
-            r.y += line;
-            self.button(cv, btn(r), "Open in browser", Act::Url(url), true);
-            r.y += line + line / 5;
-            self.button(cv, btn(r), "Copy code", Act::CopyText(code), false);
-        } else if busy {
-            self.centre(cv, "Getting a sign-in code", r, Face::Ui, c.muted);
-        } else {
-            if let Some(s) = error {
-                for message in s.lines().take(2) {
-                    self.centre(cv, message, r, Face::Ui, c.danger);
-                    r.y += line;
-                }
-            }
-            if fresh {
-                let title = Rect { h: line * 3 / 4, ..r };
-                self.centre(cv, "Choose a look", title, Face::Ui, c.text);
-                r.y += title.h;
-                self.first_cards(cv, Rect { y: r.y + line / 4, h: 2 * line, ..r });
-                r.y += 2 * line;
-            }
-            r.y += line / 2;
-            self.button(cv, btn(r), "Sign in", Act::Login, true);
-        }
-        r.y += line + line / 5;
-        self.button(cv, btn(r), "Change server", Act::ChangeServer, false);
-        r.y += line + self.px(8.0);
-        self.others_view(cv, btn(r));
     }
 
     /// The call panel and the user strip share the same left edge.

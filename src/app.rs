@@ -254,6 +254,7 @@ pub enum Act {
     Faces(Faces),
     Layout(crate::view::Layout),
     FirstLook(crate::view::Layout),
+    FirstTheme(&'static str),
     Emoji(Emoji),
     Sticker(Id),
     Theme(String),
@@ -1489,7 +1490,8 @@ pub struct App {
     /// The window shows a theme that isn't saved yet.
     pub trying: bool,
     pub gallery: Option<Box<maker::Gallery>>,
-    pub first_look: Option<Rc<Theme>>,
+    pub first_look: Option<Box<maker::FirstLook>>,
+    pub(crate) login: crate::view::Login,
     pub before_theme: Option<Box<maker::Before>>,
     pub system_dark: Option<bool>,
     /// The last click on a message: when, where, and which in a row.
@@ -1854,6 +1856,7 @@ impl App {
             trying: false,
             gallery: None,
             first_look: None,
+            login: Default::default(),
             before_theme: None,
             system_dark: None,
             clicked: None,
@@ -1913,7 +1916,6 @@ impl App {
         a.voice.hidden = self.voice.hidden;
         (a.headless, a.focused, a.mouse, a.shift) = (self.headless, self.focused, self.mouse, self.shift);
         a.system_dark = self.system_dark;
-        a.first_look = self.first_look.take();
         a.resize(w, h, self.base);
         a.imgs.carry(&mut self.imgs, &a.band.faces);
         *self = a;
@@ -1923,7 +1925,10 @@ impl App {
         self.offline = None;
         self.screen = Screen::Connecting;
         match self.cfg.accounts.token(&self.cfg.instance) {
-            Some(t) => self.net.connect(t),
+            Some(t) => {
+                self.end_first_look();
+                self.net.connect(t);
+            }
             None => {
                 if self.first_look.is_some() {
                     // Leaving sign-in unanswered keeps the defaults on the next launch.
@@ -3113,10 +3118,14 @@ impl App {
                 self.all();
             }
             Ev::LoginCode { code, url } => {
+                self.keyboard_end();
+                self.login.at = 0.;
                 self.screen = Screen::Login { code: Some((code, url)), error: None, busy: true };
                 self.all();
             }
             Ev::LoginFailed(e) => {
+                self.keyboard_end();
+                self.login.at = 0.;
                 self.screen = Screen::Login { code: None, error: Some(e), busy: false };
                 self.all();
             }
@@ -4762,17 +4771,10 @@ impl App {
             }
             Act::FavEmoji(e) => self.fav_emoji(e),
             Act::FavSticker(id) => self.fav_sticker(id),
-            Act::FirstLook(layout) => {
-                let Some(t) = self.first_look.take() else { return };
-                self.keyboard_end();
-                if layout == crate::view::Layout::Fluxer {
-                    self.cfg.layout = layout;
-                    self.cfg.lists = layout.metrics().lists;
-                    self.set_theme(&t.name);
-                }
-            }
-            Act::Layout(layout) => {
-                if layout == self.cfg.layout {
+            Act::FirstTheme(name) => self.pick_first_theme(name),
+            Act::Layout(layout) | Act::FirstLook(layout) => {
+                let first = matches!(a, Act::FirstLook(_));
+                if layout == self.cfg.layout || first && self.first_look.is_none() {
                     return;
                 }
                 self.cfg.layout = layout;
@@ -4783,6 +4785,9 @@ impl App {
                     if !self.cfg.resized[i] {
                         self.cfg.lists[i] = width;
                     }
+                }
+                if first {
+                    self.suggest_first_theme();
                 }
                 self.cfg.save();
                 self.lay.clear();
@@ -5014,7 +5019,9 @@ impl App {
                 if !matches!(self.screen, Screen::Login { busy: false, .. }) {
                     return;
                 }
-                self.first_look = None;
+                self.end_first_look();
+                self.keyboard_end();
+                self.login = Default::default();
                 self.screen = Screen::Login { code: None, error: None, busy: true };
                 self.net.login();
             }
@@ -5838,6 +5845,9 @@ impl App {
             Some(_) => return,
             None => {}
         }
+        if matches!(self.screen, Screen::Login { .. }) && self.login.view.contains(x, y) {
+            return self.login_scroll(self.login.at - dy);
+        }
         if self.watch_wheel(dy) {
             return;
         }
@@ -5943,6 +5953,9 @@ impl App {
                 (K::Home, _) => return self.control_film(Control::By(-86_400_000)),
                 _ => {}
             }
+        }
+        if matches!(self.screen, Screen::Login { .. }) && self.login_key(&e) {
+            return;
         }
         if self.line_key(&e) || self.mod_key(&e) || self.navigate(&e) {
             return;
