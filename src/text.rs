@@ -1180,7 +1180,8 @@ impl Fonts {
         let base = Attrs::new().family(Family::Name(look.family)).color(ct(look.color));
         let mut parts: Vec<(String, Attrs)> = Vec::new();
         for r in runs {
-            let shown = clean(&r.text);
+            let mention;
+            let mut shown = clean(&r.text);
             let mut a = base.clone();
             // A bare link to somewhere in Fluxer shows where it leads.
             let jump = match &r.span {
@@ -1204,10 +1205,9 @@ impl Fonts {
             }
             if let Some((u, label)) = jump {
                 spans.push(Span::Jump(u.clone()));
-                parts.push((self.known(&label).into_owned(), a.color(ct(look.mention)).metadata(spans.len())));
-                continue;
-            }
-            if let Some(s) = &r.span {
+                shown = label.into();
+                a = a.color(ct(look.mention)).metadata(spans.len());
+            } else if let Some(s) = &r.span {
                 spans.push(s.clone());
                 a = a.metadata(spans.len());
                 match s.visible(true) {
@@ -1224,9 +1224,14 @@ impl Fonts {
                         a = a.color(ct(look.link))
                     }
                     Span::User(_) | Span::Role(_) | Span::Channel(_) | Span::Everyone => {
-                        let (t, c) = if r.text.is_empty() { name(s.visible(true)) } else { (r.text.clone(), None) };
-                        parts.push((line(&t).into_owned(), a.color(ct(c.unwrap_or(look.mention)))));
-                        continue;
+                        let (t, c) = if r.text.is_empty() {
+                            mention = name(s.visible(true));
+                            (&mention.0, mention.1)
+                        } else {
+                            (&r.text, None)
+                        };
+                        shown = line(t);
+                        a = a.color(ct(c.unwrap_or(look.mention)));
                     }
                     Span::Tint(t) => a = a.color(ct(look.tint[*t as usize])),
                     // Names stay as the line, the rest looks like a link.
@@ -2046,7 +2051,7 @@ mod font_tests {
     #[test]
     fn emoji_in_bold_and_italic_text_look_like_the_others() {
         let mut f = Fonts::new();
-        let mut key = |st| {
+        let mut key = |st, span| {
             let c = Color::default();
             let look = Look {
                 family: "Noto Sans",
@@ -2061,12 +2066,19 @@ mod font_tests {
                 uni: 1.0,
                 tint: [c; 4],
             };
-            let t = f.layout(&[Run { text: "😂".into(), st, span: None }], &look, 300, &|_| Default::default());
+            let text = match &span {
+                Some(Span::User(_)) => String::new(),
+                Some(Span::Link(url)) => url.clone(),
+                _ => "😂".into(),
+            };
+            let t = f.layout(&[Run { text, st, span }], &look, 300, &|_| ("😂".into(), None));
             let run = t.buf.layout_runs().next().unwrap();
             run.glyphs[0].physical((0.0, 0.0), 1.0).cache_key
         };
-        let plain = key(0);
-        assert_eq!([BOLD, ITALIC, BOLD | ITALIC].map(key), [plain; 3]);
+        let plain = key(0, None);
+        assert_eq!([BOLD, ITALIC, BOLD | ITALIC].map(|st| key(st, None)), [plain; 3]);
+        assert_eq!(key(BOLD, Some(Span::User(1))), plain);
+        assert_eq!(key(ITALIC, Some(Span::Link("https://example.org".into()))), plain);
     }
 
     #[test]
