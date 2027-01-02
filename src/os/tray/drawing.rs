@@ -1,6 +1,6 @@
 use super::{CallSign, State};
 use image::imageops::{resize, FilterType};
-use tiny_skia::{FillRule, IntSize, LineCap, Paint, PathBuilder, Pixmap, Stroke, Transform};
+use tiny_skia::{ColorU8, FillRule, IntSize, LineCap, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
 const DARK: [u8; 3] = [16, 12, 24];
 const LIGHT: [u8; 3] = [250, 247, 255];
@@ -8,6 +8,31 @@ const BADGE: [u8; 3] = [40, 35, 54];
 
 /// Both D-Bus and Windows want premultiplied pixels, in different byte orders.
 pub(super) fn pixels(s: State, size: u32) -> Option<Vec<u32>> {
+    let mut icon = moon(size)?;
+    let scale = size as f32 / 32.0;
+    let [_, r, g, b] = s.color.to_be_bytes();
+    match s.call_sign() {
+        Some(sign @ (CallSign::Muted | CallSign::Deafened)) => {
+            let at = Transform::from_scale(scale, scale);
+            quiet_tile(&mut icon, sign, at);
+            if s.unread {
+                circle(&mut icon, (27.5, 4.4), 3.25, DARK, at)?;
+                circle(&mut icon, (27.5, 4.4), 2.65, [r, g, b], at)?;
+            }
+        }
+        sign => {
+            if s.unread {
+                moon_dot(&mut icon, [r, g, b], scale);
+            }
+            if sign == Some(CallSign::Waveform) {
+                badge(&mut icon, size)?;
+            }
+        }
+    }
+    Some(icon.pixels().iter().map(|p| u32::from_be_bytes([p.alpha(), p.red(), p.green(), p.blue()])).collect())
+}
+
+fn moon(size: u32) -> Option<Pixmap> {
     let icon = include_bytes!("../../../assets/nyxr.ico");
     let entry = icon[6..]
         .as_chunks::<16>()
@@ -27,26 +52,23 @@ pub(super) fn pixels(s: State, size: u32) -> Option<Vec<u32>> {
     if rgba.dimensions() != (size, size) {
         rgba = resize(&rgba, size, size, FilterType::Triangle);
     }
-    let scale = size as f32 / 32.0;
-    if s.unread {
-        let [_, r, g, b] = s.color.to_be_bytes();
-        for (x, y, p) in rgba.enumerate_pixels_mut() {
-            let r2 = ((x as f32 + 0.5) / scale - 24.5).powi(2) + ((y as f32 + 0.5) / scale - 8.5).powi(2);
-            if r2 <= 49.0 {
-                let [r, g, b] = if r2 < 36.0 { [r, g, b] } else { DARK };
-                p.0 = [r, g, b, 255];
-            }
+    Pixmap::from_vec(rgba.into_raw(), IntSize::from_wh(size, size)?)
+}
+
+fn moon_dot(icon: &mut Pixmap, color: [u8; 3], scale: f32) {
+    let width = icon.width() as usize;
+    for (i, p) in icon.pixels_mut().iter_mut().enumerate() {
+        let (x, y) = (i % width, i / width);
+        let r2 = ((x as f32 + 0.5) / scale - 24.5).powi(2) + ((y as f32 + 0.5) / scale - 8.5).powi(2);
+        if r2 <= 49.0 {
+            let [r, g, b] = if r2 < 36.0 { color } else { DARK };
+            *p = ColorU8::from_rgba(r, g, b, 255).premultiply();
         }
     }
-    let mut icon = Pixmap::from_vec(rgba.into_raw(), IntSize::from_wh(size, size)?)?;
-    if let Some(sign) = s.call_sign() {
-        badge(&mut icon, size, sign)?;
-    }
-    Some(icon.pixels().iter().map(|p| u32::from_be_bytes([p.alpha(), p.red(), p.green(), p.blue()])).collect())
 }
 
 // Snap the badge to whole pixels and keep it in the bottom half, below the dot.
-fn badge(icon: &mut Pixmap, size: u32, sign: CallSign) -> Option<()> {
+fn badge(icon: &mut Pixmap, size: u32) -> Option<()> {
     let width = (size * 7 + 6) / 12;
     let top = size / 2;
     let at = Transform::from_row(
@@ -57,15 +79,15 @@ fn badge(icon: &mut Pixmap, size: u32, sign: CallSign) -> Option<()> {
         (size - width) as f32,
         top as f32,
     );
-    let rim = PathBuilder::from_circle(8.0, 8.0, 7.8)?;
-    let fill = PathBuilder::from_circle(8.0, 8.0, 6.4)?;
-    icon.fill_path(&rim, &paint(DARK), FillRule::Winding, at, None);
-    icon.fill_path(&fill, &paint(BADGE), FillRule::Winding, at, None);
-    match sign {
-        CallSign::Waveform => waveform(icon, at),
-        CallSign::Muted => mic_off(icon, at),
-        CallSign::Deafened => headphones_off(icon, at),
-    }
+    circle(icon, (8.0, 8.0), 7.8, DARK, at)?;
+    circle(icon, (8.0, 8.0), 6.4, BADGE, at)?;
+    waveform(icon, at);
+    Some(())
+}
+
+fn circle(icon: &mut Pixmap, (x, y): (f32, f32), radius: f32, color: [u8; 3], at: Transform) -> Option<()> {
+    let path = PathBuilder::from_circle(x, y, radius)?;
+    icon.fill_path(&path, &paint(color), FillRule::Winding, at, None);
     Some(())
 }
 
@@ -93,44 +115,58 @@ fn waveform(icon: &mut Pixmap, at: Transform) {
     stroke(icon, p, LIGHT, 1.9, at);
 }
 
-fn headphones_off(icon: &mut Pixmap, at: Transform) {
-    let mut p = PathBuilder::new();
-    p.move_to(3.9, 9.4);
-    p.line_to(3.9, 7.9);
-    p.cubic_to(3.9, 2.5, 12.1, 2.5, 12.1, 7.9);
-    p.line_to(12.1, 9.4);
-    stroke(icon, p, LIGHT, 1.8, at);
+fn quiet_tile(icon: &mut Pixmap, sign: CallSign, at: Transform) {
+    // Use the same rounded silhouette as the moon.
+    let [r, g, b] = DARK;
+    for p in icon.pixels_mut() {
+        *p = ColorU8::from_rgba(r, g, b, p.alpha()).premultiply();
+    }
 
-    let mut p = PathBuilder::new();
-    p.move_to(4.5, 9.2);
-    p.line_to(4.5, 11.1);
-    p.move_to(11.5, 9.2);
-    p.line_to(11.5, 11.1);
-    stroke(icon, p, LIGHT, 2.7, at);
-    slash(icon, at);
+    if sign == CallSign::Muted {
+        microphone(icon, at);
+    } else {
+        headphones(icon, at);
+    }
 }
 
-fn mic_off(icon: &mut Pixmap, at: Transform) {
+fn slash(icon: &mut Pixmap, from: (f32, f32), to: (f32, f32), at: Transform) {
     let mut p = PathBuilder::new();
-    p.move_to(8.0, 4.2);
-    p.line_to(8.0, 7.8);
-    stroke(icon, p, LIGHT, 3.5, at);
-
-    let mut p = PathBuilder::new();
-    p.move_to(4.5, 7.8);
-    p.cubic_to(4.5, 12.2, 11.5, 12.2, 11.5, 7.8);
-    p.move_to(8.0, 11.0);
-    p.line_to(8.0, 12.3);
-    p.move_to(5.9, 12.3);
-    p.line_to(10.1, 12.3);
-    stroke(icon, p, LIGHT, 1.55, at);
-    slash(icon, at);
+    p.move_to(from.0, from.1);
+    p.line_to(to.0, to.1);
+    stroke(icon, p.clone(), DARK, 6.7, at);
+    stroke(icon, p, LIGHT, 2.85, at);
 }
 
-fn slash(icon: &mut Pixmap, at: Transform) {
-    let mut slash = PathBuilder::new();
-    slash.move_to(3.8, 3.9);
-    slash.line_to(12.2, 12.3);
-    stroke(icon, slash.clone(), BADGE, 3.5, at);
-    stroke(icon, slash, LIGHT, 1.85, at);
+fn headphones(icon: &mut Pixmap, at: Transform) {
+    let mut p = PathBuilder::new();
+    p.move_to(6.6, 21.0);
+    p.line_to(6.6, 14.0);
+    p.cubic_to(6.6, 1.6, 25.4, 1.6, 25.4, 14.0);
+    p.line_to(25.4, 21.0);
+    stroke(icon, p, LIGHT, 2.75, at);
+
+    let mut p = PathBuilder::new();
+    p.move_to(8.1, 17.4);
+    p.line_to(8.1, 25.2);
+    p.move_to(23.9, 17.4);
+    p.line_to(23.9, 25.2);
+    stroke(icon, p, LIGHT, 5.0, at);
+    slash(icon, (5.3, 5.1), (27.0, 20.0), at);
+}
+
+fn microphone(icon: &mut Pixmap, at: Transform) {
+    let mut p = PathBuilder::new();
+    p.move_to(16.0, 6.8);
+    p.line_to(16.0, 14.3);
+    stroke(icon, p, LIGHT, 7.2, at);
+
+    let mut p = PathBuilder::new();
+    p.move_to(8.1, 12.4);
+    p.cubic_to(8.1, 23.6, 23.9, 23.6, 23.9, 12.4);
+    p.move_to(16.0, 21.0);
+    p.line_to(16.0, 26.6);
+    p.move_to(11.0, 26.6);
+    p.line_to(21.0, 26.6);
+    stroke(icon, p, LIGHT, 2.65, at);
+    slash(icon, (6.5, 5.5), (25.5, 25.0), at);
 }

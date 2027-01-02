@@ -210,38 +210,57 @@ mod tests {
     }
 
     #[test]
-    fn one_call_sign_fits_below_the_dot_with_deafen_first() {
+    fn waveform_stays_below_the_unread_dot() {
         for (size, badge_width) in [(16, 9), (22, 13), (32, 19), (64, 37)] {
-            for unread in [false, true] {
-                let idle = State { unread, color: 0xffe85776, ..Default::default() };
-                let plain = pixels(idle, size).unwrap();
-                let width = size as usize;
-                let top = width * width / 2;
-                let left = width - badge_width;
-                let mut seen = vec![plain.clone()];
-                for (muted, deafened) in [(false, false), (true, false), (false, true), (true, true)] {
-                    assert_eq!(pixels(State { muted, deafened, ..idle }, size).unwrap(), plain);
-                    let in_call = State { call: Some(CallAudio::default()), muted, deafened, ..idle };
-                    let marked = pixels(in_call, size).unwrap();
-                    assert_eq!(marked.len(), width * width);
-                    assert_eq!(marked[..top], plain[..top]);
-                    if unread {
-                        assert_eq!(marked[width / 4 * width + 3 * width / 4], idle.color);
-                    }
-                    for row in (top..marked.len()).step_by(width) {
-                        assert_eq!(marked[row..row + left], plain[row..row + left]);
-                    }
-                    if muted && deafened {
-                        assert_eq!(marked, seen[3]);
-                    } else {
-                        assert!(!seen.contains(&marked));
-                        seen.push(marked);
+            let width = size as usize;
+            let top = width * width / 2;
+            let left = width - badge_width;
+            let idle = State { unread: true, color: 0xffe85776, ..Default::default() };
+            let plain = pixels(idle, size).unwrap();
+            assert_ne!(pixels(State { unread: false, ..idle }, size).unwrap(), plain);
+            assert_eq!(pixels(State { muted: true, deafened: true, ..idle }, size).unwrap(), plain);
+
+            let active = State { call: Some(CallAudio::default()), ..idle };
+            let waveform = pixels(active, size).unwrap();
+            assert_eq!(waveform.len(), width * width);
+            assert_ne!(waveform, plain);
+            assert_eq!(waveform[..top], plain[..top]);
+            assert_eq!(waveform[width / 4 * width + 3 * width / 4], idle.color);
+            for row in (top..waveform.len()).step_by(width) {
+                assert_eq!(waveform[row..row + left], plain[row..row + left]);
+            }
+        }
+    }
+
+    #[test]
+    fn mute_and_deafen_fill_the_tile_and_leave_room_for_the_dot() {
+        let light = |p: u32| {
+            let [_, r, g, b] = p.to_be_bytes();
+            r > 150 && g > 150 && b > 150
+        };
+        for size in [16, 22, 32, 64] {
+            let width = size as usize;
+            let active = State { call: Some(CallAudio::default()), color: 0xffe85776, ..Default::default() };
+            let waveform = pixels(active, size).unwrap();
+            let states = [State { muted: true, ..active }, State { deafened: true, ..active }];
+            let [microphone, headphones] = states.map(|s| pixels(s, size).unwrap());
+            assert_ne!(microphone, headphones);
+            assert_eq!(pixels(State { muted: true, ..states[1] }, size).unwrap(), headphones);
+            for (s, tile) in states.into_iter().zip([microphone, headphones]) {
+                assert_eq!(tile.len(), width * width);
+                assert_ne!(tile, waveform);
+                let bright_rows = tile.chunks_exact(width).filter(|row| row.iter().copied().any(light)).count();
+                assert!(bright_rows >= width * 2 / 3);
+
+                let unread = pixels(State { unread: true, ..s }, size).unwrap();
+                assert_eq!(unread[width * (width * 5 / 32) + width * 27 / 32], s.color);
+                for (i, (&before, &after)) in tile.iter().zip(&unread).enumerate() {
+                    if before != after {
+                        assert!(i % width >= width * 23 / 32 && i / width < width.div_ceil(3));
+                        assert!(!light(before));
                     }
                 }
             }
         }
-        let plain = pixels(State::default(), 32).unwrap();
-        let unread = pixels(State { unread: true, ..State::default() }, 32).unwrap();
-        assert_ne!(unread, plain);
     }
 }
