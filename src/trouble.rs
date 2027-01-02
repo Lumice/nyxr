@@ -194,6 +194,7 @@ fn kind(p: &Popup) -> String {
         Popup::Friends { .. } => "friends",
         Popup::Menu { .. } => "a menu",
         Popup::Zoom(_) => "a picture",
+        Popup::Crop(_) => "cropping a picture",
         Popup::Movie => "a video",
         Popup::Profile(_) => "a profile",
         Popup::Settings { page, .. } => return format!("settings {page:?}"),

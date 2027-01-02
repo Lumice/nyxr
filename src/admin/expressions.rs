@@ -95,7 +95,7 @@ impl App {
         let Some(Popup::Admin(a)) = &mut self.popup else { return };
         self.nonce += 1;
         let pick = self.nonce;
-        a.picking = pick;
+        a.expression_pick = pick;
         self.pick(many, move |n, d| Ev::Expression(pick, sticker, many, n, d));
     }
 
@@ -103,7 +103,7 @@ impl App {
         let Some(Popup::Admin(a)) = &self.popup else { return };
         let g = a.guild;
         let page = if sticker { Page::Stickers } else { Page::Emoji };
-        if a.page != page || a.picking != pick || !self.d.can(g, CREATE_EXPRESSIONS) {
+        if a.page != page || a.expression_pick != pick || !self.d.can(g, CREATE_EXPRESSIONS) {
             return;
         }
         let Some(guild) = self.d.guild(g) else { return };

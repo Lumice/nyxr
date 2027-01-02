@@ -163,6 +163,7 @@ pub struct Admin {
     pub scroll: f32,
     /// Invites, bans or the log, which only exist on the server.
     pub rows: Option<Result<Rows, String>>,
+    pub expression_pick: u64,
     /// What is looked for among members or bans.
     pub q: String,
     /// Members selected for moderation and the current search filters.
@@ -727,6 +728,7 @@ impl App {
                 page,
                 scroll: 0.0,
                 rows: None,
+                expression_pick: 0,
                 q: String::new(),
                 marked: vec![],
                 members: Default::default(),
