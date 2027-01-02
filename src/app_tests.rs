@@ -2028,6 +2028,21 @@ fn quick_reactions_use_available_favourites_without_moving_reply() {
 }
 
 #[test]
+fn saved_emoji_without_a_picture_are_skipped() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let new = "\u{1faeb}";
+    assert!(!text::has_picture(emojis::get(new).unwrap()));
+    d.a.d.prefs.emoji = vec![format!("unicode:{new}"), "unicode:wave".into()];
+    assert_eq!(d.a.quick_reactions(1)[0].name, "👋");
+    d.a.act(Act::Picker(Tab::Emoji, None));
+    d.paint();
+    let shown = |s: &str| d.a.hits.iter().any(|h| matches!(&h.act, Act::Emoji(e) if e.name == s));
+    assert!(shown("👋"));
+    assert!(!shown(new));
+}
+
+#[test]
 fn a_reaction_given_here_counts_for_the_quick_ones() {
     let mut d = desk();
     d.open(GENERAL, 990..1001);

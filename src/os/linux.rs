@@ -4,7 +4,6 @@ use super::unix::{detach, dlopen, mpv_from, xdg};
 use crate::calls::Device;
 use crate::net::{Clip, Ev, Tx};
 use crate::notify::Notice;
-use crate::text::EMOJI_FONT;
 use std::ffi::c_void;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -376,34 +375,8 @@ pub fn raise(w: &winit::window::Window) {
 
 // ---- fonts ----
 
-/// Fonts to use in place of those the themes name. Linux has or can get all of them. But
-/// some systems only have the emoji as shapes with gradients, which would stay blank.
-pub fn stand_ins(db: &mut cosmic_text::fontdb::Database) {
-    const OTHERS: [&str; 6] =
-        ["Twemoji", "Twitter Color Emoji", "Blobmoji", "JoyPixels", "OpenMoji Color", "Apple Color Emoji"];
-    let blanks = |db: &cosmic_text::fontdb::Database, names: &[&str]| -> Vec<_> {
-        let named = db.faces().filter(|f| f.families.iter().any(|x| names.contains(&x.0.as_str())));
-        named.filter(|f| db.with_face_data(f.id, blank) == Some(true)).map(|f| f.id).collect()
-    };
-    let bad = blanks(db, &[EMOJI_FONT]);
-    // Without any other they are drawn by `colr`, which is slower.
-    let others = db.faces().any(|f| f.families.iter().any(|x| OTHERS.contains(&x.0.as_str())));
-    if bad.is_empty() || !others {
-        return;
-    }
-    for id in bad.into_iter().chain(blanks(db, &OTHERS)) {
-        db.remove_face(id);
-    }
-    super::replace(db, &[(EMOJI_FONT, &OTHERS)]);
-}
-
-/// Whether a font has its colours only in a form that can't be drawn: version 1 of COLR.
-fn blank(data: &[u8], index: u32) -> bool {
-    use cosmic_text::skrifa::{raw::TableProvider, FontRef};
-    let Ok(font) = FontRef::from_index(data, index) else { return false };
-    let layers = font.colr().map(|c| c.num_base_glyph_records());
-    layers == Ok(0) && font.cbdt().is_err() && font.sbix().is_err()
-}
+/// Fonts to use in place of those the themes name. Linux has or can get all of them.
+pub fn stand_ins(_: &mut cosmic_text::fontdb::Database) {}
 
 /// What fonts for a region of Chinese, Japanese or Korean are called.
 pub fn cjk(region: &str) -> Vec<String> {
@@ -446,38 +419,6 @@ pub fn devices() -> Vec<Device> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A font file with nothing but these tables.
-    fn font(tables: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
-        let mut out = vec![0, 1, 0, 0, 0, tables.len() as u8, 0, 0, 0, 0, 0, 0];
-        let mut at = out.len() + 16 * tables.len();
-        for (tag, data) in tables {
-            out.extend(*tag);
-            out.extend([0; 4]);
-            out.extend((at as u32).to_be_bytes());
-            out.extend((data.len() as u32).to_be_bytes());
-            at += data.len();
-        }
-        out.extend(tables.iter().flat_map(|t| t.1.clone()));
-        out
-    }
-
-    #[test]
-    fn emoji_that_would_stay_blank_are_noticed() {
-        let colr = |version: u8, layers: u8| {
-            let mut v = vec![0; 34];
-            (v[1], v[3]) = (version, layers);
-            (b"COLR", v)
-        };
-        let bitmaps = || (b"CBDT", vec![0, 3, 0, 0]);
-        assert!(blank(&font(&[colr(1, 0)]), 0));
-        // Plain layers and pictures can be drawn, and so can letters.
-        assert!(!blank(&font(&[colr(0, 1)]), 0));
-        assert!(!blank(&font(&[colr(1, 1)]), 0));
-        assert!(!blank(&font(&[bitmaps(), colr(1, 0)]), 0));
-        assert!(!blank(&font(&[bitmaps()]), 0));
-        assert!(!blank(b"no font", 0));
-    }
 
     #[test]
     fn what_opens_a_link_gets_it_unchanged() {

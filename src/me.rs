@@ -849,6 +849,7 @@ impl App {
                     }
                     v.push(line);
                 }
+                v.push(row("Twemoji", "CC BY 4.0".into(), vec![("Copy licence", Act::CopyEmojiLicence)]));
                 use crate::trouble::Do;
                 v.push(heading("Report a problem"));
                 v.push(Line {

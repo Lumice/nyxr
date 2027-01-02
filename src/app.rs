@@ -183,6 +183,7 @@ pub enum Act {
     AskDelete(Id),
     Delete(Id),
     CopyText(String),
+    CopyEmojiLicence,
     CopyCode(Rc<str>),
     CopyPicture(String),
     ExpandText(Id, Id),
@@ -2169,7 +2170,7 @@ impl App {
                     });
                 }
             }
-            for e in emojis::iter() {
+            for e in emojis::iter().filter(|e| text::has_picture(e)) {
                 if let Some(s) =
                     e.shortcodes().filter(|s| s.contains(&word)).min_by_key(|s| crate::mention::rank(s, &word))
                 {
@@ -4654,6 +4655,7 @@ impl App {
                 self.net.fire("DELETE", format!("/channels/{}/messages/{id}", self.chan), None);
             }
             Act::CopyText(t) => self.copy(&t),
+            Act::CopyEmojiLicence => self.copy(include_str!("../assets/twemoji.LICENSE")),
             Act::CopyCode(code) => {
                 self.copy(&code);
                 self.say("Code copied.");

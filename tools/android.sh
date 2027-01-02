@@ -63,6 +63,7 @@ flags=()
 [ "$mode" = debug ] && flags=(--debug-mode)
 "$tools/aapt2" link "${flags[@]}" -I "$platform" --manifest android/AndroidManifest.xml \
     --version-code $((a * 1000000 + b * 1000 + c)) --version-name "$version" -o "$work/bare.apk" "$work/res.zip"
+zip -q "$work/bare.apk" assets/twemoji.LICENSE
 (cd "$work" && zip -q -0 bare.apk "lib/$abi/libnyxr.so" && zip -q bare.apk classes.dex)
 "$tools/zipalign" -f -P 16 4 "$work/bare.apk" "$work/aligned.apk"
 # Without a key of its own it can be tried, but not published.

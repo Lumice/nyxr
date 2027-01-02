@@ -396,6 +396,24 @@ impl Canvas<'_> {
             }
         }
     }
+
+    /// The same for colours that are multiplied by how opaque they are.
+    pub fn layers(&mut self, x: i32, y: i32, w: i32, h: i32, data: &[u8]) {
+        let r = self.clip.intersect(&Rect::new(x, y, w, h));
+        if r.empty() {
+            return;
+        }
+        for py in r.y..r.bottom() {
+            for px in r.x..r.right() {
+                let s = (((py - y) * w + px - x) * 4) as usize;
+                let [r, g, b, a] = [data[s], data[s + 1], data[s + 2], data[s + 3]];
+                if a != 0 {
+                    let i = (py * self.w + px) as usize;
+                    self.buf[i] = composite(self.buf[i], u32::from_be_bytes([a, r, g, b]));
+                }
+            }
+        }
+    }
 }
 
 /// One premultiplied pixel over an opaque background.

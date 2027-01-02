@@ -22,6 +22,7 @@ jobs:
           mkdir $d
           cp -r target/release/nyxr nyxr.desktop assets/nyxr.svg install.sh README.md CHANGELOG.md LICENSE $d
           install -D assets/voice.LICENSE $d/assets/voice.LICENSE
+          install -D assets/twemoji.LICENSE $d/assets/twemoji.LICENSE
           install -D assets/fluxer-sounds/LICENSE.txt $d/assets/fluxer-sounds/LICENSE.txt
           python3 tools/licences.py x86_64-unknown-linux-gnu > $d/THIRD-PARTY.txt
           cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" $d/THIRD-PARTY-rust.html
@@ -54,7 +55,7 @@ jobs:
           d=nyxr-$GITHUB_REF_NAME-x86_64-windows
           mkdir -p $d/assets
           cp target/release/nyxr.exe README.md CHANGELOG.md LICENSE $d
-          cp assets/voice.LICENSE assets/opus.LICENSE $d/assets
+          cp assets/voice.LICENSE assets/twemoji.LICENSE assets/opus.LICENSE $d/assets
           mkdir $d/assets/fluxer-sounds
           cp assets/fluxer-sounds/LICENSE.txt $d/assets/fluxer-sounds
           python tools/licences.py x86_64-pc-windows-msvc > $d/THIRD-PARTY.txt

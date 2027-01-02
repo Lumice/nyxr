@@ -5628,6 +5628,7 @@ impl App {
                 return emojis::get(n)
                     .or_else(|| emojis::get_by_shortcode(n))
                     .or_else(|| text::emoji_named(n).and_then(emojis::get))
+                    .filter(|e| text::has_picture(e))
                     .map(uni);
             }
             let id = crate::prefs::last_id(k)?;
@@ -5652,7 +5653,7 @@ impl App {
         sections.extend(gs.iter().map(|g| (g.name.clone(), g.emojis.clone())));
         if q.is_empty() {
             for g in emojis::Group::iter() {
-                sections.push((format!("{g:?}"), g.emojis().map(uni).collect()));
+                sections.push((format!("{g:?}"), g.emojis().filter(|e| text::has_picture(e)).map(uni).collect()));
             }
         } else {
             for s in &mut sections {
@@ -5660,7 +5661,8 @@ impl App {
             }
             let also: HashSet<&str> = text::emoji_names().filter(|n| n.0.contains(&q)).map(|n| n.1).collect();
             let named = |e: &&'static emojis::Emoji| {
-                e.name().contains(&q) || also.contains(e.as_str()) || e.shortcodes().any(|s| s.contains(&q))
+                text::has_picture(e)
+                    && (e.name().contains(&q) || also.contains(e.as_str()) || e.shortcodes().any(|s| s.contains(&q)))
             };
             let hit = emojis::iter().filter(named);
             sections.push(("Emoji".into(), hit.map(uni).collect()));

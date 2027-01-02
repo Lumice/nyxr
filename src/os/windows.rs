@@ -463,8 +463,7 @@ pub fn raise(w: &winit::window::Window) {
 /// Lets fonts that come with Windows answer to the names in the themes, where the
 /// real ones aren't installed.
 pub fn stand_ins(db: &mut cosmic_text::fontdb::Database) {
-    const FOR: [(&str, &[&str]); 5] = [
-        ("Noto Color Emoji", &["Segoe UI Emoji"]),
+    const FOR: [(&str, &[&str]); 4] = [
         ("Noto Sans", &["Segoe UI"]),
         ("IBM Plex Mono", &["Consolas", "Courier New"]),
         ("Space Mono", &["Consolas", "Courier New"]),

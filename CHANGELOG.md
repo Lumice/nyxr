@@ -29,6 +29,11 @@
 - The tray icon is on from the start. If you have used nyxr before, turn it on in Settings,
   Desktop.
 - Mute and deafen stay as you left them after you close nyxr.
+- Emoji look the same as in Fluxer on Linux, Windows, macOS and Android. They are part of
+  the program now (Twemoji, 1.6 MB), so the emoji font of your system no longer matters.
+- Emoji in bold text, such as headings, are no longer black and white with some fonts, and
+  hands such as ✌🏻 no longer come apart from their skin tone.
+- The emoji picker no longer offers emoji that are too new for Fluxer and were boxes.
 
 ## 0.10.1
 

@@ -95,7 +95,7 @@ What is different from Linux:
 - It needs none of the programs above. Only `mpv` is still used, when it is in your
   `PATH`, for videos that nyxr can't play itself.
 - The themes use fonts that come with Windows, Segoe UI and Consolas, unless you
-  install the ones they name. Emoji look the way Windows draws them, but flat.
+  install the ones they name.
 - While a notification is on screen there is an icon next to the clock. A click on
   either opens the channel.
 - Without a choice in the settings, calls use the devices that Windows has set for

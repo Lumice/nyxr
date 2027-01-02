@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/nyxr.svg" width="112" alt=""></p>
 <h1 align="center">nyxr</h1>
-<p align="center">A small native client for <a href="https://fluxer.com">Fluxer</a> on Linux, Windows and macOS.<br>One 23 MB program, with no browser inside.</p>
+<p align="center">A small native client for <a href="https://fluxer.com">Fluxer</a> on Linux, Windows and macOS.<br>One 26 MB program, with no browser inside.</p>
 <p align="center"><a href="https://github.com/Lumice/nyxr/releases/latest">Download</a> · <a href="docs/install.md">Install</a> · <a href="docs/keys.md">Keys</a> · <a href="docs/themes.md">Themes</a> · <a href="CHANGELOG.md">What's new</a></p>
 
 ![A channel in the Dusk theme](docs/dusk.png)
@@ -67,6 +67,9 @@ Bug reports and small fixes are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
 contain [Opus](https://opus-codec.org) under a [BSD licence](assets/opus.LICENSE).
 They also contain the
 [VP8 encoder and decoder](https://github.com/AlakazamLabs/vp8).
+Emoji are [Twemoji](https://github.com/jdecked/twemoji), copyright Twitter, Inc and
+other contributors, under [CC-BY-4.0](assets/twemoji.LICENSE). You can copy the
+licence in Settings under About.
 The sounds of the official app come from
 [Fluxer](https://github.com/fluxerapp/fluxer), under the
 [same licence as nyxr](assets/fluxer-sounds/LICENSE.txt).

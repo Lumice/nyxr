@@ -388,7 +388,6 @@ pub fn stand_ins(db: &mut cosmic_text::fontdb::Database) {
     super::replace(
         db,
         &[
-            ("Noto Color Emoji", &["Apple Color Emoji"]),
             ("Noto Sans", &[".SF NS", "Helvetica Neue"]),
             ("IBM Plex Mono", &["Menlo", "Monaco"]),
             ("Space Mono", &["Menlo", "Monaco"]),
