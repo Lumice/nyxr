@@ -79,7 +79,7 @@ modules:
       - |
         set -eu
         licenses=/app/share/licenses/$FLATPAK_ID
-        install -Dm644 -t "$licenses" LICENSE assets/voice.LICENSE
+        install -Dm644 -t "$licenses" LICENSE assets/voice.LICENSE assets/twemoji.LICENSE
         install -m644 assets/fluxer-sounds/LICENSE.txt "$licenses/fluxer-sounds.LICENSE"
         host=$(rustc -vV | sed -n 's/^host: //p')
         python3 tools/licences.py "$host" > "$licenses/THIRD-PARTY.txt"
