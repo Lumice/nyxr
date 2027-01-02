@@ -51,8 +51,32 @@ impl Item {
     }
 }
 
+enum Panel<P> {
+    Tracked(P),
+    Watcher,
+}
+
+impl<P> Panel<P> {
+    fn after_icon(peer: Result<P>, has_host: impl FnOnce() -> bool) -> Option<Self> {
+        match peer {
+            Ok(peer) => Some(Self::Tracked(peer)),
+            Err(()) => has_host().then_some(Self::Watcher),
+        }
+    }
+}
+
+impl Panel<Peer<'_>> {
+    fn gone(&self) -> bool {
+        matches!(self, Self::Tracked(peer) if peer.gone())
+    }
+}
+
+fn has_host(b: &Bus) -> Result<bool> {
+    b.boolean(WATCHER, WATCH_PATH, c"IsStatusNotifierHostRegistered")
+}
+
 fn register(b: &Bus) -> Result<()> {
-    if !b.boolean(WATCHER, WATCH_PATH, c"IsStatusNotifierHostRegistered")? {
+    if !has_host(b)? {
         return Err(());
     }
     // SAFETY: the watcher accepts our exported path as one string. A
@@ -131,7 +155,7 @@ fn serve(tx: &Tx, live: &AtomicBool, mut reader: UnixStream, latest: &Mutex<Stat
         state = next;
         let mut retry = false;
         while let Some(m) = b.next()? {
-            if panel.as_ref().is_some_and(Peer::gone) {
+            if panel.as_ref().is_some_and(Panel::gone) {
                 panel = None;
                 ready(false);
             }
@@ -148,14 +172,16 @@ fn serve(tx: &Tx, live: &AtomicBool, mut reader: UnixStream, latest: &Mutex<Stat
                     // The panel may crash independently of the watcher.
                     // Track the connection that asks for the icon itself.
                     if answer(&m, state, revision, tx)? && registered && panel.is_none() {
-                        panel = Some(m.follow()?);
-                        ready(true);
+                        // The bus proxy can hide the panel's name. Then the
+                        // watcher's owner and host signals tell us when it goes.
+                        panel = Panel::after_icon(m.follow(), || has_host(&b).unwrap_or(false));
+                        ready(panel.is_some());
                     }
                 }
                 _ => {}
             }
         }
-        if panel.as_ref().is_some_and(Peer::gone) {
+        if panel.as_ref().is_some_and(Panel::gone) {
             panel = None;
             ready(false);
         }
@@ -341,6 +367,13 @@ fn answer(m: &Message<'_>, state: State, revision: u32, tx: &Tx) -> Result<bool>
         check((b.send)(b.raw, r, null_mut()))?;
         Ok(icon)
     }
+}
+
+#[test]
+fn a_hidden_panel_name_can_use_the_watchers_host_state() {
+    assert!(matches!(Panel::<()>::after_icon(Err(()), || true), Some(Panel::Watcher)));
+    assert!(Panel::<()>::after_icon(Err(()), || false).is_none());
+    assert!(matches!(Panel::after_icon(Ok(7), || unreachable!()), Some(Panel::Tracked(7))));
 }
 
 #[test]
