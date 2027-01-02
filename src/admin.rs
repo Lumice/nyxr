@@ -163,8 +163,7 @@ pub struct Admin {
     pub scroll: f32,
     /// Invites, bans or the log, which only exist on the server.
     pub rows: Option<Result<Rows, String>>,
-    /// Identifies the file picker opened on this page.
-    pub picking: u64,
+    pub expression_pick: u64,
     /// What is looked for among members or bans.
     pub q: String,
     /// Members selected for moderation and the current search filters.
@@ -729,7 +728,7 @@ impl App {
                 page,
                 scroll: 0.0,
                 rows: None,
-                picking: 0,
+                expression_pick: 0,
                 q: String::new(),
                 marked: vec![],
                 members: Default::default(),
@@ -763,6 +762,7 @@ impl App {
 
     /// Puts a question on top of what is open.
     pub fn over(&mut self, p: Popup) {
+        self.crop_pending = None;
         let old = self.popup.take();
         if old.as_ref().is_some_and(Popup::stays) {
             self.under = old.map(Box::new);

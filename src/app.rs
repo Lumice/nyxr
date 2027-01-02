@@ -272,6 +272,7 @@ pub enum Act {
     UndoProfile,
     /// Chooses a new `avatar` or `banner`.
     Picture(&'static str),
+    Crop(crate::crop::Do),
     /// Takes it away; false asks first.
     NoPicture(&'static str, bool),
     Flip(me::Flip),
@@ -575,6 +576,7 @@ pub enum Popup {
         items: Vec<(String, Act)>,
     },
     Zoom(Zoom),
+    Crop(Box<crate::crop::Editor>),
     Movie,
     Profile(Sheet),
     Settings {
@@ -781,6 +783,7 @@ pub struct Data {
     pub users: HashMap<Id, User>,
     /// The largest file this account may send here, or 0 while not known.
     pub max_file: u64,
+    pub picture_limit: Option<usize>,
     pub max_message: u64,
     pub max_group: usize,
     pub dms_disabled: bool,
@@ -1481,8 +1484,8 @@ pub struct App {
     pub gifts: HashMap<String, crate::gift::State>,
     /// The server and channel to open once they are there; server 0 is a group.
     pub arriving: Option<(Id, Id)>,
-    /// The group a chosen picture is for.
-    pub picture_for: Id,
+    /// Which picker may still open a crop.
+    pub crop_pending: Option<(u64, crate::crop::Target)>,
     /// The profile being edited. It outlives its window, so nothing typed is lost.
     pub edits: Option<me::Form>,
     /// The command whose new keys are being waited for.
@@ -1881,7 +1884,7 @@ impl App {
             invites: HashMap::new(),
             gifts: HashMap::new(),
             arriving: None,
-            picture_for: 0,
+            crop_pending: None,
             edits: None,
             hush: None,
             status_at: None,
@@ -2111,6 +2114,9 @@ impl App {
     }
 
     pub fn focus(&mut self, on: bool) {
+        if !on {
+            self.crop_up();
+        }
         self.focused = on;
         if !on {
             self.translate_shown(Default::default());
@@ -2482,6 +2488,7 @@ impl App {
         }
         let (guild, forum, parent) = (c.guild_id, c.is_forum(), c.parent_id);
         self.mod_keyed = false;
+        self.crop_pending = None;
         // Pins stay when their channel is opened again, as after a lost connection.
         let pins = format!("pins {id}");
         let own = |p: &Popup| matches!(p, Popup::Pins(s) if s.done.as_ref() == Some(&pins));
@@ -3703,8 +3710,7 @@ impl App {
             Ev::Expression(pick, sticker, many, name, data) => {
                 self.upload_expression(pick, &name, &data, sticker, many)
             }
-            Ev::HookPicture(pick, id, name, data) => self.hook_picked(pick, id, &name, &data),
-            Ev::NewPicture(which, name, data) => self.new_picture(which, &name, &data),
+            Ev::Crop(news) => self.crop_news(*news),
             #[cfg(target_os = "linux")]
             Ev::CameraChoices { no, request, allow, got } => self.camera_choices(no, request, allow, got),
             #[cfg(target_os = "linux")]
@@ -4026,6 +4032,8 @@ impl App {
         self.voice.traits = r.traits.clone();
         self.max_recording = crate::attach::limit(limits, &r.traits, "max_voice_message_duration", 1200);
         let max_file = crate::attach::max_size(limits, &r.traits);
+        let picture_limit =
+            crate::attach::limit(limits, &r.traits, "avatar_max_size", 10 << 20).min(crate::attach::HUGE) as usize;
         let max_group = crate::attach::limit(limits, &r.traits, "max_group_dm_recipients", crate::group::MOST) as usize;
         let max_message = crate::attach::limit(limits, &r.traits, "max_message_length", 2000);
         // An instance that names no limits is taken to have none.
@@ -4033,7 +4041,15 @@ impl App {
             limits.is_null() || crate::attach::limit(limits, &r.traits, "feature_global_expressions", 0) > 0;
         let mut old = std::mem::replace(
             &mut self.d,
-            Data { me: r.user.clone(), max_file, max_message, max_group, global_emoji, ..Default::default() },
+            Data {
+                me: r.user.clone(),
+                max_file,
+                picture_limit: Some(picture_limit),
+                max_message,
+                max_group,
+                global_emoji,
+                ..Default::default()
+            },
         );
         self.d.streamer = self.cfg.streamer;
         if old.me.id != self.d.me.id {
@@ -4062,7 +4078,7 @@ impl App {
                 (self.favs, self.fav_next) = (Vec::new(), None);
                 (self.search, self.forum, self.sel, self.picks, self.comp, self.flash) =
                     (None, None, None, None, None, None);
-                (self.arriving, self.picture_for, self.large, self.keyboard) = (None, 0, None, None);
+                (self.arriving, self.crop_pending, self.large, self.keyboard) = (None, None, None, None);
                 self.invites.clear();
                 self.gifts.clear();
                 self.revealed.clear();
@@ -4565,6 +4581,9 @@ impl App {
                 | Act::Inbox(crate::inbox::Do::Open | crate::inbox::Do::OpenLeft | crate::inbox::Do::Visit(..))
                 | Act::Mod(crate::modview::Do::Show(..))
         );
+        if leaves {
+            self.crop_pending = None;
+        }
         if leaves && self.desk_stays() {
             return;
         }
@@ -4958,8 +4977,8 @@ impl App {
             Act::Field(i) => self.press_field(i),
             Act::SaveProfile => self.save_profile(),
             Act::UndoProfile => self.undo_profile(),
-            Act::Picture("avatar") => self.pick(false, |n, d| Ev::NewPicture("avatar", n, d)),
-            Act::Picture(_) => self.pick(false, |n, d| Ev::NewPicture("banner", n, d)),
+            Act::Picture(which) => self.pick_crop(crate::crop::Target::Profile(self.here_open().unwrap_or(0), which)),
+            Act::Crop(act) => self.crop_act(act),
             Act::NoPicture(which, true) => self.set_picture(which, Value::Null),
             Act::NoPicture(which, false) => {
                 let name = if which == "avatar" { "picture" } else { which };
@@ -5343,6 +5362,7 @@ impl App {
     }
 
     pub(crate) fn close(&mut self) {
+        self.crop_pending = None;
         if self.leave_maker() || self.desk_holds() {
             return;
         }
@@ -5695,6 +5715,9 @@ impl App {
     pub fn down(&mut self) {
         self.keyboard_end();
         self.mod_point();
+        if self.crop_down() {
+            return;
+        }
         if self.bar_down() || self.movie_down() || self.line_down() {
             return;
         }
@@ -5758,6 +5781,9 @@ impl App {
 
     /// The pointer moved with the left button down.
     pub fn pull(&mut self) {
+        if self.cropping() {
+            return self.crop_pull();
+        }
         if self.bar_pull() || self.movie_pull() || self.line_pull() {
             return;
         }
@@ -5814,6 +5840,7 @@ impl App {
     }
 
     pub fn up(&mut self) {
+        self.crop_up();
         if std::mem::take(&mut self.marking) {
             self.all();
         }
@@ -5898,6 +5925,9 @@ impl App {
     }
 
     pub fn wheel_at(&mut self, dy: f32, (x, y): (i32, i32)) {
+        if self.cropping() {
+            return self.crop_zoom(1.2f64.powf(f64::from(dy / (60.0 * self.scale))), (x, y));
+        }
         if self.file_wheel(dy, self.shift) {
             return;
         }
@@ -5993,6 +6023,9 @@ impl App {
     /// Takes a key that works wherever the focus is: a shortcut, one that is about to
     /// become a shortcut, or Esc for what the pointer holds.
     pub fn hot_key(&mut self, e: &KeyIn) -> bool {
+        if self.cropping() && !e.ctrl && !e.alt {
+            return false;
+        }
         if self.steer_end() && e.k == K::Esc {
             return true;
         }
@@ -6025,6 +6058,9 @@ impl App {
 
     /// Any other key.
     pub fn plain_key(&mut self, e: KeyIn) {
+        if self.cropping() {
+            return self.crop_key(&e);
+        }
         self.same_field();
         if matches!(self.popup, Some(Popup::Movie)) {
             use crate::film::Control;

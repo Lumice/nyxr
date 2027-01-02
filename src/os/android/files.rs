@@ -58,6 +58,12 @@ pub fn pick(many: bool, tx: &Tx, to: Option<Picked>) {
     }
 }
 
+pub fn pick_crop() -> Result<Option<crate::crop::Picked>, String> {
+    let Some(got) = read(Ask::Pick, 0) else { return Ok(None) };
+    // Hold the file open before the dialog's copy is removed.
+    got.paths.first().map(|p| crate::crop::open_picked(p)).transpose()
+}
+
 pub fn paste(tx: &Tx) {
     if let Some(got) = read(Ask::Clipboard, 0) {
         if !got.text.is_empty() {

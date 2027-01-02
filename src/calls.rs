@@ -1410,7 +1410,7 @@ impl App {
         self.talk.meter = line;
     }
     /// The knob moves along `line`, which is drawn longer by `ends` on both sides.
-    fn knob(&mut self, cv: &mut Canvas, line: Rect, ends: i32, v: i32, most: i32, track: Color) {
+    pub(crate) fn knob(&mut self, cv: &mut Canvas, line: Rect, ends: i32, v: i32, most: i32, track: Color) {
         let t = self.theme.clone();
         let c = &t.colors;
         let (round, knob) = (line.h / 2, self.px(12.0));

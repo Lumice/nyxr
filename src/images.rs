@@ -350,9 +350,20 @@ fn still<R>(
     max_pixels: u64,
     read: impl FnOnce(DynamicImage) -> Option<R>,
 ) -> Option<R> {
+    read_still(bytes, kind, moves, max_pixels, false, |im, _| read(im))
+}
+
+pub(crate) fn read_still<R>(
+    bytes: &[u8],
+    kind: ImageFormat,
+    moves: bool,
+    max_pixels: u64,
+    orient: bool,
+    read: impl FnOnce(DynamicImage, image::metadata::Orientation) -> Option<R>,
+) -> Option<R> {
     let mut rd = image::ImageReader::with_format(Cursor::new(bytes), kind);
     rd.limits(limits(MOST));
-    let d = rd.into_decoder().ok()?;
+    let mut d = rd.into_decoder().ok()?;
     let (w, h) = d.dimensions();
     let extra = match kind {
         ImageFormat::Gif => 4,
@@ -362,16 +373,18 @@ fn still<R>(
         _ => 0,
     };
     let need = d.total_bytes() + w as u64 * h as u64 * extra;
-    if w == 0 || h == 0 || need > MOST || u64::from(w) * u64::from(h) > max_pixels {
+    let area = u64::from(w) * u64::from(h);
+    if area == 0 || need > MOST || area > max_pixels || kind == ImageFormat::WebP && !honest(bytes, area) {
         return None;
     }
     let _one = (need > SMALL).then(|| LARGE.lock());
-    read(DynamicImage::from_decoder(d).ok()?)
+    let turn = if orient { d.orientation().ok() } else { None };
+    read(DynamicImage::from_decoder(d).ok()?, turn.unwrap_or(image::metadata::Orientation::NoTransforms))
 }
 
 /// Whether no frame of a WebP is larger than the picture claims to be. The library
 /// unpacks a frame before it compares the two.
-fn honest(b: &[u8], area: u64) -> bool {
+pub(crate) fn honest(b: &[u8], area: u64) -> bool {
     let word = |at: usize| b.get(at..at + 4).map_or(0, |v| u32::from_le_bytes([v[0], v[1], v[2], v[3]]));
     let len = |at: usize| word(at + 4) as usize;
     let fine = |at: usize| {
@@ -396,6 +409,10 @@ fn honest(b: &[u8], area: u64) -> bool {
         at = next;
     }
     true
+}
+
+pub(crate) fn lock_large() -> std::sync::MutexGuard<'static, ()> {
+    LARGE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Whether a JPEG comes in several passes, which are all kept until the last one.

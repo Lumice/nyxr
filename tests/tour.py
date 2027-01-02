@@ -682,6 +682,11 @@ def run(tour, binary, out, verbose=False, server_args=()):
     sent += re.findall("^(?:copied |opened |log ).*", p.stdout, re.M)
     bad += [f"no request like {e}" for e in EXPECT.get(tour.stem, []) if not any(re.search(e, s) for s in sent)]
     bad += [f"must not be sent: {s}" for s in sent if any(re.search(n, s) for n in NEVER)]
+    if tour.stem == "pictures":
+        pictures = [x[2]["field"] for x in log if isinstance(x, list) and x[:2] == ["PICTURE", "/users/@me"]]
+        updates = [x[2] for x in log if isinstance(x, list) and x[:2] == ["PATCH", "/users/@me"]]
+        if pictures != ["avatar", "banner", "avatar", "banner"] or len(updates) != 4:
+            bad.append(f"expected four saved crops and no upload on cancel, got {pictures} in {len(updates)} edits")
     if tour.stem == "authorized-apps":
         if sum(s.startswith("POST /oauth2/@me/authorizations/revoke ") for s in sent) != 2:
             bad.append("a cancelled revocation was submitted")

@@ -1,0 +1,49 @@
+size 1120 780
+press Login
+wait 900
+key ctrl+,
+press Picture("avatar")
+hover Crop(Move)
+slide Crop(Zoom) 38
+key right
+shot crop-avatar-desktop.png
+check avatar desktop
+size 380 300
+shot crop-avatar-small.png
+check avatar small
+size 1120 780
+key esc
+press Picture("avatar")
+hover Crop(Move)
+key enter
+wait 500
+press Picture("banner")
+press Crop(Rotate)
+hover Crop(Move)
+wheel 90
+shot crop-banner-desktop.png
+check banner desktop
+size 380 300
+shot crop-banner-small.png
+check banner small
+size 1120 780
+press Crop(Save)
+wait 600
+size 390 800
+phone 1
+theme dusk
+tap Picture("avatar")
+hover Crop(Move)
+touch 170 380 205 425
+tap Crop(Rotate)
+shot crop-avatar-phone.png
+check avatar phone
+tap Crop(Save)
+wait 500
+tap Picture("banner")
+hover Crop(Move)
+touch 170 390 195 345
+shot crop-banner-phone.png
+check banner phone
+tap Crop(Save)
+wait 600

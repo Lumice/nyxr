@@ -1,7 +1,7 @@
 //! The settings window: the own profile and status, looks, notifications, voice
 //! and privacy.
 
-use crate::admin::{ask, colour, data_url, heading, req, Line, Listing, Mark};
+use crate::admin::{ask, colour, heading, req, Line, Listing, Mark};
 use crate::app::*;
 use crate::calls::Device;
 use crate::canvas::{Canvas, Rect};
@@ -224,7 +224,7 @@ impl App {
     }
 
     /// The server whose profile page is open, even under a menu.
-    fn here_open(&self) -> Option<Id> {
+    pub(crate) fn here_open(&self) -> Option<Id> {
         match self.popup.as_ref().filter(|p| p.stays()).or(self.under.as_deref()) {
             Some(Popup::Settings { page: Page::Here(g), .. }) => Some(*g),
             _ => None,
@@ -393,17 +393,14 @@ impl App {
         }
     }
 
-    pub fn new_picture(&mut self, which: &'static str, file: &str, data: &[u8]) {
-        match data_url(file, data) {
-            Ok(i) => self.set_picture(which, json!(i)),
-            Err(e) => self.say(e),
-        }
-    }
-
     pub fn set_picture(&mut self, which: &'static str, v: Value) {
         if let Some(g) = self.here_open() {
             return self.here_picture(which, g, v);
         }
+        self.own_picture(which, v);
+    }
+
+    pub fn own_picture(&mut self, which: &'static str, v: Value) {
         self.say("Changing your profile");
         self.net.side(move |h| {
             let mut b = json!({});

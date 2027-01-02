@@ -175,9 +175,6 @@ pub enum Reply {
     Made(Result<Id, String>),
     Listed(String, Result<Page, String>),
     Categories(Result<Vec<Category>, String>),
-    Picture(String, Vec<u8>),
-    /// The picture that was chosen, small enough to show.
-    Shown(Img),
 }
 
 /// The part of a link that comes before the code, as written on this instance.
@@ -276,7 +273,7 @@ impl App {
             }
             Do::Preview => return self.preview_invite(),
             Do::Accept(code) => return self.accept_invite(&code),
-            Do::ChoosePicture => return self.pick(false, |n, d| Ev::Places(Reply::Picture(n, d))),
+            Do::ChoosePicture => return self.pick_crop(crate::crop::Target::NewServer),
             Do::DropPicture => {
                 if let Some(p) = self.panel_mut() {
                     (p.picture, p.shown) = (None, None);
@@ -523,25 +520,14 @@ impl App {
                     Err(e) => p.error = Some(e),
                 }
             }
-            Reply::Shown(img) => {
-                if let Some(p) = self.panel_mut().filter(|p| p.picture.is_some()) {
-                    p.shown = Some(Rc::new(img));
-                }
-            }
-            Reply::Picture(file, data) => match crate::admin::data_url(&file, &data) {
-                Ok(url) => {
-                    if let Some(p) = self.panel_mut() {
-                        (p.picture, p.shown) = (Some(url), None);
-                    }
-                    let tx = self.net.tx.clone();
-                    crate::net::spawn("preview", move || {
-                        if let Some((img, ..)) = crate::attach::shrink(&data, 256, 256) {
-                            tx(Ev::Places(Reply::Shown(img)));
-                        }
-                    });
-                }
-                Err(e) => self.say(e),
-            },
+        }
+        self.all();
+    }
+
+    pub fn cropped_new_server(&mut self, saved: crate::crop::Saved) {
+        if let Some(p) = self.panel_mut() {
+            p.picture = Some(saved.url);
+            p.shown = saved.preview.map(|(img, ..)| Rc::new(img));
         }
         self.all();
     }

@@ -85,8 +85,10 @@ wait 600
 shot me-refused.png
 press UndoProfile
 press Picture("avatar")
+press Crop(Save)
 wait 800
 press Picture("banner")
+press Crop(Save)
 wait 800
 press NoPicture("banner"
 wait 100

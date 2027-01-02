@@ -52,6 +52,18 @@ In an open picture or video:
 | M | Sound on or off |
 | F | Fill the window |
 
+When changing a profile picture, icon or banner, drag the picture to move it.
+Scroll, pinch or use the slider to zoom. Double-click or double-tap the picture
+to reset it.
+
+| Key | Action |
+| --- | --- |
+| Arrows | Move the picture. Hold Shift to move farther |
+| Plus, Minus | Zoom in and out |
+| R | Turn the picture clockwise |
+| 0 | Reset the crop |
+| Enter, Esc | Save or cancel |
+
 Camera controls are on the call bar and in its menu. Esc leaves full-window video.
 In a [separate video window](calls.md#on-a-second-monitor), **F** and **F11** switch
 full screen on or off. **Esc** leaves full screen. The shortcuts to mute yourself,

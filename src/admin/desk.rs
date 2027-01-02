@@ -116,8 +116,6 @@ pub enum News {
     Regions(Id, Vec<Region>),
     Role(Result<Box<Role>, String>),
     Channel(Result<Box<Channel>, String>),
-    Picked(Of, &'static str, u64, String, Vec<u8>),
-    Shown(Of, String, Option<(Img, u32, u32)>),
     /// A role was given to someone, or taken away.
     Gave(Id, Id, bool),
     /// What a channel says about someone was replaced at once.
@@ -689,12 +687,9 @@ impl App {
                 self.desk_set(s.of, &s.key, json!(s.stops[(at + 1) % s.stops.len()]));
             }
             Do::Picture(of, key) => {
-                self.nonce += 1;
-                let pick = self.nonce;
-                if let Some(a) = self.window() {
-                    a.picking = pick;
+                if let Some((_, page)) = self.admin_page() {
+                    self.pick_crop(crate::crop::Target::Server(page, guild, of, key));
                 }
-                self.pick(false, move |n, d| Ev::Desk(guild, Box::new(News::Picked(of, key, pick, n, d))));
             }
             Do::Tab(n) => {
                 if let Some(a) = self.window() {
@@ -870,7 +865,6 @@ impl App {
                     self.say(e);
                 }
             }
-            News::Picked(of, key, pick, file, data) => self.picked_picture(of, key, pick, &file, data),
             news => {
                 let Some(a) = self.window().filter(|a| a.guild == guild) else { return };
                 if let News::Found(_, Ok(v)) | News::Holders(_, Ok(v)) = &news {
@@ -902,9 +896,6 @@ impl App {
                         }
                     }
                     News::Regions(chan, v) => a.desk.regions = Some((chan, v)),
-                    News::Shown(of, key, Some(p)) if a.desk.has(of, &key) => {
-                        a.desk.pictures.insert((of, key), p);
-                    }
                     _ => {}
                 }
             }
@@ -967,25 +958,16 @@ impl App {
         self.all();
     }
 
-    fn picked_picture(&mut self, of: Of, key: &'static str, pick: u64, file: &str, data: Vec<u8>) {
-        let Some(a) = self.window_ref().filter(|a| a.picking == pick) else { return };
-        let guild = a.guild;
-        if matches!(of, Of::Role(_)) && data.len() > 256 << 10 {
-            return self.say(format!("{file} is too large. A role's picture can have up to 256 KB."));
-        }
-        let url = match data_url(file, &data) {
-            Ok(url) => url,
-            Err(e) => return self.say(e),
-        };
-        self.desk_set(of, key, json!(url));
+    pub fn cropped_server_picture(&mut self, guild: Id, of: Of, key: &'static str, saved: crate::crop::Saved) {
+        self.desk_set(of, key, json!(saved.url));
         if let Of::Role(_) = of {
             self.desk_set(of, "unicode_emoji", json!(""));
         }
-        let tx = self.net.tx.clone();
-        crate::net::spawn("preview", move || {
-            let got = crate::attach::shrink(&data, 640, 640);
-            tx(Ev::Desk(guild, Box::new(News::Shown(of, key.into(), got))));
-        });
+        if let Some(a) = self.window().filter(|a| a.guild == guild && a.desk.has(of, key)) {
+            if let Some(p) = saved.preview {
+                a.desk.pictures.insert((of, key.into()), p);
+            }
+        }
         self.all();
     }
 

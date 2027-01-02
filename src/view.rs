@@ -738,6 +738,9 @@ impl App {
     }
 
     fn toast_view(&mut self, cv: &mut Canvas) {
+        if self.cropping() {
+            return;
+        }
         let Some((s, _)) = self.toast.clone() else { return };
         let t = self.theme.clone();
         let max = self.size.0 - self.px(40.0);
@@ -4979,6 +4982,7 @@ impl App {
             Popup::Gate(id, scope, _) => self.gate_view(cv, *id, *scope),
             Popup::Topic { scroll } => self.topic_view(cv, scroll),
             Popup::Zoom(z) => self.zoom_view(cv, z),
+            Popup::Crop(e) => self.crop_view(cv, e),
             Popup::Movie => self.movie_large(cv),
             Popup::Ask(a) => self.ask_view(cv, a),
             Popup::Verify(f) => self.verify_view(cv, f),

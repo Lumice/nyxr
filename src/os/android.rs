@@ -19,7 +19,7 @@ use winit::platform::android::activity::AndroidApp;
 use zeroize::Zeroizing;
 
 mod files;
-pub use files::{attachment_items, copy_picture, paste, pick, sound_message, stream, Export, Incoming};
+pub use files::{attachment_items, copy_picture, paste, pick, pick_crop, sound_message, stream, Export, Incoming};
 mod look;
 pub use look::*;
 

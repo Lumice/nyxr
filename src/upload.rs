@@ -25,7 +25,7 @@ impl Source {
         }
     }
 
-    fn check(&self) -> Result<(), String> {
+    pub(crate) fn check(&self) -> Result<(), String> {
         if let Self::Disk(file, size, modified) = self {
             let meta = file.metadata().map_err(|e| e.to_string())?;
             if meta.len() != *size || meta.modified().ok() != *modified {

@@ -48,7 +48,6 @@ pub struct Change {
 pub enum Reply {
     Joined(Box<Change>),
     Left(Box<Change>),
-    Picture(String, Vec<u8>),
     Invites(Id, Result<Vec<crate::admin::Invite>, String>),
 }
 
@@ -89,10 +88,7 @@ impl App {
                     Some(Ev::Groups(Reply::Invites(chan, links)))
                 });
             }
-            Do::Picture(chan) => {
-                self.picture_for = chan;
-                return self.pick(false, |n, d| Ev::Groups(Reply::Picture(n, d)));
-            }
+            Do::Picture(chan) => return self.pick_crop(crate::crop::Target::Group(chan)),
         }
         self.all();
     }
@@ -144,15 +140,6 @@ impl App {
                     if p.chan == chan && p.links.is_some() {
                         p.links = Some(links);
                     }
-                }
-            }
-            Reply::Picture(file, data) => {
-                let chan = self.picture_for;
-                match crate::admin::data_url(&file, &data) {
-                    Ok(icon) => {
-                        self.request(req("PATCH", format!("/channels/{chan}"), json!({"type": 3, "icon": icon}), ""))
-                    }
-                    Err(e) => self.say(e),
                 }
             }
         }

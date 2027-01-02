@@ -21,6 +21,7 @@ mod calls;
 mod canvas;
 mod compose;
 mod counts;
+mod crop;
 mod denoise;
 mod devices;
 mod direct;
