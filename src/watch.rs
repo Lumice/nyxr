@@ -320,6 +320,7 @@ impl App {
         if hidden {
             self.pause_own();
             self.imgs.only(&[]);
+            self.translate_shown(Default::default());
             self.request_video()
         } else {
             self.all()

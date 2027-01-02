@@ -96,6 +96,7 @@ mod threads;
 mod tint;
 mod tips;
 mod trace;
+mod translate;
 mod trouble;
 mod undo;
 mod updates;

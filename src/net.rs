@@ -204,6 +204,10 @@ pub enum Ev {
         pct: u8,
     },
     Failed(String),
+    /// A message's translation and the language it was in, or why not.
+    Translated(Id, Result<(String, String), String>),
+    /// A refusal to translate was waited out.
+    TranslateAgain,
     Gifs {
         q: String,
         res: Res<Vec<Gif>>,

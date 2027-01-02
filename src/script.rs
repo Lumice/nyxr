@@ -25,6 +25,7 @@
 //! other-notice read|open (what the newest message for one of them would be answered with),
 //! edited (points at the mark of a changed message), time N (points at a time on show, 0 is the lowest), hint NAME (the name that shows under the pointer),
 //! graph ID ID (the overview shows as if these people had talked for a while),
+//! translator (the fake server translates from here on), translating NAME (whether the open channel is translated),
 //! talking ID ID (these people are heard in our call, which works from then on), tally (the open channel's polls).
 
 use crate::app::{App, Config, KeyIn, Popup, Screen, K};
@@ -73,6 +74,12 @@ pub fn run(path: &str) {
                 let port = a.cfg.instance.strip_prefix("http://127.0.0.1:").unwrap().parse().unwrap();
                 a.updates.pretend(port, a.cfg.auto_update);
             }
+            #[cfg(debug_assertions)]
+            "translator" => {
+                let port = a.cfg.instance.strip_prefix("http://127.0.0.1:").unwrap().parse().unwrap();
+                let _ = crate::translate::TOUR.set(port);
+            }
+            "translating" => println!("log translating {arg}: {}", a.auto_translated(a.chan)),
             "first" => {
                 a.resize(n[0], n[1], 1.0);
                 paint(&mut a, &mut buf);

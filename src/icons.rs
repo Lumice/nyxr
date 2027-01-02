@@ -15,6 +15,9 @@ const REST: Duration = Duration::from_millis(400);
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Sign {
+    Translate,
+    Untranslate,
+    TranslateChannel,
     Notes,
     Dashed,
     Explore,
@@ -456,6 +459,15 @@ const FORWARD: &[S] = &[
     Arc(10.0, 17.0, 6.5, 180.0, 270.0),
     Line(&[(3.5, 17.0), (3.5, 19.0)]),
 ];
+/// A written character beside an A.
+const TRANSLATE: &[S] = &[
+    Line(&[(3.0, 6.0), (13.0, 6.0)]),
+    Line(&[(8.0, 3.5), (8.0, 6.0)]),
+    Line(&[(10.5, 6.0), (9.0, 10.0), (4.0, 14.5)]),
+    Line(&[(5.5, 9.0), (11.0, 14.0)]),
+    Line(&[(12.0, 20.5), (16.5, 10.0), (21.0, 20.5)]),
+    Line(&[(13.6, 17.0), (19.4, 17.0)]),
+];
 const BIN: &[S] = &[
     Line(&[(4.0, 6.5), (20.0, 6.5)]),
     Line(&[(9.0, 6.5), (9.5, 3.5), (14.5, 3.5), (15.0, 6.5)]),
@@ -695,6 +707,11 @@ impl Sign {
             Sign::React => (":)", "React", None, SMILE),
             Sign::Delete => ("delete", "Delete without asking", None, BIN),
             Sign::Reply => ("reply", "Reply", None, REPLY),
+            Sign::Translate => ("translate", "Translate", None, TRANSLATE),
+            Sign::Untranslate => ("original", "Hide translation", None, TRANSLATE),
+            Sign::TranslateChannel => {
+                ("translate", "Translate what is on screen here. Right-click for the language", None, TRANSLATE)
+            }
             Sign::CopyCode => ("copy", "Copy code", None, COPY),
             Sign::CopyText => ("copy", "Copy text", None, COPY),
             Sign::Unfold => ("+", "Expand", None, &[Line(&[(5., 9.), (12., 16.), (19., 9.)])]),
@@ -1051,7 +1068,7 @@ impl App {
 mod tests {
     use super::*;
 
-    const ALL: [Sign; 104] = [
+    const ALL: [Sign; 107] = [
         Sign::Download,
         Sign::InboxUnread,
         Sign::InboxSaved,
@@ -1148,6 +1165,9 @@ mod tests {
         Sign::React,
         Sign::Delete,
         Sign::Reply,
+        Sign::Translate,
+        Sign::Untranslate,
+        Sign::TranslateChannel,
         Sign::CopyCode,
         Sign::CopyText,
         Sign::Unfold,

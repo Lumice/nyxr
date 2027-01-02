@@ -148,6 +148,7 @@ impl App {
         if self.sel.is_some() {
             v.push(("Copy selection".into(), Act::CopyText(self.selected())));
         }
+        v.extend(self.translate_here_item(&m));
         v.extend(self.translate_item(&m));
         v.push(gap());
         if m.author.id == me && open && m.editable() {

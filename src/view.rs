@@ -1799,6 +1799,9 @@ impl App {
             let on = matches!(&self.popup, Some(Popup::Threads(_)));
             tools.push((Sign::Threads, Act::Threads(ch.id, crate::threads::Tab::Active), on));
         }
+        if ch.has_text() && !ch.is_forum() && self.cfg.display.translate {
+            tools.push((Sign::TranslateChannel, Act::TranslateChannel(ch.id), self.auto_translated(ch.id)));
+        }
         if !ch.is_forum() {
             tools.push((Sign::Pins, Act::Pins, matches!(self.popup, Some(Popup::Pins(_)))));
         }
@@ -1880,7 +1883,8 @@ impl App {
             } else {
                 self.sign(cv, s, r, Face::Small, col);
             }
-            tool_hits.push(Hit { r, act, alt: None });
+            let alt = (s == Sign::TranslateChannel).then_some(Act::TranslateMenu);
+            tool_hits.push(Hit { r, act, alt });
             right -= w + gap;
         }
         right -= self.px(10.0);
@@ -2525,6 +2529,7 @@ impl App {
         let mut top_seen = log.msgs.is_empty();
         let mut reading = None;
         let mut bar = None;
+        let mut shown = Vec::new();
         self.bar = self.bar.filter(|b| b.1 == log.scroll && log.msgs.iter().any(|m| m.id == b.0));
         for i in (0..log.msgs.len()).rev() {
             let h = self.height(&log, i, area.w);
@@ -2540,6 +2545,7 @@ impl App {
             }
             if y < area.bottom() && y + h > self.area_msgs.y {
                 self.layout(&log, i, area.w);
+                shown.push(i);
                 let r = Rect::new(area.x, y, area.w, h);
                 if self.message_view(cv, &log.msgs[i], r, &t) {
                     bar = Some((i, r));
@@ -2549,6 +2555,12 @@ impl App {
                 break;
             }
             top_seen = i == 0;
+        }
+        // A translated channel translates only what is on screen, while the window is.
+        let shown = if self.auto_translated(chan) && !self.voice.hidden { shown } else { Vec::new() };
+        self.translate_shown(shown.iter().map(|&i| log.msgs[i].id).collect());
+        for i in shown {
+            self.translate_quietly(&log.msgs[i]);
         }
         if log.loaded && !log.loading {
             self.remember_reading(reading);
@@ -2788,9 +2800,17 @@ impl App {
             {
                 acts.push((Sign::Reply, Act::Reply(m.id)));
             }
+            match self.translate_here_item(m) {
+                Some((_, a @ Act::Untranslate(_))) => acts.push((Sign::Untranslate, a)),
+                Some((_, a)) => acts.push((Sign::Translate, a)),
+                None => {}
+            }
             acts.push((Sign::More, Act::MsgMenu(m.id)));
-            // Reply and React are also in More. Never put invisible buttons over the rail.
+            // All but Delete are also in More. Never put invisible buttons over the rail.
             let room = r.w - self.px(EDGE);
+            if acts.len() as i32 * bw > room {
+                acts.retain(|(s, _)| !matches!(s, Sign::Translate | Sign::Untranslate));
+            }
             if acts.len() as i32 * bw > room {
                 acts.retain(|(s, _)| *s != Sign::React);
             }
@@ -3618,7 +3638,7 @@ impl App {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn body(
+    pub(crate) fn body(
         &mut self,
         out: &mut Vec<Part>,
         s: &Snapshot,
@@ -4082,6 +4102,7 @@ impl App {
             stickers: m.stickers.clone(),
         };
         y = self.body(out, &own, m.id, first, y, w - (first - x), guild, tail, Some((m.channel_id, m.id)));
+        y = self.translation_parts(out, m.id, first, y, w - (first - x), guild);
         y = self.poll_parts(out, m, x, y, w);
         for code in self.invite_codes(m) {
             let r = Rect::new(x, y + self.px(2.0), w.min(self.px(420.0)), self.invite_height());

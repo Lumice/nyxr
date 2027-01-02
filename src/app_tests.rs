@@ -3726,3 +3726,87 @@ fn a_closed_strip_is_of_one_account_and_of_one_pause() {
     d.a.cfg.settle(Default::default());
     assert!(d.a.cfg.shut.is_empty());
 }
+
+#[test]
+fn english_in_a_translated_channel_is_not_sent_out() {
+    let mut d = desk();
+    let said = ["I don't think that's right", "lol", "can you mute him please?"];
+    d.open(GENERAL, 990..993);
+    let chan = d.a.chan;
+    for (m, s) in d.a.logs.get_mut(&chan).unwrap().msgs.iter_mut().zip(said) {
+        m.content = s.into();
+    }
+    d.a.lay.clear();
+    d.a.cfg.translate_channels.insert(chan);
+    d.paint();
+    for id in 990..993 {
+        assert!(!d.a.translations.has(id), "{id} stays here");
+    }
+    // By hand it can still be asked for.
+    let m = d.a.logs[&chan].msgs[0].clone();
+    assert!(matches!(d.a.translate_here_item(&m), Some((_, Act::Translate(990)))));
+}
+
+#[test]
+fn only_the_open_channel_is_translated() {
+    let mut d = desk();
+    d.open(RANDOM, 890..893);
+    d.a.cfg.translate_channels.insert(RANDOM);
+    d.open(GENERAL, 990..993);
+    d.paint();
+    let mut m = msg(893, RANDOM, MIRA);
+    m.content = "ich komme heute später".into();
+    d.on(Ev::Create(Box::new(m)));
+    d.paint();
+    assert!(d.a.logs[&RANDOM].msgs.iter().any(|m| m.id == 893), "it came in");
+    for id in (890..894).chain(990..993) {
+        assert!(!d.a.translations.has(id), "{id} isn't asked about");
+    }
+    // Nor is the open one while the window can't be seen.
+    d.a.cfg.translate_channels.insert(GENERAL);
+    d.a.video_hidden(true);
+    let mut m = msg(993, GENERAL, MIRA);
+    m.content = "ich komme heute später".into();
+    d.on(Ev::Create(Box::new(m)));
+    d.paint();
+    assert!(!d.a.translations.has(993));
+    d.a.video_hidden(false);
+    d.paint();
+    assert!(d.a.translations.has(993));
+}
+
+#[test]
+fn a_refused_translation_is_asked_for_again() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let chan = d.a.chan;
+    let m = d.a.logs[&chan].msgs.iter().find(|m| m.id == 995).unwrap().clone();
+    let no = || Err(crate::translate::REFUSED.to_string());
+    // In a translated channel it's as if it was never asked for.
+    d.a.translations.wait_for(995, true);
+    d.on(Ev::Translated(995, no()));
+    assert!(!d.a.translations.has(995));
+    // Asked for by hand it says so, and waits again when it's over.
+    d.a.translations.wait_for(995, false);
+    d.on(Ev::Translated(995, no()));
+    assert!(d.a.translations.failed(995));
+    assert!(matches!(d.a.translate_here_item(&m), Some((_, Act::Untranslate(995)))));
+}
+
+#[test]
+fn what_is_hidden_is_not_offered_to_be_translated() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let chan = d.a.chan;
+    let mut m = d.a.logs[&chan].msgs.iter().find(|m| m.id == 995).unwrap().clone();
+    m.content = "ich komme heute später".into();
+    assert!(d.a.translate_here_item(&m).is_some());
+    d.a.cfg.display.translate = false;
+    d.a.cfg.translate_channels.insert(chan);
+    assert!(d.a.translate_here_item(&m).is_none());
+    assert!(!d.a.auto_translated(chan));
+    // An edit takes the translation of what it said before with it.
+    d.a.translations.wait_for(995, false);
+    d.on(Ev::Update(Box::new(from(json!({"id": "995", "channel_id": chan.to_string(), "content": "something else"})))));
+    assert!(!d.a.translations.has(995));
+}
