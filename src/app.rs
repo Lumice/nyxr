@@ -1128,10 +1128,10 @@ impl Config {
             let v = t.get("lists").and_then(|v| v.get(i)).and_then(|v| v.as_integer());
             v.map_or(defaults[i], |v| v.clamp(150, 440) as i32)
         });
+        let display = crate::view::display::Display::load(&t);
         Config {
             settings_unreadable: false,
             allow_http: s("allow_http").as_ref() == Some(&instance),
-            display: crate::view::display::Display::load(&t),
             follow_zone: s("follow_zone").unwrap_or_default(),
             sizes: SIZES.map(|s| size(s.1)),
             people: on("people"),
@@ -1140,7 +1140,8 @@ impl Config {
             animate: on("animate"),
             auto_update: on("auto_update"),
             translate_to: crate::translate::target(&t),
-            translate_channels: crate::translate::channels(&t),
+            translate_channels: if display.translate { crate::translate::channels(&t) } else { HashSet::new() },
+            display,
             notify: on("notify"),
             app_badge: on("app_badge"),
             background: on("background_accounts"),
@@ -3064,6 +3065,7 @@ impl App {
             Ev::Zone(saved) => self.zone_saved(saved),
             Ev::Verified(at, result) => self.verified(at, result),
             Ev::LoggedOut => {
+                self.stop_translating();
                 self.save_drafts();
                 self.confirmed = None;
                 self.zone_pending = None;
@@ -3927,6 +3929,7 @@ impl App {
     }
 
     fn ready(&mut self, mut r: Ready) {
+        self.stop_translating();
         self.account_came(&r.user);
         self.typing.clear();
         self.offline = None;
@@ -4973,6 +4976,7 @@ impl App {
             }
             Act::Accounts(d) => self.accounts_act(d),
             Act::Logout => {
+                self.stop_translating();
                 self.confirmed = None;
                 self.zone_pending = None;
                 self.devices = None;

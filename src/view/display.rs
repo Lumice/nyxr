@@ -271,6 +271,10 @@ impl Display {
 impl App {
     pub fn chat_change(&mut self, change: Change) {
         self.cfg.display.change(change);
+        if !self.cfg.display.translate && matches!(change, Change::Translate) {
+            self.cfg.translate_channels.clear();
+            self.stop_translating();
+        }
         if matches!(change, Change::Saturation(_)) {
             Rc::make_mut(&mut self.theme).saturate(self.cfg.display.saturation);
         } else {

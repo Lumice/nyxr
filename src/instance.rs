@@ -198,6 +198,8 @@ fn take_places(t: &mut toml::Table) -> toml::Table {
         "channel_tabs",
         "closed",
         "strips_closed",
+        "translate_to",
+        "translate_channels",
     ]
     .into_iter()
     .filter_map(|k| Some((k.to_owned(), t.remove(k)?)))
@@ -351,7 +353,11 @@ impl Config {
             Ok(Some(t)) => self.settle(t),
             Ok(None) if first => {}
             Ok(None) => self.settle(Default::default()),
-            Err(_) => self.settings_unreadable = true,
+            Err(_) => {
+                self.settings_unreadable = true;
+                self.translate_channels.clear();
+                self.translate_to = "en".into();
+            }
         }
     }
 
@@ -621,7 +627,7 @@ mod tests {
         let expected = take_places(&mut cfg.table());
         assert_eq!(cfg.last, 20);
         assert_eq!(cfg.volumes.get(&5), Some(&85));
-        assert_eq!(expected.len(), 14);
+        assert_eq!(expected.len(), 16);
         // Block the temporary file first for the private copy and then for
         // the shared settings. Neither failure should commit the switch.
         for path in [places(&root, HOME), global.clone()] {

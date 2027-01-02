@@ -66,6 +66,9 @@ impl App {
 
     /// The button: translates the draft into the language of the channel.
     pub fn translate_draft(&mut self) {
+        if !self.cfg.display.translate {
+            return;
+        }
         let text = self.ed_text.clone();
         if text.trim().is_empty() {
             return self.say("Write something first, then translate it.");
@@ -98,6 +101,9 @@ impl App {
     }
 
     pub fn draft_translated(&mut self, chan: Id, original: String, res: Result<(String, String), String>) {
+        if !self.cfg.display.translate {
+            return;
+        }
         if self.chan != chan || self.ed_text != original {
             return self.say("What you wrote changed meanwhile, so the translation wasn't put in.");
         }

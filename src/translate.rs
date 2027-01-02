@@ -260,6 +260,13 @@ pub(crate) fn same_language(from: &str, to: &str) -> bool {
 }
 
 impl App {
+    pub(crate) fn stop_translating(&mut self) {
+        self.translate_shown(HashSet::new());
+        self.translations = Translations::default();
+        self.sendtr = Default::default();
+        self.lay.clear();
+    }
+
     /// What a message says, as it reads here, or None if there is nothing to translate.
     pub(crate) fn translatable(&self, m: &Message) -> Option<String> {
         let hidden = m.webhook_id == 0 && self.d.blocked(m.author.id) && !self.revealed.contains(&m.id);
@@ -284,6 +291,9 @@ impl App {
 
     /// Offers to translate what a message says, or to hide its translation.
     pub fn translate_here_item(&self, m: &Message) -> Option<(String, Act)> {
+        if !self.cfg.display.translate {
+            return None;
+        }
         if self.translations.has(m.id) {
             return Some(("Hide translation".into(), Act::Untranslate(m.id)));
         }
@@ -361,6 +371,9 @@ impl App {
 
     /// The button at the top of a channel: turns translating it on or off.
     pub fn translate_channel(&mut self, chan: Id) {
+        if !self.cfg.display.translate || chan != self.chan {
+            return;
+        }
         if self.cfg.translate_channels.remove(&chan) {
             let ids: Vec<Id> = self.logs.get(&chan).map(|l| l.msgs.iter().map(|m| m.id).collect()).unwrap_or_default();
             for id in ids {
@@ -480,6 +493,9 @@ impl App {
 
     /// Lays out the translation under a message's own text, if it has one. Gives the y below it.
     pub(crate) fn translation_parts(&mut self, out: &mut Vec<Part>, msg: Id, x: i32, y: i32, w: i32, guild: Id) -> i32 {
+        if !self.cfg.display.translate {
+            return y;
+        }
         let Some(state) = self.translations.map.get(&msg) else { return y };
         let to = &self.cfg.translate_to;
         let (label, text) = match state {

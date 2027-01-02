@@ -3947,3 +3947,19 @@ fn a_mention_survives_the_translation_of_a_draft() {
     let chip = d.a.picked.first().unwrap();
     assert_eq!((chip.at, &chip.means), (5, &crate::compose::Means::User(MIRA)));
 }
+
+#[test]
+fn hiding_translate_stops_the_channel_until_asked_again() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    assert!(d.a.cfg.display.translate);
+    assert!(!d.a.auto_translated(GENERAL));
+    d.a.cfg.translate_channels.insert(GENERAL);
+    d.a.translations.wait_for(995, true);
+    d.a.chat_change(crate::view::display::Change::Translate);
+    assert!(!d.a.translations.has(995));
+    assert!(d.a.translate_here_item(&d.a.logs[&GENERAL].msgs[5]).is_none());
+    d.a.act(Act::TranslateChannel(GENERAL));
+    d.a.chat_change(crate::view::display::Change::Translate);
+    assert!(!d.a.auto_translated(GENERAL));
+}
