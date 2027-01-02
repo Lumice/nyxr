@@ -30,3 +30,28 @@ wait 300
 translating off
 shot translate-stopped.png
 check off
+type see you later
+wait 300
+shot translate-draft.png
+press-right TranslateDraft
+wait 300
+shot translate-draft-languages.png
+press DraftLang(Some("fr
+wait 1500
+text drafted
+check drafted
+key ctrl+z
+text undone
+press-right TranslateDraft
+wait 300
+press DraftLang(None
+wait 1500
+text channel
+key ctrl+z
+hover-text alguien juega
+press Reply(
+wait 300
+shot translate-reply.png
+press TranslateDraft
+wait 1500
+text answered

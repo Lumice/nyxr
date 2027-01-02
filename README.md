@@ -20,7 +20,7 @@ details, and how to build it yourself.
 
 - **Chat:** replies, threads, forums, polls, reactions, GIFs, stickers, voice messages,
   files, search, pins and bookmarks
-- **Translation:** one message, or all that is on screen in a channel. Only what you ask for
+- **Translation:** one message, all that is on screen in a channel, or what you write. Only what you ask for
   is sent to Google, without your account, and plain English is left out
 - **Calls:** noise and echo removal, a volume for each person, cameras and
   [screen sharing](docs/calls.md). Watch on a second monitor while you chat

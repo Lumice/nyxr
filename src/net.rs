@@ -208,6 +208,8 @@ pub enum Ev {
     Translated(Id, Result<(String, String), String>),
     /// A refusal to translate was waited out.
     TranslateAgain,
+    /// What was written, translated, and into which language.
+    DraftTranslated(Id, String, Result<(String, String), String>),
     Gifs {
         q: String,
         res: Res<Vec<Gif>>,

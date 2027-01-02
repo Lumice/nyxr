@@ -2098,14 +2098,17 @@ impl App {
         let mic = voice && self.files.is_empty() && self.ed_text.is_empty() && self.editing.is_none();
         // All three tabs are also available from the emoji button.
         let room = area.right() - pad - inner - ex;
-        let tight = room - if voice { iw + small } else { 0 };
+        // Translating takes the place of the microphone once there is something to translate.
+        let translates = self.cfg.display.translate;
+        let tight = room - if voice || translates { iw + small } else { 0 };
         let compact = tight - 2 * iw - gw - 3 * small < self.px(72.0);
+        let translates = translates && !compact && !self.ed_text.trim().is_empty();
         let separate = tight - iw - small < self.px(48.0) || flux && ex < area.x + self.px(m.text);
         let ew = if separate {
             room
         } else {
             let tools = if compact { iw + small } else { 2 * iw + gw + 3 * small };
-            (if mic { tight } else { room }) - tools
+            (if mic || translates { tight } else { room }) - tools
         };
         let changed = self.ed.with_buffer(|b| b.size().0 != Some(ew.max(40) as f32));
         if changed {
@@ -2199,6 +2202,12 @@ impl App {
         if mic {
             let r = Rect::new(bx - iw, by + small, iw, btn - 2 * small);
             self.sign_button(cv, r, Sign::Record, Act::Record(crate::audio::Record::Start));
+        } else if translates {
+            let r = Rect::new(bx - iw, by + small, iw, btn - 2 * small);
+            self.sign_button(cv, r, Sign::TranslateDraft, Act::TranslateDraft);
+            if let Some(h) = self.hits.last_mut().filter(|h| matches!(h.act, Act::TranslateDraft)) {
+                h.alt = Some(Act::DraftLangMenu);
+            }
         }
 
         let vis = Rect::new(ex, y + (box_h - shown * lh) / 2, ew, shown * lh);

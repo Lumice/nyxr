@@ -75,6 +75,7 @@ mod reply;
 mod report;
 mod save;
 mod script;
+mod sendtr;
 mod server;
 mod shelf;
 mod shorthand;

@@ -185,6 +185,10 @@ pub enum Act {
     /// Picks the language to read in.
     TranslateMenu,
     TranslateTo(String),
+    /// Translates what is being written, or picks the language for it.
+    TranslateDraft,
+    DraftLangMenu,
+    DraftLang(Option<String>),
     CopyCode(Rc<str>),
     CopyPicture(String),
     ExpandText(Id, Id),
@@ -1404,6 +1408,7 @@ pub struct App {
     pub cfg: Config,
     pub updates: crate::updates::Updates,
     pub translations: crate::translate::Translations,
+    pub sendtr: crate::sendtr::SendTr,
     pub imgs: Store,
     pub screen: Screen,
     pub place: Place,
@@ -1681,6 +1686,7 @@ impl App {
             theme: Rc::new(theme),
             updates: Default::default(),
             translations: Default::default(),
+            sendtr: Default::default(),
             cfg,
             imgs: Store::default(),
             screen: Screen::Connecting,
@@ -3001,6 +3007,7 @@ impl App {
             Ev::FileText(msg, id, got) => self.received_text(msg, id, got),
             Ev::Translated(id, got) => self.translated(id, got),
             Ev::TranslateAgain => self.translate_again(),
+            Ev::DraftTranslated(chan, text, res) => self.draft_translated(chan, text, res),
             Ev::PictureCopied(data) => self.picture_ready(data),
             Ev::Checked(r) => self.checked(r),
             Ev::From(scope, event) => {
@@ -4619,6 +4626,9 @@ impl App {
             Act::TranslateChannel(chan) => self.translate_channel(chan),
             Act::TranslateMenu => self.translate_menu(),
             Act::TranslateTo(lang) => self.translate_to(lang),
+            Act::TranslateDraft => self.translate_draft(),
+            Act::DraftLangMenu => self.draft_language_menu(),
+            Act::DraftLang(lang) => self.set_draft_language(lang),
             Act::CopyCode(code) => {
                 self.copy(&code);
                 self.say("Code copied.");

@@ -834,7 +834,9 @@ class H(BaseHTTPRequestHandler):
                 LOG.append(["TRANSLATE", q.get("tl"), said])
                 if "Authorization" in self.headers:
                     LOG.append("Token sent to the translator")
-                there, lang = TONGUES.get(said, (said, "en"))
+                # Several messages at once are in the language of the first it knows.
+                known = sorted((said.find(k), v[1]) for k, v in TONGUES.items() if k in said)
+                there, lang = TONGUES.get(said, (said, known[0][1] if known else "en"))
                 return self.out([[[there, said, None, None, 10]], None, lang])
             if path == "/files/redirect-target":
                 LOG.append("text preview followed a redirect")

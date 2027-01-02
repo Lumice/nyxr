@@ -426,6 +426,20 @@ impl App {
         self.edited();
     }
 
+    /// Finds what was mentioned again in a text that says the same in other words.
+    pub(crate) fn keep_chips(&mut self, chips: Vec<Chip>) {
+        self.picked.clear();
+        for c in chips {
+            let taken = |at: usize, p: &[Chip]| p.iter().any(|o| at < o.end() && o.at < at + c.text.len());
+            let at = self.ed_text.match_indices(&c.text).map(|f| f.0).find(|at| !taken(*at, &self.picked));
+            if let Some(at) = at {
+                self.picked.push(Chip { at, ..c });
+            }
+        }
+        self.picked.sort_by_key(|c| c.at);
+        self.dress_chips();
+    }
+
     fn sync_chips(&mut self) {
         let new = self.ed_string();
         let old = std::mem::replace(&mut self.ed_text, new);

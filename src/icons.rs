@@ -18,6 +18,7 @@ pub enum Sign {
     Translate,
     Untranslate,
     TranslateChannel,
+    TranslateDraft,
     Notes,
     Dashed,
     Explore,
@@ -709,6 +710,9 @@ impl Sign {
             Sign::Reply => ("reply", "Reply", None, REPLY),
             Sign::Translate => ("translate", "Translate", None, TRANSLATE),
             Sign::Untranslate => ("original", "Hide translation", None, TRANSLATE),
+            Sign::TranslateDraft => {
+                ("translate", "Translate what you wrote. Right-click for the language", None, TRANSLATE)
+            }
             Sign::TranslateChannel => {
                 ("translate", "Translate what is on screen here. Right-click for the language", None, TRANSLATE)
             }
@@ -1068,7 +1072,7 @@ impl App {
 mod tests {
     use super::*;
 
-    const ALL: [Sign; 107] = [
+    const ALL: [Sign; 108] = [
         Sign::Download,
         Sign::InboxUnread,
         Sign::InboxSaved,
@@ -1168,6 +1172,7 @@ mod tests {
         Sign::Translate,
         Sign::Untranslate,
         Sign::TranslateChannel,
+        Sign::TranslateDraft,
         Sign::CopyCode,
         Sign::CopyText,
         Sign::Unfold,

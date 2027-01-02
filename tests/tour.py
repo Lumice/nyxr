@@ -13,7 +13,8 @@ HERE = pathlib.Path(__file__).resolve().parent
 # Requests each tour has to make: a pattern for "METHOD path body".
 EXPECT = {
     "translate": [r'TRANSLATE en "ich komme heute sp', r'TRANSLATE en "alguien juega hoy"', r'TRANSLATE en "\\u3053',
-                  r'log translating on: true', r'log translating off: false'],
+                  r'log translating on: true', r'log translating off: false',
+                  r'TRANSLATE fr "see you later"', r'TRANSLATE ja "see you later"', r'TRANSLATE es "see you later"'],
     "first-look": [r'log target initial: Some\(\(FirstLook\(Nyxr', r'log target second: Some\(\(FirstLook\(Fluxer',
                    r'log theme chosen: .*uses familiar-light, shows familiar-light', r'log lists chosen: \[320, 264\]',
                    r'log target again: Some\(\(Login', r'log theme again: .*uses familiar-light, shows familiar-light'],

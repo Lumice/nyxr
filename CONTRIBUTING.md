@@ -125,6 +125,7 @@ licence texts for a release, and says if one is missing.
 | `src/links.rs`, `src/jump.rs` | Links that lead out, links that open here |
 | `src/ask.rs` | Asking for names and roles without going over the limit |
 | `src/translate.rs` | Translating messages on screen, and how much is asked of the translator |
+| `src/sendtr.rs` | Translating what is being written |
 | `src/translate/plain.rs` | Telling plain English without asking anyone |
 | `src/tips.rs` | Who reacted |
 | `src/icons.rs` | Icons and their names |

@@ -3810,3 +3810,48 @@ fn what_is_hidden_is_not_offered_to_be_translated() {
     d.on(Ev::Update(Box::new(from(json!({"id": "995", "channel_id": chan.to_string(), "content": "something else"})))));
     assert!(!d.a.translations.has(995));
 }
+
+#[test]
+fn translating_a_draft_puts_it_in_and_undo_brings_it_back() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.set_editor("hello there");
+    d.a.edited();
+    let chan = d.a.chan;
+    d.on(Ev::DraftTranslated(chan, "hello there".into(), Ok(("こんにちは".into(), "ja".into()))));
+    assert_eq!(d.a.ed_text, "こんにちは");
+    // A translation of something no longer written isn't put in.
+    d.on(Ev::DraftTranslated(chan, "hello there".into(), Ok(("bonjour".into(), "fr".into()))));
+    assert_eq!(d.a.ed_text, "こんにちは");
+}
+
+#[test]
+fn a_draft_takes_the_language_of_the_answered_message_or_the_channel() {
+    let mut d = desk();
+    d.open(GENERAL, 0..0);
+    let said = ["ich komme heute später", "alguien juega hoy", "I swear this game is so laggy today"];
+    for (i, s) in (990..).zip(said) {
+        let mut m = msg(i, GENERAL, MIRA);
+        m.content = s.into();
+        d.on(Ev::Create(Box::new(m)));
+    }
+    // English says nothing about an international channel, and isn't sent.
+    assert_eq!(d.a.draft_hint(), format!("{}\n{}", said[1], said[0]));
+    for (i, s) in (990..).zip(said) {
+        d.a.act(Act::Reply(i));
+        assert_eq!(d.a.draft_hint(), s);
+    }
+}
+
+#[test]
+fn a_mention_survives_the_translation_of_a_draft() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.put_chip(0, "@Mira", crate::compose::Means::User(MIRA));
+    d.a.ed.insert_string("hello", None);
+    d.a.edited();
+    let (chan, was) = (d.a.chan, d.a.ed_text.clone());
+    d.on(Ev::DraftTranslated(chan, was, Ok(("hola @Mira".into(), "es".into()))));
+    let chip = d.a.picked.first().unwrap();
+    assert_eq!((chip.at, &chip.means), (5, &crate::compose::Means::User(MIRA)));
+}
