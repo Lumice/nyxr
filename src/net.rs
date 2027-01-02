@@ -180,6 +180,12 @@ pub enum Ev {
     FavChanged,
     FavNew(Box<Favorite>),
     FavGone(Vec<Id>),
+    FavUpdated(Vec<Favorite>),
+    FavEdited {
+        asked: Arc<()>,
+        typed: String,
+        res: Res<Box<Favorite>>,
+    },
     /// Everything that is saved.
     KeptAll(Box<Kept>),
     /// The answer to saving something.
@@ -188,8 +194,7 @@ pub enum Ev {
         res: Result<Box<Favorite>, String>,
         said: bool,
     },
-    /// Removing something failed, so what is saved has to be asked again.
-    KeptLost(String),
+    Unkept(Id, Res<()>),
     Messages {
         request: u64,
         channel: Id,
@@ -1902,14 +1907,26 @@ fn dispatch(name: &str, d: &str, tx: &Tx, ses: &mut Session) {
         "USER_NOTE_UPDATE" => p(d).map(Ev::Note),
         "USER_SETTINGS_UPDATE" => p(d).map(|s| Ev::Settings(Box::new(s))),
         "USER_GUILD_SETTINGS_UPDATE" => p(d).map(|s| Ev::GuildSettings(Box::new(s))),
-        "FAVORITE_ITEM_CREATE" => {
+        "FAVORITE_ITEM_CREATE" | "FAVORITE_ITEM_UPDATE" => {
             #[derive(serde::Deserialize)]
             struct New {
                 item: Box<Favorite>,
             }
-            p::<New>(d).map(|n| Ev::FavNew(n.item))
+            p::<New>(d).map(|n| {
+                if d.0 == "FAVORITE_ITEM_CREATE" {
+                    Ev::FavNew(n.item)
+                } else {
+                    Ev::FavUpdated(vec![*n.item])
+                }
+            })
         }
-        "FAVORITE_ITEM_UPDATE" | "FAVORITE_ITEMS_UPDATE" => Some(Ev::FavChanged),
+        "FAVORITE_ITEMS_UPDATE" => {
+            #[derive(serde::Deserialize)]
+            struct Updated {
+                items: Vec<Favorite>,
+            }
+            p::<Updated>(d).map(|u| Ev::FavUpdated(u.items))
+        }
         "FAVORITE_ITEM_DELETE" => {
             #[derive(serde::Deserialize)]
             struct Gone {

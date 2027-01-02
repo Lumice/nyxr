@@ -941,6 +941,10 @@ pub struct Favorite {
     pub kind: String,
     #[serde(deserialize_with = "nul")]
     pub name: String,
+    #[serde(deserialize_with = "nul")]
+    pub alt_text: String,
+    #[serde(deserialize_with = "nul")]
+    pub tags: Vec<String>,
     pub url: String,
     #[serde(deserialize_with = "nul")]
     pub proxy_url: String,
@@ -954,6 +958,16 @@ pub struct Favorite {
     pub media: HashMap<String, GifFormat>,
     pub source: FavSource,
     pub is_gifv: bool,
+}
+
+impl Favorite {
+    pub fn send_url(&self) -> &str {
+        if self.source.kind == "provider" && !self.source.url.is_empty() {
+            &self.source.url
+        } else {
+            &self.url
+        }
+    }
 }
 
 /// What is kept of a guild member; the rest of them is in the user list.

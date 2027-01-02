@@ -1341,7 +1341,12 @@ class H(BaseHTTPRequestHandler):
         if path in ("/gifs/trending", "/gifs/search"):
             return self.out([g for g in GIFS if q.get("q", "") in g["title"]])
         if path == "/users/@me/favorites/search":
-            return self.out({"items": [f for f in FAVS if q["q"] in f["name"]], "next_cursor": None})
+            LOG.append([method, path, q])
+            words = q["q"].casefold().split()
+            def matches(f):
+                text = " ".join([f["name"], f.get("alt_text") or "", *f.get("tags", [])]).casefold()
+                return all(word in text for word in words)
+            return self.out({"items": [f for f in FAVS if matches(f)], "next_cursor": None})
         if path == "/users/@me/favorites":
             if method == "GET":
                 return self.out({"items": FAVS, "next_cursor": None})
@@ -1365,6 +1370,15 @@ class H(BaseHTTPRequestHandler):
             emit("FAVORITE_ITEM_CREATE", {"item": f, "version": snow()})
             return self.out(FAVS[0])
         if m := re.fullmatch(r"/users/@me/favorites/(\d+)", path):
+            if method == "PATCH":
+                f = next((f for f in FAVS if f["id"] == m[1]), None)
+                if f is None:
+                    return self.out({"message": "Favourite not found"}, 404)
+                if b.get("name") == "reserved name":
+                    return self.out({"message": "That name is reserved"}, 400)
+                f.update({k: b[k] for k in ("name", "alt_text", "tags") if k in b})
+                emit("FAVORITE_ITEM_UPDATE", {"item": f, "version": snow()})
+                return self.out(f)
             FAVS[:] = [f for f in FAVS if f["id"] != m[1]]
             emit("FAVORITE_ITEM_DELETE", {"item_ids": [m[1]], "version": snow()})
             return self.out(b"", 204)

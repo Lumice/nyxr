@@ -10,6 +10,8 @@ pub(crate) fn danger(a: &Act) -> bool {
         a,
         Act::Delete(_)
             | Act::AskDelete(_)
+            | Act::AskUnFav(_)
+            | Act::UnFav(_)
             | Act::Group(crate::group::Do::Leave(..))
             | Act::Sure(..)
             | Act::Erase(..)
@@ -47,6 +49,7 @@ pub(super) fn glyph(label: &str, a: &Act) -> Option<Sign> {
         Act::More(_) | Act::PersonMenu(..) => return menu(Right),
         Act::Picker(..) | Act::Express(Express::Who(..)) => return Some(Sign::React),
         Act::Reply(_) => return Some(Sign::Reply),
+        Act::Gif(_) | Act::Fav(_) => return Some(Sign::Send),
         Act::Threads(..) => return Some(Sign::Threads),
         Act::Pins => return Some(Sign::Pins),
         Act::People => return Some(Sign::People),
@@ -54,10 +57,11 @@ pub(super) fn glyph(label: &str, a: &Act) -> Option<Sign> {
         Act::Forward(_) => return Some(Sign::Forward),
         Act::Edit(_) => return menu(Pencil),
         Act::AskDelete(_) | Act::Delete(_) => return Some(Sign::Delete),
+        Act::AskUnFav(_) | Act::UnFav(_) => return Some(Sign::Delete),
         Act::MarkRead(_) | Act::MarkGuild(_) | Act::MarkCategory(_) => return menu(Eye),
         Act::MarkUnread(_) => return menu(Envelope),
         Act::Tab(_) => return menu(Tabs),
-        Act::FavChan(_) | Act::Keep(_) => return Some(Sign::Favourites),
+        Act::FavChan(_) | Act::Keep(_) | Act::FavGif(_) => return Some(Sign::Favourites),
         Act::FullProfile(_) => return menu(Person),
         Act::Message(_) => return Some(Sign::Messages),
         Act::EditNote(_) => return Some(Sign::Notes),
@@ -113,7 +117,7 @@ pub(super) fn glyph(label: &str, a: &Act) -> Option<Sign> {
         (&["Remove"], Sign::Stop),
         (&["Unlock", "Open "], Sign::Menu(Opened)),
         (&["Lock", "Permissions"], Sign::Menu(Padlock)),
-        (&["Tags"], Sign::Menu(Tag)),
+        (&["Tags", "Edit tags"], Sign::Menu(Tag)),
         (&["Follow"], Sign::Follow),
         (&["Create channel", "Create category"], Sign::Menu(NewChannel)),
         (&["Duplicate"], Sign::CopyText),

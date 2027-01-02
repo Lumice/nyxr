@@ -30,6 +30,7 @@
   Desktop.
 - Mute and deafen stay as you left them after you close nyxr.
 - The GIF picker tries other previews when one fails, including GIFs that come as video.
+- Right-click a GIF for more options, or rename and tag a favourite without leaving the picker.
 
 ## 0.10.1
 

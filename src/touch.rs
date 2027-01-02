@@ -408,10 +408,14 @@ impl App {
         let chan = self.chan;
         self.pointer(at.0, at.1);
         // Sending must not put the keyboard away.
-        let sends = matches!(act, Some(Act::SendIt | Act::Complete(_) | Act::ReplyMention(_) | Act::Text(..)))
+        let saves_favorite =
+            matches!(act, Some(Act::Answer)) && matches!(&self.popup, Some(Popup::Ask(a)) if a.is_favorite_edit());
+        let sends = (matches!(act, Some(Act::SendIt | Act::Complete(_) | Act::ReplyMention(_) | Act::Text(..)))
+            || saves_favorite)
             && self.touch.typing;
-        let find = matches!(self.popup, Some(Popup::Switcher { .. })) && self.line.r.contains(at.0, at.1);
-        self.touch.typing = sends || self.on_text() || self.on_line() || find;
+        let field = matches!(self.popup, Some(Popup::Switcher { .. } | Popup::Picker { .. } | Popup::Ask(_)))
+            && self.line.r.contains(at.0, at.1);
+        self.touch.typing = sends || self.on_text() || self.on_line() || field;
         self.down();
         self.up();
         // Looking for something begins with writing.

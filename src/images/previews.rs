@@ -14,6 +14,10 @@ pub(crate) struct PreviewSource {
 }
 
 impl PreviewSource {
+    pub fn into_url(self) -> String {
+        self.url
+    }
+
     pub fn formats(http: &Http, formats: &HashMap<String, GifFormat>, width: u32) -> Vec<Self> {
         let mut ordered: Vec<_> = formats
             .iter()

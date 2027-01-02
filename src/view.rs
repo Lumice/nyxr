@@ -5484,8 +5484,8 @@ impl App {
             let hint = match tab {
                 _ if loading => "",
                 _ if !q.trim().is_empty() => "Try a shorter search.",
-                Tab::Favs if self.touch.on => "Hold a GIF to save it.",
-                Tab::Favs => "Right-click a GIF to add it here.",
+                Tab::Favs if self.touch.on => "Hold a GIF and choose Add to favourites.",
+                Tab::Favs => "Right-click a GIF and choose Add to favourites.",
                 _ => "",
             };
             let gap = self.px(24.0);
@@ -5519,10 +5519,8 @@ impl App {
         let mut note = match tab {
             _ if self.grid_busy => "Loading".into(),
             _ if count == 0 => "Nothing found.".into(),
-            Tab::Favs if self.touch.on => "Hold to remove".into(),
-            _ if self.touch.on => "Hold to save".into(),
-            Tab::Favs => "Click to send, right-click to remove".into(),
-            _ => "Click to send, right-click to favourite".to_string(),
+            _ if self.touch.on => "Tap to send, hold for options".into(),
+            _ => "Click to send, right-click for options".into(),
         };
         let rad = self.px(self.theme.shape.radius as f32);
         for n in 0..count {
@@ -5562,10 +5560,11 @@ impl App {
             }
             let (name, act, alt) = if gifs {
                 let g = &self.gifs[n];
-                (g.title.clone(), Act::Gif(Box::new(g.clone())), Act::FavGif(Box::new(g.clone())))
+                (g.title.clone(), Act::Gif(Box::new(g.clone())), Act::GifMenu(g.url.clone()))
             } else {
                 let f = &self.favs[n];
-                (f.name.clone(), Act::Fav(Box::new(f.clone())), Act::AskUnFav(f.id))
+                let name = if f.name.is_empty() { &f.alt_text } else { &f.name };
+                (name.clone(), Act::Fav(Box::new(f.clone())), Act::FavMenu(f.id))
             };
             cv.rrect(r, rad, c.raised);
             if audio {
