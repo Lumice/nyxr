@@ -27,6 +27,8 @@ class Watcher(dbus.service.Object):
     def show(self, sender, path):
         # The panel and watcher can be separate processes.
         panel = dbus.SessionBus(private=True)
+        # Closing the fake panel must leave the watcher and test runner alive.
+        panel.set_exit_on_disconnect(False)
         item = panel.get_object(sender, path, introspect=False)
         menu = panel.get_object(sender, "/Menu", introspect=False)
 
