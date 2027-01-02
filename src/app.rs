@@ -1028,6 +1028,7 @@ pub struct Config {
     pub translate_to: String,
     /// Channels translated as messages come on screen, until turned off.
     pub translate_channels: HashSet<Id>,
+    pub(crate) translate_revision: i64,
     pub notify: bool,
     pub app_badge: bool,
     /// Whether the accounts that aren't in use stay connected.
@@ -1152,6 +1153,9 @@ impl Config {
             v.map_or(defaults[i], |v| v.clamp(150, 440) as i32)
         });
         let display = crate::view::display::Display::load(&t);
+        let number = |key| t.get(key).and_then(|v| v.as_integer());
+        let translate_revision = number("translate_revision").unwrap_or(i64::from(!display.translate));
+        let consent = number("translate_consent").unwrap_or(0);
         Config {
             settings_unreadable: false,
             allow_http: s("allow_http").as_ref() == Some(&instance),
@@ -1163,7 +1167,12 @@ impl Config {
             animate: on("animate"),
             auto_update: on("auto_update"),
             translate_to: crate::translate::target(&t),
-            translate_channels: if display.translate { crate::translate::channels(&t) } else { HashSet::new() },
+            translate_channels: if display.translate && consent == translate_revision {
+                crate::translate::channels(&t)
+            } else {
+                HashSet::new()
+            },
+            translate_revision,
             display,
             notify: on("notify"),
             app_badge: on("app_badge"),
@@ -1347,6 +1356,8 @@ impl Config {
         t.insert("auto_update".into(), self.auto_update.into());
         t.insert("translate_to".into(), self.translate_to.clone().into());
         crate::translate::save_channels(&self.translate_channels, &mut t);
+        t.insert("translate_consent".into(), self.translate_revision.into());
+        t.insert("translate_revision".into(), self.translate_revision.into());
         t.insert("microphone_volume".into(), i64::from(self.gain).into());
         t.insert("share_height".into(), i64::from(self.quality.height).into());
         t.insert("share_fps".into(), i64::from(self.quality.fps).into());

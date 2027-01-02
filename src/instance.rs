@@ -200,6 +200,7 @@ fn take_places(t: &mut toml::Table) -> toml::Table {
         "strips_closed",
         "translate_to",
         "translate_channels",
+        "translate_consent",
     ]
     .into_iter()
     .filter_map(|k| Some((k.to_owned(), t.remove(k)?)))
@@ -297,6 +298,9 @@ impl Config {
         };
         t.extend(local);
         let mut cfg = Self::from_table(t);
+        if failed {
+            cfg.translate_channels.clear();
+        }
         cfg.settings_unreadable = failed;
         cfg.accounts = accounts;
         cfg
@@ -331,10 +335,22 @@ impl Config {
         let _ = self.save_in(self.accounts.root());
     }
 
+    /// Revoke every older consent with one shared write.
+    pub(crate) fn save_translation_switch(&self) -> io::Result<()> {
+        let path = self.accounts.root().join("config.toml");
+        let mut t = settings(&path)?.unwrap_or_default();
+        t.insert("hide_translate".into(), (!self.display.translate).into());
+        t.insert("translate_revision".into(), self.translate_revision.into());
+        write(&path, t.to_string().as_bytes())
+    }
+
     /// Everything but the accounts comes from here.
     fn renew(&mut self, t: toml::Table) {
         let (accounts, failed) = (std::mem::take(&mut self.accounts), self.settings_unreadable);
         *self = Self::from_table(t);
+        if failed {
+            self.translate_channels.clear();
+        }
         (self.accounts, self.settings_unreadable) = (accounts, failed);
     }
 

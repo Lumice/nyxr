@@ -465,7 +465,16 @@ impl App {
             }
         }
         match f {
-            Flip::Chat(change) => self.chat_change(change),
+            Flip::Chat(change) => {
+                self.chat_change(change);
+                if matches!(change, crate::view::display::Change::Translate) {
+                    if let Err(why) = self.cfg.save_translation_switch() {
+                        self.cfg.display.translate = false;
+                        self.say(format!("Couldn't save the Google translation setting: {why}"));
+                    }
+                    return;
+                }
+            }
             Flip::Animate => {
                 self.cfg.animate = !self.cfg.animate;
                 self.imgs.clear();

@@ -273,6 +273,7 @@ impl App {
         self.cfg.display.change(change);
         if !self.cfg.display.translate && matches!(change, Change::Translate) {
             self.cfg.translate_channels.clear();
+            self.cfg.translate_revision = self.cfg.translate_revision.wrapping_add(1);
             self.stop_translating();
         }
         if matches!(change, Change::Saturation(_)) {

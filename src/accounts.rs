@@ -891,6 +891,40 @@ mod tests {
     }
 
     #[test]
+    fn turning_google_off_revokes_consent_for_unloaded_accounts() {
+        let d = dir("translation");
+        let mut a = Accounts::load(d.0.clone());
+        a.arrived(HOME, &who(1, "me"), "one").unwrap();
+        a.arrived(OTHER, &who(2, "dice"), "two").unwrap();
+        let other = Key { instance: OTHER.into(), user: 2 };
+        write(&a.dir(&other).join("state.toml"), b"translate_to = \"fr\"\ntranslate_channels = [\"100\"]\n").unwrap();
+        let mut cfg = Config::load_in(&d.0);
+        assert!(cfg.translate_channels.contains(&100));
+        let first = Key { instance: HOME.into(), user: 1 };
+        cfg.enter(HOME, Some(first.clone())).unwrap();
+        cfg.translate_channels.insert(200);
+        cfg.save();
+        let mut app = App::new(Net::opening(Arc::new(|_| {})), cfg, 1.0);
+        let change = crate::me::Flip::Chat(crate::view::display::Change::Translate);
+        app.flip(change);
+
+        let cfg = Config::load_in(&d.0);
+        assert!(!cfg.display.translate);
+        let mut app = App::new(Net::opening(Arc::new(|_| {})), cfg, 1.0);
+        app.flip(change);
+        let mut cfg = Config::load_in(&d.0);
+        assert!(cfg.display.translate);
+        cfg.enter(OTHER, Some(other.clone())).unwrap();
+        assert!(cfg.translate_channels.is_empty());
+        assert_eq!(cfg.translate_to, "fr");
+        cfg.translate_channels.insert(101);
+        cfg.enter(HOME, Some(first)).unwrap();
+        assert!(cfg.translate_channels.is_empty());
+        cfg.enter(OTHER, Some(other)).unwrap();
+        assert_eq!(cfg.translate_channels, [101].into_iter().collect());
+    }
+
+    #[test]
     fn a_login_of_the_version_with_servers_moves_to_its_account() {
         let d = dir("servers");
         let old = instance::dir(d.0.clone(), OTHER);
