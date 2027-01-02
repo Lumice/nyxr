@@ -673,6 +673,9 @@ impl App {
                 self.watch_over(cv);
             }
         }
+        if self.screen != Screen::Main || self.area_msgs.empty() || !self.reading_chat() {
+            self.translate_shown(Default::default());
+        }
         if matches!(self.screen, Screen::Connecting | Screen::Incompatible) {
             let bw = self.px(220.0).min(w);
             let line = self.px(if self.touch.on { 48. } else { 36. }).min(h / 4);
@@ -2179,14 +2182,17 @@ impl App {
         // With fingers there is a button to send with, where the microphone is until then.
         let tight = room - if voice || phone || self.cfg.display.translate { iw + small } else { 0 };
         let compact = phone || tight - 2 * iw - gw - 3 * small < self.px(72.0);
-        let translates = self.cfg.display.translate && !self.ed_text.is_empty()
+        let translates = self.cfg.display.translate
+            && !self.ed_text.is_empty()
             && (!compact || phone && tight - 2 * (iw + small) >= self.px(72.));
         let separate = !phone && (tight - iw - small < self.px(48.0) || flux && ex < area.x + self.px(m.text));
         let ew = if separate {
             room
         } else {
             let tools = if compact { iw + small } else { 2 * iw + gw + 3 * small };
-            (if mic || phone || translates { tight } else { room }) - tools - if phone && translates { iw + small } else { 0 }
+            (if mic || phone || translates { tight } else { room })
+                - tools
+                - if phone && translates { iw + small } else { 0 }
         };
         let changed = self.ed.with_buffer(|b| b.size().0 != Some(ew.max(40) as f32));
         if changed {
@@ -2686,7 +2692,11 @@ impl App {
             top_seen = i == 0;
         }
         // A translated channel translates only what is on screen, while the window is.
-        let shown = if self.auto_translated(chan) && !self.voice.hidden { shown } else { Vec::new() };
+        let shown = if self.auto_translated(chan) && !self.voice.hidden && self.reading_chat() && self.popup.is_none() {
+            shown
+        } else {
+            Vec::new()
+        };
         self.translate_shown(shown.iter().map(|&i| log.msgs[i].id).collect());
         for i in shown {
             self.translate_quietly(&log.msgs[i]);

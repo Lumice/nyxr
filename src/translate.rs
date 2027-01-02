@@ -17,11 +17,11 @@ use crate::net::{Ev, Tx};
 use crate::view::{Face, Part, Pk};
 pub(crate) use plain::english;
 use std::collections::{HashMap, HashSet};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 /// Long messages are cut here, which is well within what the service takes.
-const LIMIT: usize = 4500;
+pub(crate) const LIMIT: usize = 4500;
 /// How many translations are kept before the oldest are dropped.
 const KEEP: usize = 600;
 /// A pause between queued requests, so a busy channel isn't refused.
@@ -31,9 +31,6 @@ const BURST: u32 = 12;
 const REFILL: Duration = Duration::from_secs(4);
 /// How long a message is on screen before it's asked about. What is scrolled past isn't.
 const SETTLE: Duration = Duration::from_millis(900);
-/// A message that left the screen before its turn.
-const PASSED: &str = "passed";
-
 /// Lets a few requests go at once, and then only a steady trickle.
 struct Budget {
     left: u32,
@@ -86,7 +83,6 @@ pub(crate) const LANGS: &[(&str, &str)] = &[
 ];
 
 /// Where a tour finds its own translator.
-#[cfg(debug_assertions)]
 pub static TOUR: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
 
 /// How long nothing is asked after a refusal, which grows while it goes on.
@@ -95,8 +91,6 @@ struct Hold {
     until: Option<Instant>,
     times: usize,
 }
-
-static HOLD: Mutex<Hold> = Mutex::new(Hold { until: None, times: 0 });
 
 impl Hold {
     fn left(&self, now: Instant) -> Option<Duration> {
@@ -113,18 +107,10 @@ impl Hold {
     }
 }
 
-fn held() -> Option<Duration> {
-    HOLD.lock().unwrap_or_else(|e| e.into_inner()).left(Instant::now())
-}
-
-fn refused() -> String {
-    HOLD.lock().unwrap_or_else(|e| e.into_inner()).refused(Instant::now());
-    REFUSED.into()
-}
-
 pub enum State {
     /// Quiet ones show nothing until there is something worth showing.
     Waiting {
+        ticket: Arc<()>,
         quiet: bool,
     },
     Done {
@@ -139,7 +125,9 @@ pub enum State {
 }
 
 struct Job {
-    id: Id,
+    // Only the waiting message or draft owns this. Dropping it cancels the job.
+    ticket: Weak<()>,
+    id: Option<Id>,
     text: String,
     to: String,
     /// When it was asked for. Those asked for by hand don't wait.
@@ -150,16 +138,15 @@ struct Job {
 pub struct Translations {
     map: HashMap<Id, State>,
     order: Vec<Id>,
-    /// One request at a time for channel and automatic translations.
-    queue: Option<mpsc::Sender<Job>>,
+    /// One request at a time, including drafts.
+    queue: Option<mpsc::SyncSender<Job>>,
+    hold: Arc<Mutex<Hold>>,
     /// Whether a quiet failure was already said, until the next success.
     said: bool,
     /// Messages on screen with nothing to translate, so they aren't read again.
     nothing: HashSet<Id>,
     /// When what was refused is tried again.
-    again: Option<Instant>,
-    /// The messages on screen in a translated channel, for the queue to skip the rest.
-    shown: Arc<Mutex<HashSet<Id>>>,
+    pub(crate) again: Option<Instant>,
 }
 
 impl Translations {
@@ -176,9 +163,19 @@ impl Translations {
     }
 
     #[cfg(test)]
-    pub fn wait_for(&mut self, id: Id, quiet: bool) {
+    pub fn wait_for(&mut self, id: Id, quiet: bool) -> Weak<()> {
         self.order.push(id);
-        self.map.insert(id, State::Waiting { quiet });
+        let ticket = Arc::new(());
+        let reply = Arc::downgrade(&ticket);
+        self.map.insert(id, State::Waiting { quiet, ticket });
+        reply
+    }
+
+    pub(crate) fn detected(&self, id: Id) -> Option<&str> {
+        match self.map.get(&id)? {
+            State::Done { from, .. } if from != "auto" => Some(from),
+            _ => None,
+        }
     }
 
     #[cfg(test)]
@@ -186,42 +183,55 @@ impl Translations {
         matches!(self.map.get(&id), Some(State::Failed { .. }))
     }
 
-    fn queue(&mut self, tx: &Tx) -> &mpsc::Sender<Job> {
+    fn held(&self) -> Option<Duration> {
+        self.hold.lock().unwrap_or_else(|e| e.into_inner()).left(Instant::now())
+    }
+
+    fn queue(&mut self, tx: &Tx) -> &mpsc::SyncSender<Job> {
         self.queue.get_or_insert_with(|| {
-            let (send, recv) = mpsc::channel::<Job>();
+            let (send, recv) = mpsc::sync_channel::<Job>(64);
             let tx = tx.clone();
-            let shown = self.shown.clone();
+            let hold = self.hold.clone();
             crate::net::spawn("translate", move || {
-                // The same words are asked about once.
-                let mut known: HashMap<(String, String), (String, String)> = HashMap::new();
+                let mut known: HashMap<_, (String, String)> = HashMap::new();
                 let mut budget = Budget { left: BURST, at: Instant::now() };
-                while let Ok(Job { id, text, to, quiet }) = recv.recv() {
-                    let gone = || quiet.is_some() && !shown.lock().unwrap_or_else(|e| e.into_inner()).contains(&id);
+                while let Ok(Job { id, text, to, quiet, ticket }) = recv.recv() {
+                    let gone = || ticket.strong_count() == 0;
+                    if gone() {
+                        continue;
+                    }
                     if let Some(since) = quiet {
                         std::thread::sleep(SETTLE.saturating_sub(since.elapsed()));
                     }
                     let ask = (text, to);
-                    if let Some(got) = known.get(&ask) {
-                        tx(Ev::Translated(id, Ok(got.clone())));
-                        continue;
+                    if id.is_some() {
+                        if let Some(got) = known.get(&ask) {
+                            tx(Ev::Translated(id, ticket, Ok(got.clone())));
+                            continue;
+                        }
                     }
-                    while !gone() && held().is_none() {
+                    let held = || hold.lock().unwrap_or_else(|e| e.into_inner()).left(Instant::now()).is_some();
+                    while !gone() && !held() {
                         let Some(wait) = budget.take(Instant::now()) else { break };
                         std::thread::sleep(wait.min(Duration::from_millis(500)));
                     }
                     if gone() {
-                        tx(Ev::Translated(id, Err(PASSED.into())));
                         continue;
                     }
-                    let got = fetch(&ask.0, &ask.1);
+                    let got = if held() { Err(REFUSED.into()) } else { fetch(&ask.0, &ask.1) };
                     if let Ok(t) = &got {
-                        if known.len() > KEEP {
-                            known.clear();
+                        *hold.lock().unwrap_or_else(|e| e.into_inner()) = Hold::default();
+                        if id.is_some() {
+                            if known.len() >= KEEP {
+                                known.clear();
+                            }
+                            known.insert(ask, t.clone());
                         }
-                        known.insert(ask, t.clone());
+                    } else if matches!(&got, Err(e) if e == REFUSED) {
+                        hold.lock().unwrap_or_else(|e| e.into_inner()).refused(Instant::now());
                     }
-                    tx(Ev::Translated(id, got));
-                    if held().is_none() {
+                    tx(Ev::Translated(id, ticket, got));
+                    if !held() {
                         std::thread::sleep(PACE);
                     }
                 }
@@ -261,16 +271,30 @@ pub(crate) fn same_language(from: &str, to: &str) -> bool {
 
 impl App {
     pub(crate) fn stop_translating(&mut self) {
-        self.translate_shown(HashSet::new());
         self.translations = Translations::default();
         self.sendtr = Default::default();
         self.lay.clear();
     }
 
+    pub(crate) fn leave_translations(&mut self) {
+        for id in std::mem::take(&mut self.translations.order) {
+            self.lay.forget(id);
+        }
+        self.translations.again = None;
+        self.translations.map.clear();
+        self.translations.nothing.clear();
+        self.sendtr.cancel();
+    }
+
     /// What a message says, as it reads here, or None if there is nothing to translate.
     pub(crate) fn translatable(&self, m: &Message) -> Option<String> {
         let hidden = m.webhook_id == 0 && self.d.blocked(m.author.id) && !self.revealed.contains(&m.id);
-        if !self.cfg.display.translate || crate::system::is(m.kind) || m.source_deleted() || hidden {
+        if m.channel_id != self.chan
+            || !self.cfg.display.translate
+            || crate::system::is(m.kind)
+            || m.source_deleted()
+            || hidden
+        {
             return None;
         }
         let guild = self.guild_of(m.channel_id);
@@ -317,7 +341,7 @@ impl App {
             self.lay.forget(old);
         }
         // Waiting quietly shows nothing, so the layout stands.
-        if !matches!(self.translations.map.get(&id), Some(State::Waiting { quiet: true })) {
+        if !matches!(self.translations.map.get(&id), Some(State::Waiting { quiet: true, .. })) {
             self.lay.forget(id);
         }
     }
@@ -331,40 +355,74 @@ impl App {
         let Some(text) = self.translatable(&m) else {
             return self.say("There's no text to translate.");
         };
-        self.note(id, State::Waiting { quiet: false });
+        self.ask_translation(id, text, false);
         self.all();
-        let to = self.cfg.translate_to.clone();
-        self.net.side(move |_| Some(Ev::Translated(id, fetch(&text, &to))));
     }
 
-    /// What is on screen in a translated channel, or nothing in another.
+    fn ask_translation(&mut self, id: Id, text: String, quiet: bool) {
+        let ticket = Arc::new(());
+        let reply = Arc::downgrade(&ticket);
+        self.note(id, State::Waiting { quiet, ticket });
+        self.queue_translation(Some(id), reply, text, self.cfg.translate_to.clone(), quiet);
+    }
+
+    pub(crate) fn queue_translation(
+        &mut self,
+        id: Option<Id>,
+        ticket: Weak<()>,
+        text: String,
+        to: String,
+        quiet: bool,
+    ) {
+        if cfg!(test) || self.headless && TOUR.get().is_none() {
+            // Unit tests supply answers directly. Tours use the local server.
+            return;
+        }
+        let text = text.chars().take(LIMIT).collect();
+        let job = Job { id, ticket, text, to, quiet: quiet.then(Instant::now) };
+        if let Err(e) = self.translations.queue(&self.net.tx).try_send(job) {
+            let job = match e {
+                mpsc::TrySendError::Full(j) | mpsc::TrySendError::Disconnected(j) => j,
+            };
+            self.translated(id, job.ticket, Err("The translation queue is busy. Try again.".into()));
+        }
+    }
+
     pub(crate) fn translate_shown(&mut self, ids: HashSet<Id>) {
-        *self.translations.shown.lock().unwrap_or_else(|e| e.into_inner()) = ids;
+        let tr = &mut self.translations;
+        tr.map.retain(|id, state| !matches!(state, State::Waiting { quiet: true, .. }) || ids.contains(id));
+        tr.order.retain(|id| tr.map.contains_key(id));
     }
 
     /// Queues a message to be translated quietly, unless it already is or reads as it should.
     pub(crate) fn translate_quietly(&mut self, m: &Message) {
         let tr = &self.translations;
-        if held().is_some() || tr.has(m.id) || tr.nothing.contains(&m.id) || m.author.id == self.d.me.id {
+        if tr.held().is_some() {
+            self.try_again_later();
+            return;
+        }
+        if tr.has(m.id) || tr.nothing.contains(&m.id) || m.author.id == self.d.me.id {
             return;
         }
         let to_english = same_language(&self.cfg.translate_to, "en");
         let Some(text) = self.translatable(m).filter(|t| !to_english || !english(t)) else {
-            if self.translations.nothing.len() > KEEP {
+            if self.translations.nothing.len() >= KEEP {
                 self.translations.nothing.clear();
             }
             self.translations.nothing.insert(m.id);
             return;
         };
-        self.note(m.id, State::Waiting { quiet: true });
-        let to = self.cfg.translate_to.clone();
-        let tx = self.net.tx.clone();
-        let _ = self.translations.queue(&tx).send(Job { id: m.id, text, to, quiet: Some(Instant::now()) });
+        self.ask_translation(m.id, text, true);
     }
 
     pub fn untranslate(&mut self, id: Id) {
-        self.translations.map.remove(&id);
-        self.translations.order.retain(|o| *o != id);
+        self.translations.forget(id);
+        if self.auto_translated(self.chan) {
+            if self.translations.nothing.len() >= KEEP {
+                self.translations.nothing.clear();
+            }
+            self.translations.nothing.insert(id);
+        }
         self.lay.forget(id);
         self.all();
     }
@@ -375,14 +433,7 @@ impl App {
             return;
         }
         if self.cfg.translate_channels.remove(&chan) {
-            let ids: Vec<Id> = self.logs.get(&chan).map(|l| l.msgs.iter().map(|m| m.id).collect()).unwrap_or_default();
-            for id in ids {
-                if self.translations.map.remove(&id).is_none() {
-                    continue;
-                }
-                self.translations.order.retain(|o| *o != id);
-                self.lay.forget(id);
-            }
+            self.leave_translations();
             self.cfg.save();
             self.say("Translating off");
         } else {
@@ -410,20 +461,26 @@ impl App {
 
     pub fn translate_to(&mut self, lang: String) {
         self.popup = None;
-        for id in std::mem::take(&mut self.translations.order) {
-            self.lay.forget(id);
-        }
-        self.translations.map.clear();
-        self.translations.nothing.clear();
+        self.leave_translations();
         self.cfg.translate_to = lang;
         self.cfg.save();
         self.say(format!("Translating into {}", language(&self.cfg.translate_to)));
     }
 
-    pub fn translated(&mut self, id: Id, got: Result<(String, String), String>) {
-        // Hidden again, or dropped, before the answer came back.
-        let Some(State::Waiting { quiet }) = self.translations.map.get(&id) else { return };
+    pub fn translated(&mut self, id: Option<Id>, ticket: Weak<()>, got: Result<(String, String), String>) {
+        if !self.cfg.display.translate || ticket.strong_count() == 0 {
+            return;
+        }
+        let Some(id) = id else { return self.draft_translated(got) };
+        let Some(State::Waiting { quiet, ticket: current }) = self.translations.map.get(&id) else { return };
         let quiet = *quiet;
+        if !ticket.ptr_eq(&Arc::downgrade(current)) || quiet && !self.auto_translated(self.chan) {
+            return;
+        }
+        if self.find_message(id).and_then(|m| self.translatable(&m)).is_none() {
+            self.translations.forget(id);
+            return;
+        }
         let state = match got {
             Ok((text, from)) => {
                 self.translations.said = false;
@@ -431,18 +488,17 @@ impl App {
             }
             Err(why) => {
                 let refused = why == REFUSED;
-                let passed = why == PASSED;
                 if refused {
                     self.try_again_later();
                 }
-                if quiet && !passed && !self.translations.said {
+                if quiet && !self.translations.said {
                     self.translations.said = true;
                     match refused {
                         true => self.say("Google isn't translating for now. Will retry."),
                         false => self.say(format!("Couldn't translate some messages: {why}")),
                     }
                 }
-                if quiet && (refused || passed) {
+                if quiet && refused {
                     // Asked for again if it's on screen when the wait is over.
                     self.translations.map.remove(&id);
                     self.translations.order.retain(|o| *o != id);
@@ -461,34 +517,29 @@ impl App {
         if self.translations.again.is_some_and(|t| t > now) {
             return;
         }
-        let wait = held().unwrap_or(Duration::from_secs(120)) + Duration::from_secs(1);
+        let wait = self.translations.held().unwrap_or(Duration::from_secs(120)) + Duration::from_secs(1);
         self.translations.again = Some(now + wait);
-        self.net.side(move |_| {
-            std::thread::sleep(wait);
-            Some(Ev::TranslateAgain)
-        });
     }
 
     /// The wait after a refusal is over: those asked for by hand go again, and drawing asks for the rest.
     pub fn translate_again(&mut self) {
         self.translations.again = None;
+        if self.voice.hidden || !self.reading_chat() || !self.cfg.display.translate {
+            return;
+        }
         let tr = &self.translations;
         let ids: Vec<Id> = (tr.order.iter().copied())
             .filter(|id| matches!(tr.map.get(id), Some(State::Failed { why, quiet: false }) if why == REFUSED))
             .collect();
-        let to = self.cfg.translate_to.clone();
-        let tx = self.net.tx.clone();
         for id in ids {
             let Some(text) = self.find_message(id).and_then(|m| self.translatable(&m)) else { continue };
-            self.note(id, State::Waiting { quiet: false });
-            let _ = self.translations.queue(&tx).send(Job { id, text, to: to.clone(), quiet: None });
+            self.ask_translation(id, text, false);
         }
         self.all();
     }
 
     fn find_message(&self, id: Id) -> Option<Message> {
-        let here = self.logs.get(&self.chan).and_then(|l| l.msgs.iter().find(|m| m.id == id));
-        here.or_else(|| self.logs.values().flat_map(|l| l.msgs.iter()).find(|m| m.id == id)).cloned()
+        self.logs.get(&self.chan)?.msgs.iter().find(|m| m.id == id).cloned()
     }
 
     /// Lays out the translation under a message's own text, if it has one. Gives the y below it.
@@ -499,7 +550,7 @@ impl App {
         let Some(state) = self.translations.map.get(&msg) else { return y };
         let to = &self.cfg.translate_to;
         let (label, text) = match state {
-            State::Waiting { quiet: true } | State::Failed { quiet: true, .. } => return y,
+            State::Waiting { quiet: true, .. } | State::Failed { quiet: true, .. } => return y,
             State::Done { from, quiet: true, .. } if same_language(from, to) => return y,
             State::Waiting { .. } => ("Translating…".to_string(), None),
             State::Failed { why, .. } => (format!("Couldn't translate: {why}"), None),
@@ -524,15 +575,11 @@ impl App {
 }
 
 /// Asks Google Translate for the text in `to`. Gives the translation and the language it found.
-pub(crate) fn fetch(text: &str, to: &str) -> Result<(String, String), String> {
-    if held().is_some() {
-        return Err(REFUSED.into());
-    }
-    let text: String = text.chars().take(LIMIT).collect();
+fn fetch(text: &str, to: &str) -> Result<(String, String), String> {
     let host = "https://translate.googleapis.com".to_string();
-    #[cfg(debug_assertions)]
     let host = TOUR.get().map_or(host, |port| format!("http://127.0.0.1:{port}"));
     let agent = ureq::Agent::config_builder()
+        .max_redirects(0)
         .user_agent("Mozilla/5.0")
         .https_only(host.starts_with("https:"))
         .http_status_as_error(false)
@@ -546,22 +593,21 @@ pub(crate) fn fetch(text: &str, to: &str) -> Result<(String, String), String> {
         .query("sl", "auto")
         .query("tl", to)
         .query("dt", "t")
-        .send_form([("q", text.as_str())])
+        .send_form([("q", text)])
         .map_err(|_| "no connection to the translator".to_string())?;
     let status = res.status().as_u16();
     if matches!(status, 403 | 429 | 503) {
-        return Err(refused());
+        return Err(REFUSED.into());
     }
     if status != 200 {
         return Err(format!("the translator answered {status}"));
     }
-    let body = res.body_mut().with_config().limit(1 << 20).read_to_string().map_err(|e| e.to_string())?;
+    let body = res.body_mut().with_config().limit(128 << 10).read_to_string().map_err(|e| e.to_string())?;
     // A page instead of an answer asks whether a person is there.
     if body.trim_start().starts_with('<') {
-        return Err(refused());
+        return Err(REFUSED.into());
     }
     let got = parse(&body).ok_or_else(|| "the translator's answer couldn't be read".to_string())?;
-    *HOLD.lock().unwrap_or_else(|e| e.into_inner()) = Hold::default();
     Ok(got)
 }
 
@@ -571,7 +617,8 @@ fn parse(body: &str) -> Option<(String, String)> {
     let parts = v.get(0)?.as_array()?;
     let text: String = parts.iter().filter_map(|p| p.get(0)?.as_str()).collect();
     let from = v.get(2).and_then(|f| f.as_str()).unwrap_or("auto").to_string();
-    (!text.trim().is_empty()).then_some((text, from))
+    let valid = from.len() <= 12 && !from.is_empty() && from.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    (valid && !text.trim().is_empty() && text.len() <= 32 * 1024).then_some((text, from))
 }
 
 pub(crate) fn language(code: &str) -> String {

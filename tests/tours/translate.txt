@@ -25,11 +25,6 @@ press-right TranslateChannel
 wait 300
 shot translate-languages.png
 key esc
-press TranslateChannel
-wait 300
-translating off
-shot translate-stopped.png
-check off
 type see you later
 wait 300
 shot translate-draft.png
@@ -55,3 +50,8 @@ shot translate-reply.png
 press TranslateDraft
 wait 1500
 text answered
+press TranslateChannel
+wait 300
+translating off
+shot translate-stopped.png
+check off

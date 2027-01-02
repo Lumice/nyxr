@@ -206,12 +206,8 @@ pub enum Ev {
         pct: u8,
     },
     Failed(String),
-    /// A message's translation and the language it was in, or why not.
-    Translated(Id, Result<(String, String), String>),
-    /// A refusal to translate was waited out.
-    TranslateAgain,
-    /// What was written, translated, and into which language.
-    DraftTranslated(Id, String, Result<(String, String), String>),
+    /// The answer for one message, or for the draft.
+    Translated(Option<Id>, std::sync::Weak<()>, Result<(String, String), String>),
     Gifs {
         q: String,
         res: Res<Vec<Gif>>,

@@ -5,9 +5,9 @@
 //! The translation replaces the draft, and undo brings the original back.
 use crate::app::{Act, App, Popup};
 use crate::model::Id;
-use crate::net::Ev;
-use crate::translate::{english, fetch, language, same_language, LANGS};
+use crate::translate::{english, language, same_language, LANGS};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// How many recent messages of others tell the language of a channel.
 const CONTEXT: usize = 8;
@@ -16,6 +16,13 @@ const CONTEXT: usize = 8;
 pub struct SendTr {
     /// The language picked per channel. Without one, it is worked out each time.
     chosen: HashMap<Id, String>,
+    pending: Option<(Arc<()>, Id, String, String)>,
+}
+
+impl SendTr {
+    pub(crate) fn cancel(&mut self) {
+        self.pending = None;
+    }
 }
 
 impl App {
@@ -23,7 +30,7 @@ impl App {
     pub fn draft_language_menu(&mut self) {
         let now = self.sendtr.chosen.get(&self.chan).cloned();
         let mark = |on: bool, s: &str| if on { format!("✓ {s}") } else { s.to_string() };
-        let mut items = vec![(mark(now.is_none(), "Auto: like the reply, or the channel"), Act::DraftLang(None))];
+        let mut items = vec![(mark(now.is_none(), "Auto: use a known language"), Act::DraftLang(None))];
         items.extend(
             LANGS
                 .iter()
@@ -45,70 +52,63 @@ impl App {
         }
     }
 
-    /// What tells the language to write in: the message answered, or else what others wrote
-    /// last. Only what can be read here is asked about, and plain English only when there is
-    /// nothing else.
-    pub(crate) fn draft_hint(&self) -> String {
-        let Some(log) = self.logs.get(&self.chan) else { return String::new() };
-        let answered = self.reply.map(|r| r.id()).and_then(|id| log.msgs.iter().find(|m| m.id == id));
-        if let Some(s) = answered.and_then(|m| self.translatable(m)) {
-            return s;
+    /// Use a language already known here. Never send other messages to find it.
+    pub(crate) fn draft_hint(&self) -> Option<String> {
+        let log = self.logs.get(&self.chan)?;
+        let known = |m: &crate::model::Message| {
+            let text = self.translatable(m)?;
+            self.translations.detected(m.id).map(str::to_owned).or_else(|| english(&text).then(|| "en".into()))
+        };
+        if let Some(reply) = self.reply {
+            return log.msgs.iter().find(|m| m.id == reply.id()).and_then(known);
         }
-        let others = log.msgs.iter().rev().filter(|m| m.author.id != self.d.me.id);
-        let said: Vec<String> = others.filter_map(|m| self.translatable(m)).take(CONTEXT).collect();
-        let foreign: Vec<&str> = said.iter().map(String::as_str).filter(|s| !english(s)).collect();
-        if foreign.is_empty() {
-            said.join("\n")
-        } else {
-            foreign.join("\n")
+        let mut fallback = None;
+        for m in log.msgs.iter().rev().filter(|m| m.author.id != self.d.me.id).take(CONTEXT) {
+            if let Some(lang) = known(m) {
+                if !same_language(&lang, "en") {
+                    return Some(lang);
+                }
+                fallback = Some(lang);
+            }
         }
+        fallback
     }
 
-    /// The button: translates the draft into the language of the channel.
     pub fn translate_draft(&mut self) {
-        if !self.cfg.display.translate {
+        if !self.cfg.display.translate || self.chan == 0 {
             return;
         }
-        let text = self.ed_text.clone();
-        if text.trim().is_empty() {
+        if self.ed_text.trim().is_empty() {
             return self.say("Write something first, then translate it.");
         }
-        let chan = self.chan;
-        let chosen = self.sendtr.chosen.get(&chan).cloned();
-        let hint = if chosen.is_none() { self.draft_hint() } else { String::new() };
+        let Some(to) = self.sendtr.chosen.get(&self.chan).cloned().or_else(|| self.draft_hint()) else {
+            return self.draft_language_menu();
+        };
+        if self.ed_text.chars().count() > crate::translate::LIMIT {
+            return self.say("This draft is too long to translate.");
+        }
+        let ticket = Arc::new(());
+        let reply = Arc::downgrade(&ticket);
+        self.sendtr.pending = Some((ticket, self.chan, self.ed_text.clone(), to.clone()));
         self.say("Translating what you wrote…");
-        self.net.side(move |_| {
-            let to = match chosen {
-                Some(l) => Ok(l),
-                None if hint.trim().is_empty() => {
-                    Err("There's nothing here to tell the language. Right-click to pick one.".to_string())
-                }
-                None if english(&hint) => Ok("en".to_string()),
-                None => fetch(&hint, "en").map(|(_, from)| from),
-            };
-            let res = to.and_then(|to| {
-                let (t, from) = fetch(&text, &to)?;
-                if same_language(&from, &to) {
-                    return Err(format!(
-                        "What you wrote is already in {}. Right-click to pick another language.",
-                        language(&to)
-                    ));
-                }
-                Ok((t, to))
-            });
-            Some(Ev::DraftTranslated(chan, text, res))
-        });
+        self.queue_translation(None, reply, self.ed_text.clone(), to, false);
     }
 
-    pub fn draft_translated(&mut self, chan: Id, original: String, res: Result<(String, String), String>) {
-        if !self.cfg.display.translate {
+    #[cfg(test)]
+    pub(crate) fn draft_ticket(&self) -> std::sync::Weak<()> {
+        Arc::downgrade(&self.sendtr.pending.as_ref().unwrap().0)
+    }
+
+    pub(crate) fn draft_translated(&mut self, res: Result<(String, String), String>) {
+        let Some((_, chan, original, to)) = self.sendtr.pending.take() else { return };
+        if self.chan != chan || self.ed_text != original {
             return;
         }
-        if self.chan != chan || self.ed_text != original {
-            return self.say("What you wrote changed meanwhile, so the translation wasn't put in.");
-        }
         match res {
-            Ok((text, to)) => {
+            Ok((_, from)) if same_language(&from, &to) => {
+                self.say(format!("What you wrote is already in {}.", language(&to)));
+            }
+            Ok((text, _)) => {
                 self.checkpoint();
                 let chips = self.picked.clone();
                 self.replace_editor(&text);

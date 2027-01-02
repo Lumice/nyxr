@@ -166,6 +166,11 @@ impl App {
             None => drop(self.d.friends.remove(&id)),
         }
         // What blocked people wrote is laid out differently.
+        if let Some(log) = self.logs.get(&self.chan) {
+            for m in log.msgs.iter().filter(|m| m.author.id == id) {
+                self.translations.forget(m.id);
+            }
+        }
         self.lay.clear();
         self.all();
     }

@@ -3875,12 +3875,13 @@ fn a_refused_translation_is_asked_for_again() {
     let m = d.a.logs[&chan].msgs.iter().find(|m| m.id == 995).unwrap().clone();
     let no = || Err(crate::translate::REFUSED.to_string());
     // In a translated channel it's as if it was never asked for.
-    d.a.translations.wait_for(995, true);
-    d.on(Ev::Translated(995, no()));
+    d.a.cfg.translate_channels.insert(chan);
+    let first = d.a.translations.wait_for(995, true);
+    d.on(Ev::Translated(Some(995), first, no()));
     assert!(!d.a.translations.has(995));
     // Asked for by hand it says so, and waits again when it's over.
-    d.a.translations.wait_for(995, false);
-    d.on(Ev::Translated(995, no()));
+    let next = d.a.translations.wait_for(995, false);
+    d.on(Ev::Translated(Some(995), next, no()));
     assert!(d.a.translations.failed(995));
     assert!(matches!(d.a.translate_here_item(&m), Some((_, Act::Untranslate(995)))));
 }
@@ -3909,12 +3910,18 @@ fn translating_a_draft_puts_it_in_and_undo_brings_it_back() {
     d.open(GENERAL, 990..1001);
     d.a.set_editor("hello there");
     d.a.edited();
-    let chan = d.a.chan;
-    d.on(Ev::DraftTranslated(chan, "hello there".into(), Ok(("こんにちは".into(), "ja".into()))));
+    d.a.set_draft_language(Some("ja".into()));
+    let ticket = d.a.draft_ticket();
+    d.on(Ev::Translated(None, ticket, Ok(("こんにちは".into(), "en".into()))));
     assert_eq!(d.a.ed_text, "こんにちは");
-    // A translation of something no longer written isn't put in.
-    d.on(Ev::DraftTranslated(chan, "hello there".into(), Ok(("bonjour".into(), "fr".into()))));
-    assert_eq!(d.a.ed_text, "こんにちは");
+    d.a.undo_text(false);
+    assert_eq!(d.a.ed_text, "hello there");
+    d.a.translate_draft();
+    let old = d.a.draft_ticket();
+    d.a.typed("!");
+    d.a.undo_text(false);
+    d.on(Ev::Translated(None, old, Ok(("bonjour".into(), "en".into()))));
+    assert_eq!(d.a.ed_text, "hello there");
 }
 
 #[test]
@@ -3927,12 +3934,17 @@ fn a_draft_takes_the_language_of_the_answered_message_or_the_channel() {
         m.content = s.into();
         d.on(Ev::Create(Box::new(m)));
     }
-    // English says nothing about an international channel, and isn't sent.
-    assert_eq!(d.a.draft_hint(), format!("{}\n{}", said[1], said[0]));
-    for (i, s) in (990..).zip(said) {
-        d.a.act(Act::Reply(i));
-        assert_eq!(d.a.draft_hint(), s);
+    // Before translating anything, only English can be recognised locally.
+    assert_eq!(d.a.draft_hint().as_deref(), Some("en"));
+    d.a.act(Act::Reply(990));
+    assert_eq!(d.a.draft_hint(), None);
+    for (id, from) in [(990, "de"), (991, "es")] {
+        let ticket = d.a.translations.wait_for(id, false);
+        d.on(Ev::Translated(Some(id), ticket, Ok(("words".into(), from.into()))));
     }
+    assert_eq!(d.a.draft_hint().as_deref(), Some("de"));
+    d.a.reply = None;
+    assert_eq!(d.a.draft_hint().as_deref(), Some("es"));
 }
 
 #[test]
@@ -3942,8 +3954,8 @@ fn a_mention_survives_the_translation_of_a_draft() {
     d.a.put_chip(0, "@Mira", crate::compose::Means::User(MIRA));
     d.a.ed.insert_string("hello", None);
     d.a.edited();
-    let (chan, was) = (d.a.chan, d.a.ed_text.clone());
-    d.on(Ev::DraftTranslated(chan, was, Ok(("hola @Mira".into(), "es".into()))));
+    d.a.set_draft_language(Some("es".into()));
+    d.on(Ev::Translated(None, d.a.draft_ticket(), Ok(("hola @Mira".into(), "en".into()))));
     let chip = d.a.picked.first().unwrap();
     assert_eq!((chip.at, &chip.means), (5, &crate::compose::Means::User(MIRA)));
 }
@@ -3962,4 +3974,41 @@ fn hiding_translate_stops_the_channel_until_asked_again() {
     d.a.act(Act::TranslateChannel(GENERAL));
     d.a.chat_change(crate::view::display::Change::Translate);
     assert!(!d.a.auto_translated(GENERAL));
+}
+
+#[test]
+fn an_answer_belongs_to_one_request_even_after_an_edit() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let old = d.a.translations.wait_for(995, false);
+    d.on(Ev::Update(Box::new(from(json!({"id":"995","channel_id":"100","content":"otra vez"})))));
+    let current = d.a.translations.wait_for(995, false);
+    d.on(Ev::Translated(Some(995), old, Ok(("old".into(), "ja".into()))));
+    assert_eq!(d.a.translations.detected(995), None);
+    d.on(Ev::Translated(Some(995), current, Ok(("again".into(), "es".into()))));
+    assert_eq!(d.a.translations.detected(995), Some("es"));
+    d.on(Ev::Delete { channel: GENERAL, ids: vec![995] });
+    assert!(!d.a.translations.has(995));
+}
+
+#[test]
+fn a_translation_stops_when_its_message_is_hidden_or_left() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let first = d.a.translations.wait_for(995, true);
+    d.a.video_hidden(true);
+    assert_eq!(first.strong_count(), 0);
+    d.a.video_hidden(false);
+    let next = d.a.translations.wait_for(995, false);
+    d.on(Ev::Bond(MIRA, Some(from(json!({"id": "2", "type": 2})))));
+    assert_eq!(next.strong_count(), 0);
+    d.on(Ev::Bond(MIRA, None));
+    let last = d.a.translations.wait_for(995, false);
+    d.a.set_editor("a draft");
+    d.a.set_draft_language(Some("es".into()));
+    let draft = d.a.draft_ticket();
+    d.open(RANDOM, 990..1001);
+    assert_eq!(last.strong_count(), 0);
+    assert_eq!(draft.strong_count(), 0);
+    assert!(!d.a.translations.has(995));
 }

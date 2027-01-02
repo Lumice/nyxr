@@ -2101,6 +2101,7 @@ impl App {
         self.ed.with_buffer_mut(|b| b.set_text(s, &a, Shaping::Advanced, None));
         self.ed.set_selection(Selection::None);
         self.ed.action(&mut self.fonts.fs, Action::Motion(Motion::BufferEnd));
+        self.sendtr.cancel();
         self.ed_text = s.into();
         self.dress_chips();
         self.ed_count = self.message_count();
@@ -2116,6 +2117,7 @@ impl App {
     }
 
     pub(crate) fn edited(&mut self) {
+        self.sendtr.cancel();
         self.chips_edited();
         self.dress_chips();
         self.ed_count = self.message_count();
@@ -3026,9 +3028,7 @@ impl App {
             Ev::Film => self.film_event(),
             Ev::Strangers(gone, found) => self.strangers_came(gone, found),
             Ev::FileText(msg, id, got) => self.received_text(msg, id, got),
-            Ev::Translated(id, got) => self.translated(id, got),
-            Ev::TranslateAgain => self.translate_again(),
-            Ev::DraftTranslated(chan, text, res) => self.draft_translated(chan, text, res),
+            Ev::Translated(id, ticket, got) => self.translated(id, ticket, got),
             Ev::PictureCopied(data) => self.picture_ready(data),
             Ev::Checked(r) => self.checked(r),
             Ev::From(scope, event) => {
@@ -3140,7 +3140,12 @@ impl App {
                 self.lay.forget(p.id);
                 // Fluxer also sends one when a link gets its preview.
                 let said = self.logs.get(&p.channel_id).and_then(|l| l.msgs.iter().find(|m| m.id == p.id));
-                if p.content.as_ref().is_some_and(|c| said.is_some_and(|m| m.content != *c)) {
+                if p.channel_id == self.chan
+                    && said.is_some_and(|m| {
+                        p.content.as_ref().is_some_and(|c| m.content != *c)
+                            || p.flags.is_some_and(|flags| flags != m.flags)
+                    })
+                {
                     self.translations.forget(p.id);
                 }
                 for u in p.mentions.iter().flatten() {
@@ -3188,6 +3193,12 @@ impl App {
             Ev::MentionGone(id) => self.unmention(id),
             Ev::Previews(b) => self.previews_came(b),
             Ev::Delete { channel, ids } => {
+                if channel == self.chan {
+                    for &id in &ids {
+                        self.translations.forget(id);
+                        self.lay.forget(id);
+                    }
+                }
                 self.mod_gone(channel, &ids);
                 self.inbox_deleted(&ids);
                 self.post_gone(channel, &ids);
@@ -4092,6 +4103,14 @@ impl App {
                     }
                 }
                 let mut log = std::mem::take(log);
+                if channel == self.chan {
+                    for m in &v {
+                        if self.translations.has(m.id) {
+                            self.lay.forget(m.id);
+                        }
+                        self.translations.forget(m.id);
+                    }
+                }
                 // The newest message of before, which may be gone by now.
                 let old = if matches!(at, At::Before(_) | At::After(_)) { None } else { log.old.take() };
                 if old.is_some() && channel == self.chan {
@@ -4280,6 +4299,9 @@ impl App {
                     // An older page on its way belongs before the oldest of these.
                     if log.msgs.len() > 150 && !log.loading {
                         for old in log.msgs.drain(..log.msgs.len() - 80) {
+                            if chan == self.chan {
+                                self.translations.forget(old.id);
+                            }
                             self.lay.forget(old.id);
                         }
                         log.more = true;
@@ -4636,6 +4658,7 @@ impl App {
             Act::ShowMore(id) => self.show_more(id),
             Act::Spoiler(m) => {
                 self.revealed.insert(m);
+                self.translations.forget(m);
                 self.lay.forget(m);
             }
             Act::React(id, e) | Act::Quick(id, e) => {
@@ -6407,6 +6430,7 @@ impl App {
             self.tidy_at,
             self.midnight,
             self.minute,
+            self.translations.again,
             self.pull_at,
             self.hush,
             self.notice_at,
@@ -6534,6 +6558,9 @@ impl App {
         }
         self.slow_tick();
         self.notice_tick(now);
+        if self.translations.again.is_some_and(|t| t <= now) {
+            self.translate_again();
+        }
         if self.hush.is_some_and(|t| t <= now) {
             self.hush = None;
             self.all();

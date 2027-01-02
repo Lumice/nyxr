@@ -838,11 +838,11 @@ class H(BaseHTTPRequestHandler):
             if path == "/translate_a/single":
                 said = b.get("q", "")
                 LOG.append(["TRANSLATE", q.get("tl"), said])
-                if "Authorization" in self.headers:
-                    LOG.append("Token sent to the translator")
-                # Several messages at once are in the language of the first it knows.
-                known = sorted((said.find(k), v[1]) for k, v in TONGUES.items() if k in said)
-                there, lang = TONGUES.get(said, (said, known[0][1] if known else "en"))
+                if any(h in self.headers for h in ("Authorization", "Cookie", "X-Fluxer-Features")):
+                    LOG.append("Account headers sent to the translator")
+                if method != "POST" or set(b) != {"q"} or q != dict(client="gtx", sl="auto", tl=q.get("tl"), dt="t"):
+                    LOG.append("Unexpected translation request")
+                there, lang = TONGUES.get(said, (said, "en"))
                 return self.out([[[there, said, None, None, 10]], None, lang])
             if path == "/files/redirect-target":
                 LOG.append("text preview followed a redirect")

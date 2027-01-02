@@ -76,7 +76,6 @@ pub fn run(path: &str) {
                 let port = a.cfg.instance.strip_prefix("http://127.0.0.1:").unwrap().parse().unwrap();
                 a.updates.pretend(port, a.cfg.auto_update);
             }
-            #[cfg(debug_assertions)]
             "translator" => {
                 let port = a.cfg.instance.strip_prefix("http://127.0.0.1:").unwrap().parse().unwrap();
                 let _ = crate::translate::TOUR.set(port);
