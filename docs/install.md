@@ -79,7 +79,8 @@ It uses these programs when you have them:
 Calls and video need a few libraries that most desktops have. They are listed under
 [calls](calls.md#libraries-on-linux).
 
-An x86-64 [Flatpak bundle](../flatpak/README.md) can also be built in CI.
+There is also a [Flatpak](../flatpak/README.md) for x86-64 among the downloads. It runs in a
+sandbox, and you update it by installing a newer one.
 
 ## Windows
 

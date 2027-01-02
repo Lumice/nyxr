@@ -74,6 +74,9 @@ jobs:
   mac:
     permissions: { contents: read }
     uses: ./.github/workflows/mac.yml
+  flatpak:
+    permissions: { contents: read }
+    uses: ./.github/workflows/flatpak.yml
   # May change the repository, so it runs nothing but gh. Macs take far longer to
   # build and test, so they are added afterwards.
   publish:
@@ -94,3 +97,16 @@ jobs:
         with: { pattern: "mac-*", merge-multiple: true }
       - env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
         run: gh release upload "$GITHUB_REF_NAME" nyxr-*.zip nyxr-*.sha256
+  publish-flatpak:
+    needs: [publish, flatpak]
+    runs-on: ubuntu-24.04
+    permissions: { contents: write }
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with: { name: nyxr-flatpak-x86_64 }
+      - env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
+        run: |
+          f=nyxr-$GITHUB_REF_NAME-x86_64.flatpak
+          mv nyxr-x86_64.flatpak "$f"
+          sha256sum "$f" > "$f.sha256"
+          gh release upload "$GITHUB_REF_NAME" "$f" "$f.sha256"

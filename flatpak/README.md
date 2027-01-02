@@ -1,11 +1,11 @@
 # Flatpak
 
-The Flatpak workflow builds an x86-64 bundle on demand and on pushes to
-`test/flatpak*` branches. Download and unpack the workflow artifact, then install
-the bundle. Flatpak gets the Freedesktop runtime from Flathub.
+Download the file ending in `.flatpak` from the
+[latest release](https://github.com/Lumice/nyxr/releases/latest), then install it.
+It needs an x86-64 processor. Flatpak gets the Freedesktop runtime from Flathub.
 
     flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-    flatpak install --user --bundle ./nyxr-x86_64.flatpak
+    flatpak install --user --bundle ./nyxr-v*-x86_64.flatpak
     flatpak run io.github.lumice.nyxr
 
 Install a newer bundle to update this copy. Settings, themes and sessions live
@@ -46,6 +46,9 @@ Opening a link a second time uses the running Flatpak window, with a separate
 instance from any native install.
 
 ## Build inputs
+
+The Flatpak workflow builds the bundle for releases, on demand and on pushes to
+`test/flatpak*` branches.
 
 From the repository root, prepare the sources from a clean checkout.
 

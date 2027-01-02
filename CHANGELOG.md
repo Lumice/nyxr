@@ -1,49 +1,38 @@
 # Changelog
 
-## Unreleased
+## 0.11.0
 
-- Crop profile pictures, icons and banners before saving them.
+**New**
+
+- Crop, zoom and rotate profile pictures, icons and banners before saving them.
 - Translate a message or a draft with Google without leaving nyxr. Turn it on for a
   channel or DM to translate messages as they come on screen.
-- A first version for Android, to try: sign in, read, write, react and look around, laid out
-  for a phone. Swipe between channels, chat and members.
-  - Join voice calls, even without microphone access. Switch between the earpiece, speaker
-    and headsets during the call. Calls continue with the screen off. Answer or decline
-    from a notification, and mute or hang up there too.
-  - Use the front or back camera in a call. It turns off when you leave the app.
-  - Share an app or your screen, without sound. Stop sharing from the notification.
-  - Watch streams and cameras. Turn the phone sideways to fill the screen or pinch to zoom.
-  - Open a message or reply from its notification. To save battery, turn off "Stay connected
-    in the background" under Notifications.
-  - Attach photos, videos and files, take a photo, or paste a picture. Share from another
-    app to a conversation and check the message before sending it.
-  - Pinch or double tap a picture to zoom, swipe across for the next one or down to close.
-    Save files under nyxr in Pictures or Downloads, or share them with another app.
-  - Record and listen to voice messages in the chat. Videos open in the phone's player.
-  - Swipe a message to the right to reply, or swipe from the left edge to see channels.
-    Hold a message and choose "Select text" to copy part of it. Drag across a draft
-    to select, cut or copy words.
-  - Larger buttons, settings that wrap and a Mod view that fits on a phone. Turning the
-    phone sideways keeps the send button and makes room for the lists beside the chat.
-  - Find a conversation or choose where to share from a list that fills the screen.
-  - The phone's text size, light and dark bars, and an icon for themed home screens.
-- On Linux, a browser that a link in nyxr starts no longer counts as part of nyxr in system
-  monitors, which made it look as if nyxr used gigabytes of memory.
+- Emoji look the same as in Fluxer on every system. They are part of the program now
+  (Twemoji, 1.6 MB), so the emoji font of your system no longer matters.
+- Choose and preview a layout and theme before signing in for the first time.
+- Mute and deafen stay as you left them after you close nyxr.
+- The tray icon is sharper and shows when you are in a call, muted or deafened. Use its
+  menu to set mute and deafen before joining a call, even with the window hidden.
 - The tray icon is on from the start. If you have used nyxr before, turn it on in Settings,
   Desktop.
-- Mute and deafen stay as you left them after you close nyxr.
-- Emoji look the same as in Fluxer on Linux, Windows, macOS and Android. They are part of
-  the program now (Twemoji, 1.6 MB), so the emoji font of your system no longer matters.
-- Emoji in bold text, such as headings, are no longer black and white with some fonts, and
-  hands such as ✌🏻 no longer come apart from their skin tone.
-- The emoji picker no longer offers emoji that are too new for Fluxer and were boxes.
-- Choose and preview a layout and theme before signing in for the first time.
-- The tray icon shows when you are in a call, muted or deafened. Use its menu to set
-  mute and deafen before joining a call, even with the window hidden.
+- Right-click a GIF in the picker to send, rename, tag, copy or download it. The picker
+  stays open.
+- A Flatpak for Linux is among the downloads. Its camera and start at login are new and
+  have had little testing.
+
+**Fixes**
+
 - The GIF picker tries other previews when one fails, including GIFs that come as video.
 - A GIF in a message can start moving after its first download fails. Other pictures
   keep loading while a slow GIF downloads.
-- Right-click a GIF for more options, or rename and tag a favourite without leaving the picker.
+- On Linux, a browser that a link in nyxr starts no longer counts as part of nyxr in system
+  monitors, which made it look as if nyxr used gigabytes of memory.
+- Emoji in bold text, such as headings, are no longer black and white with some fonts, and
+  hands such as ✌🏻 no longer come apart from their skin tone.
+- The emoji picker no longer offers emoji that are too new for Fluxer and were boxes.
+
+The source also holds a first version for Android. It has not been tried on enough phones
+to be a download yet.
 
 ## 0.10.1
 
