@@ -17,6 +17,10 @@ const REST: Duration = Duration::from_millis(400);
 pub enum Sign {
     Back,
     Send,
+    Translate,
+    Untranslate,
+    TranslateChannel,
+    TranslateDraft,
     Notes,
     Dashed,
     Explore,
@@ -458,6 +462,15 @@ const FORWARD: &[S] = &[
     Arc(10.0, 17.0, 6.5, 180.0, 270.0),
     Line(&[(3.5, 17.0), (3.5, 19.0)]),
 ];
+/// A written character beside an A.
+const TRANSLATE: &[S] = &[
+    Line(&[(3.0, 6.0), (13.0, 6.0)]),
+    Line(&[(8.0, 3.5), (8.0, 6.0)]),
+    Line(&[(10.5, 6.0), (9.0, 10.0), (4.0, 14.5)]),
+    Line(&[(5.5, 9.0), (11.0, 14.0)]),
+    Line(&[(12.0, 20.5), (16.5, 10.0), (21.0, 20.5)]),
+    Line(&[(13.6, 17.0), (19.4, 17.0)]),
+];
 const BIN: &[S] = &[
     Line(&[(4.0, 6.5), (20.0, 6.5)]),
     Line(&[(9.0, 6.5), (9.5, 3.5), (14.5, 3.5), (15.0, 6.5)]),
@@ -482,6 +495,15 @@ impl Sign {
     /// What it does, in words.
     pub(crate) fn words(self) -> &'static str {
         self.row().1
+    }
+
+    pub(crate) fn overflow(self, act: crate::app::Act, on: bool) -> Vec<(String, crate::app::Act)> {
+        if self == Sign::TranslateChannel {
+            let label = if on { "Stop translating" } else { "Translate visible messages" };
+            vec![(label.into(), act), ("Translation language".into(), crate::app::Act::TranslateMenu)]
+        } else {
+            vec![(self.words().into(), act)]
+        }
     }
 
     fn row(self) -> (&'static str, &'static str, Option<Cmd>, &'static [S]) {
@@ -702,6 +724,14 @@ impl Sign {
             Sign::React => (":)", "React", None, SMILE),
             Sign::Delete => ("delete", "Delete without asking", None, BIN),
             Sign::Reply => ("reply", "Reply", None, REPLY),
+            Sign::Translate => ("translate", "Translate with Google", None, TRANSLATE),
+            Sign::Untranslate => ("original", "Hide translation", None, TRANSLATE),
+            Sign::TranslateDraft => {
+                ("translate", "Translate draft with Google. Right-click for language", None, TRANSLATE)
+            }
+            Sign::TranslateChannel => {
+                ("translate", "Translate visible messages with Google. Right-click for language", None, TRANSLATE)
+            }
             Sign::CopyCode => ("copy", "Copy code", None, COPY),
             Sign::CopyText => ("copy", "Copy text", None, COPY),
             Sign::Unfold => ("+", "Expand", None, &[Line(&[(5., 9.), (12., 16.), (19., 9.)])]),
@@ -856,7 +886,7 @@ impl App {
             keep -= 1;
             width -= self.sign_w(tools[keep].0) + gap;
         }
-        let items = tools.drain(keep..).map(|(s, a, _)| (s.row().1.to_string(), a)).collect();
+        let items = tools.drain(keep..).flat_map(|(s, a, on)| s.overflow(a, on)).collect();
         tools.push((Sign::More, crate::app::Act::More(items), false));
     }
 
@@ -1067,7 +1097,7 @@ impl App {
 mod tests {
     use super::*;
 
-    const ALL: [Sign; 104] = [
+    const ALL: [Sign; 108] = [
         Sign::Download,
         Sign::InboxUnread,
         Sign::InboxSaved,
@@ -1164,6 +1194,10 @@ mod tests {
         Sign::React,
         Sign::Delete,
         Sign::Reply,
+        Sign::Translate,
+        Sign::Untranslate,
+        Sign::TranslateChannel,
+        Sign::TranslateDraft,
         Sign::CopyCode,
         Sign::CopyText,
         Sign::Unfold,

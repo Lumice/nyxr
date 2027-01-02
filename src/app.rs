@@ -184,6 +184,20 @@ pub enum Act {
     Delete(Id),
     CopyText(String),
     CopyEmojiLicence,
+    /// Translates a message, or hides its translation.
+    Translate(Id),
+    TranslateBrowser(Id),
+    Untranslate(Id),
+    /// Translates what is on screen in a channel, new messages too, or stops.
+    TranslateChannel(Id),
+    StartTranslating(Id),
+    /// Picks the language to read in.
+    TranslateMenu,
+    TranslateTo(String),
+    /// Translates what is being written, or picks the language for it.
+    TranslateDraft,
+    DraftLangMenu,
+    DraftLang(Option<String>),
     CopyCode(Rc<str>),
     CopyPicture(String),
     ExpandText(Id, Id),
@@ -1007,6 +1021,10 @@ pub struct Config {
     pub mod_hidden: HashMap<Id, Vec<Id>>,
     pub animate: bool,
     pub auto_update: bool,
+    /// The language messages are translated into, such as "en".
+    pub translate_to: String,
+    /// Channels translated as messages come on screen, until turned off.
+    pub translate_channels: HashSet<Id>,
     pub notify: bool,
     pub app_badge: bool,
     /// Whether the accounts that aren't in use stay connected.
@@ -1116,10 +1134,10 @@ impl Config {
             let v = t.get("lists").and_then(|v| v.get(i)).and_then(|v| v.as_integer());
             v.map_or(defaults[i], |v| v.clamp(150, 440) as i32)
         });
+        let display = crate::view::display::Display::load(&t);
         Config {
             settings_unreadable: false,
             allow_http: s("allow_http").as_ref() == Some(&instance),
-            display: crate::view::display::Display::load(&t),
             follow_zone: s("follow_zone").unwrap_or_default(),
             sizes: SIZES.map(|s| size(s.1)),
             people: on("people"),
@@ -1127,6 +1145,9 @@ impl Config {
             mod_hidden: hidden.filter_map(|(g, v)| Some((g.parse().ok()?, people(v)))).collect(),
             animate: on("animate"),
             auto_update: on("auto_update"),
+            translate_to: crate::translate::target(&t),
+            translate_channels: if display.translate { crate::translate::channels(&t) } else { HashSet::new() },
+            display,
             notify: on("notify"),
             app_badge: on("app_badge"),
             background: on("background_accounts"),
@@ -1301,6 +1322,8 @@ impl Config {
         }
         t.insert("reduce_motion".into(), self.reduce.name().into());
         t.insert("auto_update".into(), self.auto_update.into());
+        t.insert("translate_to".into(), self.translate_to.clone().into());
+        crate::translate::save_channels(&self.translate_channels, &mut t);
         t.insert("microphone_volume".into(), i64::from(self.gain).into());
         t.insert("share_height".into(), i64::from(self.quality.height).into());
         t.insert("share_fps".into(), i64::from(self.quality.fps).into());
@@ -1405,6 +1428,8 @@ pub struct App {
     pub theme: Rc<Theme>,
     pub cfg: Config,
     pub updates: crate::updates::Updates,
+    pub translations: crate::translate::Translations,
+    pub sendtr: crate::sendtr::SendTr,
     pub imgs: Store,
     pub screen: Screen,
     pub place: Place,
@@ -1683,6 +1708,8 @@ impl App {
             fonts,
             theme: Rc::new(theme),
             updates: Default::default(),
+            translations: Default::default(),
+            sendtr: Default::default(),
             cfg,
             imgs: Store::default(),
             screen: Screen::Connecting,
@@ -2040,6 +2067,9 @@ impl App {
     pub fn focus(&mut self, on: bool) {
         self.focused = on;
         if !on {
+            self.translate_shown(Default::default());
+        }
+        if !on {
             self.tab_interrupt();
         }
         self.steer_end();
@@ -2085,6 +2115,7 @@ impl App {
         self.ed.with_buffer_mut(|b| b.set_text(s, &a, Shaping::Advanced, None));
         self.ed.set_selection(Selection::None);
         self.ed.action(&mut self.fonts.fs, Action::Motion(Motion::BufferEnd));
+        self.sendtr.cancel();
         self.ed_text = s.into();
         self.dress_chips();
         self.ed_count = self.message_count();
@@ -2100,6 +2131,7 @@ impl App {
     }
 
     pub(crate) fn edited(&mut self) {
+        self.sendtr.cancel();
         self.chips_edited();
         self.dress_chips();
         self.ed_count = self.message_count();
@@ -3010,6 +3042,7 @@ impl App {
             Ev::Film => self.film_event(),
             Ev::Strangers(gone, found) => self.strangers_came(gone, found),
             Ev::FileText(msg, id, got) => self.received_text(msg, id, got),
+            Ev::Translated(id, ticket, got) => self.translated(id, ticket, got),
             Ev::PictureCopied(data) => self.picture_ready(data),
             Ev::Checked(r) => self.checked(r),
             Ev::From(scope, event) => {
@@ -3046,6 +3079,7 @@ impl App {
             Ev::Zone(saved) => self.zone_saved(saved),
             Ev::Verified(at, result) => self.verified(at, result),
             Ev::LoggedOut => {
+                self.stop_translating();
                 self.save_drafts();
                 self.confirmed = None;
                 self.zone_pending = None;
@@ -3118,6 +3152,16 @@ impl App {
                     self.all();
                 }
                 self.lay.forget(p.id);
+                // Fluxer also sends one when a link gets its preview.
+                let said = self.logs.get(&p.channel_id).and_then(|l| l.msgs.iter().find(|m| m.id == p.id));
+                if p.channel_id == self.chan
+                    && said.is_some_and(|m| {
+                        p.content.as_ref().is_some_and(|c| m.content != *c)
+                            || p.flags.is_some_and(|flags| flags != m.flags)
+                    })
+                {
+                    self.translations.forget(p.id);
+                }
                 for u in p.mentions.iter().flatten() {
                     self.know(u);
                     if p.channel_id == self.chan {
@@ -3163,6 +3207,12 @@ impl App {
             Ev::MentionGone(id) => self.unmention(id),
             Ev::Previews(b) => self.previews_came(b),
             Ev::Delete { channel, ids } => {
+                if channel == self.chan {
+                    for &id in &ids {
+                        self.translations.forget(id);
+                        self.lay.forget(id);
+                    }
+                }
                 self.mod_gone(channel, &ids);
                 self.inbox_deleted(&ids);
                 self.post_gone(channel, &ids);
@@ -3904,6 +3954,7 @@ impl App {
     }
 
     fn ready(&mut self, mut r: Ready) {
+        self.stop_translating();
         self.account_came(&r.user);
         self.typing.clear();
         self.offline = None;
@@ -4066,6 +4117,18 @@ impl App {
                     }
                 }
                 let mut log = std::mem::take(log);
+                if channel == self.chan && !matches!(at, At::Before(_)) {
+                    // A fresh page can replace edited messages or leave them out altogether.
+                    for m in &log.msgs {
+                        if matches!(at, At::After(id) if m.id <= id) {
+                            continue;
+                        }
+                        if self.translations.has(m.id) {
+                            self.lay.forget(m.id);
+                        }
+                        self.translations.forget(m.id);
+                    }
+                }
                 // The newest message of before, which may be gone by now.
                 let old = if matches!(at, At::Before(_) | At::After(_)) { None } else { log.old.take() };
                 if old.is_some() && channel == self.chan {
@@ -4254,6 +4317,9 @@ impl App {
                     // An older page on its way belongs before the oldest of these.
                     if log.msgs.len() > 150 && !log.loading {
                         for old in log.msgs.drain(..log.msgs.len() - 80) {
+                            if chan == self.chan {
+                                self.translations.forget(old.id);
+                            }
                             self.lay.forget(old.id);
                         }
                         log.more = true;
@@ -4610,6 +4676,7 @@ impl App {
             Act::ShowMore(id) => self.show_more(id),
             Act::Spoiler(m) => {
                 self.revealed.insert(m);
+                self.translations.forget(m);
                 self.lay.forget(m);
             }
             Act::React(id, e) | Act::Quick(id, e) => {
@@ -4656,6 +4723,16 @@ impl App {
             }
             Act::CopyText(t) => self.copy(&t),
             Act::CopyEmojiLicence => self.copy(include_str!("../assets/twemoji.LICENSE")),
+            Act::Translate(id) => self.translate(id),
+            Act::TranslateBrowser(id) => self.translate_browser(id),
+            Act::Untranslate(id) => self.untranslate(id),
+            Act::TranslateChannel(chan) => self.translate_channel(chan),
+            Act::StartTranslating(chan) => self.start_translating(chan),
+            Act::TranslateMenu => self.translate_menu(),
+            Act::TranslateTo(lang) => self.translate_to(lang),
+            Act::TranslateDraft => self.translate_draft(),
+            Act::DraftLangMenu => self.draft_language_menu(),
+            Act::DraftLang(lang) => self.set_draft_language(lang),
             Act::CopyCode(code) => {
                 self.copy(&code);
                 self.say("Code copied.");
@@ -4943,6 +5020,7 @@ impl App {
             }
             Act::Accounts(d) => self.accounts_act(d),
             Act::Logout => {
+                self.stop_translating();
                 self.confirmed = None;
                 self.zone_pending = None;
                 self.devices = None;
@@ -6373,6 +6451,7 @@ impl App {
             self.tidy_at,
             self.midnight,
             self.minute,
+            self.translations.again,
             self.pull_at,
             self.hush,
             self.notice_at,
@@ -6500,6 +6579,9 @@ impl App {
         }
         self.slow_tick();
         self.notice_tick(now);
+        if self.translations.again.is_some_and(|t| t <= now) {
+            self.translate_again();
+        }
         if self.hush.is_some_and(|t| t <= now) {
             self.hush = None;
             self.all();

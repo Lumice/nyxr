@@ -3833,3 +3833,315 @@ fn picture_follows_fingers_until_release() {
         assert_eq!(a.popup.is_none(), phase == Ended);
     }
 }
+
+#[test]
+fn english_in_a_translated_channel_is_not_sent_out() {
+    let mut d = desk();
+    let said = ["I don't think that's right", "lol", "can you mute him please?"];
+    d.open(GENERAL, 990..993);
+    let chan = d.a.chan;
+    for (m, s) in d.a.logs.get_mut(&chan).unwrap().msgs.iter_mut().zip(said) {
+        m.content = s.into();
+    }
+    d.a.lay.clear();
+    d.a.cfg.translate_channels.insert(chan);
+    d.paint();
+    for id in 990..993 {
+        assert!(!d.a.translations.has(id), "{id} stays here");
+    }
+    // By hand it can still be asked for.
+    let m = d.a.logs[&chan].msgs[0].clone();
+    assert!(matches!(d.a.translate_here_item(&m), Some((_, Act::Translate(990)))));
+}
+
+#[test]
+fn only_the_open_channel_is_translated() {
+    let mut d = desk();
+    d.open(RANDOM, 890..893);
+    d.a.cfg.translate_channels.insert(RANDOM);
+    d.open(GENERAL, 990..993);
+    d.paint();
+    let mut m = msg(893, RANDOM, MIRA);
+    m.content = "ich komme heute später".into();
+    d.on(Ev::Create(Box::new(m)));
+    d.paint();
+    assert!(d.a.logs[&RANDOM].msgs.iter().any(|m| m.id == 893), "it came in");
+    for id in (890..894).chain(990..993) {
+        assert!(!d.a.translations.has(id), "{id} isn't asked about");
+    }
+    // Nor is the open one while the window can't be seen.
+    d.a.cfg.translate_channels.insert(GENERAL);
+    d.a.video_hidden(true);
+    let mut m = msg(993, GENERAL, MIRA);
+    m.content = "ich komme heute später".into();
+    d.on(Ev::Create(Box::new(m)));
+    d.paint();
+    assert!(!d.a.translations.has(993));
+    d.a.video_hidden(false);
+    d.a.log().old = Some(993);
+    d.paint();
+    assert!(!d.a.translations.has(993), "a parked log is still catching up");
+    d.a.log().old = None;
+    d.a.all();
+    d.paint();
+    assert!(d.a.translations.has(993));
+}
+
+#[test]
+fn a_refused_translation_is_asked_for_again() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let chan = d.a.chan;
+    let m = d.a.logs[&chan].msgs.iter().find(|m| m.id == 995).unwrap().clone();
+    let no = || Err(crate::translate::REFUSED.to_string());
+    // In a translated channel it's as if it was never asked for.
+    d.a.cfg.translate_channels.insert(chan);
+    let first = d.a.translations.wait_for(995, true);
+    d.on(Ev::Translated(Some(995), first, no()));
+    assert!(!d.a.translations.has(995));
+    // Asked for by hand it says so, and waits again when it's over.
+    let next = d.a.translations.wait_for(995, false);
+    d.on(Ev::Translated(Some(995), next, no()));
+    assert!(d.a.translations.failed(995));
+    assert!(matches!(d.a.translate_here_item(&m), Some((_, Act::Untranslate(995)))));
+}
+
+#[test]
+fn what_is_hidden_is_not_offered_to_be_translated() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let chan = d.a.chan;
+    let mut m = d.a.logs[&chan].msgs.iter().find(|m| m.id == 995).unwrap().clone();
+    m.content = "ich komme heute später".into();
+    assert!(d.a.translate_here_item(&m).is_some());
+    d.a.cfg.display.translate = false;
+    d.a.cfg.translate_channels.insert(chan);
+    assert!(d.a.translate_here_item(&m).is_none());
+    assert!(!d.a.auto_translated(chan));
+    // An edit takes the translation of what it said before with it.
+    d.a.translations.wait_for(995, false);
+    d.on(Ev::Update(Box::new(from(json!({"id": "995", "channel_id": chan.to_string(), "content": "something else"})))));
+    assert!(!d.a.translations.has(995));
+}
+
+#[test]
+fn translating_a_draft_puts_it_in_and_undo_brings_it_back() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.set_editor("hello there");
+    d.a.edited();
+    d.a.set_draft_language(Some("ja".into()));
+    let ticket = d.a.draft_ticket();
+    d.on(Ev::Translated(None, ticket, Ok(("こんにちは".into(), "en".into()))));
+    assert_eq!(d.a.ed_text, "こんにちは");
+    d.a.undo_text(false);
+    assert_eq!(d.a.ed_text, "hello there");
+    d.a.translate_draft();
+    let old = d.a.draft_ticket();
+    d.a.typed("!");
+    d.a.undo_text(false);
+    d.on(Ev::Translated(None, old, Ok(("bonjour".into(), "en".into()))));
+    assert_eq!(d.a.ed_text, "hello there");
+}
+
+#[test]
+fn a_draft_takes_the_language_of_the_answered_message_or_the_channel() {
+    let mut d = desk();
+    d.open(GENERAL, 0..0);
+    let said = ["ich komme heute später", "alguien juega hoy", "I swear this game is so laggy today"];
+    for (i, s) in (990..).zip(said) {
+        let mut m = msg(i, GENERAL, MIRA);
+        m.content = s.into();
+        d.on(Ev::Create(Box::new(m)));
+    }
+    // Before translating anything, only English can be recognised locally.
+    assert_eq!(d.a.draft_hint().as_deref(), Some("en"));
+    d.a.act(Act::Reply(990));
+    assert_eq!(d.a.draft_hint(), None);
+    for (id, from) in [(990, "de"), (991, "es")] {
+        let ticket = d.a.translations.wait_for(id, false);
+        d.on(Ev::Translated(Some(id), ticket, Ok(("words".into(), from.into()))));
+    }
+    assert_eq!(d.a.draft_hint().as_deref(), Some("de"));
+    d.a.reply = None;
+    assert_eq!(d.a.draft_hint().as_deref(), Some("es"));
+}
+
+#[test]
+fn a_mention_survives_the_translation_of_a_draft() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.put_chip(0, "@Mira", crate::compose::Means::User(MIRA));
+    d.a.ed.insert_string("hello", None);
+    d.a.edited();
+    d.a.set_draft_language(Some("es".into()));
+    d.on(Ev::Translated(None, d.a.draft_ticket(), Ok(("hola \u{e000}".into(), "en".into()))));
+    let chip = d.a.picked.first().unwrap();
+    assert_eq!((chip.at, &chip.means), (5, &crate::compose::Means::User(MIRA)));
+}
+
+#[test]
+fn hiding_translate_stops_the_channel_until_asked_again() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    assert!(d.a.cfg.display.translate);
+    assert!(!d.a.auto_translated(GENERAL));
+    d.a.cfg.translate_channels.insert(GENERAL);
+    d.a.translations.wait_for(995, true);
+    d.a.chat_change(crate::view::display::Change::Translate);
+    assert!(!d.a.translations.has(995));
+    assert!(d.a.translate_here_item(&d.a.logs[&GENERAL].msgs[5]).is_none());
+    d.a.act(Act::TranslateChannel(GENERAL));
+    d.a.chat_change(crate::view::display::Change::Translate);
+    assert!(!d.a.auto_translated(GENERAL));
+}
+
+#[test]
+fn an_answer_belongs_to_one_request_even_after_an_edit() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let old = d.a.translations.wait_for(995, false);
+    d.on(Ev::Update(Box::new(from(json!({"id":"995","channel_id":"100","content":"otra vez"})))));
+    let current = d.a.translations.wait_for(995, false);
+    d.on(Ev::Translated(Some(995), old, Ok(("old".into(), "ja".into()))));
+    assert_eq!(d.a.translations.detected(995), None);
+    d.on(Ev::Translated(Some(995), current, Ok(("again".into(), "es".into()))));
+    assert_eq!(d.a.translations.detected(995), Some("es"));
+    d.on(Ev::Delete { channel: GENERAL, ids: vec![995] });
+    assert!(!d.a.translations.has(995));
+}
+
+#[test]
+fn a_translation_stops_when_its_message_is_hidden_or_left() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let first = d.a.translations.wait_for(995, true);
+    d.a.video_hidden(true);
+    assert_eq!(first.strong_count(), 0);
+    d.a.video_hidden(false);
+    let next = d.a.translations.wait_for(995, false);
+    d.on(Ev::Bond(MIRA, Some(from(json!({"id": "2", "type": 2})))));
+    assert_eq!(next.strong_count(), 0);
+    d.on(Ev::Bond(MIRA, None));
+    let last = d.a.translations.wait_for(995, false);
+    d.a.set_editor("a draft");
+    d.a.set_draft_language(Some("es".into()));
+    let draft = d.a.draft_ticket();
+    d.open(RANDOM, 990..1001);
+    assert_eq!(last.strong_count(), 0);
+    assert_eq!(draft.strong_count(), 0);
+    assert!(!d.a.translations.has(995));
+}
+
+#[test]
+fn the_translator_only_gets_words() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let mut m = msg(995, GENERAL, MIRA);
+    m.content = "hola <@3322> <:leaf:4242> ||secret <@11>|| `password` https://example.org/key 😀".into();
+    let words = d.a.translatable(&m).unwrap();
+    assert_eq!(words.query.split_whitespace().filter(|s| s.is_ascii()).collect::<Vec<_>>(), ["hola"]);
+    let reply = words.query.replace("hola", "hello");
+    let (shown, _) = words.restore(&reply).unwrap();
+    assert!(shown.contains("hello <@3322> <:leaf:4242>"));
+    assert!(shown.contains("`password`") && shown.ends_with('😀'));
+    assert!(!shown.contains("secret"));
+    m.content = "||secret|| <@123> <:leaf:567> https://example.org/key".into();
+    assert!(d.a.translatable(&m).is_none());
+    m.content = "é".repeat(crate::translate::LIMIT + 1);
+    assert!(d.a.translatable(&m).is_none());
+}
+
+#[test]
+fn a_translation_cannot_drop_or_duplicate_part_of_a_draft() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let original = "héllo ||secret|| `code` <@123> 😀";
+    d.a.set_editor(original);
+    let words = crate::translate::Words::draft(&d.a).unwrap();
+    assert!(!words.query.contains("secret") && !words.query.contains("code") && !words.query.contains("123"));
+    let reply = words.query.replace("héllo", "こんにちは");
+    assert_eq!(words.restore(&reply).unwrap().0, original.replace("héllo", "こんにちは"));
+    for bad in ["missing", "extra \u{e000}\u{e000}"] {
+        d.a.set_draft_language(Some("es".into()));
+        d.on(Ev::Translated(None, d.a.draft_ticket(), Ok((bad.into(), "en".into()))));
+        assert_eq!(d.a.ed_text, original);
+    }
+}
+
+#[test]
+fn translating_a_dm_takes_a_separate_choice() {
+    let mut d = desk();
+    d.a.d.channels.insert(300, from(json!({"id":"300","type":1,"recipients":[{"id":"2","username":"u2"}]})));
+    d.open(300, 990..1001);
+    d.a.log().msgs[10].content = "buenos días".into();
+    d.paint();
+    assert!(!d.a.translations.has(1000));
+    d.a.act(Act::TranslateChannel(300));
+    assert!(words(&d).iter().any(|s| s.contains("DMs") && s.contains("Google")));
+    assert!(!d.a.auto_translated(300));
+    d.a.act(Act::StartTranslating(300));
+    d.paint();
+    assert!(d.a.translations.has(1000));
+    d.a.act(Act::TranslateChannel(300));
+    assert!(!d.a.translations.has(1000));
+    assert!(!d.a.auto_translated(300));
+}
+
+#[test]
+fn a_phone_has_translation_in_the_message_menu_and_room_to_send() {
+    use winit::event::TouchPhase::*;
+    let mut d = desk();
+    d.a.touch.on = true;
+    d.a.touch.page = crate::touch::Page::Chat;
+    d.a.resize(360, 760, 1.);
+    d.open(GENERAL, 970..1001);
+    d.paint();
+    let (r, id, _) = d.a.texts[d.a.texts.len() / 2];
+    let at = (r.x + 2, r.y + r.h / 2);
+    d.a.finger(Started, 1, at);
+    d.a.finger_tick(Instant::now() + Duration::from_secs(2));
+    d.a.finger(Ended, 1, at);
+    assert!(matches!(&d.a.popup, Some(Popup::Menu { items, .. })
+        if items.iter().any(|i| matches!(i.1, Act::Translate(m) if m == id))));
+    d.a.act(Act::Close);
+    d.a.typed("ready");
+    for width in [320, 411] {
+        d.a.resize(width, 760, 1.);
+        d.paint();
+        let send = d.a.hits.iter().find(|h| matches!(h.act, Act::SendIt)).unwrap().r;
+        let tr = d.a.hits.iter().find(|h| matches!(h.act, Act::TranslateDraft)).unwrap();
+        assert!(tr.r.w >= 44 && tr.r.h >= 44 && tr.r.intersect(&send).empty());
+        assert!(tr.r.x >= d.a.area_ed.right());
+        assert!(matches!(tr.alt, Some(Act::DraftLangMenu)));
+        assert!(d.a.hits.iter().any(|h| matches!(&h.act, Act::More(items)
+            if items.iter().any(|i| matches!(i.1, Act::TranslateMenu)))));
+    }
+}
+
+#[test]
+fn a_translation_keeps_the_reader_and_the_hovered_button_in_place() {
+    let mut d = desk();
+    d.open(GENERAL, 910..1001);
+    d.a.log().scroll = 330.;
+    d.paint();
+    let (top, y, _) = d.a.log().anchor.unwrap();
+    let area = d.a.area_msgs;
+    d.a.pointer(area.x + 120, area.y + area.h / 2);
+    d.paint();
+    let (id, button) =
+        d.a.hits
+            .iter()
+            .find_map(|h| match h.act {
+                Act::Translate(id) => Some((id, h.r)),
+                _ => None,
+            })
+            .unwrap();
+    let at = (button.x + button.w / 2, button.y + button.h / 2);
+    d.a.pointer(at.0, at.1);
+    let ticket = d.a.translations.wait_for(id, false);
+    d.on(Ev::Translated(Some(id), ticket, Ok(("another line".into(), "de".into()))));
+    d.paint();
+    assert_eq!(d.a.log().anchor.map(|a| (a.0, a.1)), Some((top, y)));
+    assert!(matches!(d.a.hit(at.0, at.1).map(|h| &h.act), Some(Act::Untranslate(m)) if *m == id));
+}

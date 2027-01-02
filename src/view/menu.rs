@@ -78,6 +78,9 @@ pub(super) fn glyph(label: &str, a: &Act) -> Option<Sign> {
     if let Act::Bookmark(_) = a {
         return menu(if starts(&["Remove"]) { Bookmarked } else { Bookmark });
     }
+    if let Act::Translate(_) | Act::Untranslate(_) = a {
+        return Some(Sign::Translate);
+    }
     if let Act::CopyText(_) = a {
         return if label.ends_with(" ID") {
             menu(Number)

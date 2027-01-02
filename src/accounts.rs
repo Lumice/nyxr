@@ -391,7 +391,11 @@ impl App {
                 self.cfg.arrive(first);
                 self.cfg.save();
             }
-            Err(e) => self.say(format!("Couldn't save the session: {e}")),
+            Err(e) => {
+                self.cfg.translate_channels.clear();
+                self.cfg.translate_to = "en".into();
+                self.say(format!("Couldn't save the session: {e}"));
+            }
         }
         if let Some(k) = self.cfg.accounts.active.clone() {
             self.cfg.accounts.looks(&k, user, &self.net.http.media);
@@ -579,6 +583,7 @@ impl App {
         self.stop_sharing();
         self.give_up();
         self.upload_finish();
+        self.stop_translating();
         self.net.disconnected();
         self.park();
         if from.is_none() && !self.headless {
@@ -822,12 +827,15 @@ mod tests {
         let (mut a, rx) = two(&d);
         a.open(100);
         a.set_editor("a secret plan");
+        a.cfg.translate_channels.insert(100);
+        a.translations.wait_for(123, true);
         let (old, was) = (a.net.tx.clone(), a.net.http.clone());
         a.accounts_act(Do::Use(0));
         assert!(a.change_over());
         assert_eq!((a.cfg.instance.as_str(), a.d.me.id, a.chan), ("http://127.0.0.1:2", 0, 0));
         assert!(a.ed_string().is_empty() && a.drafts.is_empty() && a.logs.is_empty());
         assert!(was.token().is_empty());
+        assert!(!a.translations.has(123) && !a.auto_translated(100));
 
         // The IDs are the same on both servers, so only the connection tells them apart.
         old(ready("me"));
@@ -855,16 +863,22 @@ mod tests {
         cfg.enter(HOME, key(1)).unwrap();
         assert_eq!((cfg.last, cfg.accounts.token(HOME).as_deref()), (0, Some("one")));
         cfg.last = 10;
+        cfg.translate_channels.insert(100);
+        cfg.translate_to = "fr".into();
         // Adding a third one starts without a session and leaves nothing behind.
         cfg.enter(HOME, None).unwrap();
         assert_eq!((cfg.last, cfg.accounts.token(HOME)), (0, None));
         cfg.last = 30;
         cfg.enter(HOME, key(2)).unwrap();
         assert_eq!((cfg.last, cfg.accounts.token(HOME).as_deref()), (20, Some("two")));
+        assert!(cfg.translate_channels.is_empty());
+        assert_eq!(cfg.translate_to, "en");
         cfg.accounts.forget(HOME);
         cfg.enter(HOME, key(1)).unwrap();
         cfg.accounts.save();
         let cfg = Config::load_in(&d.0);
+        assert!(cfg.translate_channels.contains(&100));
+        assert_eq!(cfg.translate_to, "fr");
         assert_eq!((cfg.last, cfg.accounts.token(HOME).as_deref(), cfg.accounts.list.len()), (10, Some("one"), 1));
     }
 

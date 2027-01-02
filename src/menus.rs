@@ -90,16 +90,15 @@ impl App {
 
     /// Opens a page that translates a message, as Fluxer does.
     fn translate_item(&self, m: &Message) -> Option<Item> {
-        let hidden = m.webhook_id == 0 && self.d.blocked(m.author.id) && !self.revealed.contains(&m.id);
-        if !self.cfg.display.translate || crate::system::is(m.kind) || hidden {
-            return None;
+        self.translatable(m)?;
+        Some(("Open in Google Translate".into(), Act::TranslateBrowser(m.id)))
+    }
+
+    pub(crate) fn translate_browser(&self, id: Id) {
+        let Some(m) = self.logs.get(&self.chan).and_then(|l| l.msgs.iter().find(|m| m.id == id)) else { return };
+        if let Some(words) = self.translatable(m) {
+            crate::open_url(&translator(&words.for_browser()));
         }
-        // What is hidden stays so: only what can be read here is sent.
-        let words = self.text_items(m).into_iter().find_map(|(s, a)| match a {
-            Act::CopyText(t) if s == "Copy text" => Some(t),
-            _ => None,
-        })?;
-        Some(("Open in Google Translate".into(), Act::Url(translator(&words))))
     }
 
     /// Whether the reactions of others can be taken away.
@@ -148,6 +147,7 @@ impl App {
         if self.sel.is_some() {
             v.push(("Copy selection".into(), Act::CopyText(self.selected())));
         }
+        v.extend(self.translate_here_item(&m));
         v.extend(self.translate_item(&m));
         v.push(gap());
         if m.author.id == me && open && m.editable() {

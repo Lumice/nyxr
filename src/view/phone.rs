@@ -50,7 +50,10 @@ impl App {
         let (shown, rest): (Vec<_>, Vec<_>) = tools.into_iter().partition(|t| first(t.0));
         let mut right = 0;
         if !rest.is_empty() {
-            let items = rest.into_iter().map(|(s, a, _)| (s.words().to_string(), a)).collect();
+            let mut items: Vec<_> = rest.into_iter().flat_map(|(s, a, on)| s.overflow(a, on)).collect();
+            if self.cfg.display.translate && !self.ed_text.is_empty() {
+                items.push(("Translate draft with Google".into(), Act::DraftLangMenu));
+            }
             self.sign_button(cv, button(0), Sign::More, Act::More(items));
             right += 1;
         }

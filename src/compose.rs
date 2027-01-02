@@ -135,6 +135,7 @@ impl App {
 
     /// Puts what the composer holds away under `chan` and empties it.
     pub fn stash(&mut self, chan: Id) {
+        self.leave_translations();
         let d = Draft {
             text: self.ed_string(),
             picked: std::mem::take(&mut self.picked),

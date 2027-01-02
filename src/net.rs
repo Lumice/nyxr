@@ -206,6 +206,8 @@ pub enum Ev {
         pct: u8,
     },
     Failed(String),
+    /// The answer for one message, or for the draft.
+    Translated(Option<Id>, std::sync::Weak<()>, Result<(String, String), String>),
     Gifs {
         q: String,
         res: Res<Vec<Gif>>,
