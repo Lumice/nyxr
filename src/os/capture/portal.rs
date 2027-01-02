@@ -1,7 +1,10 @@
 //! Each share and each settings subscription has a private bus. Closing it
 //! also cancels a picker left open on hangup.
 
+mod flatpak;
 mod scheme;
+pub(super) use flatpak::{allow_camera, camera_present, camera_remote};
+pub(crate) use flatpak::{background, Background};
 pub use scheme::watch_scheme;
 
 use super::{find, library, Ptr, Res};
@@ -24,11 +27,13 @@ pub struct Portal {
     process: unsafe extern "C" fn(Ptr, *mut Ptr) -> i32,
     wait: unsafe extern "C" fn(Ptr, u64) -> i32,
     read: unsafe extern "C" fn(Ptr, Text, ...) -> i32,
+    rewind: unsafe extern "C" fn(Ptr, i32) -> i32,
     enter: unsafe extern "C" fn(Ptr, c_char, Text) -> i32,
     exit: unsafe extern "C" fn(Ptr) -> i32,
     skip: unsafe extern "C" fn(Ptr, Text) -> i32,
     signal: unsafe extern "C" fn(Ptr, Text, Text) -> i32,
     path: unsafe extern "C" fn(Ptr) -> Text,
+    sender: unsafe extern "C" fn(Ptr) -> Text,
     release: unsafe extern "C" fn(Ptr) -> Ptr,
     session: CString,
 }
@@ -123,11 +128,13 @@ impl Portal {
                 process: find(l, "sd_bus_process")?,
                 wait: find(l, "sd_bus_wait")?,
                 read: find(l, "sd_bus_message_read")?,
+                rewind: find(l, "sd_bus_message_rewind")?,
                 enter: find(l, "sd_bus_message_enter_container")?,
                 exit: find(l, "sd_bus_message_exit_container")?,
                 skip: find(l, "sd_bus_message_skip")?,
                 signal: find(l, "sd_bus_message_is_signal")?,
                 path: find(l, "sd_bus_message_get_path")?,
+                sender: find(l, "sd_bus_message_get_sender")?,
                 release: find(l, "sd_bus_message_unref")?,
             };
             if open(&mut p.bus) < 0 {

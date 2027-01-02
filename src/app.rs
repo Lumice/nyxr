@@ -1036,6 +1036,8 @@ pub struct Config {
     pub account_tabs: bool,
     pub tray: bool,
     pub close_to_tray: bool,
+    #[cfg(target_os = "linux")]
+    pub flatpak_background: bool,
     pub autostart: bool,
     pub start_hidden: bool,
     /// Whether notifications show the message itself.
@@ -1109,6 +1111,18 @@ pub struct Config {
 }
 
 impl Config {
+    pub fn background_allowed(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        if crate::os::flatpak() {
+            return self.flatpak_background;
+        }
+        true
+    }
+
+    pub fn closes_to_tray(&self) -> bool {
+        self.close_to_tray && self.background_allowed()
+    }
+
     pub fn size(&self, s: Sz) -> f32 {
         self.sizes[s as usize] as f32 / 100.0
     }
@@ -1157,6 +1171,8 @@ impl Config {
             account_tabs: on("account_tabs"),
             tray: t.get("tray").and_then(|v| v.as_bool()).unwrap_or(!cfg!(target_os = "android")),
             close_to_tray: t.get("close_to_tray").and_then(|v| v.as_bool()).unwrap_or(false),
+            #[cfg(target_os = "linux")]
+            flatpak_background: t.get("flatpak_background").and_then(|v| v.as_bool()).unwrap_or(false),
             autostart: t.get("autostart").and_then(|v| v.as_bool()).unwrap_or(false),
             start_hidden: t.get("start_hidden").and_then(|v| v.as_bool()).unwrap_or(false),
             preview: on("notify_text"),
@@ -1313,6 +1329,10 @@ impl Config {
         t.insert("account_tabs".into(), self.account_tabs.into());
         t.insert("tray".into(), self.tray.into());
         t.insert("close_to_tray".into(), self.close_to_tray.into());
+        #[cfg(target_os = "linux")]
+        if crate::os::flatpak() {
+            t.insert("flatpak_background".into(), self.flatpak_background.into());
+        }
         t.insert("autostart".into(), self.autostart.into());
         t.insert("start_hidden".into(), self.start_hidden.into());
         t.insert("echo_removal".into(), self.echo.into());
@@ -1430,6 +1450,8 @@ pub struct App {
     pub fonts: Fonts,
     pub theme: Rc<Theme>,
     pub cfg: Config,
+    #[cfg(target_os = "linux")]
+    pub(crate) background_request: Option<(crate::me::Flip, bool)>,
     pub updates: crate::updates::Updates,
     pub translations: crate::translate::Translations,
     pub sendtr: crate::sendtr::SendTr,
@@ -1715,6 +1737,8 @@ impl App {
             translations: Default::default(),
             sendtr: Default::default(),
             cfg,
+            #[cfg(target_os = "linux")]
+            background_request: None,
             imgs: Store::default(),
             screen: Screen::Connecting,
             place: Place::Dms,
@@ -1907,6 +1931,10 @@ impl App {
         let (w, h) = self.whole();
         let mut a = App::new(net, cfg, self.base);
         a.updates = std::mem::take(&mut self.updates);
+        #[cfg(target_os = "linux")]
+        {
+            a.background_request = self.background_request;
+        }
         a.motion = self.motion.like();
         a.touch.on = self.touch.on;
         a.save_to = self.save_to.take();
@@ -3666,6 +3694,10 @@ impl App {
             }
             Ev::HookPicture(pick, id, name, data) => self.hook_picked(pick, id, &name, &data),
             Ev::NewPicture(which, name, data) => self.new_picture(which, &name, &data),
+            #[cfg(target_os = "linux")]
+            Ev::CameraChoices { no, request, allow, got } => self.camera_choices(no, request, allow, got),
+            #[cfg(target_os = "linux")]
+            Ev::Background(got) => self.background_came(got),
             Ev::Me(r, say) => self.me_came(r, say),
             Ev::MineHere(guild, r, say) => self.here_came(guild, r, say),
             Ev::HereSaved(guild, r) => self.here_saved(guild, r),

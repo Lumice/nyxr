@@ -4,7 +4,6 @@ use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
@@ -15,8 +14,13 @@ const IDLE: &str = "This virtual camera is off. Start it in its app first, such 
 const CAPTURE: u32 = 1;
 const MMAP: u32 = 1;
 
+pub(crate) const PORTAL_CAMERA: &str = "portal";
+
 pub fn cameras() -> Result<Vec<(String, String)>, String> {
-    let sandboxed = super::flatpak();
+    if super::flatpak() {
+        super::capture::camera_present()?;
+        return Ok(vec![(PORTAL_CAMERA.into(), "Turn on camera".into())]);
+    }
     let mut list = vec![];
     if let Ok(entries) = fs::read_dir("/sys/class/video4linux") {
         for entry in entries.flatten() {
@@ -26,16 +30,13 @@ pub fn cameras() -> Result<Vec<(String, String)>, String> {
             if !id.starts_with("video") || fs::read_to_string(path.join("index")).is_ok_and(|s| s.trim() != "0") {
                 continue;
             }
-            if sandboxed && !Path::new("/dev").join(&id).exists() {
-                continue;
-            }
             let name = fs::read_to_string(path.join("name")).unwrap_or_default();
             list.push((id.clone(), format!("{} ({id})", name.trim())));
         }
     }
     list.sort();
     if list.is_empty() {
-        Err(if sandboxed { "The Flatpak can't see a camera." } else { MISSING }.into())
+        Err(MISSING.into())
     } else {
         Ok(list)
     }

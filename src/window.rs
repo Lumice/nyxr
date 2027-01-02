@@ -130,7 +130,7 @@ pub fn run(link: String, login: bool) {
 fn start(tx: crate::net::Tx, link: String, login: bool) -> Win {
     let cfg = Config::load();
     crate::os::startup::init(cfg.autostart);
-    let wait_tray = (login && cfg.autostart && cfg.tray && cfg.start_hidden)
+    let wait_tray = (login && cfg.autostart && cfg.tray && cfg.start_hidden && cfg.background_allowed())
         .then(|| Instant::now() + std::time::Duration::from_secs(3));
     crate::os::hear_clicks(tx.clone());
     #[cfg(target_os = "android")]
@@ -552,7 +552,7 @@ impl ApplicationHandler<Ev> for Win {
                     self.show(el);
                 }
                 // The icon is there by itself, so its absence only matters to who counts on it.
-                if self.app.cfg.close_to_tray || self.app.popup.is_some() {
+                if self.app.cfg.closes_to_tray() || self.app.popup.is_some() {
                     self.app.say("No tray is available. Closing the window will quit nyxr.");
                 }
             }
@@ -582,7 +582,7 @@ impl ApplicationHandler<Ev> for Win {
             }
         }
         match e {
-            WindowEvent::CloseRequested if self.tray.can_hide(a.cfg.tray && a.cfg.close_to_tray) => self.hide(),
+            WindowEvent::CloseRequested if self.tray.can_hide(a.cfg.tray && a.cfg.closes_to_tray()) => self.hide(),
             WindowEvent::CloseRequested => el.exit(),
             WindowEvent::RedrawRequested => {
                 if a.motion.paced && a.motion.at.is_some() {
