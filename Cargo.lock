@@ -1633,7 +1633,6 @@ dependencies = [
  "softbuffer",
  "str0m",
  "swash",
- "tiny-skia",
  "toml",
  "tungstenite",
  "unicode-script",

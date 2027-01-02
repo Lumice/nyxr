@@ -19,7 +19,6 @@ mod beside;
 mod bookmarks;
 mod calls;
 mod canvas;
-mod colr;
 mod compose;
 mod counts;
 mod denoise;

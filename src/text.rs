@@ -5,7 +5,7 @@ use crate::model::{Emoji, Id};
 use crate::view::display::Display;
 use cosmic_text::{
     fontdb, Attrs, AttrsList, Buffer, Color as CtColor, Edit, Editor, Ellipsize, EllipsizeHeightLimit, Fallback,
-    Family, FontSystem, Metrics, PlatformFallback, Shaping, Style, SwashCache, SwashContent, SwashImage, Weight, Wrap,
+    Family, FontSystem, Metrics, PlatformFallback, Shaping, Style, SwashCache, SwashContent, Weight, Wrap,
 };
 use std::collections::{HashMap, HashSet};
 use unicode_script::Script;
@@ -1346,7 +1346,7 @@ impl Fonts {
     fn ink(&mut self, k: &(u64, u32, u32)) -> Rect {
         let mut all = Rect::default();
         for p in &self.labels[k].glyphs {
-            let Some(im) = image(&mut self.fs, &mut self.cache, p.cache_key) else { continue };
+            let Some(im) = self.cache.get_image(&mut self.fs, p.cache_key) else { continue };
             let (x, y) = (p.x + im.placement.left, p.y - im.placement.top);
             all = all.union(&Rect::new(x, y, im.placement.width as i32, im.placement.height as i32));
         }
@@ -1441,14 +1441,6 @@ impl Fonts {
     }
 }
 
-/// The pixels of a glyph.
-fn image<'a>(fs: &mut FontSystem, cache: &'a mut SwashCache, key: cosmic_text::CacheKey) -> Option<&'a SwashImage> {
-    if cache.get_image(fs, key).as_ref().is_none_or(|i| i.data.is_empty()) {
-        crate::colr::fill_in(fs, cache, key);
-    }
-    cache.get_image(fs, key).as_ref()
-}
-
 fn glyph(
     fs: &mut FontSystem,
     cache: &mut SwashCache,
@@ -1458,7 +1450,7 @@ fn glyph(
     y: i32,
     c: Color,
 ) {
-    let Some(im) = image(fs, cache, p.cache_key) else { return };
+    let Some(im) = cache.get_image(fs, p.cache_key) else { return };
     let (gx, gy) = (x + p.x + im.placement.left, y + p.y - im.placement.top);
     let (gw, gh) = (im.placement.width as i32, im.placement.height as i32);
     match im.content {
