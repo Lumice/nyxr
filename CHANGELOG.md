@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Translate a message or a draft with Google without leaving nyxr. Turn it on for a
+  channel or DM to translate messages as they come on screen.
 - A first version for Android, to try: sign in, read, write, react and look around, laid out
   for a phone. Swipe between channels, chat and members.
   - Join voice calls, even without microphone access. Switch between the earpiece, speaker

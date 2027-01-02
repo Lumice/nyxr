@@ -20,8 +20,7 @@ details, and how to build it yourself.
 
 - **Chat:** replies, threads, forums, polls, reactions, GIFs, stickers, voice messages,
   files, search, pins and bookmarks
-- **Translation:** one message, all that is on screen in a channel, or what you write. Only what you ask for
-  is sent to Google, without your account, and plain English is left out
+- **Translation:** translate a message, the messages on screen or a draft with Google
 - **Calls:** noise and echo removal, a volume for each person, cameras and
   [screen sharing](docs/calls.md). Watch on a second monitor while you chat
 - **Servers:** roles, channels, invites, bans, timeouts, the audit log and a mod view, as
@@ -33,6 +32,25 @@ details, and how to build it yourself.
 | | |
 | --- | --- |
 | ![The GIF picker](docs/gifs.png) | ![A profile](docs/profile.png) |
+
+## Translation
+
+Hover over a message or hold it on a phone to translate it. The button by a draft
+translates what you wrote. Check it before sending, or undo to get your words back.
+Pick the language with a right click or a long press. Auto uses languages already
+known here and asks you to pick one if needed.
+
+The channel button (under More on a phone) asks before sending visible messages to
+Google. This includes new messages and ones you scroll to. Each channel or DM is a
+separate choice, saved for that account until you turn it off. When translating into
+English, nyxr tries to skip messages that already look English.
+
+In-app translation uses an unofficial Google Translate address. Google gets the text,
+the target language and your IP address. nyxr leaves out closed spoilers, hidden
+messages and your account details. Anything private in the words themselves goes
+along. “Open in Google Translate” uses your browser and its own Google sign-in.
+Turn off “Offer to translate messages with Google” in chat settings to hide the
+buttons and stop translating.
 
 ## How small it is
 
