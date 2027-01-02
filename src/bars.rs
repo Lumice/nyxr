@@ -14,6 +14,7 @@ pub enum Pane {
     Found,
     Chat,
     Posts,
+    Login,
     /// The list of the window on top.
     Page,
     /// The one on the left of the server settings.
@@ -163,6 +164,7 @@ impl App {
                 }
                 self.area_msgs
             }
+            Pane::Login => return self.login_scroll(at),
             Pane::Posts => {
                 if let Some(f) = &mut self.forum {
                     f.scroll = at;

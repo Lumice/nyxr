@@ -2,6 +2,9 @@
 
 [Linux](#linux) · [Windows](#windows) · [macOS](#macos) · [Updates](#updates)
 
+On the first start, you can preview a layout and theme before signing in. You can
+change either one later in **Settings → Look**.
+
 Choose **Sign in**, then approve the code in your browser. Registration, password
 recovery, CAPTCHA and two-step sign-in happen on the server's own website.
 

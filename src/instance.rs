@@ -391,17 +391,24 @@ impl Config {
 }
 
 fn first_install(root: &Path) -> bool {
-    ["config.toml", "session", "servers", "themes", "places.toml", "accounts.toml"]
-        .iter()
-        .all(|p| matches!(root.join(p).try_exists(), Ok(false)))
+    let saved =
+        ["config.toml", "session", "session.unbound", "servers", "themes", "places.toml", "accounts.toml", "accounts"];
+    if !saved.iter().all(|p| matches!(root.join(p).try_exists(), Ok(false))) {
+        return false;
+    }
+    // A session can be saved before the gateway says whose it is.
+    match std::fs::read_dir(root) {
+        Ok(mut files) => files.all(|p| p.is_ok_and(|p| !p.file_name().to_string_lossy().starts_with("session-"))),
+        Err(e) => e.kind() == io::ErrorKind::NotFound,
+    }
 }
 
 impl App {
     pub fn startup(cfg: Config, tx: Tx) -> App {
-        let fresh = first_install(&crate::config_dir());
+        let fresh = first_install(cfg.accounts.root());
         let mut a = App::new(Net::opening(tx), cfg, 1.0);
         if fresh {
-            a.first_look = a.familiar();
+            a.first_look = Some(Box::default());
         }
         a.try_server(a.cfg.instance.clone(), a.cfg.allow_http);
         a
@@ -526,7 +533,17 @@ mod tests {
         let root = std::env::temp_dir().join(format!("nyxr-first-look-{}", std::process::id()));
         std::fs::create_dir(&root).unwrap();
         assert!(first_install(&root));
-        for file in ["config.toml", "session", "servers", "themes", "places.toml", "accounts.toml"] {
+        for file in [
+            "config.toml",
+            "session",
+            "session.unbound",
+            "session-chat.example.org",
+            "servers",
+            "themes",
+            "places.toml",
+            "accounts.toml",
+            "accounts",
+        ] {
             let path = root.join(file);
             std::fs::write(&path, "").unwrap();
             assert!(!first_install(&root));

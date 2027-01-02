@@ -3,6 +3,7 @@
 use super::*;
 use crate::admin::{ask, heading, req, Line, Listing, Mark};
 use crate::me::Page;
+use crate::view::Layout;
 use serde_json::Value;
 
 pub struct Gallery {
@@ -14,6 +15,43 @@ pub struct Gallery {
 pub enum Sample {
     Own(Rc<Theme>),
     Row(usize, usize),
+}
+
+pub struct FirstLook {
+    picked_theme: bool,
+    themes: Vec<(&'static str, Option<Rc<Theme>>)>,
+}
+
+impl Default for FirstLook {
+    fn default() -> Self {
+        const FIRST: [&str; 4] = ["wired", "page", "familiar-dark", "familiar-light"];
+        let themes = FIRST
+            .into_iter()
+            .chain(theme::builtin_names().filter(|n| !FIRST.contains(n)))
+            .map(|name| (name, None))
+            .collect();
+        Self { picked_theme: false, themes }
+    }
+}
+
+impl FirstLook {
+    pub(crate) fn clear_previews(&mut self) {
+        for (_, theme) in &mut self.themes {
+            *theme = None;
+        }
+    }
+
+    pub(crate) fn theme_count(&self) -> usize {
+        self.themes.len()
+    }
+
+    fn suggestion(&self, layout: Layout, dark: Option<bool>) -> Option<&'static str> {
+        (!self.picked_theme).then_some(match (layout, dark) {
+            (Layout::Nyxr, _) => "wired",
+            (Layout::Fluxer, Some(false)) => "familiar-light",
+            (Layout::Fluxer, _) => "familiar-dark",
+        })
+    }
 }
 
 impl App {
@@ -30,7 +68,6 @@ impl App {
 
     /// What stands before the themes.
     pub fn look_lines(&self) -> Vec<Line> {
-        use crate::view::Layout;
         let mut rows = vec![Line {
             text: "Layout".into(),
             acts: vec![("nyxr", Act::Layout(Layout::Nyxr)), ("Fluxer", Act::Layout(Layout::Fluxer))],
@@ -172,7 +209,7 @@ impl App {
             });
             let rad = self.px(t.shape.radius as f32);
             cv.rrect(r, rad, edge);
-            self.mini_chat(cv, r.inset(line), &t, on, None);
+            self.mini_chat(cv, r.inset(line), &t, on, None, Some(&t.name));
             self.hits.push(Hit {
                 r: hit,
                 act: Act::Theme(t.name.clone()),
@@ -181,44 +218,109 @@ impl App {
         }
     }
 
-    pub(crate) fn familiar(&self) -> Option<Rc<Theme>> {
-        let name = if self.system_dark == Some(false) { "familiar-light" } else { "familiar-dark" };
-        theme::load(name).ok().map(|t| Rc::new(self.dress(t)))
-    }
-
-    pub(crate) fn first_cards(&mut self, cv: &mut Canvas, r: Rect) {
-        use crate::view::Layout;
-        let Some(familiar) = self.first_look.clone() else { return };
-        let gap = self.px(8.);
-        let w = ((r.w - gap) / 2).min(self.px(188.));
-        let x = r.x + (r.w - gap) / 2 - w;
-        for (i, (layout, t)) in [(Layout::Nyxr, self.theme.clone()), (Layout::Fluxer, familiar)].into_iter().enumerate()
-        {
-            let b = Rect::new(x + i as i32 * (w + gap), r.y, w, r.h);
-            let edge = if self.hot(&b) { self.theme.colors.accent } else { self.theme.colors.faint };
-            cv.rrect(b, self.px(t.shape.radius as f32), edge);
-            let old = cv.push_clip(b);
-            self.mini_chat(cv, b.inset(self.px(2.)), &t, false, Some(layout));
-            cv.clip = old;
-            self.on(b, Act::FirstLook(layout));
+    pub(crate) fn suggest_first_theme(&mut self) {
+        let name = self.first_look.as_ref().and_then(|look| look.suggestion(self.cfg.layout, self.system_dark));
+        if let Some(name) = name.filter(|n| *n != self.cfg.theme) {
+            self.use_new_theme(name);
         }
     }
 
-    fn mini_chat(&mut self, cv: &mut Canvas, r: Rect, t: &Theme, on: bool, layout: Option<crate::view::Layout>) {
+    pub(crate) fn pick_first_theme(&mut self, name: &str) {
+        if let Some(look) = &mut self.first_look {
+            look.picked_theme = true;
+            if name != self.cfg.theme {
+                self.use_new_theme(name);
+            }
+        }
+    }
+
+    pub(crate) fn end_first_look(&mut self) {
+        if self.first_look.take().is_some() {
+            self.fonts.trim();
+        }
+    }
+
+    pub(crate) fn first_layout_card(&mut self, cv: &mut Canvas, r: Rect, layout: Layout) {
+        let label = match layout {
+            Layout::Nyxr => "nyxr",
+            Layout::Fluxer => "Fluxer",
+        };
+        self.first_card(cv, r, &self.theme.clone(), label, layout, Act::FirstLook(layout));
+    }
+
+    pub(crate) fn first_theme_card(&mut self, cv: &mut Canvas, r: Rect, i: usize) {
+        let (name, preview) = &self.first_look.as_ref().unwrap().themes[i];
+        let (name, preview) = (*name, preview.clone());
+        let act = Act::FirstTheme(name);
+        if r.intersect(&self.login.view).empty() {
+            self.login_hit(r, act);
+            return;
+        }
+        let preview = preview.or_else(|| {
+            let t = Rc::new(self.dress(theme::load(name).ok()?));
+            self.first_look.as_mut().unwrap().themes[i].1 = Some(t.clone());
+            Some(t)
+        });
+        if let Some(t) = preview {
+            self.first_card(cv, r, &t, name, self.cfg.layout, act);
+        }
+    }
+
+    fn first_card(&mut self, cv: &mut Canvas, r: Rect, t: &Theme, label: &str, layout: Layout, act: Act) {
+        let on = if matches!(act, Act::FirstLook(_)) { self.cfg.layout == layout } else { self.theme.name == label };
+        let hit = self.login_hit(r, act);
+        if hit.empty() {
+            return;
+        }
+        let hot = self.hot(&hit);
+        if !cv.visible(&hit) {
+            return;
+        }
+        let tints = self.theme.clone();
+        let colors = &tints.colors;
+        let edge = if on {
+            colors.accent
+        } else if hot {
+            colors.bright
+        } else {
+            colors.border
+        };
+        let rad = self.px(self.theme.shape.radius as f32);
+        let one = self.px(1.).max(1);
+        let inset = self.px(3.).max(one);
+        let label_h = self.px(24.);
+        let background = if hot { colors.hover } else { colors.raised };
+        cv.boxed(r, rad, if on { 2 * one } else { one }, edge, background);
+        let inner = r.inset(inset);
+        let sample = Rect { h: inner.h - label_h, ..inner };
+        let clip = cv.push_clip(sample);
+        self.mini_chat(cv, sample, t, false, Some(layout), None);
+        cv.clip = clip;
+
+        let size = self.px(12.);
+        let marker = Rect::new(inner.x + inset, sample.bottom() + (label_h - size) / 2, size, size);
+        cv.outline(marker, size / 2, one, if on { colors.accent } else { colors.faint });
+        if on {
+            cv.rrect(marker.inset(3 * one), size / 2 - 3 * one, colors.accent);
+        }
+        let x = marker.right() + inset;
+        let label_r = Rect::new(x, sample.bottom(), inner.right() - x - inset, label_h);
+        self.login_text(cv, label, label_r, Face::Small, colors.bright, false);
+    }
+
+    fn mini_chat(
+        &mut self,
+        cv: &mut Canvas,
+        r: Rect,
+        t: &Theme,
+        on: bool,
+        layout: Option<Layout>,
+        label: Option<&str>,
+    ) {
         let c = &t.colors;
         let rad = self.px(t.shape.radius as f32).min(r.h / 4);
         let one = self.px(1.0);
         let gap = self.px(5.0);
-        let label = match layout {
-            Some(crate::view::Layout::Nyxr) => "nyxr",
-            Some(crate::view::Layout::Fluxer) => "Fluxer",
-            None => &t.name,
-        };
-        if layout.is_some() && (r.w < self.px(118.) || r.h < self.px(50.)) {
-            cv.rrect(r, rad, c.bg);
-            self.centre(cv, label, r, Face::Small, c.bright);
-            return;
-        }
         let side = self.px(layout.map_or(34., |l| l.metrics().lists[0] as f32 / 7.));
         let d = self.px(layout.map_or(14., |l| l.metrics().channel / 2.));
         cv.rrect(r, rad, c.sidebar);
@@ -238,10 +340,14 @@ impl App {
         cv.rrect(a, d * t.shape.avatar_radius / 100, c.avatars[0]);
         let x = a.right() + gap;
         let right = r.right() - gap;
-        let size = t.fonts.name_size.min(15.0) * self.scale;
-        let bold = t.shape.bold_names;
-        let low = self.fonts.cap(&t.fonts.names, size, bold) / 2;
-        self.fonts.text(cv, label, x, mid - d / 2, low, right - x, &t.fonts.names, size, bold, c.bright, false);
+        if let Some(label) = label {
+            let size = t.fonts.name_size.min(15.0) * self.scale;
+            let bold = t.shape.bold_names;
+            let low = self.fonts.cap(&t.fonts.names, size, bold) / 2;
+            self.fonts.text(cv, label, x, mid - d / 2, low, right - x, &t.fonts.names, size, bold, c.bright, false);
+        } else {
+            cv.fill(Rect::new(x, mid - d / 2 - one, (right - x) / 3, 2 * one), c.bright);
+        }
         let y = mid + gap;
         cv.fill(Rect::new(x, y, (right - x) * 2 / 3, 3 * one), c.text);
         cv.fill(Rect::new(x, y + gap + one, (right - x) / 3, 3 * one), c.muted);
@@ -301,11 +407,11 @@ impl App {
 
     pub fn system_scheme(&mut self, dark: Option<bool>) {
         self.system_dark = dark;
-        if self.first_look.is_some() {
-            self.first_look = self.familiar();
-            self.all();
+        if self.cfg.follow_system {
+            self.apply_scheme();
+        } else {
+            self.suggest_first_theme();
         }
-        self.apply_scheme();
     }
 
     pub(super) fn apply_scheme(&mut self) {

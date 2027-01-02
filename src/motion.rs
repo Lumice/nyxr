@@ -1,7 +1,7 @@
 //! Short movements: scrolling glides, new messages push the others up, popups
 //! rise. Nothing here runs or takes memory while everything is still.
 
-use crate::app::{App, Place, Popup};
+use crate::app::{App, Place, Popup, Screen};
 use crate::canvas::{with_alpha, Canvas, Rect};
 use crate::model::{Emoji, Id};
 use crate::touch::Page;
@@ -350,9 +350,10 @@ impl App {
             Some(_) => self.motion.panel.contains(x, y),
             None => {
                 let forum = self.forum.as_ref().filter(|f| f.id == self.chan).map(|f| f.area);
+                let login = matches!(self.screen, Screen::Login { .. }).then_some(self.login.view);
                 let areas = [self.area_right, self.area_msgs, self.area_side, self.area_rail];
                 let text = self.box_scrolls().then_some(self.area_box);
-                areas.into_iter().chain(forum).chain(text).any(|r| r.contains(x, y))
+                areas.into_iter().chain(forum).chain(text).chain(login).any(|r| r.contains(x, y))
             }
         }
     }

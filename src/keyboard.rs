@@ -90,13 +90,32 @@ impl App {
         }
     }
 
+    fn login_key_rect(&self, i: usize) -> Option<Rect> {
+        if self.popup.is_none() && matches!(self.screen, Screen::Login { .. }) {
+            self.login.key_rect(i)
+        } else {
+            None
+        }
+    }
+
+    fn key_mark(&self, i: usize) -> Mark {
+        let mut mark = self.hits[i].mark();
+        if self.login_key_rect(i).is_some() {
+            mark.id = Some(i as Id);
+        }
+        mark
+    }
+
     fn stops(&self) -> impl DoubleEndedIterator<Item = (usize, &Hit)> {
         let search = self.key_level() == 1;
         // The arrows move a slider of a page. In a menu they go from row to row.
         let slides = matches!(self.popup, Some(Popup::Settings { .. }));
         self.hits.iter().enumerate().filter(move |(i, h)| {
-            let (x, y) = middle(h.r);
-            h.r.w >= 4 && h.r.h >= 4 && x >= 0 && y >= 0 && x < self.size.0 && y < self.size.1
+            let login = self.login_key_rect(*i);
+            let r = login.unwrap_or(h.r);
+            let (x, y) = middle(r);
+            r.w >= 4 && r.h >= 4 && x >= 0 && x < self.size.0
+                && (login.is_some() || y >= 0 && y < self.size.1)
                 && (!search || self.area_right.contains(x, y))
                 // The first popup hit is the full-window outside click.
                 && (*i != 0 || !matches!(h.act, Act::Close))
@@ -106,10 +125,10 @@ impl App {
 
     fn locate(&self, m: Mark) -> Option<usize> {
         let mut moved = None;
-        for (i, h) in self.stops() {
-            let other = h.mark();
+        for (i, _) in self.stops() {
+            let other = self.key_mark(i);
             if m.kind == other.kind && m.id == other.id {
-                if m.r == h.r {
+                if m.r == other.r {
                     return Some(i);
                 }
                 if m.id.is_some() {
@@ -211,7 +230,7 @@ impl App {
         let panel = self.popup.as_ref().map(discriminant);
         if level != k.level || panel != k.panel {
             if level >= k.level {
-                k.marks[level] = self.initial().map(|i| self.hits[i].mark());
+                k.marks[level] = self.initial().map(|i| self.key_mark(i));
             }
             k.marks[level + 1..].fill(None);
             (k.level, k.panel, k.page) = (level, panel, None);
@@ -230,8 +249,8 @@ impl App {
         } else {
             old.and_then(|m| self.locate(m))
         };
-        *mark = found.map(|i| self.hits[i].mark());
-        if let Some(m) = *mark {
+        *mark = found.map(|i| self.key_mark(i));
+        if let Some(m) = mark.filter(|m| !m.r.empty()) {
             let c = &self.theme.colors;
             let rad = self.px(self.theme.shape.radius as f32);
             let line = self.px(1.0).max(1);
@@ -256,14 +275,15 @@ impl App {
 
     fn direction(&self, at: usize, key: K) -> Option<usize> {
         let from = &self.hits[at];
-        let (x, y) = middle(from.r);
+        let (x, y) = middle(self.login_key_rect(at).unwrap_or(from.r));
         let vertical = matches!(key, K::Up | K::Down);
         let messages = vertical && from.message();
         let grid = from.cell() && key == K::Down;
         let list = vertical && self.popup.is_none() && self.area_side.contains(x, y);
         self.stops()
             .filter_map(|(i, h)| {
-                let (u, v) = middle(h.r);
+                let r = self.login_key_rect(i).unwrap_or(h.r);
+                let (u, v) = middle(r);
                 if messages && !h.message() || grid && !h.cell() || list && !self.area_side.contains(u, v) {
                     return None;
                 }
@@ -274,7 +294,7 @@ impl App {
                     _ => (u - x, v - y),
                 };
                 // Prefer a neighbour in the same row or column.
-                let lane = if vertical { h.r.w } else { h.r.h };
+                let lane = if vertical { r.w } else { r.h };
                 (along > 0).then_some(((2 * across.abs() > lane, along + 2 * across.abs()), i))
             })
             .min()
@@ -446,10 +466,13 @@ impl App {
         };
         if let Some(i) = next {
             self.keyboard_start();
-            let mark = self.hits[i].mark();
+            let mark = self.key_mark(i);
             let k = self.keyboard.as_mut().unwrap();
             (k.level, k.panel) = (level, self.popup.as_ref().map(discriminant));
             k.marks[level] = Some(mark);
+            if self.login_key_rect(i).is_some() {
+                self.login_reveal(i);
+            }
             if level == 0 {
                 self.mod_keyed = self.keyboard_in(&self.area_right).is_some() && self.mod_open();
             }

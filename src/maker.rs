@@ -10,7 +10,7 @@ use crate::view::Face;
 use std::rc::Rc;
 
 mod gallery;
-pub use gallery::{Before, Gallery, Sample};
+pub use gallery::{Before, FirstLook, Gallery, Sample};
 
 /// Where the pointer took hold of the colour picker.
 #[derive(Clone, Copy, PartialEq, Debug)]

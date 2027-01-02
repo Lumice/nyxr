@@ -602,7 +602,14 @@ impl App {
         let parked = self.cfg.accounts.active.clone().and_then(|k| self.parked.take(&k));
         let parked = parked.filter(|_| self.cfg.accounts.token(&self.cfg.instance).is_some());
         let cfg = std::mem::take(&mut self.cfg);
+        // Changing the server during the first sign-in keeps the choices.
+        let first = matches!(next, Next::Add(false)) && entered.is_ok();
+        let first_look = self.first_look.take().filter(|_| first);
         self.succeed(Net::opening(self.net.desktop.clone()), cfg);
+        self.first_look = first_look.map(|mut look| {
+            look.clear_previews();
+            look
+        });
         match next {
             Next::Add(new) if entered.is_ok() => {
                 (self.back, self.adding) = (back, new);
@@ -626,12 +633,13 @@ impl App {
         true
     }
 
+    pub(crate) fn other_accounts(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.cfg.accounts.list.len()).filter(|&i| !self.cfg.accounts.is_active(i))
+    }
+
     /// Ways to the other accounts, for screens without a profile bar.
     pub fn others_view(&mut self, cv: &mut Canvas, mut r: Rect) {
-        for i in 0..self.cfg.accounts.list.len() {
-            if self.cfg.accounts.is_active(i) {
-                continue;
-            }
+        for i in self.other_accounts().collect::<Vec<_>>() {
             if r.bottom() > self.size.1 {
                 return;
             }

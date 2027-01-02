@@ -350,9 +350,13 @@ pub fn own() -> Vec<String> {
     v
 }
 
+pub(crate) fn builtin_names() -> impl Iterator<Item = &'static str> {
+    BUILTIN.iter().map(|b| b.0)
+}
+
 /// Built-in themes that no own theme stands in for.
 pub fn builtin() -> Vec<String> {
-    BUILTIN.iter().map(|b| b.0.to_string()).filter(|n| file(n).is_none_or(|p| !p.exists())).collect()
+    builtin_names().map(str::to_string).filter(|n| file(n).is_none_or(|p| !p.exists())).collect()
 }
 
 #[cfg(test)]

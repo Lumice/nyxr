@@ -1,25 +1,60 @@
 size 1050 740
 wait 1200
 scheme dark
-shot first-looks-dark.png
-scheme light
-wait 250
-shot first-looks-light.png
 key tab
 target initial
 key right
 target second
 key enter
-wait 250
-check chosen
-theme-file chosen
+theme-file suggested-dark
+scheme light
+theme-file suggested-light
+shot first-look-normal.png
+check normal
+press FirstTheme("page")
+scheme dark
+press FirstLook(Nyxr)
+press FirstLook(Fluxer)
+theme-file kept
 lists chosen
+size 380 300
+key home
+shot first-look-small.png
+check small
+key end
+press FirstTheme("print")
+theme-file scrolled
+phone 1
+size 411 760
+covers 50 48
+key home
+shot first-look-phone.png
+touch 205 425 205 115
+check phone scrolled
+size 760 411
+covers 28 24
+key home
+shot first-look-landscape.png
+check landscape
+hover ChangeServer
+covers 0 0
+phone 0
+size 1050 740
 restart
 wait 1200
 key tab
 target again
 theme-file again
+lists again
+phone 1
+size 760 411
+covers 28 24
 key enter
-wait 4000
+wait 600
+shot first-look-approval.png
+wait 3500
+covers 0 0
+phone 0
+size 1050 740
 check signed in
 shot first-looks-chat.png

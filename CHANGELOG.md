@@ -29,6 +29,7 @@
 - The tray icon is on from the start. If you have used nyxr before, turn it on in Settings,
   Desktop.
 - Mute and deafen stay as you left them after you close nyxr.
+- Choose and preview a layout and theme before signing in for the first time.
 
 ## 0.10.1
 
