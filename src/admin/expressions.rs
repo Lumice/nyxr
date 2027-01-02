@@ -138,7 +138,14 @@ impl App {
             r.body["name"] = json!(name);
             self.request(r);
         } else {
-            self.over(Popup::Ask(Ask { title: title.into(), q: name, hint: "Name", field, req: r }));
+            self.over(Popup::Ask(Ask {
+                title: title.into(),
+                q: name,
+                hint: "Name",
+                field,
+                req: r,
+                pending_favorite: None,
+            }));
             self.all();
         }
     }

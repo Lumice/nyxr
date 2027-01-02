@@ -39,6 +39,17 @@ EXPECT = {
                 r'copied "\*\*Remember\*\* \[this\]\(https://example.org\)\\n```py',
                 r'copied "https://example\.org/?"'],
     "previews": [r'PATCH /channels/\d+/messages/\d+ \{"flags": 4\}', r'PATCH /channels/\d+/messages/\d+ \{"flags": 0\}'],
+    "gif-previews": [r'GET /files/picker-refused\.webp .*"animated": "true"',
+                     r'GET /files/picker-refused\.webp \{\}',
+                     r'GET /files/picker-fallback\.gif .*"animated": "true"',
+                     r'GET /files/picker-film\.mp4 \{\}', r'log popup saved previews: Favs'],
+    "gif-menus": [r'log menu search: .*Send, Copy link, Download, Add to favourites', r'log popup search-back: Gifs',
+                  r'log menu saved: .*Send, Rename, Edit tags, Copy link, Download, Remove from favourites',
+                  r'PATCH /users/@me/favorites/(\d+) \{"name": "reserved name"\}', r'log field refused-name: "reserved name"',
+                  r'PATCH /users/@me/favorites/\d+ \{"name": "fallback preview renamed"\}', r'log popup after-rename: Favs',
+                  r'PATCH /users/@me/favorites/\d+ \{"tags": \["tagged", "new"\]\}', r'log popup after-tags: Favs',
+                  r'GET /users/@me/favorites/search .*"q": "tagged"', r'log popup kept: Favs',
+                  r'DELETE /users/@me/favorites/\d+ ', r'log popup after-remove: Favs'],
     "older": [r'GET /channels/\d+/messages/pins .*"before": "2026-01-02T00:00:00.000Z"'],
     "commands": [r'POST /channels/\d+/messages .*"content": "_opens the gate_"', r'POST /channels/\d+/messages .*"content": "\|\|the answer\|\|"',
                  r'POST /channels/\d+/messages .*"content": "the gate is open".*"tts": true', r'PATCH /guilds/\d+/members/@me .*"nick": "Night watch"',
@@ -567,6 +578,8 @@ def run(tour, binary, out, verbose=False, server_args=()):
             args = ["--layout"]
         if tour.stem == "devices":
             args = ["--devices"]
+        if tour.stem in ("gif-previews", "gif-menus"):
+            args = ["--gif-previews"]
         if tour.stem in ("uploads", "forum-upload"):
             args = ["--uploads"]
             where = pathlib.Path(out or d)

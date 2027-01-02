@@ -109,6 +109,63 @@ impl Desk {
 }
 
 #[test]
+fn a_favourite_menu_and_its_questions_return_to_the_same_picker() {
+    let mut d = desk();
+    let f = Box::new(from::<Favorite>(json!({"id": "17", "name": "A clip", "url": "https://example.net/a.mp4"})));
+    let same_picker = |p: &Option<Popup>| {
+        assert!(matches!(p, Some(Popup::Picker { tab: Tab::Favs, q, scroll, .. }) if q == "clip" && *scroll == 42.0));
+    };
+    d.a.popup = Some(Popup::Picker { tab: Tab::Favs, q: "clip".into(), react: None, scroll: 42.0 });
+    d.a.favs.push((*f).clone());
+
+    d.a.hits = vec![Hit { r: Rect::new(0, 0, 200, 200), act: Act::Fav(f.clone()), alt: Some(Act::FavMenu(f.id)) }];
+    d.a.mouse = (80, 90);
+    d.a.click(true);
+    assert!(matches!(d.a.popup, Some(Popup::Menu { x: 80, y: 90, .. })));
+    d.a.hits.clear();
+    d.a.click(false);
+    same_picker(&d.a.popup);
+
+    d.a.touch.on = true;
+    d.a.hits = vec![Hit { r: Rect::new(0, 0, 200, 200), act: Act::Fav(f.clone()), alt: Some(Act::FavMenu(f.id)) }];
+    d.a.finger(winit::event::TouchPhase::Started, 1, (80, 90));
+    d.a.finger_tick(Instant::now() + Duration::from_secs(1));
+    d.a.finger(winit::event::TouchPhase::Ended, 1, (80, 90));
+    assert!(matches!(d.a.popup, Some(Popup::Menu { .. })));
+    d.a.act(Act::AskUnFav(f.id));
+    d.a.act(Act::Close);
+    same_picker(&d.a.popup);
+    assert_eq!(d.a.favs.len(), 1);
+
+    d.a.act(Act::FavMenu(f.id));
+    let Some(Popup::Menu { items, .. }) = &d.a.popup else { panic!() };
+    let rename = items.iter().find(|(label, _)| label == "Rename").unwrap().1.clone();
+    d.a.act(rename);
+    assert!(d.a.touch.typing);
+    let sent = |d: &mut Desk| {
+        let Some(Popup::Ask(a)) = &mut d.a.popup else { panic!() };
+        assert_eq!((a.req.method, a.req.path.as_str()), ("PATCH", "/users/@me/favorites/17"));
+        let asked = std::sync::Arc::new(());
+        a.pending_favorite = Some(asked.clone());
+        a.q = "A renamed clip".into();
+        asked
+    };
+    let asked = sent(&mut d);
+    d.on(Ev::FavEdited { asked, typed: "A renamed clip".into(), res: Err("Try again".into()) });
+    assert!(matches!(&d.a.popup, Some(Popup::Ask(a)) if a.q == "A renamed clip" && a.pending_favorite.is_none()));
+    let asked = sent(&mut d);
+    let updated = Favorite { name: "A renamed clip".into(), ..(*f).clone() };
+    d.on(Ev::FavEdited { asked, typed: updated.name.clone(), res: Ok(Box::new(updated)) });
+    same_picker(&d.a.popup);
+    assert!(!d.a.touch.typing);
+    assert_eq!(d.a.favs[0].name, "A renamed clip");
+
+    d.a.act(Act::FavMenu(f.id));
+    d.a.act(Act::Fav(f));
+    assert!(d.a.popup.is_none() && d.a.under.is_none() && d.a.favs.is_empty());
+}
+
+#[test]
 fn pasting_an_attachment_in_a_profile_never_adds_it_to_the_channel() {
     let mut d = desk();
     d.open(GENERAL, 990..1001);

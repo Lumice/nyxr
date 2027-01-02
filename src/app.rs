@@ -244,8 +244,10 @@ pub enum Act {
     Bar(crate::bars::Pane),
     Picker(Tab, Option<Id>),
     Gif(Box<Gif>),
+    GifMenu(String),
     FavGif(Box<Gif>),
     Fav(Box<Favorite>),
+    FavMenu(Id),
     UnFav(Id),
     AskUnFav(Id),
     FavEmoji(Emoji),
@@ -3583,22 +3585,23 @@ impl App {
             }
             Ev::KeptAll(k) => self.kept_all(*k),
             Ev::KeptOne { keep, res, said } => self.kept_one(&keep, res, said),
-            Ev::KeptLost(e) => {
-                self.stars = Kept::default();
-                self.say(e);
-            }
+            Ev::Unkept(id, res) => match res {
+                Ok(()) => {
+                    self.favs_gone(&[id]);
+                    self.say("Removed from favourites");
+                }
+                Err(e) => self.say(e),
+            },
+            Ev::FavEdited { asked, typed, res } => self.favorite_edited(asked, &typed, res),
             Ev::FavNew(f) => {
                 self.stars.add(&f);
                 self.all();
                 self.on_ev(Ev::FavChanged);
             }
-            Ev::FavGone(ids) => {
-                self.stars.drop(&ids);
-                self.all();
-                self.on_ev(Ev::FavChanged);
-            }
+            Ev::FavGone(ids) => self.favs_gone(&ids),
+            Ev::FavUpdated(items) => items.into_iter().for_each(|f| self.favorite_updated(f)),
             Ev::FavChanged => {
-                if matches!(self.popup, Some(Popup::Picker { tab: Tab::Favs, .. })) {
+                if self.grid_query(Tab::Favs).is_some() {
                     self.fetch_grid(false);
                 }
             }
@@ -3737,6 +3740,7 @@ impl App {
                     self.grid_busy = false;
                     match res {
                         Ok((v, next)) => {
+                            v.iter().for_each(|f| self.stars.add(f));
                             if !append {
                                 self.favs.clear();
                             }
@@ -3794,6 +3798,10 @@ impl App {
             Ev::Image(key, img) => {
                 self.tone_came(key, img.as_ref());
                 let area = self.imgs.insert(key, img);
+                self.dirty = self.dirty.union(&area);
+            }
+            Ev::Preview(key, req, img) => {
+                let area = self.imgs.insert_preview(key, req, img);
                 self.dirty = self.dirty.union(&area);
             }
             Ev::VerifyPaste(at, text) => self.verify_paste(at, text),
@@ -4820,10 +4828,14 @@ impl App {
                     } else {
                         self.popup = Some(picker);
                     }
+                    if tab == Tab::Gifs {
+                        self.kept_ask();
+                    }
                     self.fetch_grid(false);
                 }
             }
             Act::Gif(g) => {
+                self.before_picker_send();
                 let (url, id) = (g.url.clone(), g.id.clone());
                 let q = self.grid_query(Tab::Gifs).filter(|q| !q.is_empty());
                 self.post(json!({"content": url}), vec![], g.url);
@@ -4832,12 +4844,25 @@ impl App {
                 });
                 self.close();
             }
+            Act::GifMenu(url) => {
+                if let Some(g) = self.gifs.iter().find(|g| g.url == url).cloned() {
+                    self.gif_menu(Box::new(g));
+                }
+            }
+            Act::FavMenu(id) => {
+                if let Some(f) = self.favs.iter().find(|f| f.id == id).cloned() {
+                    self.favorite_menu(Box::new(f));
+                }
+            }
             Act::FavGif(g) => {
-                self.keep(Keep::gif(&g.provider, &g.id, &g.url), true);
+                let keep = Keep::gif(&g.provider, &g.id, &g.url);
+                if self.stars.find(&keep).is_none() {
+                    self.keep(keep, true);
+                }
             }
             Act::Fav(f) => {
-                let provider = f.source.kind == "provider" && !f.source.url.is_empty();
-                let url = if provider { f.source.url.clone() } else { f.url.clone() };
+                self.before_picker_send();
+                let url = f.send_url().to_owned();
                 self.post(json!({"content": url}), vec![], url);
                 self.close();
             }
@@ -4949,7 +4974,12 @@ impl App {
                 let items = vec![(what, Act::Do(r)), ("Cancel".into(), Act::Close)];
                 self.over(Popup::Menu { x, y, items });
             }
-            Act::Ask(a) => self.over(Popup::Ask(*a)),
+            Act::Ask(a) => {
+                if self.touch.on && a.is_favorite_edit() {
+                    self.touch.typing = true;
+                }
+                self.over(Popup::Ask(*a));
+            }
             Act::Answer => self.answer(),
             Act::EditNote(user) => self.edit_note(user),
             Act::NoteClick => self.note_click(),
@@ -5270,6 +5300,9 @@ impl App {
             return;
         }
         self.keep_trouble();
+        if matches!(&self.popup, Some(Popup::Ask(a)) if a.is_favorite_edit()) {
+            self.touch.typing = false;
+        }
         if matches!(self.popup, Some(Popup::Settings { page: me::Page::Apps | me::Page::Connections, .. })) {
             self.grants = None;
             self.connections = None;
@@ -5427,11 +5460,17 @@ impl App {
 
     // ---- picker ----
 
-    fn grid_query(&self, want: Tab) -> Option<String> {
-        match &self.popup {
-            Some(Popup::Picker { tab, q, .. }) if *tab == want => Some(q.trim().to_string()),
-            _ => None,
+    fn before_picker_send(&mut self) {
+        if self.popup.is_none() && matches!(self.under.as_deref(), Some(Popup::Picker { .. })) {
+            self.popup = self.under.take().map(|p| *p);
         }
+    }
+
+    fn grid_query(&self, want: Tab) -> Option<String> {
+        self.popup.iter().chain(self.under.as_deref()).find_map(|p| match p {
+            Popup::Picker { tab, q, .. } if *tab == want => Some(q.trim().to_string()),
+            _ => None,
+        })
     }
 
     pub fn fetch_grid(&mut self, more: bool) {
