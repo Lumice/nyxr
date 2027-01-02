@@ -1,0 +1,90 @@
+id: io.github.lumice.nyxr
+runtime: org.freedesktop.Platform
+runtime-version: "26.08"
+sdk: org.freedesktop.Sdk
+command: nyxr
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+
+finish-args:
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --socket=pulseaudio
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --env=GTK_USE_PORTAL=1
+
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /share/bash-completion
+  - /share/man
+  - /share/pkgconfig
+  - "*.la"
+
+modules:
+  - name: libXmu
+    buildsystem: autotools
+    config-opts:
+      - --disable-static
+    post-install:
+      - install -Dm644 COPYING /app/share/licenses/$FLATPAK_ID/libXmu/COPYING
+    sources:
+      - type: archive
+        url: https://xorg.freedesktop.org/archive/individual/lib/libXmu-1.3.1.tar.xz
+        sha256: 81a99e94c4501e81c427cbaa4a11748b584933e94b7a156830c3621256857bc4
+
+  - name: xclip
+    buildsystem: simple
+    build-commands:
+      - autoreconf -fi
+      - ./configure --prefix=/app
+      - make -j"$FLATPAK_BUILDER_N_JOBS"
+      - install -Dm755 xclip /app/bin/xclip
+      - install -Dm644 COPYING /app/share/licenses/$FLATPAK_ID/xclip/COPYING
+    sources:
+      - type: archive
+        url: https://codeload.github.com/astrand/xclip/tar.gz/refs/tags/0.13
+        archive-type: tar-gzip
+        sha256: ca5b8804e3c910a66423a882d79bf3c9450b875ac8528791fb60ec9de667f758
+
+  - name: wl-clipboard
+    buildsystem: meson
+    config-opts:
+      - -Dfishcompletiondir=no
+      - -Dzshcompletiondir=no
+    post-install:
+      - install -Dm644 ../COPYING /app/share/licenses/$FLATPAK_ID/wl-clipboard/COPYING
+    sources:
+      - type: archive
+        url: https://codeload.github.com/bugaevc/wl-clipboard/tar.gz/refs/tags/v2.3.0
+        archive-type: tar-gzip
+        sha256: b4dc560973f0cd74e02f817ffa2fd44ba645a4f1ea94b7b9614dacc9f895f402
+
+  - name: nyxr
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/nyxr/cargo
+        CARGO_NET_OFFLINE: "true"
+        NYXR_BUILD: Flatpak
+    build-commands:
+      - cargo build --frozen --release
+      - install -Dm755 target/release/nyxr /app/bin/nyxr
+      - install -Dm644 flatpak/$FLATPAK_ID.desktop /app/share/applications/$FLATPAK_ID.desktop
+      - install -Dm644 flatpak/$FLATPAK_ID.metainfo.xml /app/share/metainfo/$FLATPAK_ID.metainfo.xml
+      - install -Dm644 assets/nyxr.svg /app/share/icons/hicolor/scalable/apps/$FLATPAK_ID.svg
+      - |
+        set -eu
+        licenses=/app/share/licenses/$FLATPAK_ID
+        install -Dm644 -t "$licenses" LICENSE assets/voice.LICENSE
+        install -m644 assets/fluxer-sounds/LICENSE.txt "$licenses/fluxer-sounds.LICENSE"
+        host=$(rustc -vV | sed -n 's/^host: //p')
+        python3 tools/licences.py "$host" > "$licenses/THIRD-PARTY.txt"
+        install -m644 "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" "$licenses/THIRD-PARTY-rust.html"
+    sources:
+      - type: archive
+        path: nyxr-source.tar.gz
+      - cargo-sources.json

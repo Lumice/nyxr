@@ -672,10 +672,12 @@ impl App {
                     String::new(),
                     vec![("Register nyxr", Act::Flip(Flip::RegisterLinks))],
                 ));
-                v.push(heading("Login"));
-                v.push(switch("Start nyxr when I sign in", self.cfg.autostart, Act::Flip(Flip::Autostart)));
-                if self.cfg.autostart && self.cfg.tray {
-                    v.push(switch("Start in the tray", self.cfg.start_hidden, Act::Flip(Flip::StartHidden)));
+                if !crate::os::flatpak() {
+                    v.push(heading("Login"));
+                    v.push(switch("Start nyxr when I sign in", self.cfg.autostart, Act::Flip(Flip::Autostart)));
+                    if self.cfg.autostart && self.cfg.tray {
+                        v.push(switch("Start in the tray", self.cfg.start_hidden, Act::Flip(Flip::StartHidden)));
+                    }
                 }
             }
             Page::Alerts => {

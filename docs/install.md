@@ -76,6 +76,8 @@ It uses these programs when you have them:
 Calls and video need a few libraries that most desktops have. They are listed under
 [calls](calls.md#libraries-on-linux).
 
+An x86-64 [Flatpak bundle](../flatpak/README.md) can also be built in CI.
+
 ## Windows
 
 nyxr runs on 64-bit Windows 10 and 11. This is new and has been tried much less than

@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.lumice.nyxr</id>
+  <name>nyxr</name>
+  <summary>Unofficial native client for Fluxer</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>AGPL-3.0-or-later</project_license>
+  <developer id="io.github.lumice">
+    <name>nyxr contributors</name>
+  </developer>
+  <description>
+    <p>
+      Read and write in Fluxer channels, forums, threads and direct messages.
+      Send files, reactions and voice messages, or join calls and share your screen.
+    </p>
+    <p>
+      Change the theme, text size and keyboard shortcuts. nyxr draws on the CPU
+      and keeps your session on your computer. A Fluxer account is required.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.lumice.nyxr.desktop</launchable>
+  <url type="homepage">https://github.com/Lumice/nyxr</url>
+  <url type="bugtracker">https://github.com/Lumice/nyxr/issues</url>
+  <provides>
+    <binary>nyxr</binary>
+    <mediatype>x-scheme-handler/fluxer</mediatype>
+  </provides>
+  <screenshots>
+    <screenshot type="default">
+      <caption>A channel in the Dusk theme</caption>
+      <image>https://raw.githubusercontent.com/Lumice/nyxr/3c25285bbc106e14842469d542adf910e0076815/docs/dusk.png</image>
+    </screenshot>
+  </screenshots>
+  <releases>
+    <release version="0.10.1" date="2027-01-01"/>
+  </releases>
+  <content_rating type="oars-1.1">
+    <content_attribute id="social-chat">intense</content_attribute>
+    <content_attribute id="social-audio">intense</content_attribute>
+    <content_attribute id="social-info">moderate</content_attribute>
+  </content_rating>
+</component>

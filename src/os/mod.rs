@@ -42,6 +42,11 @@ pub fn camera_allowed() -> bool {
     true
 }
 
+/// Flatpak provides this file inside the sandbox.
+pub(crate) fn flatpak() -> bool {
+    cfg!(target_os = "linux") && std::path::Path::new("/.flatpak-info").is_file()
+}
+
 mod awake;
 mod badge;
 #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]

@@ -91,8 +91,12 @@ pub struct Updates {
 
 impl Updates {
     pub fn start(auto: bool) -> Self {
+        Self::start_for(auto, RELEASE, crate::os::flatpak())
+    }
+
+    fn start_for(auto: bool, release: bool, sandboxed: bool) -> Self {
         let mut u = Self::default();
-        if RELEASE {
+        if release && !sandboxed {
             u.source = Some(Source::GitHub);
             u.at = auto.then(|| Instant::now() + Duration::from_secs(90));
             let dir = crate::config_dir();
@@ -114,7 +118,7 @@ impl Updates {
 
     #[cfg(debug_assertions)]
     pub fn pretend(&mut self, port: u16, auto: bool) {
-        if !RELEASE {
+        if !RELEASE && !crate::os::flatpak() {
             self.source = Some(Source::Tour(port));
             self.at = auto.then(|| Instant::now() + Duration::from_millis(100));
         }
@@ -478,6 +482,17 @@ impl App {
 mod tests {
     use super::*;
     use flate2::{write::GzEncoder, Compression};
+
+    #[test]
+    fn flatpak_leaves_updates_to_flatpak_even_for_a_release_build() {
+        let flatpak = Updates::start_for(true, true, true);
+        assert!(!flatpak.enabled());
+        assert!(flatpak.at.is_none());
+
+        let native = Updates::start_for(true, true, false);
+        assert!(native.enabled());
+        assert!(native.at.is_some());
+    }
 
     #[test]
     fn only_a_newer_stable_release_counts() {

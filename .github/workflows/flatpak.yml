@@ -1,0 +1,49 @@
+name: Flatpak
+on:
+  workflow_dispatch:
+  push:
+    branches: ['test/flatpak*']
+permissions: { contents: read }
+jobs:
+  flatpak:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      APP_ID: io.github.lumice.nyxr
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Flatpak tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends appstream dbus-daemon desktop-file-utils flatpak-builder
+          # Bubblewrap needs unprivileged user namespaces on this runner.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Prepare sources
+        run: |
+          git archive --prefix=nyxr/ -o flatpak/nyxr-source.tar.gz HEAD
+          python3 flatpak/cargo-sources.py > flatpak/cargo-sources.json
+      - name: Build and validate
+        run: |
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          dbus-run-session -- flatpak-builder --user --install-deps-from=flathub --repo=repo build "flatpak/$APP_ID.yml"
+          desktop-file-validate "build/files/share/applications/$APP_ID.desktop"
+          appstreamcli validate --no-net "build/files/share/metainfo/$APP_ID.metainfo.xml"
+          flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo repo nyxr-x86_64.flatpak "$APP_ID"
+      - name: Install and test the bundle
+        run: |
+          dbus-run-session -- bash -euo pipefail <<'SH'
+          flatpak install --user --noninteractive --bundle nyxr-x86_64.flatpak
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+          test "$(flatpak run --user "$APP_ID" --version)" = "nyxr $version"
+          flatpak run --user --command=sh "$APP_ID" -ec '
+            for tool in xdg-open zenity notify-send pactl xclip wl-copy wl-paste; do
+              command -v "$tool"
+            done
+          '
+          flatpak run --user "$APP_ID" --formats | grep -qw vp8
+          SH
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: nyxr-flatpak-x86_64
+          path: nyxr-x86_64.flatpak
+          if-no-files-found: error
