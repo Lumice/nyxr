@@ -68,7 +68,8 @@ contain [Opus](https://opus-codec.org) under a [BSD licence](assets/opus.LICENSE
 They also contain the
 [VP8 encoder and decoder](https://github.com/AlakazamLabs/vp8).
 Emoji are [Twemoji](https://github.com/jdecked/twemoji), copyright Twitter, Inc and
-other contributors, under [CC-BY-4.0](assets/twemoji.LICENSE).
+other contributors, under [CC-BY-4.0](assets/twemoji.LICENSE). You can copy the
+licence in Settings under About.
 The sounds of the official app come from
 [Fluxer](https://github.com/fluxerapp/fluxer), under the
 [same licence as nyxr](assets/fluxer-sounds/LICENSE.txt).

@@ -183,6 +183,7 @@ pub enum Act {
     AskDelete(Id),
     Delete(Id),
     CopyText(String),
+    CopyEmojiLicence,
     CopyCode(Rc<str>),
     CopyPicture(String),
     ExpandText(Id, Id),
@@ -4646,6 +4647,7 @@ impl App {
                 self.net.fire("DELETE", format!("/channels/{}/messages/{id}", self.chan), None);
             }
             Act::CopyText(t) => self.copy(&t),
+            Act::CopyEmojiLicence => self.copy(include_str!("../assets/twemoji.LICENSE")),
             Act::CopyCode(code) => {
                 self.copy(&code);
                 self.say("Code copied.");
