@@ -3800,7 +3800,7 @@ impl App {
                 let area = self.imgs.insert(key, img);
                 self.dirty = self.dirty.union(&area);
             }
-            Ev::Preview(key, req, img) => {
+            Ev::Shrunk(key, req, img) => {
                 let area = self.imgs.insert_preview(key, req, img);
                 self.dirty = self.dirty.union(&area);
             }

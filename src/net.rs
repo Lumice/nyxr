@@ -319,7 +319,7 @@ pub enum Ev {
     Direct(Box<Channel>),
     CommandDm(Id, Box<Channel>, String),
     Image(u64, Option<Decoded>),
-    Preview(u64, Weak<PreviewReq>, Option<Decoded>),
+    Shrunk(u64, Weak<PreviewReq>, Option<Decoded>),
     #[cfg(target_os = "macos")]
     MacEdit(&'static str),
     Frame(images::Ready),
@@ -1194,7 +1194,7 @@ impl Net {
                             let visible = || wanted.strong_count() != 0 && alive.strong_count() != 0;
                             let d = req.fetch(&h, &failed, visible);
                             if visible() {
-                                t(Ev::Preview(key, wanted, d));
+                                t(Ev::Shrunk(key, wanted, d));
                             }
                         }
                     }

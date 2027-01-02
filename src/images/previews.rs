@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 #[derive(Clone)]
-pub(crate) struct PreviewSource {
+pub struct PreviewSource {
     url: String,
     film: bool,
 }
@@ -70,7 +70,7 @@ impl PreviewSource {
 }
 
 #[derive(Clone)]
-pub(crate) struct PreviewReq {
+pub struct PreviewReq {
     pub sources: Vec<PreviewSource>,
     pub w: u32,
     pub h: u32,
@@ -147,7 +147,7 @@ impl PreviewReq {
 }
 
 #[derive(Default)]
-pub(crate) struct PreviewFailures(Mutex<HashMap<u64, Instant>>);
+pub struct PreviewFailures(Mutex<HashMap<u64, Instant>>);
 
 impl PreviewFailures {
     fn recent(&self, key: u64) -> bool {

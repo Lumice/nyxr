@@ -209,7 +209,7 @@ impl App {
             });
             let rad = self.px(t.shape.radius as f32);
             cv.rrect(r, rad, edge);
-            self.mini_chat(cv, r.inset(line), &t, on, None, Some(&t.name));
+            self.mini_chat(cv, r.inset(line), &t, on, Some(&t.name));
             self.hits.push(Hit {
                 r: hit,
                 act: Act::Theme(t.name.clone()),
@@ -294,7 +294,7 @@ impl App {
         let inner = r.inset(inset);
         let sample = Rect { h: inner.h - label_h, ..inner };
         let clip = cv.push_clip(sample);
-        self.mini_chat(cv, sample, t, false, Some(layout), None);
+        self.mini_layout(cv, sample, t, layout);
         cv.clip = clip;
 
         let size = self.px(12.);
@@ -308,21 +308,84 @@ impl App {
         self.login_text(cv, label, label_r, Face::Small, colors.bright, false);
     }
 
-    fn mini_chat(
-        &mut self,
-        cv: &mut Canvas,
-        r: Rect,
-        t: &Theme,
-        on: bool,
-        layout: Option<Layout>,
-        label: Option<&str>,
-    ) {
+    /// Where a layout puts things: the servers, the channels, the own name and the chat.
+    fn mini_layout(&self, cv: &mut Canvas, r: Rect, t: &Theme, layout: Layout) {
+        let (c, m) = (&t.colors, layout.metrics());
+        let flux = layout == Layout::Fluxer;
+        let wide = |v: f32| (v * r.w as f32 / 900.) as i32;
+        let (one, gap) = (self.px(1.), self.px(4.));
+        let rad = self.px(t.shape.radius as f32).min(gap);
+        cv.fill(r, c.sidebar);
+        let list = Rect { x: r.x + wide(m.rail), w: wide(m.lists[0] as f32), ..r };
+        let chat = Rect::new(list.right(), r.y, r.right() - list.right(), r.h);
+        cv.fill(chat, c.bg);
+        cv.fill(Rect { w: one, ..chat }, c.border);
+        // Fluxer has the own name on a card below both lists, nyxr below the channels only.
+        let user_h = self.px(if flux { 11. } else { 9. });
+        let bottom = r.bottom() - user_h - if flux { 3 * one } else { 0 };
+        let user = if flux {
+            Rect::new(r.x + 2 * one, bottom, list.right() - r.x - 4 * one, user_h)
+        } else {
+            Rect::new(list.x, bottom, list.w, user_h)
+        };
+        let d = (wide(m.server)).max(2 * one);
+        let mut y = r.y + gap;
+        let end = if flux { bottom } else { r.bottom() };
+        for i in 0..8 {
+            if y + d > end {
+                break;
+            }
+            let col = if i == 0 { c.accent } else { c.avatars[i % c.avatars.len()] };
+            cv.rrect(Rect::new(r.x + (list.x - r.x - d) / 2, y, d, d), d * t.shape.avatar_radius / 100, col);
+            y += d + self.px(3.);
+        }
+        let step = self.px(m.channel / 4.);
+        let mut y = r.y + gap;
+        for i in 0..8 {
+            if y + step > bottom {
+                break;
+            }
+            let row = Rect::new(list.x + gap / 2, y, list.w - gap, step);
+            if i == 1 {
+                cv.rrect(row, rad / 2, c.selected);
+            }
+            let col = if i == 1 { c.selected_text } else { c.muted };
+            let w = (row.w - gap) * [5, 7, 4, 6][i % 4] / 8;
+            cv.fill(Rect::new(row.x + gap / 2, y + step / 2 - one, w, 2 * one), col);
+            y += step;
+        }
+        if flux {
+            cv.boxed(user, rad, one, c.border, c.raised);
+        } else {
+            cv.fill(Rect { h: one, ..user }, c.border);
+        }
+        let d = user_h - 4 * one;
+        cv.rrect(Rect::new(user.x + gap / 2, user.y + 2 * one, d, d), d * t.shape.avatar_radius / 100, c.avatars[0]);
+        cv.fill(Rect::new(user.x + gap + d, user.y + user_h / 2 - one, user.w / 3, 2 * one), c.bright);
+        let box_h = self.px(m.composer / 5.);
+        let write = Rect::new(chat.x + gap, r.bottom() - box_h - gap / 2, chat.w - 2 * gap, box_h);
+        cv.rrect(write, rad, c.input);
+        let d = self.px(m.picture / 3.);
+        let mut y = r.y + gap;
+        for i in 0..4 {
+            if y + d > write.y {
+                break;
+            }
+            cv.rrect(Rect::new(chat.x + gap, y, d, d), d * t.shape.avatar_radius / 100, c.avatars[i % c.avatars.len()]);
+            let (x, w) = (chat.x + 2 * gap + d, chat.w - 3 * gap - d);
+            cv.fill(Rect::new(x, y + one, w / 4, 2 * one), c.bright);
+            cv.fill(Rect::new(x, y + d / 2 + one, w * [3, 2][i % 2] / 4, 2 * one), c.text);
+            y += d + gap;
+        }
+    }
+
+    fn mini_chat(&mut self, cv: &mut Canvas, r: Rect, t: &Theme, on: bool, label: Option<&str>) {
         let c = &t.colors;
         let rad = self.px(t.shape.radius as f32).min(r.h / 4);
         let one = self.px(1.0);
         let gap = self.px(5.0);
-        let side = self.px(layout.map_or(34., |l| l.metrics().lists[0] as f32 / 7.));
-        let d = self.px(layout.map_or(14., |l| l.metrics().channel / 2.));
+        let side = self.px(34.);
+        let d = self.px(14.);
         cv.rrect(r, rad, c.sidebar);
         let x = r.x + side;
         cv.rrect(Rect::new(x, r.y, r.w - side, r.h), rad, c.bg);
