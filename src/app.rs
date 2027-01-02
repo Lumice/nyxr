@@ -3736,6 +3736,10 @@ impl App {
                 let area = self.imgs.insert(key, img);
                 self.dirty = self.dirty.union(&area);
             }
+            Ev::Preview(key, req, img) => {
+                let area = self.imgs.insert_preview(key, req, img);
+                self.dirty = self.dirty.union(&area);
+            }
             Ev::VerifyPaste(at, text) => self.verify_paste(at, text),
             Ev::Clipboard(Clip::Text(t)) if matches!(self.popup, Some(Popup::Verify(_))) => {
                 drop(zeroize::Zeroizing::new(t));

@@ -32,6 +32,10 @@ EXPECT = {
                 r'copied "\*\*Remember\*\* \[this\]\(https://example.org\)\\n```py',
                 r'copied "https://example\.org/?"'],
     "previews": [r'PATCH /channels/\d+/messages/\d+ \{"flags": 4\}', r'PATCH /channels/\d+/messages/\d+ \{"flags": 0\}'],
+    "gif-previews": [r'GET /files/picker-refused\.webp .*"animated": "true"',
+                     r'GET /files/picker-refused\.webp \{\}',
+                     r'GET /files/picker-fallback\.gif .*"animated": "true"',
+                     r'GET /files/picker-film\.mp4 \{\}', r'log popup saved previews: Favs'],
     "older": [r'GET /channels/\d+/messages/pins .*"before": "2026-01-02T00:00:00.000Z"'],
     "commands": [r'POST /channels/\d+/messages .*"content": "_opens the gate_"', r'POST /channels/\d+/messages .*"content": "\|\|the answer\|\|"',
                  r'POST /channels/\d+/messages .*"content": "the gate is open".*"tts": true', r'PATCH /guilds/\d+/members/@me .*"nick": "Night watch"',
@@ -560,6 +564,8 @@ def run(tour, binary, out, verbose=False, server_args=()):
             args = ["--layout"]
         if tour.stem == "devices":
             args = ["--devices"]
+        if tour.stem == "gif-previews":
+            args = ["--gif-previews"]
         if tour.stem in ("uploads", "forum-upload"):
             args = ["--uploads"]
             where = pathlib.Path(out or d)

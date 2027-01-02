@@ -29,6 +29,7 @@
 - The tray icon is on from the start. If you have used nyxr before, turn it on in Settings,
   Desktop.
 - Mute and deafen stay as you left them after you close nyxr.
+- The GIF picker tries other previews when one fails, including GIFs that come as video.
 
 ## 0.10.1
 

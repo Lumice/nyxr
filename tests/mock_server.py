@@ -24,6 +24,7 @@ ap.add_argument("--layout", action="store_true")
 ap.add_argument("--devices", action="store_true")
 ap.add_argument("--instance", choices=["first", "second"])
 ap.add_argument("--uploads", action="store_true")
+ap.add_argument("--gif-previews", action="store_true")
 ap.add_argument("--first", action="store_true", help="two failed codes and a new account")
 ap.add_argument("--faults", action="store_true", help="drop connections and interrupt requests")
 ap.add_argument("--speed", action="store_true", help="large server for tests/speed.py")
@@ -493,9 +494,9 @@ FAVS = []
 
 
 def fav_gif(g):
-    m = g["media"]["tinywebp"]
+    k, m = next(iter(g["media"].items()))
     return {"id": snow(), "kind": "gif", "name": g["title"], "url": g["url"], "proxy_url": m["proxy_src"], "width": m["width"], "height": m["height"],
-            "content_type": "image/webp", "media": g["media"], "source": {"type": "url", "url": g["url"]}, "is_gifv": True}
+            "content_type": "video/mp4" if k.endswith("mp4") else "image/webp", "media": g["media"], "source": {"type": "url", "url": g["url"]}, "is_gifv": True}
 
 
 for i in range(8):
@@ -506,6 +507,19 @@ FAVS.append({"id": snow(), "kind": "gif", "name": "saved clip", "url": f"{BASE}/
              "content_type": "video/mp4", "width": 320, "height": 180, "size": 37865})
 FAVS.insert(2, {"id": snow(), "kind": "image", "name": "saved picture", "url": p["url"], "proxy_url": p["proxy_url"], "width": 500, "height": 400,
                 "content_type": "image/png", "media": {}, "source": {"type": "url", "url": p["url"]}, "is_gifv": False})
+
+if opt.gif_previews:
+    def format_at(path, w=0, h=0):
+        return {"src": BASE + path, "proxy_src": path, "width": w, "height": h}
+
+    for i, title, formats in [
+        (30, "fallback preview", {"tinywebp": format_at("/files/picker-refused.webp", 230, 160),
+                                  "tinygif": format_at("/files/picker-fallback.gif", 250, 160)}),
+        (31, "film preview", {"tinymp4": format_at("/files/picker-film.mp4")}),
+    ]:
+        g = {**gif(i), "title": title, "media": formats, "width": 0, "height": 0}
+        GIFS.append(g)
+        FAVS.append(fav_gif(g))
 
 def listed(u, status="online", doing=None):
     role = G0["roles"][int(u["id"]) % 2]["id"]
@@ -845,7 +859,11 @@ class H(BaseHTTPRequestHandler):
                     LOG.append("unexpected text attachment download")
                 LOG.append(["GET", path, {}])
                 return self.out(TEXT_FILES[path.split("/")[-1]], kind="text/plain")
-            if path == "/files/test.mp4" and "format" not in q:
+            if path in ("/files/picker-refused.webp", "/files/picker-fallback.gif", "/files/picker-film.mp4"):
+                LOG.append(["GET", path, q])
+                if path == "/files/picker-refused.webp":
+                    return self.out({"message": "no"}, 404)
+            if path in ("/files/test.mp4", "/files/picker-film.mp4") and "format" not in q:
                 from pathlib import Path
                 data = Path(__file__).with_name("film.mp4").read_bytes()
                 request = self.headers.get("Range", "")
@@ -1226,7 +1244,7 @@ class H(BaseHTTPRequestHandler):
                 x["referenced_message"] = next((y for y in msgs if y["id"] == str(r["message_id"])), None)
             if text.startswith("https://klipy.com/gifs/"):
                 g = next((g for g in GIFS if g["url"] == text), GIFS[0])
-                t = g["media"]["tinywebp"]
+                t = next(iter(g["media"].values()))
                 x["embeds"] = [{"type": "gifv", "url": text, "thumbnail": {"url": t["src"], "proxy_url": t["src"], "width": t["width"], "height": t["height"], "content_type": "image/webp", "flags": 32}}]
             self.post(x)
             return self.out(x)

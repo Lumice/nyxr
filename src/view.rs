@@ -11,7 +11,7 @@ use crate::folders::{Do, Item, What};
 use crate::friends::Circle;
 use crate::haul::Load;
 use crate::icons::{Caption, Sign};
-use crate::images::{ImgReq, Pic};
+use crate::images::{ImgReq, Pic, PreviewReq, PreviewSource};
 use crate::keep::Keep;
 use crate::mark::{Mark, Standing};
 use crate::model::*;
@@ -683,6 +683,7 @@ impl App {
             }
         }
         self.popup_moves();
+        self.imgs.begin_previews();
         if self.popup.is_some() {
             self.popup_view(cv);
             self.link_view(cv);
@@ -692,6 +693,7 @@ impl App {
             self.peek_view(cv);
             self.hint_view(cv);
         }
+        self.imgs.end_previews();
         self.film_seen();
         self.request_video();
         self.haul_view(cv);
@@ -3563,6 +3565,8 @@ impl App {
         let clip = video && anim && is_film(m);
         let req = if clip {
             ImgReq::film(&m.proxy_url, pw, ph)
+        } else if gif && !video {
+            ImgReq::gif(&m.proxy_url, pw, ph)
         } else {
             let anim = anim && !video;
             ImgReq { url: sized(&m.proxy_url, pw, anim), w: pw, h: ph, animate: anim }
@@ -5506,84 +5510,73 @@ impl App {
     }
 
     fn media_grid(&mut self, cv: &mut Canvas, grid: Rect, tab: Tab, scroll: f32) -> (i32, String) {
-        struct Cell {
-            url: String,
-            w: u32,
-            h: u32,
-            anim: bool,
-            film: bool,
-            name: String,
-            act: Act,
-            alt: Act,
-        }
         let c = self.theme.colors.clone();
-        let mut cells: Vec<Cell> = Vec::new();
-        if tab == Tab::Gifs {
-            for g in &self.gifs {
-                let Some(f) = gif_preview(&g.media) else { continue };
-                let (act, alt) = (Act::Gif(Box::new(g.clone())), Act::FavGif(Box::new(g.clone())));
-                cells.push(Cell {
-                    url: f.proxy_src.clone(),
-                    w: f.width,
-                    h: f.height,
-                    anim: true,
-                    film: false,
-                    name: g.title.clone(),
-                    act,
-                    alt,
-                });
-            }
-        } else {
-            for f in &self.favs {
-                let (act, alt) = (Act::Fav(Box::new(f.clone())), Act::AskUnFav(f.id));
-                let (url, w, h) = match gif_preview(&f.media) {
-                    Some(m) => (m.proxy_src.clone(), m.width, m.height),
-                    None => (self.net.http.passed(&f.proxy_url, &f.url), f.width, f.height),
-                };
-                let gif = f.kind == "gif" || f.is_gifv;
-                let film = gif && f.media.is_empty() && f.content_type.starts_with("video/") && crate::web(&url);
-                // Older favourites don't say whether a picture moves.
-                let anim = gif || f.content_type.starts_with("image/");
-                cells.push(Cell { url, w, h, anim, film, name: f.name.clone(), act, alt });
-            }
-        }
+        let gifs = tab == Tab::Gifs;
+        let count = if gifs { self.gifs.len() } else { self.favs.len() };
         let gap = self.px(6.0);
-        let cw = (grid.w - gap) / 2;
+        let cw = ((grid.w - gap) / 2).max(1);
         let mut cols = [0i32; 2];
         let mut note = match tab {
             _ if self.grid_busy => "Loading".into(),
-            _ if cells.is_empty() => "Nothing found.".into(),
+            _ if count == 0 => "Nothing found.".into(),
             Tab::Favs if self.touch.on => "Hold to remove".into(),
             _ if self.touch.on => "Hold to save".into(),
             Tab::Favs => "Click to send, right-click to remove".into(),
             _ => "Click to send, right-click to favourite".to_string(),
         };
         let rad = self.px(self.theme.shape.radius as f32);
-        for e in cells {
+        for n in 0..count {
+            let (media, dims, proxy, src, kind, anim) = if gifs {
+                let g = &self.gifs[n];
+                (&g.media, (g.width, g.height), g.proxy_src.as_str(), g.src.as_str(), g.content_type.as_str(), true)
+            } else {
+                let f = &self.favs[n];
+                let anim = f.is_gifv
+                    || matches!(f.kind.as_str(), "gif" | "video")
+                    || !f.media.is_empty()
+                    || f.content_type.starts_with("image/")
+                    || f.content_type.starts_with("video/");
+                (&f.media, (f.width, f.height), f.proxy_url.as_str(), f.url.as_str(), f.content_type.as_str(), anim)
+            };
+            let audio = !gifs && (kind.starts_with("audio/") || self.favs[n].kind == "audio");
+            let (w, h) = if dims.0 > 0 && dims.1 > 0 {
+                dims
+            } else {
+                media
+                    .values()
+                    .filter(|m| m.width > 0 && m.height > 0 && (!m.proxy_src.is_empty() || !m.src.is_empty()))
+                    .map(|m| (m.width, m.height))
+                    .min()
+                    .unwrap_or((1, 1))
+            };
             let i = usize::from(cols[1] < cols[0]);
-            let ch = if e.w == 0 || e.h == 0 {
+            let ch = if audio {
                 self.px(44.0)
             } else {
-                (cw as i64 * e.h as i64 / e.w as i64).clamp(self.px(40.0) as i64, self.px(320.0) as i64) as i32
+                (cw as i64 * h as i64 / w as i64).clamp(self.px(40.0) as i64, self.px(320.0) as i64) as i32
             };
             let r = Rect::new(grid.x + i as i32 * (cw + gap), grid.y + cols[i] - scroll as i32, cw, ch);
             cols[i] += ch + gap;
             if r.intersect(&grid).empty() {
                 continue;
             }
-            cv.rrect(r, rad, c.raised);
-            if e.url.is_empty() || e.w == 0 {
-                self.centre(cv, &e.name, r.inset(gap), Face::Small, c.text);
+            let (name, act, alt) = if gifs {
+                let g = &self.gifs[n];
+                (g.title.clone(), Act::Gif(Box::new(g.clone())), Act::FavGif(Box::new(g.clone())))
             } else {
-                let (w, h) = (cw as u32, ch as u32);
-                let req = if e.film {
-                    ImgReq::film(&e.url, w, h)
-                } else {
-                    ImgReq { url: sized(&e.url, w, e.anim), w, h, animate: e.anim }
-                };
-                if !self.pic(cv, r, &req, rad) {
-                    self.centre(cv, &e.name, r.inset(gap), Face::Small, c.muted);
-                }
+                let f = &self.favs[n];
+                (f.name.clone(), Act::Fav(Box::new(f.clone())), Act::AskUnFav(f.id))
+            };
+            cv.rrect(r, rad, c.raised);
+            if audio {
+                self.centre(cv, &name, r, Face::Small, c.text);
+            } else {
+                let (w, h) = crate::images::lively(cw as u32, ch as u32);
+                let http = &self.net.http;
+                let mut sources = PreviewSource::formats(http, media, w);
+                PreviewSource::fallback(&mut sources, http, proxy, src, kind);
+                let req = PreviewReq { sources, w, h, animate: anim && self.cfg.animate };
+                self.picker_preview(cv, r, rad, req);
             }
             if self.hot(&r) && self.hot(&grid) {
                 let b = self.px(2.0);
@@ -5595,13 +5588,49 @@ impl App {
                 ] {
                     cv.fill(s, c.accent);
                 }
-                if !e.name.is_empty() && !self.grid_busy {
-                    note = format!("{note}: {}", e.name);
+                if !name.is_empty() && !self.grid_busy {
+                    note = format!("{note}: {name}");
                 }
             }
-            self.hits.push(Hit { r, act: e.act, alt: Some(e.alt) });
+            self.hits.push(Hit { r, act, alt: Some(alt) });
         }
         (cols[0].max(cols[1]), note)
+    }
+
+    fn picker_preview(&mut self, cv: &mut Canvas, r: Rect, rad: i32, req: PreviewReq) {
+        let key = req.key();
+        self.imgs.see_preview(key);
+        if !cv.visible(&r) {
+            return;
+        }
+        let c = &self.theme.colors;
+        let area = r.intersect(&cv.clip);
+        let mut fetch = false;
+        let note = if req.sources.is_empty() {
+            "Preview unavailable"
+        } else {
+            let (pic, fresh) = self.imgs.at_key(key, (req.w, req.h), area);
+            fetch = fresh;
+            match pic {
+                Pic::Still(i) => {
+                    cv.image(r, i, rad);
+                    ""
+                }
+                Pic::Anim(a) => {
+                    cv.image(r, &a.cur, rad);
+                    self.anims.push((key, area));
+                    ""
+                }
+                Pic::Loading => "Loading preview…",
+                Pic::Failed(_) => "Preview unavailable",
+            }
+        };
+        if !note.is_empty() {
+            self.centre(cv, note, r, Face::Small, c.muted);
+        }
+        if fetch && !self.net.preview(key, self.imgs.ask_preview(key, req)) {
+            self.imgs.forget(key);
+        }
     }
 
     pub(crate) fn emoji_grid(&mut self, cv: &mut Canvas, grid: Rect, q: &str, scroll: f32) -> (i32, String) {

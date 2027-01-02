@@ -2,7 +2,7 @@
 //! worker and a few image workers. All of them block, so an idle client has no
 //! timers running apart from the gateway heartbeat.
 
-use crate::images::{self, Decoded, ImgReq};
+use crate::images::{self, Decoded, ImgReq, PreviewFailures, PreviewReq};
 use crate::keep::{Keep, Kept};
 use crate::model::*;
 use crate::os::{poll, watch, Wake};
@@ -12,7 +12,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{json, value::RawValue, Value};
 use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex, Weak};
 use std::time::{Duration, Instant, SystemTime};
 use tungstenite::{protocol::WebSocketConfig, stream::MaybeTlsStream, Message as Ws, WebSocket};
 
@@ -312,6 +312,7 @@ pub enum Ev {
     Direct(Box<Channel>),
     CommandDm(Id, Box<Channel>, String),
     Image(u64, Option<Decoded>),
+    Preview(u64, Weak<PreviewReq>, Option<Decoded>),
     #[cfg(target_os = "macos")]
     MacEdit(&'static str),
     Frame(images::Ready),
@@ -425,6 +426,11 @@ const KNOW: (&str, &str) =
     ("X-Fluxer-Features", "channel_threads,polls,stage_channels,view_channel_members_permission");
 
 impl Http {
+    #[cfg(test)]
+    pub(crate) fn for_media_test(host: &str) -> Self {
+        Self { agent: agent(host), api: format!("{host}/api"), media: host.into(), ..Self::empty() }
+    }
+
     fn empty() -> Self {
         Self {
             agent: agent(""),
@@ -747,6 +753,30 @@ impl Http {
         }
     }
 
+    pub fn preview_source(&self, proxy: &str, src: &str) -> Option<String> {
+        let url = escaped(if proxy.is_empty() { src } else { proxy }.trim());
+        let url = url.split('#').next()?;
+        let url = if crate::web(url) {
+            url.to_owned()
+        } else {
+            media_location(&format!("{}/", self.media.trim_end_matches('/')), url)?
+        };
+        (crate::instance::transfer(&self.api, &url) && (!proxy.is_empty() || !self.passed("", &url).is_empty()))
+            .then_some(url)
+    }
+
+    pub fn preview_bytes(&self, url: &str, most: u64) -> Res<Vec<u8>> {
+        let end = Instant::now() + Duration::from_secs(5);
+        self.send_media(url, 3, |url| {
+            self.agent.get(url).config().timeout_global(Some(end.saturating_duration_since(Instant::now()))).build()
+        })?
+        .into_body()
+        .with_config()
+        .limit(most)
+        .read_to_vec()
+        .map_err(|e| e.to_string())
+    }
+
     pub fn media_within(&self, url: &str, most: u64) -> Res<Vec<u8>> {
         self.media(url)?.with_config().limit(most).read_to_vec().map_err(|e| e.to_string())
     }
@@ -925,7 +955,7 @@ pub struct Net {
     pub http: Arc<Http>,
     api: mpsc::Sender<Job>,
     post: mpsc::Sender<Job>,
-    img: mpsc::Sender<ImgReq>,
+    img: mpsc::Sender<ImageJob>,
     cmd: Option<(mpsc::Sender<Value>, Wake)>,
     #[cfg(target_os = "android")]
     probe: Option<Wake>,
@@ -936,6 +966,11 @@ pub struct Net {
     /// For what belongs to the window and the desktop.
     pub desktop: Tx,
     scope: Arc<()>,
+}
+
+enum ImageJob {
+    Picture(ImgReq),
+    Preview(u64, Weak<PreviewReq>),
 }
 
 /// Whether Fluxer tells what moderators watch: who comes and goes, bans and the log.
@@ -1122,21 +1157,41 @@ impl Net {
         http.expired = Some(tx.clone());
         let http = Arc::new(http);
         let (api, post) = (queue("api", &http, &tx), queue("post", &http, &tx));
-        let (img, rx) = mpsc::channel::<ImgReq>();
+        let (img, rx) = mpsc::channel::<ImageJob>();
         let rx = Arc::new(Mutex::new(rx));
+        let failed = Arc::new(PreviewFailures::default());
         for _ in 0..3 {
-            let (h, t, rx) = (http.clone(), tx.clone(), rx.clone());
+            let (h, t, rx, failed) = (http.clone(), tx.clone(), rx.clone(), failed.clone());
             let alive = self.lifetime();
             spawn("image", move || loop {
                 let next = rx.lock().unwrap().recv();
-                let Ok(req) = next else { return };
+                let Ok(job) = next else { return };
+                if matches!(&job, ImageJob::Preview(_, r) if r.strong_count() == 0) {
+                    continue;
+                }
                 #[cfg(target_os = "android")]
                 crate::os::wait_picture();
                 if alive.strong_count() == 0 {
                     return;
                 }
-                let key = req.key();
-                t(Ev::Image(key, images::fetch(&h, &req)));
+                match job {
+                    ImageJob::Picture(req) => {
+                        let d = match req.gif_preview(&h) {
+                            Some(r) => r.fetch(&h, &failed, || alive.strong_count() != 0),
+                            None => images::fetch(&h, &req),
+                        };
+                        t(Ev::Image(req.key(), d));
+                    }
+                    ImageJob::Preview(key, wanted) => {
+                        if let Some(req) = wanted.upgrade().map(|r| PreviewReq::clone(&r)) {
+                            let visible = || wanted.strong_count() != 0 && alive.strong_count() != 0;
+                            let d = req.fetch(&h, &failed, visible);
+                            if visible() {
+                                t(Ev::Preview(key, wanted, d));
+                            }
+                        }
+                    }
+                }
             });
         }
         (self.http, self.api, self.post, self.img) = (http, api, post, img);
@@ -1170,7 +1225,11 @@ impl Net {
     }
     /// Whether anybody is there to fetch it. Before the server is known nobody is.
     pub fn image(&self, r: ImgReq) -> bool {
-        self.img.send(r).is_ok()
+        self.img.send(ImageJob::Picture(r)).is_ok()
+    }
+
+    pub fn preview(&self, key: u64, r: Weak<PreviewReq>) -> bool {
+        self.img.send(ImageJob::Preview(key, r)).is_ok()
     }
 
     pub fn gateway(&self, op: u8, d: Value) {
