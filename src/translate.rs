@@ -530,12 +530,18 @@ impl App {
         self.translations.again = Some(now + wait);
     }
 
+    pub(crate) fn translation_wake(&self) -> Option<Instant> {
+        self.translations.again.filter(|_| {
+            !self.voice.hidden && self.reading_chat() && self.cfg.display.translate && self.offline.is_none()
+        })
+    }
+
     /// The wait after a refusal is over: those asked for by hand go again, and drawing asks for the rest.
-    pub fn translate_again(&mut self) {
-        self.translations.again = None;
-        if self.voice.hidden || !self.reading_chat() || !self.cfg.display.translate || self.offline.is_some() {
+    pub(crate) fn translate_again(&mut self, now: Instant) {
+        if self.translation_wake().is_none_or(|t| t > now) {
             return;
         }
+        self.translations.again = None;
         let tr = &self.translations;
         let ids: Vec<Id> = (tr.order.iter().copied())
             .filter(|id| matches!(tr.map.get(id), Some(State::Failed { why, quiet: false }) if why == REFUSED))

@@ -3964,6 +3964,31 @@ fn a_refused_translation_is_asked_for_again() {
 }
 
 #[test]
+fn a_translation_retry_waits_until_the_chat_is_in_use() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let a = &mut d.a;
+    let refused = a.translations.wait_for(995, false);
+    a.translated(Some(995), refused, Err(crate::translate::REFUSED.into()));
+    let due = std::time::Instant::now();
+    a.translations.again = Some(due);
+    for (hidden, focused, offline) in [(true, true, false), (false, false, false), (false, true, true)] {
+        a.voice.hidden = hidden;
+        a.focused = focused;
+        a.offline = offline.then(|| "Disconnected".into());
+        assert_eq!(a.translation_wake(), None);
+        a.tick();
+        assert_eq!(a.translations.again, Some(due));
+        assert!(a.translations.failed(995));
+    }
+    a.offline = None;
+    assert_eq!(a.translation_wake(), Some(due));
+    a.tick();
+    assert_eq!(a.translations.again, None);
+    assert!(a.translations.has(995) && !a.translations.failed(995));
+}
+
+#[test]
 fn what_is_hidden_is_not_offered_to_be_translated() {
     let mut d = desk();
     d.open(GENERAL, 990..1001);

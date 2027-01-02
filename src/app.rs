@@ -6533,7 +6533,7 @@ impl App {
             self.tidy_at,
             self.midnight,
             self.minute,
-            self.translations.again,
+            self.translation_wake(),
             self.pull_at,
             self.hush,
             self.notice_at,
@@ -6661,9 +6661,7 @@ impl App {
         }
         self.slow_tick();
         self.notice_tick(now);
-        if self.translations.again.is_some_and(|t| t <= now) {
-            self.translate_again();
-        }
+        self.translate_again(now);
         if self.hush.is_some_and(|t| t <= now) {
             self.hush = None;
             self.all();
