@@ -51,10 +51,7 @@ impl Item {
     }
 }
 
-fn serve(tx: &Tx, live: &AtomicBool, mut reader: UnixStream, latest: &Mutex<State>) -> Result<()> {
-    let b = Bus::open()?;
-    b.watch(c"type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.kde.StatusNotifierWatcher'")?;
-    b.watch(c"type='signal',sender='org.kde.StatusNotifierWatcher',interface='org.kde.StatusNotifierWatcher',member='StatusNotifierHostUnregistered'")?;
+fn register(b: &Bus) -> Result<()> {
     if !b.boolean(WATCHER, WATCH_PATH, c"IsStatusNotifierHostRegistered")? {
         return Err(());
     }
@@ -73,48 +70,33 @@ fn serve(tx: &Tx, live: &AtomicBool, mut reader: UnixStream, latest: &Mutex<Stat
             ITEM.as_ptr(),
         ))?;
     }
+    Ok(())
+}
+
+fn serve(tx: &Tx, live: &AtomicBool, mut reader: UnixStream, latest: &Mutex<State>) -> Result<()> {
+    let b = Bus::open()?;
+    b.watch(c"type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.kde.StatusNotifierWatcher'")?;
+    b.watch(c"type='signal',sender='org.kde.StatusNotifierWatcher',interface='org.kde.StatusNotifierWatcher',member='StatusNotifierHostRegistered'")?;
+    b.watch(c"type='signal',sender='org.kde.StatusNotifierWatcher',interface='org.kde.StatusNotifierWatcher',member='StatusNotifierHostUnregistered'")?;
+    let ready = |on| {
+        if live.swap(on, Ordering::AcqRel) != on {
+            tx(Ev::Tray(Command::Changed));
+        }
+    };
+    let mut registered = register(&b).is_ok();
+    if !registered {
+        tx(Ev::Tray(Command::Changed));
+    }
     let mut panel = None;
     let mut revision = 1u32;
     let mut state = *latest.lock().map_err(|_| ())?;
     loop {
-        while let Some(m) = b.next()? {
-            #[allow(clippy::collapsible_match)]
-            match (m.kind(), m.member()) {
-                (4, b"NameOwnerChanged" | b"StatusNotifierHostUnregistered") => return Ok(()),
-                (1, _) => {
-                    // The panel may crash independently of the watcher.
-                    // Track the connection that asks for the icon itself.
-                    if answer(&m, state, revision, tx)? && panel.is_none() {
-                        panel = Some(m.follow()?);
-                        live.store(true, Ordering::Release);
-                        tx(Ev::Tray(Command::Changed));
-                    }
-                }
-                _ => {}
-            }
-        }
-        if panel.as_ref().is_some_and(Peer::gone) {
-            return Ok(());
-        }
-        if b.wait(reader.as_raw_fd())? {
-            if reader.read(&mut [0; 256]).map_err(|_| ())? == 0 {
-                return Ok(());
-            }
-            let next = *latest.lock().map_err(|_| ())?;
-            // SAFETY: signal arguments match their signatures, including the
-            // unsigned menu revision and signed parent id.
-            unsafe {
-                if next.unread != state.unread || next.color != state.color {
-                    check((b.emit)(
-                        b.raw,
-                        ITEM.as_ptr(),
-                        c"org.kde.StatusNotifierItem".as_ptr(),
-                        c"NewIcon".as_ptr(),
-                        null(),
-                    ))?;
-                }
-                if next.call != state.call {
-                    revision = revision.wrapping_add(1);
+        let next = *latest.lock().map_err(|_| ())?;
+        if !next.menu().eq(state.menu()) {
+            revision = revision.wrapping_add(1);
+            if registered {
+                // SAFETY: the layout signal takes an unsigned revision and a signed parent id.
+                unsafe {
                     check((b.emit)(
                         b.raw,
                         MENU.as_ptr(),
@@ -126,7 +108,64 @@ fn serve(tx: &Tx, live: &AtomicBool, mut reader: UnixStream, latest: &Mutex<Stat
                     ))?;
                 }
             }
-            state = next;
+        }
+        if registered {
+            for (changed, signal) in [
+                (next.icon_changed(state), c"NewIcon"),
+                (next != state && next.tooltip() != state.tooltip(), c"NewToolTip"),
+            ] {
+                if changed {
+                    // SAFETY: these signals take no arguments.
+                    unsafe {
+                        check((b.emit)(
+                            b.raw,
+                            ITEM.as_ptr(),
+                            c"org.kde.StatusNotifierItem".as_ptr(),
+                            signal.as_ptr(),
+                            null(),
+                        ))?;
+                    }
+                }
+            }
+        }
+        state = next;
+        let mut retry = false;
+        while let Some(m) = b.next()? {
+            if panel.as_ref().is_some_and(Peer::gone) {
+                panel = None;
+                ready(false);
+            }
+            #[allow(clippy::collapsible_match)]
+            match (m.kind(), m.member()) {
+                (4, b"NameOwnerChanged" | b"StatusNotifierHostUnregistered") => {
+                    panel = None;
+                    ready(false);
+                    registered = false;
+                    retry = true;
+                }
+                (4, b"StatusNotifierHostRegistered") => retry |= !registered,
+                (1, _) => {
+                    // The panel may crash independently of the watcher.
+                    // Track the connection that asks for the icon itself.
+                    if answer(&m, state, revision, tx)? && registered && panel.is_none() {
+                        panel = Some(m.follow()?);
+                        ready(true);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if panel.as_ref().is_some_and(Peer::gone) {
+            panel = None;
+            ready(false);
+        }
+        if retry {
+            registered = register(&b).is_ok();
+            // A synchronous call can already have queued messages.
+            continue;
+        }
+        if b.wait(reader.as_raw_fd())? && reader.read(&mut [0; 256]).map_err(|_| ())? == 0 {
+            return Ok(());
         }
     }
 }
@@ -137,6 +176,7 @@ enum Value<'a> {
     Boolean(bool),
     Version,
     Icon(State),
+    Tip(State),
 }
 
 impl Message<'_> {
@@ -171,12 +211,27 @@ impl Message<'_> {
                 Value::Icon(s) => {
                     self.open(b'v', c"a(iiay)")?;
                     self.open(b'a', c"(iiay)")?;
-                    let px = super::pixels(s).ok_or(())?;
-                    let bytes: Vec<_> = px.into_iter().flat_map(u32::to_be_bytes).collect();
-                    self.open(b'r', c"iiay")?;
-                    check((b.append)(m, c"ii".as_ptr(), 32i32, 32i32))?;
-                    check((b.bytes)(m, b'y' as c_char, bytes.as_ptr().cast(), bytes.len()))?;
+                    let sizes: &[u32] = if s.call.is_some() { &[16, 22, 32, 64] } else { &[32] };
+                    for &size in sizes {
+                        let px = super::pixels(s, size).ok_or(())?;
+                        let bytes: Vec<_> = px.into_iter().flat_map(u32::to_be_bytes).collect();
+                        self.open(b'r', c"iiay")?;
+                        check((b.append)(m, c"ii".as_ptr(), size as i32, size as i32))?;
+                        check((b.bytes)(m, b'y' as c_char, bytes.as_ptr().cast(), bytes.len()))?;
+                        self.close()?;
+                    }
                     self.close()?;
+                    self.close()?;
+                }
+                Value::Tip(s) => {
+                    let tip = std::ffi::CString::new(s.tooltip()).map_err(|_| ())?;
+                    self.open(b'v', c"(sa(iiay)ss)")?;
+                    self.open(b'r', c"sa(iiay)ss")?;
+                    self.text(c"")?;
+                    self.open(b'a', c"(iiay)")?;
+                    self.close()?;
+                    self.text(&tip)?;
+                    self.text(c"")?;
                     self.close()?;
                     self.close()?;
                 }
@@ -253,6 +308,7 @@ fn answer(m: &Message<'_>, state: State, revision: u32, tx: &Tx) -> Result<bool>
                     add(c"IconName", Value::Text(c""))?;
                     icon = m.path() == ITEM.to_bytes() && (all || CStr::from_ptr(key) == c"IconPixmap");
                     add(c"IconPixmap", Value::Icon(state))?;
+                    add(c"ToolTip", Value::Tip(state))?;
                     add(c"Menu", Value::Object(MENU))?;
                     add(c"ItemIsMenu", Value::Boolean(false))?;
                 }
@@ -275,10 +331,10 @@ fn answer(m: &Message<'_>, state: State, revision: u32, tx: &Tx) -> Result<bool>
                 if (b.read)(m.0, c"is".as_ptr(), &mut id as *mut i32, &mut event as *mut S) > 0
                     && CStr::from_ptr(event) == c"clicked"
                 {
-                    state.click(id, tx);
+                    State::click(id, tx);
                 }
             }
-            (false, b"Activate" | b"SecondaryActivate") => state.click(1, tx),
+            (false, b"Activate" | b"SecondaryActivate") => State::click(1, tx),
             _ => {}
         }
         check((b.send)(b.raw, r, null_mut()))?;
@@ -305,8 +361,22 @@ fn losing_the_panel_restores_the_window() {
     let tx: Tx = Arc::new(move |e| drop(send.send(e)));
     let mut tray = super::Tray::default();
     tray.update(Some(State::default()), &tx);
-    for ready in [true, false] {
-        assert!(matches!(events.recv_timeout(Duration::from_secs(5)), Ok(Ev::Tray(Command::Changed))));
+    let next = || events.recv_timeout(Duration::from_secs(5));
+    assert!(matches!(next(), Ok(Ev::Tray(Command::Changed))));
+    assert!(tray.can_hide(true));
+    assert!(matches!(next(), Ok(Ev::Tray(Command::Mute))));
+    tray.update(
+        Some(State {
+            call: Some(super::CallAudio::default()),
+            muted: true,
+            deafened: true,
+            unread: true,
+            color: 0xffe85776,
+        }),
+        &tx,
+    );
+    for ready in [false, true, false] {
+        assert!(matches!(next(), Ok(Ev::Tray(Command::Changed))));
         assert_eq!(tray.can_hide(true), ready);
     }
 }

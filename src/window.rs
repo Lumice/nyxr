@@ -393,7 +393,9 @@ impl Win {
         let (t, count) = self.app.title();
         let voice = &self.app.voice;
         let state = self.app.cfg.tray.then(|| State {
-            call: voice.call.as_ref().map(|_| (voice.muted, voice.deaf)),
+            call: self.app.call_audio(),
+            muted: voice.muted,
+            deafened: voice.deaf,
             unread: count > 0,
             color: self.app.theme.colors.danger,
         });

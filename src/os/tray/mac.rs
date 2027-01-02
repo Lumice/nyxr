@@ -1,9 +1,10 @@
-use super::{State, Tx};
+use super::{CallSign, State, Tx};
+use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::runtime::{NSObject, NSObjectProtocol};
+use objc2::runtime::{Bool, NSObject, NSObjectProtocol};
 use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength};
-use objc2_foundation::NSString;
+use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use std::cell::Cell;
 
 define_class!(
@@ -11,14 +12,13 @@ define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
     #[name = "NyxrTray"]
-    #[ivars = (Tx, Cell<State>)]
+    #[ivars = Tx]
     struct Target;
     unsafe impl NSObjectProtocol for Target {}
     impl Target {
         #[unsafe(method(choose:))]
         fn choose(&self, item: &NSMenuItem) {
-            let (tx, state) = self.ivars();
-            state.get().click(item.tag() as i32, tx);
+            State::click(item.tag() as i32, self.ivars());
         }
     }
 );
@@ -26,16 +26,43 @@ define_class!(
 pub(super) struct Item {
     item: Retained<NSStatusItem>,
     target: Retained<Target>,
+    state: Cell<Option<State>>,
+}
+
+fn image(state: State, tip: &NSString) -> Option<Retained<NSImage>> {
+    let symbol =
+        |name| NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(name), Some(tip));
+    let moon = symbol(if state.unread { "moon.fill" } else { "moon" })?;
+    let Some(sign) = state.call_sign() else { return Some(moon) };
+    let sign = match sign {
+        CallSign::Waveform => symbol("waveform"),
+        CallSign::Muted => symbol("mic.slash.fill"),
+        CallSign::Deafened => symbol("headphones.slash").or_else(|| symbol("speaker.slash.fill")),
+    }?;
+    let gap = 3.0;
+    let moon_size = moon.size();
+    let sign_size = sign.size();
+    let height = moon_size.height.max(sign_size.height);
+    let box_size = NSSize::new(moon_size.width + gap + sign_size.width, height);
+    let draw = RcBlock::new(move |_: NSRect| {
+        moon.drawInRect(NSRect::new(NSPoint::new(0.0, (height - moon_size.height) / 2.0), moon_size));
+        sign.drawInRect(NSRect::new(NSPoint::new(moon_size.width + gap, (height - sign_size.height) / 2.0), sign_size));
+        Bool::YES
+    });
+    let image = NSImage::imageWithSize_flipped_drawingHandler(box_size, false, &draw);
+    image.setTemplate(true);
+    image.setAccessibilityDescription(Some(tip));
+    Some(image)
 }
 
 impl Item {
     pub fn new(state: State, tx: Tx) -> Option<Self> {
         let mtm = MainThreadMarker::new()?;
-        let obj = Target::alloc(mtm).set_ivars((tx, Cell::new(state)));
+        let obj = Target::alloc(mtm).set_ivars(tx);
         // SAFETY: inherited NSObject initializer.
         let target = unsafe { msg_send![super(obj), init] };
         let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
-        let tray = Self { item, target };
+        let tray = Self { item, target, state: Cell::new(None) };
         tray.item.button(mtm)?;
         tray.update(state);
         Some(tray)
@@ -47,28 +74,41 @@ impl Item {
 
     pub fn update(&self, state: State) {
         let mtm = self.target.mtm();
-        self.target.ivars().1.set(state);
-        let menu = NSMenu::new(mtm);
-        for (id, label) in state.menu() {
-            let item = NSMenuItem::new(mtm);
-            item.setTitle(&NSString::from_str(label));
-            item.setTag(id as isize);
-            // SAFETY: target lives as long as this menu and takes one menu item.
-            unsafe {
-                item.setTarget(Some(&self.target));
-                item.setAction(Some(sel!(choose:)));
+        let old = self.state.replace(Some(state));
+        if old.is_none_or(|s| !s.menu().eq(state.menu())) {
+            let menu = NSMenu::new(mtm);
+            for (id, label) in state.menu() {
+                let item = NSMenuItem::new(mtm);
+                item.setTitle(&NSString::from_str(label));
+                item.setTag(id as isize);
+                // SAFETY: target lives as long as this menu and takes one menu item.
+                unsafe {
+                    item.setTarget(Some(&self.target));
+                    item.setAction(Some(sel!(choose:)));
+                }
+                menu.addItem(&item);
             }
-            menu.addItem(&item);
+            self.item.setMenu(Some(&menu));
         }
-        self.item.setMenu(Some(&menu));
         if let Some(button) = self.item.button(mtm) {
-            let name = if state.unread { "moon.fill" } else { "moon" };
-            let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
-                &NSString::from_str(name),
-                Some(&NSString::from_str("nyxr")),
-            );
-            button.setImage(image.as_deref());
-            button.setTitle(&NSString::from_str(if image.is_none() { "nyxr" } else { "" }));
+            let tip = state.tooltip();
+            let tip_changed = old.is_none_or(|s| s.tooltip() != tip);
+            let tip = NSString::from_str(&tip);
+            if tip_changed {
+                button.setToolTip(Some(&tip));
+            }
+            if old.is_none_or(|s| s.unread != state.unread || s.call_sign() != state.call_sign()) {
+                let image = image(state, &tip);
+                button.setImage(image.as_deref());
+                let title = if image.is_none() { tip } else { NSString::from_str("") };
+                button.setTitle(&title);
+            } else if tip_changed {
+                if let Some(image) = button.image() {
+                    image.setAccessibilityDescription(Some(&tip));
+                } else {
+                    button.setTitle(&tip);
+                }
+            }
         }
     }
 }

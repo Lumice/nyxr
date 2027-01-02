@@ -37,6 +37,8 @@
   hands such as ✌🏻 no longer come apart from their skin tone.
 - The emoji picker no longer offers emoji that are too new for Fluxer and were boxes.
 - Choose and preview a layout and theme before signing in for the first time.
+- The tray icon shows when you are in a call, muted or deafened. Use its menu to set
+  mute and deafen before joining a call, even with the window hidden.
 
 ## 0.10.1
 

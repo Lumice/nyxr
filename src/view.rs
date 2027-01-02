@@ -1708,7 +1708,7 @@ impl App {
             Rect { x: right, w, ..sr }
         });
         if self.net.http.voice {
-            let (mute, deaf) = (self.voice.muted || self.voice.deaf, self.voice.deaf);
+            let (mute, deaf) = (self.voice.self_muted(), self.voice.deaf);
             let mut tools = Vec::new();
             if self.my_part().is_none_or(|p| p == crate::stage::Part::Speaks) {
                 tools.push((if mute { Sign::Unmute } else { Sign::Mute }, Act::Mute, mute));

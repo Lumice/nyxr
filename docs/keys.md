@@ -55,7 +55,8 @@ In an open picture or video:
 Camera controls are on the call bar and in its menu. Esc leaves full-window video.
 In a [separate video window](calls.md#on-a-second-monitor), **F** and **F11** switch
 full screen on or off. **Esc** leaves full screen. The shortcuts to mute yourself,
-deafen and quit also work there.
+deafen and quit also work there. The tray menu can mute or deafen you before
+you join a call, even with the window hidden.
 
 Streamer mode has no key until you give it one. Neither has
 reporting a problem.
