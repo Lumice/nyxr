@@ -3964,6 +3964,35 @@ fn a_refused_translation_is_asked_for_again() {
 }
 
 #[test]
+fn a_quiet_failure_can_retry_and_has_no_translation_to_hide() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let a = &mut d.a;
+    a.cfg.translate_channels.insert(GENERAL);
+    let m = a.logs.get_mut(&GENERAL).unwrap().msgs.iter_mut().find(|m| m.id == 995).unwrap();
+    m.content = "ich komme heute später".into();
+    let m = m.clone();
+    let first = a.translations.wait_for(m.id, true);
+    a.translated(Some(m.id), first, Err("The translation queue is busy. Try again.".into()));
+    assert!(a.translations.failed(m.id));
+    let due = a.translation_wake().unwrap();
+    let now = std::time::Instant::now();
+    assert!(due > now);
+    a.translate_quietly(&m, now);
+    assert!(a.translations.failed(m.id));
+    assert!(matches!(a.translate_here_item(&m), Some((_, Act::Translate(995)))));
+    a.translate_again(due);
+    a.translate_quietly(&m, due);
+    assert!(!a.translations.failed(m.id));
+    a.translate(m.id);
+    assert!(matches!(a.translate_here_item(&m), Some((label, Act::Untranslate(995))) if label == "Cancel translation"));
+
+    let next = a.translations.wait_for(m.id, true);
+    a.translated(Some(m.id), next, Ok(("already English".into(), "en".into())));
+    assert!(a.translate_here_item(&m).is_none());
+}
+
+#[test]
 fn a_translation_retry_waits_until_the_chat_is_in_use() {
     let mut d = desk();
     d.open(GENERAL, 990..1001);

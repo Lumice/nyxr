@@ -2667,8 +2667,9 @@ impl App {
             top_seen = i == 0;
         }
         self.translate_shown(shown.iter().map(|&i| log.msgs[i].id).collect());
+        let now = Instant::now();
         for i in shown {
-            self.translate_quietly(&log.msgs[i]);
+            self.translate_quietly(&log.msgs[i], now);
         }
         if log.loaded && !log.loading {
             self.remember_reading(reading);
