@@ -1287,7 +1287,7 @@ mod background_tests {
 
     #[test]
     fn background_switches_show_the_wait_and_can_be_used_after_an_error() {
-        let cfg = Config { tray: true, ..Default::default() };
+        let cfg = Config { tray: true, ..Config::from_table(Default::default()) };
         let mut a = App::new(crate::net::Net::opening(std::sync::Arc::new(|_| {})), cfg, 1.0);
         let switches = |a: &App| {
             let (_, _, lines) = a.listing(Page::Desktop, "");

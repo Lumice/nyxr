@@ -664,7 +664,7 @@ mod tests {
         let expected = take_places(&mut cfg.table());
         assert_eq!(cfg.last, 20);
         assert_eq!(cfg.volumes.get(&5), Some(&85));
-        assert_eq!(expected.len(), 16);
+        assert_eq!(expected.len(), 17);
         // Block the temporary file first for the private copy and then for
         // the shared settings. Neither failure should commit the switch.
         for path in [places(&root, HOME), global.clone()] {
