@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=nyxr
+Comment=Unofficial native client for Fluxer
+Exec=nyxr %u
+MimeType=x-scheme-handler/fluxer;
+Icon=io.github.lumice.nyxr
+Categories=Network;Chat;
+StartupWMClass=io.github.lumice.nyxr

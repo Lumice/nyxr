@@ -97,6 +97,8 @@ fn launcher(mut count: u32, rx: std::sync::mpsc::Receiver<u32>) {
     type Bus = *mut c_void;
     type Text = *const c_char;
     type Emit = unsafe extern "C" fn(Bus, Text, Text, Text, Text, ...) -> i32;
+    let entry =
+        if super::flatpak() { c"application://io.github.lumice.nyxr.desktop" } else { c"application://nyxr.desktop" };
     let Ok(lib) = super::library(&["libsystemd.so.0"], "libsystemd") else { return };
     // SAFETY: signatures from sd-bus.h. One thread owns the connection
     // and closes it before releasing the library.
@@ -117,7 +119,7 @@ fn launcher(mut count: u32, rx: std::sync::mpsc::Receiver<u32>) {
                     c"com.canonical.Unity.LauncherEntry".as_ptr(),
                     c"Update".as_ptr(),
                     c"sa{sv}".as_ptr(),
-                    c"application://nyxr.desktop".as_ptr(),
+                    entry.as_ptr(),
                     2u32,
                     c"count".as_ptr(),
                     c"x".as_ptr(),

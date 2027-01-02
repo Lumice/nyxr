@@ -1,5 +1,6 @@
 //! Linux: small programs that every desktop has.
 
+use super::flatpak;
 use super::unix::{detach, dlopen, mpv_from, xdg};
 use crate::calls::Device;
 use crate::net::{Clip, Ev, Tx};
@@ -62,9 +63,16 @@ pub fn open_url(u: &str) {
 /// Starts a program in a scope of its own where systemd runs the session. A browser that a
 /// link opened would otherwise belong to nyxr, and system monitors would add up both.
 pub(super) fn apart(c: Command) -> Command {
-    let running = std::env::var_os("XDG_RUNTIME_DIR").is_some_and(|d| Path::new(&d).join("systemd/private").exists());
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    if !running || !std::env::split_paths(&path).any(|d| d.join("systemd-run").is_file()) {
+    scope(c, flatpak(), || {
+        let running =
+            std::env::var_os("XDG_RUNTIME_DIR").is_some_and(|d| Path::new(&d).join("systemd/private").exists());
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        running && std::env::split_paths(&path).any(|d| d.join("systemd-run").is_file())
+    })
+}
+
+fn scope(c: Command, sandboxed: bool, systemd: impl FnOnce() -> bool) -> Command {
+    if sandboxed || !systemd() {
         return c;
     }
     let mut own = Command::new("systemd-run");
@@ -322,7 +330,7 @@ pub fn quiet() -> bool {
 }
 
 pub fn notify(title: &str, body: &str, n: Notice, click: bool, _: bool) -> Option<Ev> {
-    if n.can_reply && click {
+    if n.can_reply && click && !flatpak() {
         if let Ok(action) = super::inline::show(title, body, n) {
             return action;
         }
@@ -360,7 +368,8 @@ pub fn complain(msg: &str) {
 
 /// What only this system knows about a window.
 pub fn dress(a: winit::window::WindowAttributes) -> winit::window::WindowAttributes {
-    winit::platform::wayland::WindowAttributesExtWayland::with_name(a, "nyxr", "nyxr")
+    let id = if flatpak() { "io.github.lumice.nyxr" } else { "nyxr" };
+    winit::platform::wayland::WindowAttributesExtWayland::with_name(a, id, "nyxr")
 }
 /// Brings the window to the front.
 pub fn raise(w: &winit::window::Window) {
@@ -419,6 +428,33 @@ pub fn devices() -> Vec<Device> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flatpak_opens_links_without_a_systemd_scope() {
+        let link = "https://example.org";
+        let opener = || {
+            let mut c = Command::new("xdg-open");
+            c.arg(link);
+            c
+        };
+        let sandboxed = scope(opener(), true, || panic!("Flatpak must skip the systemd probe"));
+        assert_eq!(sandboxed.get_program(), "xdg-open");
+        assert!(sandboxed.get_args().eq([link]));
+        assert_eq!(scope(opener(), false, || false).get_program(), "xdg-open");
+
+        let native = scope(opener(), false, || true);
+        assert_eq!(native.get_program(), "systemd-run");
+        assert!(native.get_args().eq([
+            "--user",
+            "--scope",
+            "--quiet",
+            "--collect",
+            "--description=Opened by nyxr",
+            "--",
+            "xdg-open",
+            link
+        ]));
+    }
 
     #[test]
     fn what_opens_a_link_gets_it_unchanged() {

@@ -1,0 +1,43 @@
+# Flatpak
+
+The Flatpak workflow builds an x86-64 bundle on demand and on pushes to
+`test/flatpak*` branches. Download and unpack the workflow artifact, then install
+the bundle. Flatpak gets the Freedesktop runtime from Flathub.
+
+    flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+    flatpak install --user --bundle ./nyxr-x86_64.flatpak
+    flatpak run io.github.lumice.nyxr
+
+Install a newer bundle to update this copy. Settings, themes and sessions live
+in `~/.var/app/io.github.lumice.nyxr/config/nyxr`, with a separate cache.
+
+## Permissions
+
+- Network for Fluxer, attachments, and calls.
+- Wayland and fallback X11 for the window and clipboard. Shared IPC lets X11
+  draw through its shared-memory extension.
+- PulseAudio for the microphone and speakers, including on PipeWire desktops.
+- Access to `org.kde.StatusNotifierWatcher` for the tray on desktops that support it.
+
+File dialogs, web links, notification banners and screen capture use desktop
+portals. Choose a file in the dialog if dropping or pasting its path from a
+file manager fails. Host mpv is outside the sandbox, so the external video
+action opens the link in your browser. The video formats and fonts available
+depend on the runtime and desktop. The notification portal omits inline
+replies. Camera capture, screen sharing with sound from other apps, and login
+startup are unavailable in this build.
+
+The exported desktop entry offers nyxr as a handler for `fluxer:` links.
+Opening a link a second time uses the running Flatpak window, with a separate
+instance from any native install.
+
+## Build inputs
+
+From the repository root, prepare the sources from a clean checkout.
+
+    git archive --prefix=nyxr/ -o flatpak/nyxr-source.tar.gz HEAD
+    python3 flatpak/cargo-sources.py > flatpak/cargo-sources.json
+
+The source archive includes the local str0m patch. The generated list takes
+registry versions and checksums from Cargo.lock. Flatpak Builder fetches the
+archives before the build, then Cargo builds offline with the lockfile.

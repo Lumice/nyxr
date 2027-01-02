@@ -468,7 +468,7 @@ impl App {
             #[cfg(any(windows, target_os = "macos"))]
             let sound = self.headless || crate::os::can_share_sound();
             #[cfg(not(any(windows, target_os = "macos")))]
-            let sound = self.headless || cfg!(target_os = "linux");
+            let sound = self.headless || (cfg!(target_os = "linux") && !crate::os::flatpak());
             items.push(crate::admin::gap());
             items.push(("Screen only".into(), Act::StartShare(false, c.chan, c.no)));
             if sound {
