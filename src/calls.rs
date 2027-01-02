@@ -96,6 +96,8 @@ pub struct InCall {
     quality_label: String,
     pub screen_sound: bool,
     camera: Option<u64>,
+    #[cfg(target_os = "linux")]
+    camera_request: Option<(u64, crate::os::Wake)>,
     pub preview: Option<Arc<voice::Screen>>,
     video: bool,
     /// Fluxer has seen the current publication. Earlier off updates can arrive late.
@@ -154,6 +156,10 @@ impl InCall {
     }
 
     fn stop_camera(&mut self) {
+        #[cfg(target_os = "linux")]
+        {
+            self.camera_request = None;
+        }
         if self.camera.take().is_some() {
             if let Some(call) = &self.sound {
                 call.camera(None)
@@ -162,8 +168,16 @@ impl InCall {
         self.preview = None;
         self.video = false;
     }
+    fn using_camera(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        if self.camera_request.is_some() {
+            return true;
+        }
+        self.camera.is_some()
+    }
+
     pub fn camera_item(&self) -> (String, Act) {
-        if self.camera.is_some() {
+        if self.using_camera() {
             ("Turn off camera".into(), Act::CameraOff)
         } else {
             ("Turn on camera".into(), Act::Camera)
@@ -387,6 +401,10 @@ impl App {
         if !self.headless && !crate::os::camera_allowed() {
             return;
         }
+        #[cfg(target_os = "linux")]
+        if !self.headless && crate::os::flatpak() {
+            return self.ask_for_cameras(false);
+        }
         let list = if self.headless {
             vec![("test".into(), "Built-in camera".into()), ("test2".into(), "USB camera".into())]
         } else {
@@ -426,6 +444,10 @@ impl App {
         if users.len() > 25 || !stage && count > 25 {
             return self.say("Fluxer limits calls with cameras to 25 people.");
         }
+        #[cfg(target_os = "linux")]
+        if crate::os::flatpak() && device == crate::os::PORTAL_CAMERA {
+            return self.ask_for_cameras(true);
+        }
         self.voice.count += 1;
         let id = self.voice.count;
         let preview = voice::Screen::local(self.d.me.id);
@@ -440,8 +462,62 @@ impl App {
         }
         self.all();
     }
+    #[cfg(target_os = "linux")]
+    fn ask_for_cameras(&mut self, allow: bool) {
+        let Some(c) = self.voice.call.as_mut().filter(|c| !c.using_camera()) else { return };
+        let Ok((keep, end)) = crate::os::Wake::pair() else { return self.say("Couldn't look for cameras.") };
+        use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let (no, request) = (c.no, NEXT.fetch_add(1, Relaxed));
+        let tx = self.net.desktop.clone();
+        if !crate::net::spawn("camera portal", move || {
+            let got = if allow { crate::os::discover_cameras(&end) } else { crate::os::cameras() };
+            if !end.drain() {
+                tx(crate::net::Ev::CameraChoices { no, request, allow, got });
+            }
+        }) {
+            return self.say("Couldn't look for cameras.");
+        }
+        c.camera_request = Some((request, keep));
+        self.all();
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn camera_choices(
+        &mut self,
+        no: u64,
+        request: u64,
+        allow: bool,
+        got: Result<Vec<(String, String)>, String>,
+    ) {
+        let Some(c) = self
+            .voice
+            .call
+            .as_mut()
+            .filter(|c| c.no == no && c.camera_request.as_ref().is_some_and(|(pending, _)| *pending == request))
+        else {
+            return;
+        };
+        c.camera_request = None;
+        let chan = c.chan;
+        let live = c.live;
+        self.all();
+        if !live || self.offline.is_some() || !self.may_share() {
+            return;
+        }
+        let items = match got {
+            Err(why) => return self.say(why),
+            Ok(list) if list.is_empty() => return,
+            Ok(list) if allow && list.len() == 1 => {
+                return self.start_camera(chan, no, list.into_iter().next().unwrap().0)
+            }
+            Ok(list) => list.into_iter().map(|(id, name)| (name, Act::UseCamera(chan, no, id))).collect(),
+        };
+        self.over(crate::app::Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
+    }
+
     pub fn stop_camera(&mut self) {
-        if let Some(c) = self.voice.call.as_mut().filter(|c| c.camera.is_some()) {
+        if let Some(c) = self.voice.call.as_mut().filter(|c| c.using_camera()) {
             let sent = c.video;
             c.stop_camera();
             self.check_watch();
@@ -583,6 +659,8 @@ impl App {
                     quality_label: String::new(),
                     screen_sound: false,
                     camera: None,
+                    #[cfg(target_os = "linux")]
+                    camera_request: None,
                     preview: None,
                     video: false,
                     camera_seen: false,
@@ -1083,7 +1161,7 @@ impl App {
                 self.all();
             }
         }
-        if self.voice.call.as_ref().is_some_and(|c| c.camera.is_some()) && !self.may_share() {
+        if self.voice.call.as_ref().is_some_and(InCall::using_camera) && !self.may_share() {
             self.stop_camera();
             self.say("You can no longer use a camera here.");
         }
@@ -1600,7 +1678,7 @@ impl App {
         if self.has_cameras() {
             acts.push((Sign::Cameras, Act::Cameras, false));
         }
-        if c.camera.is_some() {
+        if c.using_camera() {
             acts.push((Sign::CameraOff, Act::CameraOff, true));
         } else if (!self.touch.on || live) && self.may_share() {
             acts.push((Sign::Camera, Act::Camera, false));

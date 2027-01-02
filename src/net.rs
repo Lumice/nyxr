@@ -333,6 +333,15 @@ pub enum Ev {
     ReplyNotice(crate::notify::Notice, String),
     Launch(String),
     Tray(crate::os::tray::Command),
+    #[cfg(target_os = "linux")]
+    CameraChoices {
+        no: u64,
+        request: u64,
+        allow: bool,
+        got: Res<Vec<(String, String)>>,
+    },
+    #[cfg(target_os = "linux")]
+    Background(Res<crate::os::startup::Background>),
     Poll(crate::polls::News),
 }
 

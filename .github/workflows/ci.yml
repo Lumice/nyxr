@@ -31,6 +31,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fonts-noto-core fonts-ibm-plex python3-pil libopus0 dbus-daemon python3-dbus python3-gi
       - run: cargo test --locked
       - run: cargo test --locked --bin nyxr -- --ignored losing_the_panel_restores_the_window
+      - run: cargo test --locked --bin nyxr -- --ignored flatpak_portal_answers
       - run: python3 tools/licences.py x86_64-unknown-linux-gnu > /dev/null
       - run: cargo build --locked
       - run: mkdir shots && /usr/bin/python3 tests/tour.py --out shots
