@@ -20,6 +20,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 softbuffer = { version = "0.4", default-features = false, features = ["wayland", "wayland-dlopen", "x11", "x11-dlopen"] }
 str0m = { version = "0.26", default-features = false }
+tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
 toml = "1"
 unicode-script = "0.5"
 swash = { version = "0.2", default-features = false, features = ["scale"] }
