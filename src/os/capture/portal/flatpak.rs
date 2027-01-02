@@ -9,7 +9,7 @@ const DBUS_PATH: &CStr = c"/org/freedesktop/DBus";
 const CAMERA_DENIED: &str = "Camera access was denied. Allow nyxr to use the camera in your system settings.";
 const BACKGROUND_FAILED: &str = "Couldn't change login or background settings through the desktop portal.";
 
-pub(crate) struct Background {
+pub struct Background {
     pub autostart: bool,
     pub allowed: bool,
     pub notice: Option<&'static str>,

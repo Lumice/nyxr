@@ -126,7 +126,7 @@ impl PreviewReq {
                 }
             }
         }
-        if let Some(d) = first_still.as_ref().and_then(&load) {
+        if let Some(d) = first_still.as_ref().and_then(load) {
             return Some(d);
         }
         for s in &self.sources {
