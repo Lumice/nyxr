@@ -135,7 +135,10 @@ pub fn poll(fds: &mut [Watched], timeout: Duration) {
 
 // ---- the desktop ----
 
-pub(super) fn detach(mut c: Command) {
+pub(super) fn detach(c: Command) {
+    #[cfg(target_os = "linux")]
+    let c = super::linux::apart(c);
+    let mut c = c;
     c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     if let Ok(mut child) = c.spawn() {
         spawn("wait", move || {

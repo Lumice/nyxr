@@ -7,7 +7,7 @@ use crate::notify::Notice;
 use crate::text::EMOJI_FONT;
 use std::ffi::c_void;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 
@@ -58,6 +58,21 @@ pub fn open_url(u: &str) {
     let mut c = Command::new("xdg-open");
     c.arg(u);
     detach(c);
+}
+
+/// Starts a program in a scope of its own where systemd runs the session. A browser that a
+/// link opened would otherwise belong to nyxr, and system monitors would add up both.
+pub(super) fn apart(c: Command) -> Command {
+    let running = std::env::var_os("XDG_RUNTIME_DIR").is_some_and(|d| Path::new(&d).join("systemd/private").exists());
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    if !running || !std::env::split_paths(&path).any(|d| d.join("systemd-run").is_file()) {
+        return c;
+    }
+    let mut own = Command::new("systemd-run");
+    // The description goes to the system's log, which otherwise gets the whole link.
+    own.args(["--user", "--scope", "--quiet", "--collect", "--description=Opened by nyxr", "--"]);
+    own.arg(c.get_program()).args(c.get_args());
+    own
 }
 
 /// Plays a video in mpv. False when there is no mpv.
@@ -462,6 +477,19 @@ mod tests {
         assert!(!blank(&font(&[bitmaps(), colr(1, 0)]), 0));
         assert!(!blank(&font(&[bitmaps()]), 0));
         assert!(!blank(b"no font", 0));
+    }
+
+    #[test]
+    fn what_opens_a_link_gets_it_unchanged() {
+        let mut c = Command::new("xdg-open");
+        c.arg("https://example.org/?a=$HOME&b=%20x");
+        let own = apart(c);
+        let args: Vec<_> = own.get_args().map(|a| a.to_str().unwrap()).collect();
+        assert_eq!(args.last(), Some(&"https://example.org/?a=$HOME&b=%20x"));
+        if own.get_program() == "systemd-run" {
+            assert_eq!(args[args.len() - 3..args.len() - 1], ["--", "xdg-open"]);
+            assert!(args[..args.len() - 3].iter().all(|a| a.starts_with("--") && !a.contains("example")));
+        }
     }
 
     #[test]

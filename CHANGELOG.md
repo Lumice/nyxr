@@ -24,6 +24,8 @@
     phone sideways keeps the send button and makes room for the lists beside the chat.
   - Find a conversation or choose where to share from a list that fills the screen.
   - The phone's text size, light and dark bars, and an icon for themed home screens.
+- On Linux, a browser that a link in nyxr starts no longer counts as part of nyxr in system
+  monitors, which made it look as if nyxr used gigabytes of memory.
 
 ## 0.10.1
 
