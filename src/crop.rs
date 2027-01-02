@@ -530,12 +530,22 @@ impl App {
             cv.corners(preview, radius(preview), c.raised | 0xff00_0000);
             cv.outline(preview, radius(preview), self.px(1.0).max(1), c.border);
             cv.clip = old;
-            let rotate = width(self.tw("Rotate", Face::Ui)).min(controls.w / 2 - gap);
-            let rotate = Rect::new(controls.x, controls.y, rotate, row);
-            let slider = Rect::new(rotate.right() + gap, controls.y, preview.x - rotate.right() - 2 * gap, row);
+            // Rotate sits with the other buttons, or before the zoom where they fill the row.
+            let rotate = width(self.tw("Rotate", Face::Ui));
+            let below = area.w - cancel - save - 2 * gap >= rotate;
+            let rotate = rotate.min(controls.w / 2 - gap);
+            let rotate = Rect::new(area.x, if below { y } else { controls.y }, rotate, row);
+            let left = if below { controls.x } else { rotate.right() + gap };
+            let free = preview.x - gap - left;
+            let name = self.tw("Zoom", Face::Ui);
+            let name = if free - name - gap >= minimum { name + gap } else { 0 };
+            let slider = Rect::new(left + name, controls.y, free - name, row);
             if e.ready() {
                 self.on(r, Act::Crop(Do::Move));
                 self.button(cv, rotate, "Rotate", Act::Crop(Do::Rotate), false);
+                if name > 0 {
+                    self.centre(cv, "Zoom", Rect::new(left, controls.y, name - gap, row), Face::Ui, c.muted);
+                }
                 if !slider.empty() {
                     let bar = self.px(4.0).max(1);
                     e.slider = Rect::new(slider.x + gap / 2, mid(slider).1 - bar / 2, (slider.w - gap).max(1), bar);
