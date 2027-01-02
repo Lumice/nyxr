@@ -185,6 +185,7 @@ pub enum Act {
     CopyText(String),
     /// Translates a message, or hides its translation.
     Translate(Id),
+    TranslateBrowser(Id),
     Untranslate(Id),
     /// Translates what is on screen in a channel, new messages too, or stops.
     TranslateChannel(Id),
@@ -4107,8 +4108,12 @@ impl App {
                     }
                 }
                 let mut log = std::mem::take(log);
-                if channel == self.chan {
-                    for m in &v {
+                if channel == self.chan && !matches!(at, At::Before(_)) {
+                    // A fresh page can replace edited messages or leave them out altogether.
+                    for m in &log.msgs {
+                        if matches!(at, At::After(id) if m.id <= id) {
+                            continue;
+                        }
                         if self.translations.has(m.id) {
                             self.lay.forget(m.id);
                         }
@@ -4709,6 +4714,7 @@ impl App {
             }
             Act::CopyText(t) => self.copy(&t),
             Act::Translate(id) => self.translate(id),
+            Act::TranslateBrowser(id) => self.translate_browser(id),
             Act::Untranslate(id) => self.untranslate(id),
             Act::TranslateChannel(chan) => self.translate_channel(chan),
             Act::StartTranslating(chan) => self.start_translating(chan),

@@ -351,7 +351,11 @@ impl Config {
     pub fn arrive(&mut self, first: bool) {
         match self.accounts.read_places(&self.instance) {
             Ok(Some(t)) => self.settle(t),
-            Ok(None) if first => {}
+            Ok(None) if first => {
+                // A channel choice needs a known owner, even on a first sign-in.
+                self.translate_channels.clear();
+                self.translate_to = "en".into();
+            }
             Ok(None) => self.settle(Default::default()),
             Err(_) => {
                 self.settings_unreadable = true;

@@ -90,9 +90,15 @@ impl App {
 
     /// Opens a page that translates a message, as Fluxer does.
     fn translate_item(&self, m: &Message) -> Option<Item> {
-        let words = self.translatable(m)?;
-        let text = words.query.replace(|c: char| ('\u{e000}'..='\u{f8ff}').contains(&c), " ");
-        Some(("Open in Google Translate".into(), Act::Url(translator(&text))))
+        self.translatable(m)?;
+        Some(("Open in Google Translate".into(), Act::TranslateBrowser(m.id)))
+    }
+
+    pub(crate) fn translate_browser(&self, id: Id) {
+        let Some(m) = self.logs.get(&self.chan).and_then(|l| l.msgs.iter().find(|m| m.id == id)) else { return };
+        if let Some(words) = self.translatable(m) {
+            crate::open_url(&translator(&words.for_browser()));
+        }
     }
 
     /// Whether the reactions of others can be taken away.

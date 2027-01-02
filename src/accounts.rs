@@ -583,6 +583,7 @@ impl App {
         self.stop_sharing();
         self.give_up();
         self.upload_finish();
+        self.stop_translating();
         self.net.disconnected();
         self.park();
         if from.is_none() && !self.headless {

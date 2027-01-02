@@ -3863,6 +3863,11 @@ fn only_the_open_channel_is_translated() {
     d.paint();
     assert!(!d.a.translations.has(993));
     d.a.video_hidden(false);
+    d.a.log().old = Some(993);
+    d.paint();
+    assert!(!d.a.translations.has(993), "a parked log is still catching up");
+    d.a.log().old = None;
+    d.a.all();
     d.paint();
     assert!(d.a.translations.has(993));
 }

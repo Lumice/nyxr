@@ -28,6 +28,9 @@ impl SendTr {
 impl App {
     /// The menu of languages to write in, from right-clicking the button.
     pub fn draft_language_menu(&mut self) {
+        if !self.cfg.display.translate {
+            return;
+        }
         let now = self.sendtr.chosen.get(&self.chan).cloned();
         let mark = |on: bool, s: &str| if on { format!("✓ {s}") } else { s.to_string() };
         let mut items = vec![(mark(now.is_none(), "Auto: use a known language"), Act::DraftLang(None))];
@@ -42,6 +45,10 @@ impl App {
 
     /// Picks the language for this channel, or goes back to working it out, and translates.
     pub fn set_draft_language(&mut self, lang: Option<String>) {
+        if !self.cfg.display.translate {
+            return;
+        }
+        self.sendtr.cancel();
         self.popup = None;
         match lang {
             Some(l) => drop(self.sendtr.chosen.insert(self.chan, l)),

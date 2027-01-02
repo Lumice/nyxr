@@ -2661,6 +2661,13 @@ impl App {
         let mut top_seen = log.msgs.is_empty();
         let mut reading = None;
         let mut bar = None;
+        // A parked chat must first catch up with edits, deletions and blocks.
+        let translate = self.auto_translated(chan)
+            && log.old.is_none()
+            && self.offline.is_none()
+            && !self.voice.hidden
+            && self.reading_chat()
+            && self.popup.is_none();
         let mut shown = Vec::new();
         self.bar = self.bar.filter(|b| b.1 == before && log.msgs.iter().any(|m| m.id == b.0));
         for i in (0..log.msgs.len()).rev() {
@@ -2677,13 +2684,11 @@ impl App {
             }
             if y < area.bottom() && y + h > self.area_msgs.y {
                 self.layout(&log, i, area.w);
-                let folded = self
-                    .lay
-                    .lays
-                    .get(&log.msgs[i].id)
-                    .is_some_and(|(_, lay, _)| lay.parts.iter().any(|p| matches!(p.act, Some(Act::ShowMore(_)))));
-                if !folded {
-                    shown.push(i);
+                if translate {
+                    let lay = &self.lay.lays[&log.msgs[i].id].1;
+                    if !lay.parts.iter().any(|p| matches!(p.act, Some(Act::ShowMore(_)))) {
+                        shown.push(i);
+                    }
                 }
                 let r = Rect::new(area.x, y, area.w, h);
                 if self.message_view(cv, &log.msgs[i], r, &t) {
@@ -2699,12 +2704,6 @@ impl App {
             }
             top_seen = i == 0;
         }
-        // A translated channel translates only what is on screen, while the window is.
-        let shown = if self.auto_translated(chan) && !self.voice.hidden && self.reading_chat() && self.popup.is_none() {
-            shown
-        } else {
-            Vec::new()
-        };
         self.translate_shown(shown.iter().map(|&i| log.msgs[i].id).collect());
         for i in shown {
             self.translate_quietly(&log.msgs[i]);
@@ -4257,7 +4256,9 @@ impl App {
             stickers: m.stickers.clone(),
         };
         y = self.body(out, &own, m.id, first, y, w - (first - x), guild, tail, Some((m.channel_id, m.id)));
-        y = self.translation_parts(out, m.id, first, y, w - (first - x), guild);
+        if m.channel_id == self.chan && !m.source_deleted() {
+            y = self.translation_parts(out, m.id, first, y, w - (first - x), guild);
+        }
         y = self.poll_parts(out, m, x, y, w);
         for code in self.invite_codes(m) {
             let r = Rect::new(x, y + self.px(2.0), w.min(self.px(420.0)), self.invite_height());

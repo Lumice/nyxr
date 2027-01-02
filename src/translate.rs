@@ -384,6 +384,9 @@ impl App {
 
     /// Queues a message to be translated quietly, unless it already is or reads as it should.
     pub(crate) fn translate_quietly(&mut self, m: &Message) {
+        if m.channel_id != self.chan || !self.auto_translated(self.chan) {
+            return;
+        }
         let tr = &self.translations;
         if tr.held().is_some() {
             self.try_again_later();
@@ -444,6 +447,9 @@ impl App {
 
     /// The languages to read in, from right-clicking a button.
     pub fn translate_menu(&mut self) {
+        if !self.cfg.display.translate {
+            return;
+        }
         let now = self.cfg.translate_to.clone();
         let items: Vec<(String, Act)> = LANGS
             .iter()
@@ -457,6 +463,9 @@ impl App {
     }
 
     pub fn translate_to(&mut self, lang: String) {
+        if !self.cfg.display.translate {
+            return;
+        }
         self.popup = None;
         self.leave_translations();
         self.cfg.translate_to = lang;
@@ -524,7 +533,7 @@ impl App {
     /// The wait after a refusal is over: those asked for by hand go again, and drawing asks for the rest.
     pub fn translate_again(&mut self) {
         self.translations.again = None;
-        if self.voice.hidden || !self.reading_chat() || !self.cfg.display.translate {
+        if self.voice.hidden || !self.reading_chat() || !self.cfg.display.translate || self.offline.is_some() {
             return;
         }
         let tr = &self.translations;
@@ -578,7 +587,9 @@ impl App {
 fn fetch(text: &str, to: &str) -> Result<(String, String), String> {
     let host = "https://translate.googleapis.com".to_string();
     let host = TOUR.get().map_or(host, |port| format!("http://127.0.0.1:{port}"));
-    let agent = ureq::Agent::config_builder()
+    let config = ureq::Agent::config_builder();
+    let config = if TOUR.get().is_some() { config.proxy(None) } else { config };
+    let agent = config
         .max_redirects(0)
         .user_agent("Mozilla/5.0")
         .https_only(host.starts_with("https:"))
@@ -615,7 +626,7 @@ fn fetch(text: &str, to: &str) -> Result<(String, String), String> {
 fn parse(body: &str) -> Option<(String, String)> {
     let v: serde_json::Value = serde_json::from_str(body).ok()?;
     let parts = v.get(0)?.as_array()?;
-    let text: String = parts.iter().filter_map(|p| p.get(0)?.as_str()).collect();
+    let text: String = parts.iter().map(|p| p.get(0)?.as_str()).collect::<Option<_>>()?;
     let from = v.get(2).and_then(|f| f.as_str()).unwrap_or("auto").to_string();
     let valid = from.len() <= 12 && !from.is_empty() && from.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
     (valid && !text.trim().is_empty() && text.len() <= 32 * 1024).then_some((text, from))
@@ -677,6 +688,12 @@ mod tests {
     fn reads_a_translation_in_pieces() {
         let body = r#"[[["Hello, ","Hola, ",null,null,10],["how are you?","¿cómo estás?",null,null,10]],null,"es",null,null,null,1,[],[["es"],null,[1],["es"]]]"#;
         assert_eq!(parse(body), Some(("Hello, how are you?".into(), "es".into())));
+    }
+
+    #[test]
+    fn a_broken_answer_cannot_replace_a_whole_draft() {
+        assert!(parse(r#"[[["first"],[null],["last"]],null,"fr"]"#).is_none());
+        assert!(parse(r#"[[["hello"]],null,"en&other"]"#).is_none());
     }
 
     #[test]

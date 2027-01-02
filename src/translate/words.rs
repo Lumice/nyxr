@@ -40,6 +40,10 @@ impl Words {
         Some(())
     }
 
+    pub fn for_browser(&self) -> String {
+        self.query.replace(|c: char| (FIRST..=LAST).contains(&(c as u32)), " ")
+    }
+
     pub fn restore(self, reply: &str) -> Option<(String, Vec<Chip>)> {
         let mut text = String::new();
         let mut picked = Vec::new();
@@ -59,8 +63,10 @@ impl Words {
     pub fn message(a: &App, m: &Message) -> Option<Self> {
         let mut words = Self::default();
         let shown = a.revealed.contains(&m.id);
+        let mut left = super::LIMIT;
         // Each forward is drawn separately. Markup cannot run into the next one.
         for src in std::iter::once(&m.content).chain(m.message_snapshots.iter().map(|s| &s.content)) {
+            left = left.checked_sub(src.chars().count())?;
             for b in text::parse_with(&a.cfg.display, &a.veil(src)) {
                 if !words.query.is_empty() {
                     words.query.push('\n');
