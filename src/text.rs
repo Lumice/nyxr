@@ -717,7 +717,8 @@ static EMOJI: &[u8] = include_bytes!("../assets/twemoji.ttf");
 /// Puts our emoji in the place of those of the system, also where a letter font has none
 /// and the library looks for another font by its name.
 fn own_emoji(db: &mut fontdb::Database) {
-    const OTHERS: [&str; 9] = [
+    const OTHERS: [&str; 10] = [
+        EMOJI_FONT,
         "Noto Color Emoji",
         "Segoe UI Emoji",
         "Apple Color Emoji",
@@ -2010,6 +2011,18 @@ mod font_tests {
         );
         let coloured = buf.iter().filter(|p| (*p >> 16 & 255).abs_diff(*p & 255) > 40).count();
         assert!(coloured > 50, "{coloured} pixels");
+    }
+
+    #[test]
+    fn the_emoji_font_stays_in_the_program_even_if_installed_too() {
+        let mut db = fontdb::Database::new();
+        db.load_font_source(fontdb::Source::Binary(std::sync::Arc::new(EMOJI)));
+        own_emoji(&mut db);
+        assert_eq!(db.faces().count(), 1);
+        let id = db.faces().next().unwrap().id;
+        let mut fs = Fonts::system("en", &db, None, &[]);
+        let font = fs.get_font(id, Weight::NORMAL).unwrap();
+        assert!(std::ptr::eq(font.data(), EMOJI));
     }
 
     #[test]
