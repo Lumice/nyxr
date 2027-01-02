@@ -4110,6 +4110,17 @@ fn the_translator_only_gets_words() {
 }
 
 #[test]
+fn a_draft_keeps_typed_emoji_names() {
+    let mut d = desk();
+    let original = "hola :smile: :wave::skin-tone-4: :not_an_emoji:";
+    d.a.set_editor(original);
+    let words = crate::translate::Words::draft(&d.a).unwrap();
+    assert_eq!(words.query, "hola \u{e000} \u{e001} :not_an_emoji:");
+    let reply = words.query.replace("hola", "hello");
+    assert_eq!(words.restore(&reply).unwrap().0, original.replace("hola", "hello"));
+}
+
+#[test]
 fn a_translation_cannot_drop_or_duplicate_part_of_a_draft() {
     let mut d = desk();
     d.open(GENERAL, 990..1001);

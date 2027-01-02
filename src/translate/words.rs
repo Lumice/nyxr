@@ -130,6 +130,8 @@ impl Words {
                 rest[n..].find(&rest[..n]).map_or(rest.len(), |i| i + 2 * n)
             } else if rest.starts_with('<') {
                 text::angle(&a.cfg.display, rest).map_or(0, |t| t.0)
+            } else if rest.starts_with(':') {
+                text::shortcode(rest).map_or(0, |(_, n)| n)
             } else if rest.starts_with(['@', '#'])
                 || ["https://", "http://", "fluxer:/"].iter().any(|s| rest.starts_with(s))
             {
