@@ -1037,6 +1037,9 @@ pub struct Config {
     pub quality: crate::voice::Quality,
     /// Whether a key has to be held to be heard, and which.
     pub push: bool,
+    /// How the microphone and the speakers were left.
+    pub muted: bool,
+    pub deaf: bool,
     pub talk_key: String,
     /// Sounds about calls and about messages, and how loud both are, in percent.
     pub call_sounds: bool,
@@ -1127,7 +1130,7 @@ impl Config {
             app_badge: on("app_badge"),
             background: on("background_accounts"),
             account_tabs: on("account_tabs"),
-            tray: t.get("tray").and_then(|v| v.as_bool()).unwrap_or(false),
+            tray: t.get("tray").and_then(|v| v.as_bool()).unwrap_or(!cfg!(target_os = "android")),
             close_to_tray: t.get("close_to_tray").and_then(|v| v.as_bool()).unwrap_or(false),
             autostart: t.get("autostart").and_then(|v| v.as_bool()).unwrap_or(false),
             start_hidden: t.get("start_hidden").and_then(|v| v.as_bool()).unwrap_or(false),
@@ -1150,6 +1153,8 @@ impl Config {
             output: loud("call_volume"),
             lift: t.get("lift_quiet_voices").and_then(|v| v.as_bool()).unwrap_or(false),
             push: t.get("push_to_talk").and_then(|v| v.as_bool()).unwrap_or(false),
+            muted: t.get("muted").and_then(|v| v.as_bool()).unwrap_or(false),
+            deaf: t.get("deafened").and_then(|v| v.as_bool()).unwrap_or(false),
             talk_key: s("talk_key").unwrap_or_else(|| "ControlRight".into()),
             call_sounds: on("call_sounds"),
             fluxer_sounds: t.get("fluxer_sounds").and_then(|v| v.as_bool()).unwrap_or(false),
@@ -1301,6 +1306,8 @@ impl Config {
         t.insert("call_volume".into(), i64::from(self.output).into());
         t.insert("lift_quiet_voices".into(), self.lift.into());
         t.insert("push_to_talk".into(), self.push.into());
+        t.insert("muted".into(), self.muted.into());
+        t.insert("deafened".into(), self.deaf.into());
         t.insert("talk_key".into(), self.talk_key.clone().into());
         t.insert("call_sounds".into(), self.call_sounds.into());
         t.insert("fluxer_sounds".into(), self.fluxer_sounds.into());
@@ -1667,6 +1674,7 @@ impl App {
         let mut fonts = Fonts::new();
         let zoom = cfg.size(Sz::Zoom);
         let ed = Editor::new(Buffer::new(&mut fonts.fs, Metrics::new(14.0, 20.0)));
+        let voice = crate::calls::Voices::left(&cfg);
         let mut a = App {
             net,
             polls: Default::default(),
@@ -1705,7 +1713,7 @@ impl App {
             save_to: None,
             large: None,
             pending: Vec::new(),
-            voice: Default::default(),
+            voice,
             film: None,
             player: None,
             listening: Default::default(),

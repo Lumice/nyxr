@@ -549,7 +549,10 @@ impl ApplicationHandler<Ev> for Win {
                 if self.wait_tray.is_some() {
                     self.show(el);
                 }
-                self.app.say("No tray is available. Closing the window will quit nyxr.");
+                // The icon is there by itself, so its absence only matters to who counts on it.
+                if self.app.cfg.close_to_tray || self.app.popup.is_some() {
+                    self.app.say("No tray is available. Closing the window will quit nyxr.");
+                }
             }
             _ => {}
         }

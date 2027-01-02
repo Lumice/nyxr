@@ -229,6 +229,13 @@ pub struct Voices {
     count: u64,
 }
 
+impl Voices {
+    /// Starts with mute and deafen as they were left.
+    pub fn left(cfg: &crate::app::Config) -> Voices {
+        Voices { muted: cfg.muted, deaf: cfg.deaf, ..Default::default() }
+    }
+}
+
 /// What a row about a voice channel stands for: the channel or someone in it.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Seat {
@@ -689,6 +696,9 @@ impl App {
             (false, true) => (v.deaf, v.muted) = (false, false),
             (false, false) => v.muted = !v.muted,
         }
+        // Before the system has a say: a microphone it withholds isn't a choice to keep.
+        (self.cfg.muted, self.cfg.deaf) = (v.muted, v.deaf);
+        self.cfg.save();
         if !v.deaf && !v.muted && v.call.as_ref().is_some_and(|c| !crate::os::microphone(c.no)) {
             v.muted = true;
         }
@@ -1781,6 +1791,23 @@ mod tests {
             assert!(offers(|act| matches!(act, Act::Camera)));
             assert!(offers(|act| matches!(act, Act::ShareScreen)));
         }
+    }
+
+    #[test]
+    fn mute_and_deafen_are_kept_for_the_next_start() {
+        let (mut a, _sent) = sharing();
+        let next = |a: &App| {
+            let (net, _, _) = crate::net::fake("http://127.0.0.1:1".into());
+            let b = App::new(net, crate::app::Config::from_table(a.cfg.table()), 1.);
+            (b.voice.muted, b.voice.deaf)
+        };
+        assert_eq!(next(&a), (false, false));
+        a.hush_self(false);
+        assert_eq!(next(&a), (true, false));
+        a.hush_self(true);
+        assert_eq!(next(&a), (true, true));
+        a.hush_self(false);
+        assert_eq!(next(&a), (false, false));
     }
 
     #[test]

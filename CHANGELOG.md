@@ -26,6 +26,9 @@
   - The phone's text size, light and dark bars, and an icon for themed home screens.
 - On Linux, a browser that a link in nyxr starts no longer counts as part of nyxr in system
   monitors, which made it look as if nyxr used gigabytes of memory.
+- The tray icon is on from the start. If you have used nyxr before, turn it on in Settings,
+  Desktop.
+- Mute and deafen stay as you left them after you close nyxr.
 
 ## 0.10.1
 

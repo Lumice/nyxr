@@ -135,10 +135,10 @@ What is different from Linux:
 
 ## Starting and closing
 
-**Settings → Desktop** can start nyxr when you log in and keep it in the tray when you
-close the window. Both are off at first. On Linux your desktop has to offer a tray.
-Without one, the window stays in reach. If you move nyxr, start it once by hand so that
-starting at login finds it again.
+nyxr shows an icon in the tray. **Settings → Desktop** can hide it, start nyxr when you
+log in and keep it in the tray when you close the window. The last two are off at first.
+On Linux your desktop has to offer a tray. Without one, the window stays in reach. If you
+move nyxr, start it once by hand so that starting at login finds it again.
 
 ## Updates
 

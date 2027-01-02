@@ -6,7 +6,6 @@ key ctrl+,
 press Settings(Desktop)
 wait 250
 shot desktop-wired.png
-press Flip(Tray)
 press Flip(CloseToTray)
 press Flip(Autostart)
 press Flip(StartHidden)
