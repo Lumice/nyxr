@@ -117,6 +117,7 @@ pub use {
 };
 
 /// Lets fonts that the system brings along stand in for those the themes name.
+#[cfg(not(target_os = "linux"))]
 fn replace(db: &mut cosmic_text::fontdb::Database, list: &[(&str, &[&str])]) {
     for (name, others) in list {
         let has = |f: &cosmic_text::fontdb::FaceInfo, n: &str| f.families.iter().any(|x| x.0 == n);

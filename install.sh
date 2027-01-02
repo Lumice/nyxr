@@ -39,6 +39,7 @@ if [ "$(uname -s)" = Darwin ]; then
     done
     cp LICENSE "$app/Contents/Resources/LICENSE"
     [ ! -f assets/voice.LICENSE ] || cp assets/voice.LICENSE "$app/Contents/Resources/voice.LICENSE"
+    [ ! -f assets/twemoji.LICENSE ] || cp assets/twemoji.LICENSE "$app/Contents/Resources/twemoji.LICENSE"
     [ ! -f assets/fluxer-sounds/LICENSE.txt ] || cp assets/fluxer-sounds/LICENSE.txt "$app/Contents/Resources/fluxer-sounds.LICENSE"
 
     if command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then

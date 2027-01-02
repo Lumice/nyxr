@@ -2161,7 +2161,7 @@ impl App {
                     });
                 }
             }
-            for e in emojis::iter() {
+            for e in emojis::iter().filter(|e| text::has_picture(e)) {
                 if let Some(s) =
                     e.shortcodes().filter(|s| s.contains(&word)).min_by_key(|s| crate::mention::rank(s, &word))
                 {

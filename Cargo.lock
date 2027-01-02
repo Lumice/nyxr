@@ -1632,6 +1632,7 @@ dependencies = [
  "serde_json",
  "softbuffer",
  "str0m",
+ "swash",
  "tiny-skia",
  "toml",
  "tungstenite",

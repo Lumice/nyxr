@@ -536,6 +536,11 @@ pub fn emoji_names() -> impl Iterator<Item = (&'static str, &'static str)> {
     NAMES.lines().filter_map(|l| l.split_once(' '))
 }
 
+/// Whether our font has it. What came after Unicode 17 isn't in Fluxer either, and would be a box.
+pub fn has_picture(e: &emojis::Emoji) -> bool {
+    e.unicode_version() <= emojis::UnicodeVersion::new(17, 0)
+}
+
 /// Fluxer's main name of an emoji, without the colons.
 pub fn emoji_name(e: &str) -> Option<&'static str> {
     let known = emojis::get(e)?;
@@ -567,12 +572,15 @@ pub(crate) fn shortcode(s: &str) -> Option<(&'static str, usize)> {
     Some(toned.map_or((e, n), |t| (t.as_str(), n + 13)))
 }
 
-fn emojiish(c: char, next: Option<char>) -> bool {
+fn emojiish(c: char, next: Option<char>, after: Option<char>) -> bool {
     let v = c as u32;
     match v {
         0x1F000..=0x1FAFF | 0xE0020..=0xE007F | 0x200D | 0xFE0F | 0x20E3 => true,
-        0x00..=0x2FF => matches!(next, Some('\u{fe0f}' | '\u{20e3}')),
-        0x2000..=0x32FF => next == Some('\u{fe0f}') || is_pictograph(c),
+        // Digits, # and * only as a whole key.
+        0x00..=0x7F => next == Some('\u{20e3}') || next == Some('\u{fe0f}') && after == Some('\u{20e3}'),
+        0x80..=0x2FF => next == Some('\u{fe0f}'),
+        // A skin tone makes an emoji of a hand that is a letter by itself.
+        0x2000..=0x32FF => matches!(next, Some('\u{fe0f}' | '\u{1f3fb}'..='\u{1f3ff}')) || is_pictograph(c),
         _ => false,
     }
 }
@@ -590,9 +598,10 @@ fn is_pictograph(c: char) -> bool {
 pub fn split_emoji(s: &str) -> Vec<(&str, bool)> {
     let mut out = Vec::new();
     let (mut start, mut cur) = (0, false);
-    let mut it = s.char_indices().peekable();
+    let mut it = s.char_indices();
     while let Some((i, c)) = it.next() {
-        let e = emojiish(c, it.peek().map(|n| n.1));
+        let mut rest = it.clone().map(|n| n.1);
+        let e = emojiish(c, rest.next(), rest.next());
         if e != cur {
             if i > start {
                 out.push((&s[start..i], cur));
@@ -604,6 +613,12 @@ pub fn split_emoji(s: &str) -> Vec<(&str, bool)> {
         out.push((&s[start..], cur));
     }
     out
+}
+
+/// How emoji look in text that looks like this. Our font is neither bold nor italic. Asked
+/// for bold ones, the library prefers bold letters that have some in black and white.
+fn emoji_look(a: Attrs) -> Attrs {
+    a.family(Family::Name(EMOJI_FONT)).weight(Weight::NORMAL).style(Style::Normal)
 }
 
 /// Shows the emoji in what is being written in colour. Text typed after one would go on in
@@ -642,7 +657,7 @@ pub fn dress(ed: &mut Editor<'static>, marks: &[Dress]) {
             }
             let base = line.attrs_list().defaults();
             let mut attrs = AttrsList::new(&base);
-            let color = base.clone().family(Family::Name(EMOJI_FONT));
+            let color = emoji_look(base.clone());
             let mut at = 0;
             for (part, emoji) in parts {
                 if emoji {
@@ -657,7 +672,7 @@ pub fn dress(ed: &mut Editor<'static>, marks: &[Dress]) {
                     Mark::Colour(c) => {
                         for (part, emoji) in split_emoji(text) {
                             let a = own.clone().color(ct(c));
-                            let a = if emoji { a.family(Family::Name(EMOJI_FONT)) } else { a };
+                            let a = if emoji { emoji_look(a) } else { a };
                             attrs.add_span(at..at + part.len(), &a);
                             at += part.len();
                         }
@@ -695,7 +710,37 @@ pub fn line(s: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
-pub const EMOJI_FONT: &str = "Noto Color Emoji";
+/// The emoji that Fluxer shows too, on every system. tools/emoji_font.py makes the file.
+pub const EMOJI_FONT: &str = "nyxr Twemoji";
+static EMOJI: &[u8] = include_bytes!("../assets/twemoji.ttf");
+
+/// Puts our emoji in the place of those of the system, also where a letter font has none
+/// and the library looks for another font by its name.
+fn own_emoji(db: &mut fontdb::Database) {
+    const OTHERS: [&str; 9] = [
+        "Noto Color Emoji",
+        "Segoe UI Emoji",
+        "Apple Color Emoji",
+        "Twemoji",
+        "Twitter Color Emoji",
+        "Twemoji Mozilla",
+        "Blobmoji",
+        "JoyPixels",
+        "OpenMoji Color",
+    ];
+    let theirs = db.faces().filter(|f| f.families.iter().any(|x| OTHERS.contains(&x.0.as_str())));
+    for id in theirs.map(|f| f.id).collect::<Vec<_>>() {
+        db.remove_face(id);
+    }
+    // It stays in the program file, which the system reads only where it is needed.
+    for id in db.load_font_source(fontdb::Source::Binary(std::sync::Arc::new(EMOJI))) {
+        let Some(mut face) = db.face(id).cloned() else { continue };
+        let names = PlatformFallback.common_fallback().iter().filter(|n| OTHERS.contains(n));
+        face.families.extend(names.map(|n| (n.to_string(), fontdb::Language::English_UnitedStates)));
+        db.remove_face(id);
+        db.push_face_info(face);
+    }
+}
 
 pub struct TextBlock {
     pub buf: Buffer,
@@ -913,6 +958,7 @@ impl Fonts {
     pub fn new() -> Fonts {
         let (locale, mut pristine) = FontSystem::new().into_locale_and_db();
         crate::os::stand_ins(&mut pristine);
+        own_emoji(&mut pristine);
         Fonts {
             fs: Self::system(&locale, &pristine, None, &[]),
             pristine,
@@ -1204,7 +1250,7 @@ impl Fonts {
             for (t, emoji) in split_emoji(&shown) {
                 let mut a = a.clone();
                 if emoji && r.st & CODE == 0 {
-                    a = a.family(Family::Name(EMOJI_FONT));
+                    a = emoji_look(a);
                     if look.uni != 1.0 {
                         let s = look.size * look.uni;
                         a = a.metrics(Metrics::new(s, look.line.max((s * 1.25).round())));
@@ -1281,9 +1327,7 @@ impl Fonts {
         buf.set_ellipsize(if middle { Ellipsize::Middle(line_limit) } else { Ellipsize::End(line_limit) });
         buf.set_size(Some(max_w.max(1) as f32), None);
         let one = self.known(&line(s)).into_owned();
-        let parts = split_emoji(&one)
-            .into_iter()
-            .map(|(t, e)| (t, if e { a.clone().family(Family::Name(EMOJI_FONT)) } else { a.clone() }));
+        let parts = split_emoji(&one).into_iter().map(|(t, e)| (t, if e { emoji_look(a.clone()) } else { a.clone() }));
         // The next label starts at x + the measured width, in either writing direction.
         buf.set_rich_text(parts, &a, Shaping::Advanced, Some(cosmic_text::Align::Left));
         self.finish(buf)
@@ -1419,6 +1463,10 @@ fn glyph(
     let (gw, gh) = (im.placement.width as i32, im.placement.height as i32);
     match im.content {
         SwashContent::Mask => cv.mask(gx, gy, gw, gh, &im.data, c),
+        // Emoji made of layers come with their colours multiplied already, pictures don't.
+        SwashContent::Color if matches!(im.source, swash::scale::Source::ColorOutline(_)) => {
+            cv.layers(gx, gy, gw, gh, &im.data)
+        }
         SwashContent::Color => cv.rgba(gx, gy, gw, gh, &im.data),
         SwashContent::SubpixelMask => {}
     }
@@ -1953,12 +2001,6 @@ mod font_tests {
     #[test]
     fn an_emoji_is_drawn_in_colour() {
         let mut f = Fonts::new();
-        if !f.fs.db().faces().any(|x| x.families.iter().any(|(n, _)| n == EMOJI_FONT)) {
-            if cfg!(windows) {
-                panic!("Windows always has one");
-            }
-            return;
-        }
         let clip = Rect::new(0, 0, 60, 60);
         let mut buf = vec![0xff00_0000; 60 * 60];
         f.text(
@@ -1976,6 +2018,71 @@ mod font_tests {
         );
         let coloured = buf.iter().filter(|p| (*p >> 16 & 255).abs_diff(*p & 255) > 40).count();
         assert!(coloured > 50, "{coloured} pixels");
+    }
+
+    #[test]
+    fn every_emoji_is_one_picture_of_our_own_font() {
+        let mut f = Fonts::new();
+        let ours = f.fs.db().faces().find(|x| x.families[0].0 == EMOJI_FONT).expect("it is in the program").id;
+        let all =
+            emojis::iter().filter(|e| has_picture(e)).flat_map(|e| e.skin_tones().map_or(vec![e], Iterator::collect));
+        let mut bad = vec![];
+        // Bold ones too: letter fonts in that weight often have some in black and white.
+        for (e, bold) in all.flat_map(|e| [(e, false), (e, true)]) {
+            let t = f.shape_label(e.as_str(), "Noto Sans", 20.0, bold, 4000, false);
+            let glyphs: Vec<_> = t.buf.layout_runs().flat_map(|r| r.glyphs.iter()).filter(|g| g.w > 0.0).collect();
+            if glyphs.len() != 1 || glyphs[0].font_id != ours || glyphs[0].glyph_id == 0 {
+                bad.push(format!("{} {}", e.as_str(), e.name()));
+            }
+        }
+        assert!(bad.is_empty(), "{} are not: {bad:?}", bad.len());
+    }
+
+    #[test]
+    fn emoji_in_bold_and_italic_text_look_like_the_others() {
+        let mut f = Fonts::new();
+        let mut key = |st| {
+            let c = Color::default();
+            let look = Look {
+                family: "Noto Sans",
+                code: "Noto Sans",
+                size: 14.0,
+                line: 20.0,
+                color: c,
+                link: c,
+                mention: c,
+                code_color: c,
+                emoji: 20.0,
+                uni: 1.0,
+                tint: [c; 4],
+            };
+            let t = f.layout(&[Run { text: "😂".into(), st, span: None }], &look, 300, &|_| Default::default());
+            let run = t.buf.layout_runs().next().unwrap();
+            run.glyphs[0].physical((0.0, 0.0), 1.0).cache_key
+        };
+        let plain = key(0);
+        assert_eq!([BOLD, ITALIC, BOLD | ITALIC].map(key), [plain; 3]);
+    }
+
+    #[test]
+    fn a_digit_is_only_an_emoji_as_a_whole_key() {
+        assert_eq!(split_emoji("1\u{fe0f}\u{20e3}2\u{20e3}"), [("1\u{fe0f}\u{20e3}2\u{20e3}", true)]);
+        // An empty picture would stand for a digit without its key.
+        let stray = split_emoji("Step 1\u{fe0f} of #\u{fe0f}");
+        assert!(stray.iter().all(|(t, e)| !e || *t == "\u{fe0f}"), "{stray:?}");
+        assert_eq!(split_emoji("©\u{fe0f}"), [("©\u{fe0f}", true)]);
+    }
+
+    #[test]
+    fn the_edge_of_an_emoji_is_not_dark_on_white() {
+        let mut f = Fonts::new();
+        let mut buf = vec![0xffff_ffff; 60 * 60];
+        let mut cv = Canvas { buf: &mut buf, w: 60, clip: Rect::new(0, 0, 60, 60) };
+        // It is yellow all over, so nothing may be darker than that in red.
+        f.text(&mut cv, "⭐", 4, 30, 0, 50, "Noto Sans", 32.0, false, 0, false);
+        let darkest = buf.iter().map(|p| *p >> 16 & 255).min().unwrap();
+        assert!(buf.iter().any(|p| *p & 255 < 90), "it is there");
+        assert!(darkest > 240, "{darkest}");
     }
 
     #[test]

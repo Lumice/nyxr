@@ -26,6 +26,11 @@
   - The phone's text size, light and dark bars, and an icon for themed home screens.
 - On Linux, a browser that a link in nyxr starts no longer counts as part of nyxr in system
   monitors, which made it look as if nyxr used gigabytes of memory.
+- Emoji look the same as in Fluxer on Linux, Windows, macOS and Android. They are part of
+  the program now (Twemoji, 1.6 MB), so the emoji font of your system no longer matters.
+- Emoji in bold text, such as headings, are no longer black and white with some fonts, and
+  hands such as ✌🏻 no longer come apart from their skin tone.
+- The emoji picker no longer offers emoji that are too new for Fluxer and were boxes.
 
 ## 0.10.1
 
