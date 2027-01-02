@@ -5,7 +5,7 @@
 //! The translation replaces the draft, and undo brings the original back.
 use crate::app::{Act, App, Popup};
 use crate::model::Id;
-use crate::translate::{english, language, same_language, LANGS};
+use crate::translate::{english, language, same_language, Words, LANGS};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -57,7 +57,7 @@ impl App {
         let log = self.logs.get(&self.chan)?;
         let known = |m: &crate::model::Message| {
             let text = self.translatable(m)?;
-            self.translations.detected(m.id).map(str::to_owned).or_else(|| english(&text).then(|| "en".into()))
+            self.translations.detected(m.id).map(str::to_owned).or_else(|| english(&text.query).then(|| "en".into()))
         };
         if let Some(reply) = self.reply {
             return log.msgs.iter().find(|m| m.id == reply.id()).and_then(known);
@@ -87,11 +87,14 @@ impl App {
         if self.ed_text.chars().count() > crate::translate::LIMIT {
             return self.say("This draft is too long to translate.");
         }
+        let Some(words) = Words::draft(self) else {
+            return self.say("There's no text to translate.");
+        };
         let ticket = Arc::new(());
         let reply = Arc::downgrade(&ticket);
         self.sendtr.pending = Some((ticket, self.chan, self.ed_text.clone(), to.clone()));
         self.say("Translating what you wrote…");
-        self.queue_translation(None, reply, self.ed_text.clone(), to, false);
+        self.queue_translation(None, reply, words.query, to, false);
     }
 
     #[cfg(test)]
@@ -109,11 +112,12 @@ impl App {
                 self.say(format!("What you wrote is already in {}.", language(&to)));
             }
             Ok((text, _)) => {
+                let Some((text, chips)) = Words::draft(self).and_then(|w| w.restore(&text)) else {
+                    return self.say("The translation lost part of the draft. Kept the original.");
+                };
                 self.checkpoint();
-                let chips = self.picked.clone();
+                self.picked = chips;
                 self.replace_editor(&text);
-                self.keep_chips(chips);
-                self.edited();
                 self.say(format!("Translated to {}. Check it, then send. Undo brings yours back.", language(&to)));
             }
             // Nothing tries a draft again by itself.

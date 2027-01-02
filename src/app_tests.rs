@@ -3955,7 +3955,7 @@ fn a_mention_survives_the_translation_of_a_draft() {
     d.a.ed.insert_string("hello", None);
     d.a.edited();
     d.a.set_draft_language(Some("es".into()));
-    d.on(Ev::Translated(None, d.a.draft_ticket(), Ok(("hola @Mira".into(), "en".into()))));
+    d.on(Ev::Translated(None, d.a.draft_ticket(), Ok(("hola \u{e000}".into(), "en".into()))));
     let chip = d.a.picked.first().unwrap();
     assert_eq!((chip.at, &chip.means), (5, &crate::compose::Means::User(MIRA)));
 }
@@ -4011,4 +4011,40 @@ fn a_translation_stops_when_its_message_is_hidden_or_left() {
     assert_eq!(last.strong_count(), 0);
     assert_eq!(draft.strong_count(), 0);
     assert!(!d.a.translations.has(995));
+}
+
+#[test]
+fn the_translator_only_gets_words() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let mut m = msg(995, GENERAL, MIRA);
+    m.content = "hola <@3322> <:leaf:4242> ||secret <@11>|| `password` https://example.org/key 😀".into();
+    let words = d.a.translatable(&m).unwrap();
+    assert_eq!(words.query.split_whitespace().filter(|s| s.is_ascii()).collect::<Vec<_>>(), ["hola"]);
+    let reply = words.query.replace("hola", "hello");
+    let (shown, _) = words.restore(&reply).unwrap();
+    assert!(shown.contains("hello <@3322> <:leaf:4242>"));
+    assert!(shown.contains("`password`") && shown.ends_with('😀'));
+    assert!(!shown.contains("secret"));
+    m.content = "||secret|| <@123> <:leaf:567> https://example.org/key".into();
+    assert!(d.a.translatable(&m).is_none());
+    m.content = "é".repeat(crate::translate::LIMIT + 1);
+    assert!(d.a.translatable(&m).is_none());
+}
+
+#[test]
+fn a_translation_cannot_drop_or_duplicate_part_of_a_draft() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let original = "héllo ||secret|| `code` <@123> 😀";
+    d.a.set_editor(original);
+    let words = crate::translate::Words::draft(&d.a).unwrap();
+    assert!(!words.query.contains("secret") && !words.query.contains("code") && !words.query.contains("123"));
+    let reply = words.query.replace("héllo", "こんにちは");
+    assert_eq!(words.restore(&reply).unwrap().0, original.replace("héllo", "こんにちは"));
+    for bad in ["missing", "extra \u{e000}\u{e000}"] {
+        d.a.set_draft_language(Some("es".into()));
+        d.on(Ev::Translated(None, d.a.draft_ticket(), Ok((bad.into(), "en".into()))));
+        assert_eq!(d.a.ed_text, original);
+    }
 }

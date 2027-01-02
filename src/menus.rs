@@ -90,16 +90,9 @@ impl App {
 
     /// Opens a page that translates a message, as Fluxer does.
     fn translate_item(&self, m: &Message) -> Option<Item> {
-        let hidden = m.webhook_id == 0 && self.d.blocked(m.author.id) && !self.revealed.contains(&m.id);
-        if !self.cfg.display.translate || crate::system::is(m.kind) || hidden {
-            return None;
-        }
-        // What is hidden stays so: only what can be read here is sent.
-        let words = self.text_items(m).into_iter().find_map(|(s, a)| match a {
-            Act::CopyText(t) if s == "Copy text" => Some(t),
-            _ => None,
-        })?;
-        Some(("Open in Google Translate".into(), Act::Url(translator(&words))))
+        let words = self.translatable(m)?;
+        let text = words.query.replace(|c: char| ('\u{e000}'..='\u{f8ff}').contains(&c), " ");
+        Some(("Open in Google Translate".into(), Act::Url(translator(&text))))
     }
 
     /// Whether the reactions of others can be taken away.

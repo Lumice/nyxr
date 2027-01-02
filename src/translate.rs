@@ -9,6 +9,8 @@
 //! Google Translate without anything about the account. Nothing is sent before
 //! someone asks for it, and what is hidden here stays so.
 mod plain;
+mod words;
+pub(crate) use words::Words;
 
 use crate::app::{Act, App, Popup};
 use crate::canvas::Rect;
@@ -20,7 +22,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{mpsc, Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-/// Long messages are cut here, which is well within what the service takes.
+/// Never send a partial message or replace a draft with part of it.
 pub(crate) const LIMIT: usize = 4500;
 /// How many translations are kept before the oldest are dropped.
 const KEEP: usize = 600;
@@ -287,7 +289,7 @@ impl App {
     }
 
     /// What a message says, as it reads here, or None if there is nothing to translate.
-    pub(crate) fn translatable(&self, m: &Message) -> Option<String> {
+    pub(crate) fn translatable(&self, m: &Message) -> Option<Words> {
         let hidden = m.webhook_id == 0 && self.d.blocked(m.author.id) && !self.revealed.contains(&m.id);
         if m.channel_id != self.chan
             || !self.cfg.display.translate
@@ -297,20 +299,7 @@ impl App {
         {
             return None;
         }
-        let guild = self.guild_of(m.channel_id);
-        let source = std::iter::once(m.content.as_str())
-            .chain(m.message_snapshots.iter().map(|s| s.content.as_str()))
-            .filter(|s| !s.trim().is_empty())
-            .collect::<Vec<_>>()
-            .join("\n");
-        if source.is_empty() {
-            return None;
-        }
-        let text = crate::text::readable(&self.cfg.display, &self.veil(&source), self.revealed.contains(&m.id), &|s| {
-            self.d.mention(s, guild).0
-        });
-        // Only links, mentions or emoji: nothing to read in another language.
-        text.chars().any(char::is_alphabetic).then_some(text)
+        Words::message(self, m).filter(|w| w.query.chars().count() <= LIMIT)
     }
 
     /// Offers to translate what a message says, or to hide its translation.
@@ -355,7 +344,7 @@ impl App {
         let Some(text) = self.translatable(&m) else {
             return self.say("There's no text to translate.");
         };
-        self.ask_translation(id, text, false);
+        self.ask_translation(id, text.query, false);
         self.all();
     }
 
@@ -378,7 +367,6 @@ impl App {
             // Unit tests supply answers directly. Tours use the local server.
             return;
         }
-        let text = text.chars().take(LIMIT).collect();
         let job = Job { id, ticket, text, to, quiet: quiet.then(Instant::now) };
         if let Err(e) = self.translations.queue(&self.net.tx).try_send(job) {
             let job = match e {
@@ -405,14 +393,14 @@ impl App {
             return;
         }
         let to_english = same_language(&self.cfg.translate_to, "en");
-        let Some(text) = self.translatable(m).filter(|t| !to_english || !english(t)) else {
+        let Some(text) = self.translatable(m).filter(|t| !to_english || !english(&t.query)) else {
             if self.translations.nothing.len() >= KEEP {
                 self.translations.nothing.clear();
             }
             self.translations.nothing.insert(m.id);
             return;
         };
-        self.ask_translation(m.id, text, true);
+        self.ask_translation(m.id, text.query, true);
     }
 
     pub fn untranslate(&mut self, id: Id) {
@@ -477,10 +465,13 @@ impl App {
         if !ticket.ptr_eq(&Arc::downgrade(current)) || quiet && !self.auto_translated(self.chan) {
             return;
         }
-        if self.find_message(id).and_then(|m| self.translatable(&m)).is_none() {
+        let Some(words) = self.find_message(id).and_then(|m| self.translatable(&m)) else {
             self.translations.forget(id);
             return;
-        }
+        };
+        let got = got.and_then(|(text, from)| {
+            words.restore(&text).map(|(s, _)| (s, from)).ok_or_else(|| "Some parts of the message were lost.".into())
+        });
         let state = match got {
             Ok((text, from)) => {
                 self.translations.said = false;
@@ -533,7 +524,7 @@ impl App {
             .collect();
         for id in ids {
             let Some(text) = self.find_message(id).and_then(|m| self.translatable(&m)) else { continue };
-            self.ask_translation(id, text, false);
+            self.ask_translation(id, text.query, false);
         }
         self.all();
     }
