@@ -211,8 +211,9 @@ impl Message<'_> {
                 Value::Icon(s) => {
                     self.open(b'v', c"a(iiay)")?;
                     self.open(b'a', c"(iiay)")?;
-                    let sizes: &[u32] = if s.call.is_some() { &[16, 22, 32, 64] } else { &[32] };
-                    for &size in sizes {
+                    // Panels make one that fits smaller or larger, which blurs it.
+                    let sizes = [16, 18, 20, 22, 24, 32, 48, 64];
+                    for size in sizes {
                         let px = super::pixels(s, size).ok_or(())?;
                         let bytes: Vec<_> = px.into_iter().flat_map(u32::to_be_bytes).collect();
                         self.open(b'r', c"iiay")?;

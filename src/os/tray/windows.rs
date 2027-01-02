@@ -106,12 +106,17 @@ impl Context {
             // SAFETY: the shell copies the data during the call.
             return unsafe { Shell_NotifyIconW(operation, &n) != 0 };
         }
-        let Some(pixels) = super::pixels(state, 32) else { return false };
+        // The size it is shown at, or Windows makes it smaller and blurs it.
+        // SAFETY: takes a number and gives one.
+        let size = unsafe { GetSystemMetrics(SM_CXSMICON) }.clamp(16, 64);
+        let Some(pixels) = super::pixels(state, size as u32) else { return false };
+        // Rows of the mask end on a whole word.
+        let mask = vec![0; (size as usize).div_ceil(16) * 2 * size as usize];
         n.uFlags |= NIF_ICON;
         // SAFETY: one 32-bit pixel per point and a 1-bit mask. The shell
         // copies the icon, so the original can go after the call.
         unsafe {
-            n.hIcon = CreateIcon(null_mut(), 32, 32, 1, 32, [0; 128].as_ptr(), pixels.as_ptr().cast());
+            n.hIcon = CreateIcon(null_mut(), size, size, 1, 32, mask.as_ptr(), pixels.as_ptr().cast());
             if n.hIcon.is_null() {
                 return false;
             }
