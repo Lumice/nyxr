@@ -409,7 +409,58 @@ impl App {
         });
     }
 
+    #[cfg(target_os = "linux")]
+    fn ask_background(&mut self, flip: Flip, autostart: bool) {
+        if self.background_request.is_some() {
+            return;
+        }
+        let tx = self.net.desktop.clone();
+        if !crate::net::spawn("background portal", move || {
+            tx(Ev::Background(crate::os::startup::request(autostart, flip == Flip::CloseToTray)));
+        }) {
+            return self.say("Couldn't ask the desktop for background access.");
+        }
+        self.background_request = Some((flip, autostart));
+        self.all();
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn background_came(&mut self, result: Result<crate::os::startup::Background, String>) {
+        let Some((flip, wanted)) = self.background_request.take() else { return };
+        self.all();
+        let grant = match result {
+            Ok(grant) => grant,
+            Err(why) => return self.say(why),
+        };
+        self.cfg.autostart = grant.autostart;
+        self.cfg.flatpak_background = grant.allowed;
+        if flip == Flip::CloseToTray {
+            self.cfg.close_to_tray = grant.allowed;
+        }
+        self.cfg.save();
+        if let Some(why) = grant.notice {
+            self.say(why);
+        } else if flip == Flip::CloseToTray && !grant.allowed {
+            self.say("The desktop didn't allow nyxr to stay in the tray.");
+        } else if wanted != grant.autostart {
+            self.say(if wanted {
+                "The desktop didn't allow nyxr to start at login."
+            } else {
+                "The desktop didn't turn off login startup."
+            });
+        }
+    }
+
     pub fn flip(&mut self, f: Flip) {
+        #[cfg(target_os = "linux")]
+        if !self.headless && crate::os::flatpak() {
+            match f {
+                Flip::Autostart => return self.ask_background(f, !self.cfg.autostart),
+                Flip::CloseToTray if self.background_request.is_some() => return,
+                Flip::CloseToTray if !self.cfg.closes_to_tray() => return self.ask_background(f, self.cfg.autostart),
+                _ => {}
+            }
+        }
         match f {
             Flip::Chat(change) => self.chat_change(change),
             Flip::Animate => {
@@ -427,7 +478,7 @@ impl App {
             Flip::Background => self.cfg.background = !self.cfg.background,
             Flip::Tabs => self.cfg.account_tabs = !self.cfg.account_tabs,
             Flip::Tray => self.cfg.tray = !self.cfg.tray,
-            Flip::CloseToTray => self.cfg.close_to_tray = !self.cfg.close_to_tray,
+            Flip::CloseToTray => self.cfg.close_to_tray = !self.cfg.closes_to_tray(),
             Flip::Autostart => {
                 let on = !self.cfg.autostart;
                 if !self.headless && crate::os::startup::set(on).is_err() {
@@ -660,7 +711,7 @@ impl App {
                 v.push(heading("Window"));
                 v.push(switch("Show a tray icon", self.cfg.tray, Act::Flip(Flip::Tray)));
                 if self.cfg.tray {
-                    let close = switch("Close to the tray", self.cfg.close_to_tray, Act::Flip(Flip::CloseToTray));
+                    let close = switch("Close to the tray", self.cfg.closes_to_tray(), Act::Flip(Flip::CloseToTray));
                     v.push(hint(close, "Without a tray, closing the window quits nyxr."));
                 }
                 #[cfg(windows)]
@@ -669,12 +720,10 @@ impl App {
                     String::new(),
                     vec![("Register nyxr", Act::Flip(Flip::RegisterLinks))],
                 ));
-                if !crate::os::flatpak() {
-                    v.push(heading("Login"));
-                    v.push(switch("Start nyxr when I sign in", self.cfg.autostart, Act::Flip(Flip::Autostart)));
-                    if self.cfg.autostart && self.cfg.tray {
-                        v.push(switch("Start in the tray", self.cfg.start_hidden, Act::Flip(Flip::StartHidden)));
-                    }
+                v.push(heading("Login"));
+                v.push(switch("Start nyxr when I sign in", self.cfg.autostart, Act::Flip(Flip::Autostart)));
+                if self.cfg.autostart && self.cfg.tray && self.cfg.background_allowed() {
+                    v.push(switch("Start in the tray", self.cfg.start_hidden, Act::Flip(Flip::StartHidden)));
                 }
             }
             Page::Alerts => {

@@ -24,8 +24,22 @@ portals. Choose a file in the dialog if dropping or pasting its path from a
 file manager fails. Host mpv is outside the sandbox, so the external video
 action opens the link in your browser. The video formats and fonts available
 depend on the runtime and desktop. The notification portal omits inline
-replies. Camera capture, screen sharing with sound from other apps, and login
-startup are unavailable in this build.
+replies. Screen sharing with sound from other apps is unavailable.
+
+In a call, choose **Turn on camera** and allow access when your desktop asks.
+nyxr shows a choice if PipeWire finds several cameras. It uses the chosen
+camera until you turn it off or leave the call.
+
+In **Settings → Desktop**, turn on **Start nyxr when I sign in** to ask the
+desktop to start the Flatpak at login. **Start in the tray** hides the window
+on login if a tray is available. **Close to the tray** asks whether nyxr can
+keep running after you close the window.
+
+The camera needs PipeWire camera support and an Access portal. Login startup
+and closing to the tray need a Background portal as well. GNOME and KDE
+Plasma provide both backends. On niri, the default portal configuration uses
+GTK for Access and can use the GNOME backend for Background. A desktop
+session also needs to run XDG autostart entries for login startup.
 
 The exported desktop entry offers nyxr as a handler for `fluxer:` links.
 Opening a link a second time uses the running Flatpak window, with a separate

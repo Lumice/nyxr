@@ -180,6 +180,11 @@ pub fn screen_sound(
 mod capture;
 #[cfg(target_os = "linux")]
 pub use capture::{capture, reduced_motion, watch_scheme};
+#[cfg(target_os = "linux")]
+pub(crate) use {
+    camera::PORTAL_CAMERA,
+    capture::{discover_cameras, portal_camera},
+};
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 pub fn reduced_motion() -> Option<bool> {
     None

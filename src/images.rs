@@ -17,13 +17,15 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{BufRead, BufReader, Cursor, Seek};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
 mod playback;
+mod previews;
 mod reel;
 pub use playback::Ready;
 use playback::{Request, Worker};
+pub(crate) use previews::{PreviewFailures, PreviewReq, PreviewSource};
 use reel::Reel;
 
 #[derive(Clone, Hash)]
@@ -55,6 +57,7 @@ pub(crate) fn media_key(url: &str) -> u64 {
 
 /// Ends the address of a film that plays like a GIF.
 const FILM: &str = "#film";
+const GIF: &str = "#gif-preview";
 
 impl ImgReq {
     /// A film without sound that plays over and over, like a GIF.
@@ -66,16 +69,31 @@ impl ImgReq {
         self.url.strip_suffix(FILM)
     }
 
+    pub fn gif(url: &str, w: u32, h: u32) -> Self {
+        Self { url: format!("{url}{GIF}"), w, h, animate: true }
+    }
+
+    pub(crate) fn gif_preview(&self, http: &Http) -> Option<PreviewReq> {
+        let url = self.url.strip_suffix(GIF)?;
+        let mut sources = Vec::new();
+        PreviewSource::fallback(&mut sources, http, url, "", "");
+        Some(PreviewReq { sources, w: self.w, h: self.h, animate: self.animate })
+    }
+
     /// The same picture when it doesn't move.
     pub fn still(&self) -> Self {
         let url = match self.film_url() {
             Some(url) => crate::view::sized(url, self.w, false),
+            None if self.url.ends_with(GIF) => self.url.clone(),
             None => self.url.replace("animated=true", "animated=false"),
         };
         Self { url, animate: false, ..*self }
     }
 
     pub fn key(&self) -> u64 {
+        if let Some(url) = self.url.strip_suffix(GIF) {
+            return hash((GIF, stable(url), self.w, self.h, self.animate));
+        }
         hash((stable(&self.url), self.w, self.h, self.animate))
     }
 }
@@ -720,6 +738,7 @@ struct Entry {
 #[derive(Default)]
 pub struct Store {
     map: HashMap<u64, Entry>,
+    previews: HashMap<u64, (bool, Arc<PreviewReq>)>,
     worker: Option<Box<Worker>>,
     pub frame: u64,
 }
@@ -729,6 +748,7 @@ const BUDGET: usize = 20 << 20;
 const STILLS: usize = 4 << 20;
 /// Tiny pictures and failed requests cost little or nothing against the pixel budget.
 const ENTRIES: usize = 2048;
+const RETRY: Duration = Duration::from_secs(60);
 /// The part of it that one step of an animation may take for a moment, and the part for
 /// the canvases of all that run. The others stand still.
 const STEP: usize = 12 << 20;
@@ -774,19 +794,60 @@ impl Store {
     /// The picture for a request, plus whether it still has to be fetched.
     pub fn at(&mut self, r: &ImgReq, area: Rect) -> (u64, &Pic, bool) {
         let key = r.key();
+        let (pic, fresh) = self.at_key(key, (r.w, r.h), area);
+        (key, pic, fresh)
+    }
+
+    pub fn at_key(&mut self, key: u64, size: (u32, u32), area: Rect) -> (&Pic, bool) {
         let frame = self.frame;
         let mut fresh = false;
         let e = self.map.entry(key).or_insert_with(|| {
             fresh = true;
-            Entry { pic: Pic::Loading, used: 0, area: Rect::default(), size: (r.w, r.h) }
+            Entry { pic: Pic::Loading, used: 0, area: Rect::default(), size }
         });
-        if matches!(e.pic, Pic::Failed(t) if t.elapsed() > Duration::from_secs(60)) {
+        if matches!(e.pic, Pic::Failed(t) if t.elapsed() > RETRY) {
             e.pic = Pic::Loading;
             fresh = true;
         }
         e.area = if e.used == frame { e.area.union(&area) } else { area };
         e.used = frame;
-        (key, &e.pic, fresh)
+        (&e.pic, fresh)
+    }
+
+    pub fn begin_previews(&mut self) {
+        for (seen, _) in self.previews.values_mut() {
+            *seen = false;
+        }
+    }
+
+    pub fn see_preview(&mut self, key: u64) {
+        if let Some((seen, _)) = self.previews.get_mut(&key) {
+            *seen = true;
+        }
+    }
+
+    pub fn ask_preview(&mut self, key: u64, req: PreviewReq) -> Weak<PreviewReq> {
+        let req = Arc::new(req);
+        let weak = Arc::downgrade(&req);
+        self.previews.insert(key, (true, req));
+        weak
+    }
+
+    pub fn end_previews(&mut self) {
+        self.previews.retain(|key, (seen, _)| {
+            if !*seen {
+                self.map.remove(key);
+            }
+            *seen
+        });
+    }
+
+    pub fn insert_preview(&mut self, key: u64, req: Weak<PreviewReq>, d: Option<Decoded>) -> Rect {
+        if !self.previews.get(&key).is_some_and(|(_, asked)| req.ptr_eq(&Arc::downgrade(asked))) {
+            return Rect::default();
+        }
+        self.previews.remove(&key);
+        self.insert(key, d)
     }
 
     #[cfg(test)]
@@ -796,6 +857,7 @@ impl Store {
 
     pub fn forget(&mut self, key: u64) {
         self.map.remove(&key);
+        self.previews.remove(&key);
     }
 
     /// Takes over pictures that were on show, so that they don't blink.
@@ -975,7 +1037,8 @@ impl Store {
 
     pub fn clear(&mut self) {
         self.only(&[]);
-        self.map.retain(|_, e| matches!(e.pic, Pic::Loading));
+        self.map.retain(|key, e| matches!(e.pic, Pic::Loading) && !self.previews.contains_key(key));
+        self.previews.clear();
     }
 }
 
@@ -1145,6 +1208,100 @@ mod tests {
         let mut gif = req(1, 1, true);
         gif.url = crate::view::sized("https://m/a.gif", 420, true);
         assert_eq!(gif.still().url, "https://m/a.gif?format=webp&width=420&animated=false");
+    }
+
+    fn preview_server(
+        replies: Vec<(&'static str, Option<Vec<u8>>)>,
+    ) -> (Http, std::path::PathBuf, std::thread::JoinHandle<()>) {
+        use std::io::Write;
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = server.local_addr().unwrap();
+        let dir = std::env::temp_dir().join(format!("nyxr-previews-{}-{}", std::process::id(), addr.port()));
+        let http = Http::for_media_test(&format!("http://{addr}"));
+        let join = std::thread::spawn(move || {
+            for (at, body) in replies {
+                let (mut client, _) = server.accept().unwrap();
+                client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut reader = BufReader::new(&client);
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                assert_eq!(line.trim_end(), format!("GET {at} HTTP/1.1"));
+                for line in reader.lines() {
+                    if line.unwrap().is_empty() {
+                        break;
+                    }
+                }
+                let (status, body) = body.map_or(("404 Not Found", vec![]), |b| ("200 OK", b));
+                write!(client, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len())
+                    .unwrap();
+                client.write_all(&body).unwrap();
+            }
+        });
+        (http, dir, join)
+    }
+
+    #[test]
+    fn a_gif_preview_tries_the_original_and_other_formats() {
+        let (http, dir, server) = preview_server(vec![
+            ("/broken.webp?format=webp&width=80&animated=true", None),
+            ("/broken.webp", None),
+            ("/good.gif?format=webp&width=80&animated=true", Some(b"not a picture".to_vec())),
+            ("/good.gif", Some(gif(3))),
+        ]);
+        let g: crate::model::Gif = serde_json::from_value(serde_json::json!({"media": {
+            "nanowebp": {"proxy_src": "", "width": 80},
+            "tinywebp": {"proxy_src": "/broken.webp", "width": 80},
+            "tinygif": {"src": "good.gif", "width": 100}
+        }}))
+        .unwrap();
+        let req = PreviewReq { sources: PreviewSource::formats(&http, &g.media, 80), w: 80, h: 45, animate: true };
+        let failed = PreviewFailures::default();
+        let fetch = || req.fetch_in(&http, &failed, || true, |url| dir.join(format!("{:x}", media_key(url))));
+        assert!(matches!(fetch(), Some(Decoded::Anim(_))));
+        server.join().unwrap();
+        // The rejected variants can be skipped even if the tile has left the store.
+        assert!(matches!(fetch(), Some(Decoded::Anim(_))));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_gif_preview_can_be_only_a_film() {
+        let file = include_bytes!("../tests/film.mp4");
+        let native = open(file, &req(80, 45, true));
+        let playable = matches!(&native, Some(Decoded::Anim(_)));
+        let mut replies = vec![("/short", Some(file.to_vec()))];
+        if native.is_none() {
+            replies.push(("/short?format=webp&width=80", Some(gif(1))));
+        }
+        let (http, dir, server) = preview_server(replies);
+        let g: crate::model::Gif = serde_json::from_value(serde_json::json!({"media": {
+            "loopedmp4": {"proxy_src": "/short", "width": null, "height": null}
+        }}))
+        .unwrap();
+        let req = PreviewReq { sources: PreviewSource::formats(&http, &g.media, 80), w: 80, h: 45, animate: true };
+        let d =
+            req.fetch_in(&http, &PreviewFailures::default(), || true, |url| dir.join(format!("{:x}", media_key(url))));
+        assert!(d.is_some());
+        assert_eq!(matches!(d, Some(Decoded::Anim(_))), playable);
+        server.join().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_preview_leaving_the_grid_is_no_longer_wanted() {
+        let mut store = Store::default();
+        let req = PreviewReq { sources: vec![], w: 80, h: 45, animate: true };
+        let key = req.key();
+        assert!(store.at_key(key, (80, 45), Rect::default()).1);
+        let old = store.ask_preview(key, req.clone());
+        store.begin_previews();
+        store.end_previews();
+        assert_eq!(old.strong_count(), 0);
+        assert!(store.at_key(key, (80, 45), Rect::default()).1);
+        let current = store.ask_preview(key, req);
+        store.insert_preview(key, old, None);
+        assert_eq!(current.strong_count(), 1);
+        assert!(matches!(store.at_key(key, (80, 45), Rect::default()).0, Pic::Loading));
     }
 
     #[test]

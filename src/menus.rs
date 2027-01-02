@@ -1,10 +1,12 @@
 //! What a right click offers, in the order that Fluxer has it. What only nyxr
 //! has stands together, above the entries that take something away.
 
-use crate::admin::{gap, req, sure, Ask, MESSAGES};
+use crate::admin::{ask, gap, req, sure, Ask, MESSAGES};
 use crate::app::{Act, App, Popup, Tab};
 use crate::express::{self, Piece};
-use crate::model::{Channel, Emoji, Id, Message};
+use crate::images::PreviewSource;
+use crate::keep::Keep;
+use crate::model::{Channel, Emoji, Favorite, Gif, Id, Message};
 use crate::net::enc;
 use crate::view::menu::{arranged, danger};
 use serde_json::{json, Value};
@@ -48,6 +50,55 @@ fn slight(a: &Act) -> bool {
 }
 
 impl App {
+    fn picker_menu(&mut self, items: Vec<Item>) {
+        if matches!(self.popup, Some(Popup::Picker { tab: Tab::Gifs | Tab::Favs, .. })) {
+            self.under = self.popup.take().map(Box::new);
+        }
+        self.show_menu(items);
+    }
+
+    pub(crate) fn gif_menu(&mut self, g: Box<Gif>) {
+        let http = &self.net.http;
+        let download = PreviewSource::formats(http, &g.media, u32::MAX)
+            .into_iter()
+            .next()
+            .map(PreviewSource::into_url)
+            .or_else(|| http.preview_source(&g.proxy_src, &g.src));
+        let mut items = vec![("Send".into(), Act::Gif(g.clone())), ("Copy link".into(), Act::CopyText(g.url.clone()))];
+        items.extend(download.map(download_item));
+        items.push(gap());
+        let keep = Keep::gif(&g.provider, &g.id, &g.url);
+        items.push(match self.stars.find(&keep) {
+            Some(id @ 1..) => ("Remove from favourites".into(), Act::AskUnFav(id)),
+            _ => ("Add to favourites".into(), Act::FavGif(g)),
+        });
+        self.picker_menu(items);
+    }
+
+    pub(crate) fn favorite_menu(&mut self, f: Box<Favorite>) {
+        let http = &self.net.http;
+        let download = http
+            .preview_source("", &f.url)
+            .or_else(|| {
+                PreviewSource::formats(http, &f.media, u32::MAX).into_iter().next().map(PreviewSource::into_url)
+            })
+            .or_else(|| http.preview_source(&f.proxy_url, ""));
+        let edit = || req("PATCH", format!("/users/@me/favorites/{}", f.id), json!({}), "");
+        let mut items = vec![
+            ("Send".into(), Act::Fav(f.clone())),
+            ("Rename".into(), ask("Rename favourite".into(), &f.name, "Name", "favorite_name", edit())),
+            (
+                "Edit tags".into(),
+                ask("Edit tags".into(), &f.tags.join(", "), "Tags separated by commas", "favorite_tags", edit()),
+            ),
+            gap(),
+            ("Copy link".into(), Act::CopyText(f.send_url().into())),
+        ];
+        items.extend(download.map(download_item));
+        items.extend([gap(), ("Remove from favourites".into(), Act::AskUnFav(f.id))]);
+        self.picker_menu(items);
+    }
+
     /// The entries of the open menu, for the tests. What does nothing now is in brackets.
     pub(crate) fn menu_words(&self) -> String {
         let Some(Popup::Menu { items, .. }) = &self.popup else { return "none".into() };
@@ -414,6 +465,11 @@ impl App {
         v.push(copy("server ID", g));
         self.show_menu(v);
     }
+}
+
+fn download_item(url: String) -> Item {
+    let name = crate::save::name_in(&url);
+    ("Download".into(), Act::Save(url, name))
 }
 
 #[cfg(test)]

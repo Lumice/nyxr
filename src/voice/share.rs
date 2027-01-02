@@ -52,6 +52,8 @@ struct Slot {
     #[cfg(target_os = "macos")]
     audio: Option<Arc<crate::os::ScreenAudio>>,
     stop: Arc<AtomicBool>,
+    #[cfg(target_os = "linux")]
+    camera_stop: Option<Wake>,
     whole: AtomicBool,
     quality: Arc<Mutex<super::Quality>>,
     frame: Mutex<Option<Frame>>,
@@ -113,6 +115,7 @@ impl Slot {
         device: &str,
         preview: Arc<super::Screen>,
         tell: &dyn Fn(News),
+        #[cfg(target_os = "linux")] end: Option<&Wake>,
     ) -> Result<(), String> {
         let began = Instant::now();
         let mut refresh = began;
@@ -164,13 +167,30 @@ impl Slot {
         if cfg!(test) {
             return generated_camera(&self.stop, take);
         }
+        #[cfg(target_os = "linux")]
+        if let Some(end) = end {
+            return crate::os::portal_camera(device, &self.stop, end, take);
+        }
         crate::os::camera(device, &self.stop, take)
     }
 
-    fn run(&self, wake: &Wake, request: Request, tell: &dyn Fn(News)) -> Result<(), String> {
+    fn run(
+        &self,
+        wake: &Wake,
+        request: Request,
+        tell: &dyn Fn(News),
+        #[cfg(target_os = "linux")] end: Option<&Wake>,
+    ) -> Result<(), String> {
         if let Some((device, preview)) = request.camera {
             #[cfg(any(windows, target_os = "linux", target_os = "macos", target_os = "android"))]
-            return self.camera(wake, &device, preview, tell);
+            return self.camera(
+                wake,
+                &device,
+                preview,
+                tell,
+                #[cfg(target_os = "linux")]
+                end,
+            );
             #[cfg(not(any(windows, target_os = "linux", target_os = "macos", target_os = "android")))]
             {
                 let _ = (device, preview, tell);
@@ -283,7 +303,22 @@ impl Run {
             (self.tell)(News::Trouble(why));
             return Ok(());
         }
+        #[cfg(target_os = "linux")]
+        let (camera_stop, end) = if feed == Feed::Camera && !cfg!(test) && crate::os::flatpak() {
+            match Wake::pair() {
+                Ok((stop, end)) => (Some(stop), Some(end)),
+                Err(e) => {
+                    (self.tell)(feed.news(no, false));
+                    (self.tell)(News::Trouble(format!("Can't start the camera: {e}")));
+                    return Ok(());
+                }
+            }
+        } else {
+            (None, None)
+        };
         let slot = Arc::new(Slot {
+            #[cfg(target_os = "linux")]
+            camera_stop,
             #[cfg(target_os = "macos")]
             audio: match feed {
                 Feed::Screen if with_sound => Some(Arc::default()),
@@ -298,8 +333,17 @@ impl Run {
         let tell = self.tell.clone();
         let start = wake.and_then(|wake| {
             std::thread::Builder::new().name("sharing".into()).stack_size(crate::os::STACK).spawn(move || {
-                let result =
-                    if feed == Feed::Sound { worker.sound(&wake, opus) } else { worker.run(&wake, request, &*tell) };
+                let result = if feed == Feed::Sound {
+                    worker.sound(&wake, opus)
+                } else {
+                    worker.run(
+                        &wake,
+                        request,
+                        &*tell,
+                        #[cfg(target_os = "linux")]
+                        end.as_ref(),
+                    )
+                };
                 *worker.ended.lock().unwrap() = Some(result.err().unwrap_or_default());
                 wake.ring();
                 crate::give_back_memory();
@@ -398,6 +442,10 @@ impl Run {
 impl Share {
     pub fn stop(&self) {
         self.slot.stop.store(true, Relaxed);
+        #[cfg(target_os = "linux")]
+        if let Some(wake) = &self.slot.camera_stop {
+            wake.ring();
+        }
     }
 
     pub fn whole(&self) {

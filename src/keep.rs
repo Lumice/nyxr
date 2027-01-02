@@ -1,13 +1,14 @@
 //! Saving pictures, GIFs and files to the favourites of the account, and
 //! knowing which of those on screen are saved already.
 
-use crate::app::App;
+use crate::app::{App, Popup};
 use crate::model::{Embed, Favorite, Id};
 use crate::net::{enc, Ev};
 use serde_json::{json, Value};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Something that can be saved.
@@ -137,6 +138,29 @@ impl Kept {
     }
 }
 
+fn favorite_patch(field: &str, text: &str, limit: u64) -> Result<Value, String> {
+    let text = text.trim();
+    if field == "favorite_name" {
+        if text.is_empty() || text.encode_utf16().count() > 100 {
+            return Err("Use a name between 1 and 100 characters.".into());
+        }
+        return Ok(json!({"name": text}));
+    }
+    let mut tags = Vec::new();
+    for tag in text.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_lowercase) {
+        if tag.encode_utf16().count() > 30 {
+            return Err("Shorten each tag to 30 characters.".into());
+        }
+        if !tags.contains(&tag) {
+            tags.push(tag);
+        }
+        if tags.len() as u64 > limit {
+            return Err(format!("Use at most {limit} tags."));
+        }
+    }
+    Ok(json!({"tags": tags}))
+}
+
 impl App {
     /// Asks what is saved, the first time that somebody could see it.
     pub fn kept_ask(&mut self) {
@@ -182,9 +206,6 @@ impl App {
             Some(0) => {}
             Some(id) => {
                 self.unkeep(id);
-                if said {
-                    self.say("Removed from favourites");
-                }
             }
             None => {
                 self.stars.mark(&k, 0);
@@ -217,9 +238,63 @@ impl App {
     }
 
     pub fn unkeep(&mut self, id: Id) {
-        self.favs.retain(|f| f.id != id);
-        self.stars.drop(&[id]);
-        self.net.job(move |h| h.call("DELETE", &format!("/users/@me/favorites/{id}"), None).err().map(Ev::KeptLost));
+        self.net.job(move |h| {
+            let res = h.call("DELETE", &format!("/users/@me/favorites/{id}"), None).map(|_| ());
+            Some(Ev::Unkept(id, res))
+        });
+    }
+
+    pub(crate) fn favs_gone(&mut self, ids: &[Id]) {
+        self.favs.retain(|f| !ids.contains(&f.id));
+        self.stars.drop(ids);
+        self.all();
+    }
+
+    pub(crate) fn favorite_answer(&mut self, field: &str, request: crate::admin::Req, typed: String) {
+        let Some(Popup::Ask(a)) = &mut self.popup else { return };
+        if a.pending_favorite.is_some() {
+            return;
+        }
+        let limit = crate::attach::limit(&self.net.http.limits, &self.voice.traits, "max_favorite_tags", 10);
+        let body = match favorite_patch(field, &typed, limit) {
+            Ok(body) => body,
+            Err(e) => return self.say(e),
+        };
+        let asked = Arc::new(());
+        a.pending_favorite = Some(asked.clone());
+        self.net.job(move |h| {
+            let res = h
+                .call(request.method, &request.path, Some(body))
+                .and_then(|b| serde_json::from_slice::<Favorite>(&b).map(Box::new).map_err(|e| e.to_string()));
+            Some(Ev::FavEdited { asked, typed, res })
+        });
+        self.all();
+    }
+
+    pub(crate) fn favorite_edited(&mut self, asked: Arc<()>, typed: &str, res: Result<Box<Favorite>, String>) {
+        let mut close = false;
+        if let Some(Popup::Ask(a)) = &mut self.popup {
+            if a.pending_favorite.as_ref().is_some_and(|p| Arc::ptr_eq(p, &asked)) {
+                a.pending_favorite = None;
+                close = a.q == typed && res.is_ok();
+            }
+        }
+        match res {
+            Ok(f) => {
+                self.favorite_updated(*f);
+                if close {
+                    self.close();
+                }
+            }
+            Err(e) => self.say(e),
+        }
+    }
+
+    pub(crate) fn favorite_updated(&mut self, f: Favorite) {
+        self.stars.add(&f);
+        if let Some(old) = self.favs.iter_mut().find(|old| old.id == f.id) {
+            *old = f;
+        }
         self.all();
     }
 }
@@ -227,6 +302,17 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_favourite_edit_only_sends_the_field_that_changed() {
+        assert_eq!(favorite_patch("favorite_name", " New name ", 10), Ok(json!({"name": "New name"})));
+        assert_eq!(favorite_patch("favorite_tags", " Cat,  nap, cat, ", 2), Ok(json!({"tags": ["cat", "nap"]})));
+        assert_eq!(favorite_patch("favorite_tags", "  ", 10), Ok(json!({"tags": []})));
+        assert!(favorite_patch("favorite_tags", "cat, nap", 1).is_err());
+        assert!(favorite_patch("favorite_tags", &"🦊".repeat(16), 10).is_err());
+        assert!(favorite_patch("favorite_name", "", 10).is_err());
+        assert!(favorite_patch("favorite_name", &"🦊".repeat(51), 10).is_err());
+    }
 
     fn saved(source: Value, url: &str) -> Favorite {
         serde_json::from_value(json!({"id": "77", "kind": "gif", "url": url, "source": source})).unwrap()

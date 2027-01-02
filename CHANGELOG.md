@@ -41,6 +41,8 @@
 - Choose and preview a layout and theme before signing in for the first time.
 - The tray icon shows when you are in a call, muted or deafened. Use its menu to set
   mute and deafen before joining a call, even with the window hidden.
+- The GIF picker tries other previews when one fails, including GIFs that come as video.
+- Right-click a GIF for more options, or rename and tag a favourite without leaving the picker.
 
 ## 0.10.1
 

@@ -244,8 +244,10 @@ pub enum Act {
     Bar(crate::bars::Pane),
     Picker(Tab, Option<Id>),
     Gif(Box<Gif>),
+    GifMenu(String),
     FavGif(Box<Gif>),
     Fav(Box<Favorite>),
+    FavMenu(Id),
     UnFav(Id),
     AskUnFav(Id),
     FavEmoji(Emoji),
@@ -1037,6 +1039,8 @@ pub struct Config {
     pub account_tabs: bool,
     pub tray: bool,
     pub close_to_tray: bool,
+    #[cfg(target_os = "linux")]
+    pub flatpak_background: bool,
     pub autostart: bool,
     pub start_hidden: bool,
     /// Whether notifications show the message itself.
@@ -1110,6 +1114,18 @@ pub struct Config {
 }
 
 impl Config {
+    pub fn background_allowed(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        if crate::os::flatpak() {
+            return self.flatpak_background;
+        }
+        true
+    }
+
+    pub fn closes_to_tray(&self) -> bool {
+        self.close_to_tray && self.background_allowed()
+    }
+
     pub fn size(&self, s: Sz) -> f32 {
         self.sizes[s as usize] as f32 / 100.0
     }
@@ -1158,6 +1174,8 @@ impl Config {
             account_tabs: on("account_tabs"),
             tray: t.get("tray").and_then(|v| v.as_bool()).unwrap_or(!cfg!(target_os = "android")),
             close_to_tray: t.get("close_to_tray").and_then(|v| v.as_bool()).unwrap_or(false),
+            #[cfg(target_os = "linux")]
+            flatpak_background: t.get("flatpak_background").and_then(|v| v.as_bool()).unwrap_or(false),
             autostart: t.get("autostart").and_then(|v| v.as_bool()).unwrap_or(false),
             start_hidden: t.get("start_hidden").and_then(|v| v.as_bool()).unwrap_or(false),
             preview: on("notify_text"),
@@ -1314,6 +1332,10 @@ impl Config {
         t.insert("account_tabs".into(), self.account_tabs.into());
         t.insert("tray".into(), self.tray.into());
         t.insert("close_to_tray".into(), self.close_to_tray.into());
+        #[cfg(target_os = "linux")]
+        if crate::os::flatpak() {
+            t.insert("flatpak_background".into(), self.flatpak_background.into());
+        }
         t.insert("autostart".into(), self.autostart.into());
         t.insert("start_hidden".into(), self.start_hidden.into());
         t.insert("echo_removal".into(), self.echo.into());
@@ -1431,6 +1453,8 @@ pub struct App {
     pub fonts: Fonts,
     pub theme: Rc<Theme>,
     pub cfg: Config,
+    #[cfg(target_os = "linux")]
+    pub(crate) background_request: Option<(crate::me::Flip, bool)>,
     pub updates: crate::updates::Updates,
     pub translations: crate::translate::Translations,
     pub sendtr: crate::sendtr::SendTr,
@@ -1716,6 +1740,8 @@ impl App {
             translations: Default::default(),
             sendtr: Default::default(),
             cfg,
+            #[cfg(target_os = "linux")]
+            background_request: None,
             imgs: Store::default(),
             screen: Screen::Connecting,
             place: Place::Dms,
@@ -1908,6 +1934,10 @@ impl App {
         let (w, h) = self.whole();
         let mut a = App::new(net, cfg, self.base);
         a.updates = std::mem::take(&mut self.updates);
+        #[cfg(target_os = "linux")]
+        {
+            a.background_request = self.background_request;
+        }
         a.motion = self.motion.like();
         a.touch.on = self.touch.on;
         a.save_to = self.save_to.take();
@@ -3590,22 +3620,23 @@ impl App {
             }
             Ev::KeptAll(k) => self.kept_all(*k),
             Ev::KeptOne { keep, res, said } => self.kept_one(&keep, res, said),
-            Ev::KeptLost(e) => {
-                self.stars = Kept::default();
-                self.say(e);
-            }
+            Ev::Unkept(id, res) => match res {
+                Ok(()) => {
+                    self.favs_gone(&[id]);
+                    self.say("Removed from favourites");
+                }
+                Err(e) => self.say(e),
+            },
+            Ev::FavEdited { asked, typed, res } => self.favorite_edited(asked, &typed, res),
             Ev::FavNew(f) => {
                 self.stars.add(&f);
                 self.all();
                 self.on_ev(Ev::FavChanged);
             }
-            Ev::FavGone(ids) => {
-                self.stars.drop(&ids);
-                self.all();
-                self.on_ev(Ev::FavChanged);
-            }
+            Ev::FavGone(ids) => self.favs_gone(&ids),
+            Ev::FavUpdated(items) => items.into_iter().for_each(|f| self.favorite_updated(f)),
             Ev::FavChanged => {
-                if matches!(self.popup, Some(Popup::Picker { tab: Tab::Favs, .. })) {
+                if self.grid_query(Tab::Favs).is_some() {
                     self.fetch_grid(false);
                 }
             }
@@ -3669,6 +3700,10 @@ impl App {
                 self.upload_expression(pick, &name, &data, sticker, many)
             }
             Ev::Crop(news) => self.crop_news(*news),
+            #[cfg(target_os = "linux")]
+            Ev::CameraChoices { no, request, allow, got } => self.camera_choices(no, request, allow, got),
+            #[cfg(target_os = "linux")]
+            Ev::Background(got) => self.background_came(got),
             Ev::Me(r, say) => self.me_came(r, say),
             Ev::MineHere(guild, r, say) => self.here_came(guild, r, say),
             Ev::HereSaved(guild, r) => self.here_saved(guild, r),
@@ -3743,6 +3778,7 @@ impl App {
                     self.grid_busy = false;
                     match res {
                         Ok((v, next)) => {
+                            v.iter().for_each(|f| self.stars.add(f));
                             if !append {
                                 self.favs.clear();
                             }
@@ -3800,6 +3836,10 @@ impl App {
             Ev::Image(key, img) => {
                 self.tone_came(key, img.as_ref());
                 let area = self.imgs.insert(key, img);
+                self.dirty = self.dirty.union(&area);
+            }
+            Ev::Shrunk(key, req, img) => {
+                let area = self.imgs.insert_preview(key, req, img);
                 self.dirty = self.dirty.union(&area);
             }
             Ev::VerifyPaste(at, text) => self.verify_paste(at, text),
@@ -4839,10 +4879,14 @@ impl App {
                     } else {
                         self.popup = Some(picker);
                     }
+                    if tab == Tab::Gifs {
+                        self.kept_ask();
+                    }
                     self.fetch_grid(false);
                 }
             }
             Act::Gif(g) => {
+                self.before_picker_send();
                 let (url, id) = (g.url.clone(), g.id.clone());
                 let q = self.grid_query(Tab::Gifs).filter(|q| !q.is_empty());
                 self.post(json!({"content": url}), vec![], g.url);
@@ -4851,12 +4895,25 @@ impl App {
                 });
                 self.close();
             }
+            Act::GifMenu(url) => {
+                if let Some(g) = self.gifs.iter().find(|g| g.url == url).cloned() {
+                    self.gif_menu(Box::new(g));
+                }
+            }
+            Act::FavMenu(id) => {
+                if let Some(f) = self.favs.iter().find(|f| f.id == id).cloned() {
+                    self.favorite_menu(Box::new(f));
+                }
+            }
             Act::FavGif(g) => {
-                self.keep(Keep::gif(&g.provider, &g.id, &g.url), true);
+                let keep = Keep::gif(&g.provider, &g.id, &g.url);
+                if self.stars.find(&keep).is_none() {
+                    self.keep(keep, true);
+                }
             }
             Act::Fav(f) => {
-                let provider = f.source.kind == "provider" && !f.source.url.is_empty();
-                let url = if provider { f.source.url.clone() } else { f.url.clone() };
+                self.before_picker_send();
+                let url = f.send_url().to_owned();
                 self.post(json!({"content": url}), vec![], url);
                 self.close();
             }
@@ -4968,7 +5025,12 @@ impl App {
                 let items = vec![(what, Act::Do(r)), ("Cancel".into(), Act::Close)];
                 self.over(Popup::Menu { x, y, items });
             }
-            Act::Ask(a) => self.over(Popup::Ask(*a)),
+            Act::Ask(a) => {
+                if self.touch.on && a.is_favorite_edit() {
+                    self.touch.typing = true;
+                }
+                self.over(Popup::Ask(*a));
+            }
             Act::Answer => self.answer(),
             Act::EditNote(user) => self.edit_note(user),
             Act::NoteClick => self.note_click(),
@@ -5290,6 +5352,9 @@ impl App {
             return;
         }
         self.keep_trouble();
+        if matches!(&self.popup, Some(Popup::Ask(a)) if a.is_favorite_edit()) {
+            self.touch.typing = false;
+        }
         if matches!(self.popup, Some(Popup::Settings { page: me::Page::Apps | me::Page::Connections, .. })) {
             self.grants = None;
             self.connections = None;
@@ -5447,11 +5512,17 @@ impl App {
 
     // ---- picker ----
 
-    fn grid_query(&self, want: Tab) -> Option<String> {
-        match &self.popup {
-            Some(Popup::Picker { tab, q, .. }) if *tab == want => Some(q.trim().to_string()),
-            _ => None,
+    fn before_picker_send(&mut self) {
+        if self.popup.is_none() && matches!(self.under.as_deref(), Some(Popup::Picker { .. })) {
+            self.popup = self.under.take().map(|p| *p);
         }
+    }
+
+    fn grid_query(&self, want: Tab) -> Option<String> {
+        self.popup.iter().chain(self.under.as_deref()).find_map(|p| match p {
+            Popup::Picker { tab, q, .. } if *tab == want => Some(q.trim().to_string()),
+            _ => None,
+        })
     }
 
     pub fn fetch_grid(&mut self, more: bool) {

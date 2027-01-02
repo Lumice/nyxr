@@ -1,0 +1,50 @@
+size 1100 900
+press Login
+wait 3000
+key ctrl+k
+type off
+key enter
+wait 900
+key ctrl+g
+type gif number 1
+wait 1200
+key down
+key shift+enter
+menu search
+shot gif-search-menu.png
+key esc
+popup search-back
+key esc
+key ctrl+s
+type fallback preview
+press-right Fav(*fallback preview
+menu saved
+shot gif-favourite-menu.png
+press Ask(*Rename favourite
+key ctrl+a
+type reserved name
+key enter
+wait 700
+field refused-name
+key ctrl+a
+type fallback preview renamed
+key enter
+wait 700
+popup after-rename
+press-right Fav(*fallback preview renamed
+press Ask(*Edit tags
+type tagged, new
+key enter
+wait 700
+popup after-tags
+key ctrl+a
+type tagged
+press-right Fav(*fallback preview renamed
+press AskUnFav(
+press Close
+popup kept
+press-right Fav(*fallback preview renamed
+press AskUnFav(
+press UnFav(
+wait 700
+popup after-remove

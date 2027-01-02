@@ -829,8 +829,17 @@ pub struct Gif {
     #[serde(deserialize_with = "nul")]
     pub title: String,
     pub url: String,
+    #[serde(deserialize_with = "nul")]
+    pub src: String,
+    #[serde(deserialize_with = "nul")]
+    pub proxy_src: String,
+    #[serde(deserialize_with = "nul")]
+    pub content_type: String,
+    #[serde(deserialize_with = "nul")]
     pub width: u32,
+    #[serde(deserialize_with = "nul")]
     pub height: u32,
+    #[serde(deserialize_with = "nul")]
     pub media: HashMap<String, GifFormat>,
 }
 
@@ -838,16 +847,13 @@ pub struct Gif {
 #[serde(default)]
 pub struct GifFormat {
     #[serde(deserialize_with = "nul")]
+    pub src: String,
+    #[serde(deserialize_with = "nul")]
     pub proxy_src: String,
+    #[serde(deserialize_with = "nul")]
     pub width: u32,
+    #[serde(deserialize_with = "nul")]
     pub height: u32,
-}
-
-pub fn gif_preview(m: &HashMap<String, GifFormat>) -> Option<&GifFormat> {
-    ["tinywebp", "tinygif", "mediumwebp", "mediumgif", "webp", "gif", "nanowebp", "nanogif"]
-        .iter()
-        .find_map(|k| m.get(*k))
-        .filter(|f| !f.proxy_src.is_empty())
 }
 
 #[derive(Deserialize, Clone, Default)]
@@ -935,6 +941,10 @@ pub struct Favorite {
     pub kind: String,
     #[serde(deserialize_with = "nul")]
     pub name: String,
+    #[serde(deserialize_with = "nul")]
+    pub alt_text: String,
+    #[serde(deserialize_with = "nul")]
+    pub tags: Vec<String>,
     pub url: String,
     #[serde(deserialize_with = "nul")]
     pub proxy_url: String,
@@ -948,6 +958,16 @@ pub struct Favorite {
     pub media: HashMap<String, GifFormat>,
     pub source: FavSource,
     pub is_gifv: bool,
+}
+
+impl Favorite {
+    pub fn send_url(&self) -> &str {
+        if self.source.kind == "provider" && !self.source.url.is_empty() {
+            &self.source.url
+        } else {
+            &self.url
+        }
+    }
 }
 
 /// What is kept of a guild member; the rest of them is in the user list.

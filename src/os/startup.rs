@@ -7,7 +7,25 @@ use std::sync::OnceLock;
 // After a self-update current_exe can point at the old, deleted program.
 static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
 
+#[cfg(target_os = "linux")]
+pub(crate) use super::capture::Background;
+
+#[cfg(target_os = "linux")]
+pub(crate) fn request(autostart: bool, close: bool) -> Result<Background, String> {
+    let reason = if close {
+        c"Keep nyxr in the tray when the window closes."
+    } else if autostart {
+        c"Start nyxr when I sign in."
+    } else {
+        c"Change login startup."
+    };
+    super::capture::background(autostart, reason)
+}
+
 pub fn init(enabled: bool) {
+    if super::flatpak() {
+        return;
+    }
     if let Ok(path) = std::env::current_exe() {
         let _ = PROGRAM.set(path);
         if enabled {

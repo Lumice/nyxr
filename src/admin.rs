@@ -86,9 +86,14 @@ pub struct Ask {
     pub hint: &'static str,
     field: &'static str,
     pub(crate) req: Req,
+    pub(crate) pending_favorite: Option<std::sync::Arc<()>>,
 }
 
 impl Ask {
+    pub(crate) fn is_favorite_edit(&self) -> bool {
+        matches!(self.field, "favorite_name" | "favorite_tags")
+    }
+
     pub(crate) fn private(&self) -> bool {
         self.field == "nickname"
     }
@@ -109,7 +114,7 @@ impl Ask {
     /// asked of Fluxer: `path` holds which file it is.
     pub fn describe(title: String, q: String, file: u64) -> Ask {
         let req = req("", file.to_string(), Value::Null, "");
-        Ask { title, q, hint: "What it shows", field: "describe", req }
+        Ask { title, q, hint: "What it shows", field: "describe", req, pending_favorite: None }
     }
 }
 
@@ -339,7 +344,7 @@ pub fn sure(what: String, r: Req) -> Act {
 }
 
 pub fn ask(title: String, q: &str, hint: &'static str, field: &'static str, req: Req) -> Act {
-    Act::Ask(Box::new(Ask { title, q: q.into(), hint, field, req }))
+    Act::Ask(Box::new(Ask { title, q: q.into(), hint, field, req, pending_favorite: None }))
 }
 
 /// At equal positions the older (smaller) role ID ranks higher.
@@ -825,6 +830,9 @@ impl App {
         let Some(Popup::Ask(a)) = &self.popup else { return };
         let q = a.q.trim();
         let mut r = a.req.clone();
+        if a.is_favorite_edit() {
+            return self.favorite_answer(a.field, r, a.q.clone());
+        }
         if a.field.starts_with("section_") {
             return self.section_answer(a.field, r.path.parse().unwrap_or_default(), q.to_string());
         }
@@ -1979,7 +1987,13 @@ impl App {
         self.field(cv, Rect::new(r.x + p, r.y + self.px(44.0), w - 2 * p, self.px(38.0)), &a.q, a.hint);
         let bw = self.px(90.0);
         let y = r.y + self.px(96.0);
-        let label = if a.field == "jump_date" { "Jump" } else { "Save" };
+        let label = if a.pending_favorite.is_some() {
+            "Saving…"
+        } else if a.field == "jump_date" {
+            "Jump"
+        } else {
+            "Save"
+        };
         self.button(cv, Rect::new(r.right() - p - bw, y, bw, self.px(32.0)), label, Act::Answer, true);
         self.button(
             cv,

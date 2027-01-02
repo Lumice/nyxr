@@ -1,0 +1,17 @@
+size 1100 900
+press Login
+wait 3000
+key ctrl+k
+type off
+key enter
+wait 900
+key ctrl+g
+type preview
+wait 2500
+shot gif-search-previews.png
+key esc
+key ctrl+s
+type preview
+wait 1800
+popup saved previews
+shot gif-saved-previews.png
