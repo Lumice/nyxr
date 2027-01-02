@@ -1,0 +1,57 @@
+size 1100 740
+wait 300
+press Login
+wait 3000
+translator
+key ctrl+k
+type gen
+key enter
+wait 900
+type !tongues
+key enter
+wait 1200
+shot translate-off.png
+press TranslateChannel
+wait 3500
+translating on
+shot translate-wired.png
+check on
+theme dusk
+shot translate-dusk.png
+theme page
+shot translate-page.png
+theme wired
+press-right TranslateChannel
+wait 300
+shot translate-languages.png
+key esc
+press TranslateChannel
+wait 300
+translating off
+shot translate-stopped.png
+check off
+type see you later
+wait 300
+shot translate-draft.png
+press-right TranslateDraft
+wait 300
+shot translate-draft-languages.png
+press DraftLang(Some("fr
+wait 1500
+text drafted
+check drafted
+key ctrl+z
+text undone
+press-right TranslateDraft
+wait 300
+press DraftLang(None
+wait 1500
+text channel
+key ctrl+z
+hover-text alguien juega
+press Reply(
+wait 300
+shot translate-reply.png
+press TranslateDraft
+wait 1500
+text answered

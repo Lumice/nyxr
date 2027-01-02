@@ -3818,3 +3818,132 @@ fn picture_follows_fingers_until_release() {
         assert_eq!(a.popup.is_none(), phase == Ended);
     }
 }
+
+#[test]
+fn english_in_a_translated_channel_is_not_sent_out() {
+    let mut d = desk();
+    let said = ["I don't think that's right", "lol", "can you mute him please?"];
+    d.open(GENERAL, 990..993);
+    let chan = d.a.chan;
+    for (m, s) in d.a.logs.get_mut(&chan).unwrap().msgs.iter_mut().zip(said) {
+        m.content = s.into();
+    }
+    d.a.lay.clear();
+    d.a.cfg.translate_channels.insert(chan);
+    d.paint();
+    for id in 990..993 {
+        assert!(!d.a.translations.has(id), "{id} stays here");
+    }
+    // By hand it can still be asked for.
+    let m = d.a.logs[&chan].msgs[0].clone();
+    assert!(matches!(d.a.translate_here_item(&m), Some((_, Act::Translate(990)))));
+}
+
+#[test]
+fn only_the_open_channel_is_translated() {
+    let mut d = desk();
+    d.open(RANDOM, 890..893);
+    d.a.cfg.translate_channels.insert(RANDOM);
+    d.open(GENERAL, 990..993);
+    d.paint();
+    let mut m = msg(893, RANDOM, MIRA);
+    m.content = "ich komme heute später".into();
+    d.on(Ev::Create(Box::new(m)));
+    d.paint();
+    assert!(d.a.logs[&RANDOM].msgs.iter().any(|m| m.id == 893), "it came in");
+    for id in (890..894).chain(990..993) {
+        assert!(!d.a.translations.has(id), "{id} isn't asked about");
+    }
+    // Nor is the open one while the window can't be seen.
+    d.a.cfg.translate_channels.insert(GENERAL);
+    d.a.video_hidden(true);
+    let mut m = msg(993, GENERAL, MIRA);
+    m.content = "ich komme heute später".into();
+    d.on(Ev::Create(Box::new(m)));
+    d.paint();
+    assert!(!d.a.translations.has(993));
+    d.a.video_hidden(false);
+    d.paint();
+    assert!(d.a.translations.has(993));
+}
+
+#[test]
+fn a_refused_translation_is_asked_for_again() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let chan = d.a.chan;
+    let m = d.a.logs[&chan].msgs.iter().find(|m| m.id == 995).unwrap().clone();
+    let no = || Err(crate::translate::REFUSED.to_string());
+    // In a translated channel it's as if it was never asked for.
+    d.a.translations.wait_for(995, true);
+    d.on(Ev::Translated(995, no()));
+    assert!(!d.a.translations.has(995));
+    // Asked for by hand it says so, and waits again when it's over.
+    d.a.translations.wait_for(995, false);
+    d.on(Ev::Translated(995, no()));
+    assert!(d.a.translations.failed(995));
+    assert!(matches!(d.a.translate_here_item(&m), Some((_, Act::Untranslate(995)))));
+}
+
+#[test]
+fn what_is_hidden_is_not_offered_to_be_translated() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    let chan = d.a.chan;
+    let mut m = d.a.logs[&chan].msgs.iter().find(|m| m.id == 995).unwrap().clone();
+    m.content = "ich komme heute später".into();
+    assert!(d.a.translate_here_item(&m).is_some());
+    d.a.cfg.display.translate = false;
+    d.a.cfg.translate_channels.insert(chan);
+    assert!(d.a.translate_here_item(&m).is_none());
+    assert!(!d.a.auto_translated(chan));
+    // An edit takes the translation of what it said before with it.
+    d.a.translations.wait_for(995, false);
+    d.on(Ev::Update(Box::new(from(json!({"id": "995", "channel_id": chan.to_string(), "content": "something else"})))));
+    assert!(!d.a.translations.has(995));
+}
+
+#[test]
+fn translating_a_draft_puts_it_in_and_undo_brings_it_back() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.set_editor("hello there");
+    d.a.edited();
+    let chan = d.a.chan;
+    d.on(Ev::DraftTranslated(chan, "hello there".into(), Ok(("こんにちは".into(), "ja".into()))));
+    assert_eq!(d.a.ed_text, "こんにちは");
+    // A translation of something no longer written isn't put in.
+    d.on(Ev::DraftTranslated(chan, "hello there".into(), Ok(("bonjour".into(), "fr".into()))));
+    assert_eq!(d.a.ed_text, "こんにちは");
+}
+
+#[test]
+fn a_draft_takes_the_language_of_the_answered_message_or_the_channel() {
+    let mut d = desk();
+    d.open(GENERAL, 0..0);
+    let said = ["ich komme heute später", "alguien juega hoy", "I swear this game is so laggy today"];
+    for (i, s) in (990..).zip(said) {
+        let mut m = msg(i, GENERAL, MIRA);
+        m.content = s.into();
+        d.on(Ev::Create(Box::new(m)));
+    }
+    // English says nothing about an international channel, and isn't sent.
+    assert_eq!(d.a.draft_hint(), format!("{}\n{}", said[1], said[0]));
+    for (i, s) in (990..).zip(said) {
+        d.a.act(Act::Reply(i));
+        assert_eq!(d.a.draft_hint(), s);
+    }
+}
+
+#[test]
+fn a_mention_survives_the_translation_of_a_draft() {
+    let mut d = desk();
+    d.open(GENERAL, 990..1001);
+    d.a.put_chip(0, "@Mira", crate::compose::Means::User(MIRA));
+    d.a.ed.insert_string("hello", None);
+    d.a.edited();
+    let (chan, was) = (d.a.chan, d.a.ed_text.clone());
+    d.on(Ev::DraftTranslated(chan, was, Ok(("hola @Mira".into(), "es".into()))));
+    let chip = d.a.picked.first().unwrap();
+    assert_eq!((chip.at, &chip.means), (5, &crate::compose::Means::User(MIRA)));
+}

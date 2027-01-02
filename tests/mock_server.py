@@ -489,6 +489,10 @@ def gif(i):
 
 
 GIFS = [gif(i) for i in range(30)]
+# What the translator knows. Anything else is English to it.
+TONGUES = {"ich komme heute später": ("I'm coming later today", "de"), "alguien juega hoy": ("is anyone playing today", "es"),
+           "このバージョンはまだ試していません": ("I haven't tried this version yet", "ja"),
+           "see you later": ("à plus tard", "en")}
 FAVS = []
 
 
@@ -773,6 +777,8 @@ class H(BaseHTTPRequestHandler):
                         mock_audio.recording = data
             res["_files"] = files
             return res
+        if kind.startswith("application/x-www-form-urlencoded"):
+            return {k: v[0] for k, v in parse_qs(raw.decode()).items()}
         return json.loads(raw) if raw else {}
 
     def chunked(self):
@@ -829,6 +835,15 @@ class H(BaseHTTPRequestHandler):
                 if path.endswith(".sha256"):
                     data = (hashlib.sha256(data).hexdigest() + "  " + path.split("/")[-1][:-7] + "\n").encode()
                 return self.out(data, kind="application/octet-stream")
+            if path == "/translate_a/single":
+                said = b.get("q", "")
+                LOG.append(["TRANSLATE", q.get("tl"), said])
+                if "Authorization" in self.headers:
+                    LOG.append("Token sent to the translator")
+                # Several messages at once are in the language of the first it knows.
+                known = sorted((said.find(k), v[1]) for k, v in TONGUES.items() if k in said)
+                there, lang = TONGUES.get(said, (said, known[0][1] if known else "en"))
+                return self.out([[[there, said, None, None, 10]], None, lang])
             if path == "/files/redirect-target":
                 LOG.append("text preview followed a redirect")
                 return self.out({})
@@ -1041,6 +1056,10 @@ class H(BaseHTTPRequestHandler):
                 threading.Timer(.2, lambda: self.post(message(m[1], USERS[1], "", 0, embeds=cards))).start()
             if text == "!looks":
                 threading.Timer(.2, lambda: looks(self, m[1])).start()
+            if text == "!tongues":
+                # Three to translate, one in English and one that hides what it says.
+                lines = [*list(TONGUES)[:3], "I swear this game is so laggy today", "||mot secret||"]
+                threading.Timer(.2, lambda: [self.post(message(m[1], USERS[1 + i], t)) for i, t in enumerate(lines)]).start()
             if text == "!code":
                 blocks = ['rust\n// count them\nfn main() { let n: u32 = 42; println!("{n} ships"); }',
                           "py\ndef add(a, b=1.5):\n    return a + b  # sum", 'json\n{"on": true, "left": 3}']

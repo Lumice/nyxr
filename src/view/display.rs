@@ -245,7 +245,7 @@ impl Display {
             },
             switch("Show role icons beside names", self.role_icons, RoleIcons),
             switch("Shorten long messages with a \"Show more\" button", self.fold, Fold),
-            switch("Offer Google Translate in the menu of a message", self.translate, Translate),
+            switch("Offer to translate messages with Google", self.translate, Translate),
             heading("Time"),
             choice("Clock", self.twelve as usize, vec![("24 hour", Twelve(false)), ("12 hour", Twelve(true))]),
             switch("Show seconds", self.seconds, Seconds),

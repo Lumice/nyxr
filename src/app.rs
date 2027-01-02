@@ -183,6 +183,18 @@ pub enum Act {
     AskDelete(Id),
     Delete(Id),
     CopyText(String),
+    /// Translates a message, or hides its translation.
+    Translate(Id),
+    Untranslate(Id),
+    /// Translates what is on screen in a channel, new messages too, or stops.
+    TranslateChannel(Id),
+    /// Picks the language to read in.
+    TranslateMenu,
+    TranslateTo(String),
+    /// Translates what is being written, or picks the language for it.
+    TranslateDraft,
+    DraftLangMenu,
+    DraftLang(Option<String>),
     CopyCode(Rc<str>),
     CopyPicture(String),
     ExpandText(Id, Id),
@@ -1006,6 +1018,10 @@ pub struct Config {
     pub mod_hidden: HashMap<Id, Vec<Id>>,
     pub animate: bool,
     pub auto_update: bool,
+    /// The language messages are translated into, such as "en".
+    pub translate_to: String,
+    /// Channels translated as messages come on screen, until turned off.
+    pub translate_channels: HashSet<Id>,
     pub notify: bool,
     pub app_badge: bool,
     /// Whether the accounts that aren't in use stay connected.
@@ -1123,6 +1139,8 @@ impl Config {
             mod_hidden: hidden.filter_map(|(g, v)| Some((g.parse().ok()?, people(v)))).collect(),
             animate: on("animate"),
             auto_update: on("auto_update"),
+            translate_to: crate::translate::target(&t),
+            translate_channels: crate::translate::channels(&t),
             notify: on("notify"),
             app_badge: on("app_badge"),
             background: on("background_accounts"),
@@ -1295,6 +1313,8 @@ impl Config {
         }
         t.insert("reduce_motion".into(), self.reduce.name().into());
         t.insert("auto_update".into(), self.auto_update.into());
+        t.insert("translate_to".into(), self.translate_to.clone().into());
+        crate::translate::save_channels(&self.translate_channels, &mut t);
         t.insert("microphone_volume".into(), i64::from(self.gain).into());
         t.insert("share_height".into(), i64::from(self.quality.height).into());
         t.insert("share_fps".into(), i64::from(self.quality.fps).into());
@@ -1397,6 +1417,8 @@ pub struct App {
     pub theme: Rc<Theme>,
     pub cfg: Config,
     pub updates: crate::updates::Updates,
+    pub translations: crate::translate::Translations,
+    pub sendtr: crate::sendtr::SendTr,
     pub imgs: Store,
     pub screen: Screen,
     pub place: Place,
@@ -1674,6 +1696,8 @@ impl App {
             fonts,
             theme: Rc::new(theme),
             updates: Default::default(),
+            translations: Default::default(),
+            sendtr: Default::default(),
             cfg,
             imgs: Store::default(),
             screen: Screen::Connecting,
@@ -3001,6 +3025,9 @@ impl App {
             Ev::Film => self.film_event(),
             Ev::Strangers(gone, found) => self.strangers_came(gone, found),
             Ev::FileText(msg, id, got) => self.received_text(msg, id, got),
+            Ev::Translated(id, got) => self.translated(id, got),
+            Ev::TranslateAgain => self.translate_again(),
+            Ev::DraftTranslated(chan, text, res) => self.draft_translated(chan, text, res),
             Ev::PictureCopied(data) => self.picture_ready(data),
             Ev::Checked(r) => self.checked(r),
             Ev::From(scope, event) => {
@@ -3109,6 +3136,11 @@ impl App {
                     self.all();
                 }
                 self.lay.forget(p.id);
+                // Fluxer also sends one when a link gets its preview.
+                let said = self.logs.get(&p.channel_id).and_then(|l| l.msgs.iter().find(|m| m.id == p.id));
+                if p.content.as_ref().is_some_and(|c| said.is_some_and(|m| m.content != *c)) {
+                    self.translations.forget(p.id);
+                }
                 for u in p.mentions.iter().flatten() {
                     self.know(u);
                     if p.channel_id == self.chan {
@@ -4646,6 +4678,14 @@ impl App {
                 self.net.fire("DELETE", format!("/channels/{}/messages/{id}", self.chan), None);
             }
             Act::CopyText(t) => self.copy(&t),
+            Act::Translate(id) => self.translate(id),
+            Act::Untranslate(id) => self.untranslate(id),
+            Act::TranslateChannel(chan) => self.translate_channel(chan),
+            Act::TranslateMenu => self.translate_menu(),
+            Act::TranslateTo(lang) => self.translate_to(lang),
+            Act::TranslateDraft => self.translate_draft(),
+            Act::DraftLangMenu => self.draft_language_menu(),
+            Act::DraftLang(lang) => self.set_draft_language(lang),
             Act::CopyCode(code) => {
                 self.copy(&code);
                 self.say("Code copied.");
