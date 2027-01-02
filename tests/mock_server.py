@@ -736,6 +736,25 @@ def picture(name, w, h, anim):
     return b.getvalue()
 
 
+def cropped_picture(path, field, url, shape, most):
+    mime, data = url.split(";base64,", 1)
+    data = base64.b64decode(data, validate=True)
+    assert len(data) <= 10 * 1024 * 1024
+    with Image.open(io.BytesIO(data)) as im:
+        assert mime == f"data:image/{im.format.lower()}"
+        w, h = im.size
+        x, y = shape
+        assert w <= most[0] and h <= most[1] and abs(y * w - x * h) <= max(x, y)
+        LOG.append(["PICTURE", path, {"field": field, "size": [w, h], "format": im.format}])
+        im.verify()
+
+
+def profile_picture(path, field, url):
+    if url is not None:
+        shape, most = ((1, 1), (1024, 1024)) if field == "avatar" else ((17, 6), (2048, 723))
+        cropped_picture(path, field, url, shape, most)
+
+
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -1380,7 +1399,7 @@ class H(BaseHTTPRequestHandler):
                     return self.out({"message": "Input Validation Error", "errors": [{"path": "global_name", "message": "Display name is too long"}]}, 400)
                 for k, v in b.items():
                     if k in ("avatar", "banner"):
-                        assert v is None or v.startswith("data:image/png;base64,iVBOR")
+                        profile_picture(path, k, v)
                         v = v and f"new{k}"
                     (ME if k in ("avatar", "global_name") else MINE)[k] = v
                 emit("USER_UPDATE", {**ME, **MINE, "email": "you@example.org"})
@@ -1638,7 +1657,8 @@ class H(BaseHTTPRequestHandler):
             if m and method == "PATCH":
                 for k, v in b.items():
                     if k in ("icon", "banner", "splash", "embed_splash") and v:
-                        assert v.startswith("data:image/png;base64,")
+                        shape, most = ((1, 1), (1024, 1024)) if k == "icon" else ((16, 9), (2048, 1152))
+                        cropped_picture(path, k, v, shape, most)
                         v = "picture"
                     if k != "name":
                         SETUP.setdefault(m[1], {})[k] = v
@@ -1869,8 +1889,11 @@ class H(BaseHTTPRequestHandler):
                     if k == "nick":
                         x["nick"] = v
                     elif k == "avatar":
+                        profile_picture(path, k, v)
                         x["avatar"] = "own" if v else None
                     else:
+                        if k == "banner":
+                            profile_picture(path, k, v)
                         THERE.setdefault(g["id"], {})[k] = ("b1" if v else None) if k == "banner" else v
             elif method == "PATCH" and "channel_id" in b:
                 emit("VOICE_STATE_UPDATE", in_voice(x["user"], b["channel_id"], g["id"]))

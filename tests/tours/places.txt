@@ -30,6 +30,7 @@ shot places-gone.png
 press Servers(Tab(Create))
 type Night owls
 press Servers(ChoosePicture)
+press Crop(Save)
 wait 300
 shot places-create.png
 press Servers(Create)

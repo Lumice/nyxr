@@ -708,6 +708,9 @@ impl ApplicationHandler<Ev> for Win {
                     _ => {}
                 }
             }
+            WindowEvent::PinchGesture { delta, .. } if a.cropping() => {
+                a.crop_zoom(1.0 + delta, a.mouse);
+            }
             WindowEvent::MouseWheel { delta, .. } => {
                 a.steer_end();
                 let notches = matches!(delta, MouseScrollDelta::LineDelta(..));
@@ -715,6 +718,9 @@ impl ApplicationHandler<Ev> for Win {
                     MouseScrollDelta::LineDelta(_, y) => y * 60.0 * a.scale,
                     MouseScrollDelta::PixelDelta(p) => p.y as f32,
                 };
+                if a.cropping() {
+                    return a.wheel(dy);
+                }
                 if primary(self.mods) && !a.zooming() {
                     self.turn += dy;
                     let step = 60.0 * a.scale;

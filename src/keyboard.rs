@@ -30,7 +30,11 @@ impl Hit {
     fn primary(&self) -> Option<&Act> {
         match &self.act {
             Act::Block | Act::Row => self.alt.as_ref(),
-            Act::Grab | Act::Bar(_) | Act::Volume(_) | Act::Make(crate::maker::Do::Grab(_)) => None,
+            Act::Grab
+            | Act::Bar(_)
+            | Act::Volume(_)
+            | Act::Make(crate::maker::Do::Grab(_))
+            | Act::Crop(crate::crop::Do::Move | crate::crop::Do::Zoom) => None,
             a => Some(a),
         }
     }

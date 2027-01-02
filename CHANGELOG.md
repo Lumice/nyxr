@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Crop profile pictures, icons and banners before saving them.
+
 - Translate a message or a draft with Google without leaving nyxr. Turn it on for a
   channel or DM to translate messages as they come on screen.
 - A first version for Android, to try: sign in, read, write, react and look around, laid out

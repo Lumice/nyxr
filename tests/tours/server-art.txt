@@ -6,15 +6,19 @@ right 30 182
 press Admin(*Overview)
 wait 600
 press Desk(Picture(Server, "icon"
+press Crop(Save)
 wait 400
 shot server-art.png
 press Desk(Picture(Server, "banner"
+press Crop(Save)
 wait 400
 move 700 400
 wheel -150
 press Desk(Picture(Server, "splash"
+press Crop(Save)
 wait 400
 press Desk(Picture(Server, "embed_splash"
+press Crop(Save)
 wait 400
 press More(*splash_card_alignment
 press Desk(Set(*splash_card_alignment*Number(2)

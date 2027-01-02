@@ -24,6 +24,7 @@ wait 700
 where renamed
 press-right Open($chan)
 press Group(Picture($chan))
+press Crop(Save)
 wait 1200
 check picture
 shot groups-made.png

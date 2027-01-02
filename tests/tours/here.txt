@@ -22,8 +22,10 @@ check here-typed
 press SaveProfile
 wait 1200
 press Picture("avatar")
+press Crop(Save)
 wait 900
 press Picture("banner")
+press Crop(Save)
 wait 900
 shot here-saved.png
 check here-saved

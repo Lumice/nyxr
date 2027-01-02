@@ -268,9 +268,7 @@ pub enum Ev {
     Desk(Id, Box<crate::admin::desk::News>),
     /// People for a new private channel, and what they were searched for with.
     Guests(Id, String, Res<Vec<User>>),
-    HookPicture(u64, Id, String, Vec<u8>),
-    /// A picture chosen for the profile: which one, and the file.
-    NewPicture(&'static str, String, Vec<u8>),
+    Crop(Box<crate::crop::News>),
     /// Where the account is signed in.
     SignedIn(Res<Vec<crate::devices::Device>>),
     Apps(Res<Vec<crate::me::apps::Grant>>),

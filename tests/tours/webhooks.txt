@@ -29,6 +29,7 @@ type Trail notes
 key enter
 wait 600
 press HookPicture(
+press Crop(Save)
 wait 700
 press More(*Choose a picture
 wait 100

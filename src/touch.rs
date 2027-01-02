@@ -160,6 +160,9 @@ impl App {
 
     /// A finger came down, moved or left.
     pub fn finger(&mut self, phase: TouchPhase, id: u64, at: (i32, i32)) {
+        if self.cropping() {
+            return self.crop_touch(phase, id, at);
+        }
         if self.touch.on && self.zooming() && self.touch.finger.is_none() {
             return self.picture_touch(phase, id, at);
         }

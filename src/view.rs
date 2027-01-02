@@ -4974,6 +4974,7 @@ impl App {
             Popup::Gate(id, scope, _) => self.gate_view(cv, *id, *scope),
             Popup::Topic { scroll } => self.topic_view(cv, scroll),
             Popup::Zoom(z) => self.zoom_view(cv, z),
+            Popup::Crop(e) => self.crop_view(cv, e),
             Popup::Movie => self.movie_large(cv),
             Popup::Ask(a) => self.ask_view(cv, a),
             Popup::Verify(f) => self.verify_view(cv, f),
