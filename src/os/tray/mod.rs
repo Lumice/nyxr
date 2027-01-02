@@ -35,6 +35,13 @@ pub struct State {
     pub color: u32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum CallSign {
+    Waveform,
+    Muted,
+    Deafened,
+}
+
 impl State {
     fn menu(self) -> impl Iterator<Item = (i32, &'static str)> {
         [
@@ -46,13 +53,21 @@ impl State {
         .into_iter()
     }
 
-    fn call_signs(self) -> Option<(bool, bool)> {
-        self.call.map(|c| (self.muted || c.server_mute || c.listen_only, self.deafened || c.server_deafen))
+    fn call_sign(self) -> Option<CallSign> {
+        self.call.map(|c| {
+            if self.deafened || c.server_deafen {
+                CallSign::Deafened
+            } else if self.muted || c.server_mute || c.listen_only {
+                CallSign::Muted
+            } else {
+                CallSign::Waveform
+            }
+        })
     }
 
     #[cfg(any(windows, all(unix, not(any(target_os = "macos", target_os = "android")))))]
     fn icon_changed(self, old: Self) -> bool {
-        self.call_signs() != old.call_signs() || self.unread != old.unread || self.unread && self.color != old.color
+        self.call_sign() != old.call_sign() || self.unread != old.unread || self.unread && self.color != old.color
     }
 
     fn tooltip(self) -> String {
@@ -185,23 +200,24 @@ mod tests {
 
         s = State { call: Some(CallAudio { push_to_talk: true, ..Default::default() }), ..Default::default() };
         assert_eq!(s.tooltip(), "nyxr, in a call, push to talk");
-        assert_eq!(s.call_signs(), Some((false, false)));
+        assert_eq!(s.call_sign(), Some(CallSign::Waveform));
         s.call = Some(CallAudio { server_mute: true, server_deafen: true, ..Default::default() });
         assert_eq!(s.tooltip(), "nyxr, in a call, muted by a moderator, deafened by a moderator");
-        assert_eq!(s.call_signs(), Some((true, true)));
+        assert_eq!(s.call_sign(), Some(CallSign::Deafened));
         s.call = Some(CallAudio { listen_only: true, push_to_talk: true, ..Default::default() });
         assert_eq!(s.tooltip(), "nyxr, in a call, listen only");
-        assert_eq!(s.call_signs(), Some((true, false)));
+        assert_eq!(s.call_sign(), Some(CallSign::Muted));
     }
 
     #[test]
-    fn call_signs_fit_below_the_dot_and_are_all_distinct() {
-        for size in [16, 22, 32, 64] {
+    fn one_call_sign_fits_below_the_dot_with_deafen_first() {
+        for (size, badge_width) in [(16, 9), (22, 13), (32, 19), (64, 37)] {
             for unread in [false, true] {
                 let idle = State { unread, color: 0xffe85776, ..Default::default() };
                 let plain = pixels(idle, size).unwrap();
                 let width = size as usize;
                 let top = width * width / 2;
+                let left = width - badge_width;
                 let mut seen = vec![plain.clone()];
                 for (muted, deafened) in [(false, false), (true, false), (false, true), (true, true)] {
                     assert_eq!(pixels(State { muted, deafened, ..idle }, size).unwrap(), plain);
@@ -209,17 +225,18 @@ mod tests {
                     let marked = pixels(in_call, size).unwrap();
                     assert_eq!(marked.len(), width * width);
                     assert_eq!(marked[..top], plain[..top]);
-                    assert!(!seen.contains(&marked));
                     if unread {
                         assert_eq!(marked[width / 4 * width + 3 * width / 4], idle.color);
                     }
-                    if !muted {
-                        for y in width / 2..width {
-                            let left = y * width;
-                            assert_eq!(marked[left..left + width / 2], plain[left..left + width / 2]);
-                        }
+                    for row in (top..marked.len()).step_by(width) {
+                        assert_eq!(marked[row..row + left], plain[row..row + left]);
                     }
-                    seen.push(marked);
+                    if muted && deafened {
+                        assert_eq!(marked, seen[3]);
+                    } else {
+                        assert!(!seen.contains(&marked));
+                        seen.push(marked);
+                    }
                 }
             }
         }

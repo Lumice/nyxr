@@ -1,4 +1,4 @@
-use super::{State, Tx};
+use super::{CallSign, State, Tx};
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{Bool, NSObject, NSObjectProtocol};
@@ -33,24 +33,20 @@ fn image(state: State, tip: &NSString) -> Option<Retained<NSImage>> {
     let symbol =
         |name| NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(name), Some(tip));
     let moon = symbol(if state.unread { "moon.fill" } else { "moon" })?;
-    let Some((muted, deafened)) = state.call_signs() else { return Some(moon) };
-    let mut signs = vec![moon];
-    if muted {
-        signs.push(symbol("mic.slash.fill")?);
-    }
-    signs.push(symbol(if deafened { "speaker.slash.fill" } else { "waveform" })?);
+    let Some(sign) = state.call_sign() else { return Some(moon) };
+    let sign = match sign {
+        CallSign::Waveform => symbol("waveform"),
+        CallSign::Muted => symbol("mic.slash.fill"),
+        CallSign::Deafened => symbol("headphones.slash").or_else(|| symbol("speaker.slash.fill")),
+    }?;
     let gap = 3.0;
-    let box_size = NSSize::new(
-        signs.iter().map(|s| s.size().width + gap).sum::<f64>() - gap,
-        signs.iter().map(|s| s.size().height).fold(0.0, f64::max),
-    );
+    let moon_size = moon.size();
+    let sign_size = sign.size();
+    let height = moon_size.height.max(sign_size.height);
+    let box_size = NSSize::new(moon_size.width + gap + sign_size.width, height);
     let draw = RcBlock::new(move |_: NSRect| {
-        let mut x = 0.0;
-        for sign in &signs {
-            let size = sign.size();
-            sign.drawInRect(NSRect::new(NSPoint::new(x, (box_size.height - size.height) / 2.0), size));
-            x += size.width + gap;
-        }
+        moon.drawInRect(NSRect::new(NSPoint::new(0.0, (height - moon_size.height) / 2.0), moon_size));
+        sign.drawInRect(NSRect::new(NSPoint::new(moon_size.width + gap, (height - sign_size.height) / 2.0), sign_size));
         Bool::YES
     });
     let image = NSImage::imageWithSize_flipped_drawingHandler(box_size, false, &draw);
@@ -101,7 +97,7 @@ impl Item {
             if tip_changed {
                 button.setToolTip(Some(&tip));
             }
-            if old.is_none_or(|s| s.unread != state.unread || s.call_signs() != state.call_signs()) {
+            if old.is_none_or(|s| s.unread != state.unread || s.call_sign() != state.call_sign()) {
                 let image = image(state, &tip);
                 button.setImage(image.as_deref());
                 let title = if image.is_none() { tip } else { NSString::from_str("") };

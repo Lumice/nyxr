@@ -1,9 +1,10 @@
-use super::State;
+use super::{CallSign, State};
 use image::imageops::{resize, FilterType};
 use tiny_skia::{FillRule, IntSize, LineCap, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
 const DARK: [u8; 3] = [16, 12, 24];
 const LIGHT: [u8; 3] = [250, 247, 255];
+const BADGE: [u8; 3] = [40, 35, 54];
 
 /// Both D-Bus and Windows want premultiplied pixels, in different byte orders.
 pub(super) fn pixels(s: State, size: u32) -> Option<Vec<u32>> {
@@ -38,23 +39,33 @@ pub(super) fn pixels(s: State, size: u32) -> Option<Vec<u32>> {
         }
     }
     let mut icon = Pixmap::from_vec(rgba.into_raw(), IntSize::from_wh(size, size)?)?;
-    if let Some((muted, deafened)) = s.call_signs() {
-        badge(&mut icon, scale, 16.0, if deafened { headphones } else { waveform })?;
-        if muted {
-            badge(&mut icon, scale, 0.0, mic_off)?;
-        }
+    if let Some(sign) = s.call_sign() {
+        badge(&mut icon, size, sign)?;
     }
     Some(icon.pixels().iter().map(|p| u32::from_be_bytes([p.alpha(), p.red(), p.green(), p.blue()])).collect())
 }
 
-// Place both signs below the unread dot.
-fn badge(icon: &mut Pixmap, scale: f32, x: f32, sign: fn(&mut Pixmap, Transform)) -> Option<()> {
-    let at = Transform::from_row(scale, 0.0, 0.0, scale, x * scale, 16.0 * scale);
-    let rim = PathBuilder::from_circle(8.0, 8.0, 7.5)?;
-    let fill = PathBuilder::from_circle(8.0, 8.0, 6.75)?;
-    icon.fill_path(&rim, &paint([89, 80, 107]), FillRule::Winding, at, None);
-    icon.fill_path(&fill, &paint(DARK), FillRule::Winding, at, None);
-    sign(icon, at);
+// Snap the badge to whole pixels and keep it in the bottom half, below the dot.
+fn badge(icon: &mut Pixmap, size: u32, sign: CallSign) -> Option<()> {
+    let width = (size * 7 + 6) / 12;
+    let top = size / 2;
+    let at = Transform::from_row(
+        width as f32 / 16.0,
+        0.0,
+        0.0,
+        (size - top) as f32 / 16.0,
+        (size - width) as f32,
+        top as f32,
+    );
+    let rim = PathBuilder::from_circle(8.0, 8.0, 7.8)?;
+    let fill = PathBuilder::from_circle(8.0, 8.0, 6.4)?;
+    icon.fill_path(&rim, &paint(DARK), FillRule::Winding, at, None);
+    icon.fill_path(&fill, &paint(BADGE), FillRule::Winding, at, None);
+    match sign {
+        CallSign::Waveform => waveform(icon, at),
+        CallSign::Muted => mic_off(icon, at),
+        CallSign::Deafened => headphones_off(icon, at),
+    }
     Some(())
 }
 
@@ -82,13 +93,13 @@ fn waveform(icon: &mut Pixmap, at: Transform) {
     stroke(icon, p, LIGHT, 1.9, at);
 }
 
-fn headphones(icon: &mut Pixmap, at: Transform) {
+fn headphones_off(icon: &mut Pixmap, at: Transform) {
     let mut p = PathBuilder::new();
     p.move_to(3.9, 9.4);
     p.line_to(3.9, 7.9);
     p.cubic_to(3.9, 2.5, 12.1, 2.5, 12.1, 7.9);
     p.line_to(12.1, 9.4);
-    stroke(icon, p, LIGHT, 1.55, at);
+    stroke(icon, p, LIGHT, 1.8, at);
 
     let mut p = PathBuilder::new();
     p.move_to(4.5, 9.2);
@@ -96,24 +107,30 @@ fn headphones(icon: &mut Pixmap, at: Transform) {
     p.move_to(11.5, 9.2);
     p.line_to(11.5, 11.1);
     stroke(icon, p, LIGHT, 2.7, at);
+    slash(icon, at);
 }
 
 fn mic_off(icon: &mut Pixmap, at: Transform) {
     let mut p = PathBuilder::new();
-    p.move_to(8.0, 4.5);
-    p.line_to(8.0, 7.4);
-    stroke(icon, p, LIGHT, 3.3, at);
+    p.move_to(8.0, 4.2);
+    p.line_to(8.0, 7.8);
+    stroke(icon, p, LIGHT, 3.5, at);
 
     let mut p = PathBuilder::new();
     p.move_to(4.5, 7.8);
     p.cubic_to(4.5, 12.2, 11.5, 12.2, 11.5, 7.8);
     p.move_to(8.0, 11.0);
-    p.line_to(8.0, 12.8);
+    p.line_to(8.0, 12.3);
+    p.move_to(5.9, 12.3);
+    p.line_to(10.1, 12.3);
     stroke(icon, p, LIGHT, 1.55, at);
+    slash(icon, at);
+}
 
+fn slash(icon: &mut Pixmap, at: Transform) {
     let mut slash = PathBuilder::new();
     slash.move_to(3.8, 3.9);
     slash.line_to(12.2, 12.3);
-    stroke(icon, slash.clone(), DARK, 3.4, at);
-    stroke(icon, slash, LIGHT, 1.65, at);
+    stroke(icon, slash.clone(), BADGE, 3.5, at);
+    stroke(icon, slash, LIGHT, 1.85, at);
 }
