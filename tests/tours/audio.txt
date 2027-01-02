@@ -15,8 +15,6 @@ wait 400
 press Audio(*voice.wav*Some
 wait 500
 audio halfway
-check halfway
-shot player.png
 press Audio(*voice.wav*None
 press AudioSpeed
 wait 200
@@ -25,6 +23,8 @@ shot paused.png
 press Audio(*voice.wav*None
 wait 500
 audio resumed
+check playing
+shot player.png
 theme page
 wait 300
 shot player-light.png

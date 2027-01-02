@@ -534,7 +534,7 @@ impl App {
             let rotate = width(self.tw("Rotate", Face::Ui));
             let below = area.w - cancel - save - 2 * gap >= rotate;
             let rotate = rotate.min(controls.w / 2 - gap);
-            let rotate = Rect::new(area.x, if below { y } else { controls.y }, rotate, row);
+            let rotate = Rect::new(area.x, if below { area.bottom() - row } else { controls.y }, rotate, row);
             let left = if below { controls.x } else { rotate.right() + gap };
             let free = preview.x - gap - left;
             let name = self.tw("Zoom", Face::Ui);
