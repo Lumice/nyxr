@@ -10,6 +10,7 @@ use crate::stage::StageEv;
 use crate::trace;
 use serde::de::DeserializeOwned;
 use serde_json::{json, value::RawValue, Value};
+use std::io::Read;
 use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{mpsc, Arc, Mutex, Weak};
@@ -319,6 +320,7 @@ pub enum Ev {
     Direct(Box<Channel>),
     CommandDm(Id, Box<Channel>, String),
     Image(u64, Option<Decoded>),
+    GifRetry(u64, Option<Decoded>),
     Shrunk(u64, Weak<PreviewReq>, Option<Decoded>),
     #[cfg(target_os = "macos")]
     MacEdit(&'static str),
@@ -781,16 +783,21 @@ impl Http {
             .then_some(url)
     }
 
-    pub fn preview_bytes(&self, url: &str, most: u64) -> Res<Vec<u8>> {
-        let end = Instant::now() + Duration::from_secs(5);
-        self.send_media(url, 3, |url| {
-            self.agent.get(url).config().timeout_global(Some(end.saturating_duration_since(Instant::now()))).build()
-        })?
-        .into_body()
-        .with_config()
-        .limit(most)
-        .read_to_vec()
-        .map_err(|e| e.to_string())
+    pub(crate) fn preview_bytes(&self, url: &str, most: u64, limit: Option<Duration>) -> Result<Vec<u8>, MediaError> {
+        let end = limit.map(|d| Instant::now() + d);
+        let mut reply = self.send_media(url, 3, |url| {
+            let rq = self.agent.get(url);
+            match end {
+                Some(at) => rq.config().timeout_global(Some(at.saturating_duration_since(Instant::now()))).build(),
+                None => rq,
+            }
+        })?;
+        let mut bytes = Vec::new();
+        reply.body_mut().as_reader().take(most + 1).read_to_end(&mut bytes).map_err(|_| MediaError::Transfer)?;
+        if bytes.len() as u64 > most {
+            return Err(MediaError::TooLarge);
+        }
+        Ok(bytes)
     }
 
     pub fn media_within(&self, url: &str, most: u64) -> Res<Vec<u8>> {
@@ -814,11 +821,12 @@ impl Http {
                 .timeout_per_read(Some(Duration::from_secs(10)))
                 .build()
         })
+        .map_err(Into::into)
     }
 
     /// An inline text preview stays at the checked URL even if the server redirects.
     pub fn text_request(&self, url: &str) -> Res<ureq::http::Response<ureq::Body>> {
-        self.send_media(url, 0, |url| self.agent.get(url))
+        self.send_media(url, 0, |url| self.agent.get(url)).map_err(Into::into)
     }
 
     fn send_media(
@@ -826,7 +834,7 @@ impl Http {
         url: &str,
         redirects: u8,
         request: impl Fn(&str) -> ureq::RequestBuilder<ureq::typestate::WithoutBody>,
-    ) -> Res<ureq::http::Response<ureq::Body>> {
+    ) -> Result<ureq::http::Response<ureq::Body>, MediaError> {
         let mut url = escaped(url);
         // Decide once. A public URL pointing at an API attachment never
         // acquires credentials, and authenticated requests never redirect.
@@ -834,18 +842,18 @@ impl Http {
         let mut left = if authenticated { 0 } else { redirects };
         loop {
             if !crate::instance::transfer(&self.api, &url) {
-                return Err("Unsafe media address.".into());
+                return Err(MediaError::Address);
             }
             let mut rq = request(&url);
             if authenticated {
                 rq = rq.header("Authorization", self.token());
             }
-            let r = rq.call().map_err(|_| "Couldn't fetch media.")?;
+            let r = rq.call().map_err(|_| MediaError::Transfer)?;
             if r.status().is_success() {
                 return Ok(r);
             }
             if left == 0 || !matches!(r.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
-                return Err(format!("HTTP {}", r.status()));
+                return Err(MediaError::Status(r.status()));
             }
             let mut locations = r.headers().get_all("location").iter();
             let next = locations
@@ -853,9 +861,35 @@ impl Http {
                 .and_then(|v| v.to_str().ok())
                 .filter(|_| locations.next().is_none())
                 .and_then(|to| media_location(&url, to))
-                .ok_or("Unsafe media redirect.")?;
+                .ok_or(MediaError::Redirect)?;
             url = next;
             left -= 1;
+        }
+    }
+}
+
+pub(crate) enum MediaError {
+    Transfer,
+    Address,
+    Redirect,
+    Status(ureq::http::StatusCode),
+    TooLarge,
+}
+
+impl MediaError {
+    pub(crate) fn retryable(&self) -> bool {
+        matches!(self, Self::Transfer) || matches!(self, Self::Status(s) if matches!(s.as_u16(), 408 | 429 | 500..=599))
+    }
+}
+
+impl From<MediaError> for String {
+    fn from(error: MediaError) -> Self {
+        match error {
+            MediaError::Transfer => "Couldn't fetch media.".into(),
+            MediaError::Address => "Unsafe media address.".into(),
+            MediaError::Redirect => "Unsafe media redirect.".into(),
+            MediaError::Status(status) => format!("HTTP {status}"),
+            MediaError::TooLarge => "The media file is too large.".into(),
         }
     }
 }
@@ -972,6 +1006,7 @@ pub struct Net {
     api: mpsc::Sender<Job>,
     post: mpsc::Sender<Job>,
     img: mpsc::Sender<ImageJob>,
+    gifs: mpsc::Sender<ImgReq>,
     cmd: Option<(mpsc::Sender<Value>, Wake)>,
     #[cfg(target_os = "android")]
     probe: Option<Wake>,
@@ -1103,6 +1138,7 @@ impl Net {
             api,
             post,
             img,
+            gifs: mpsc::channel().0,
             cmd: None,
             #[cfg(target_os = "android")]
             probe: None,
@@ -1191,13 +1227,7 @@ impl Net {
                     return;
                 }
                 match job {
-                    ImageJob::Picture(req) => {
-                        let d = match req.gif_preview(&h) {
-                            Some(r) => r.fetch(&h, &failed, || alive.strong_count() != 0),
-                            None => images::fetch(&h, &req),
-                        };
-                        t(Ev::Image(req.key(), d));
-                    }
+                    ImageJob::Picture(req) => t(Ev::Image(req.key(), images::fetch(&h, &req))),
                     ImageJob::Preview(key, wanted) => {
                         if let Some(req) = wanted.upgrade().map(|r| PreviewReq::clone(&r)) {
                             let visible = || wanted.strong_count() != 0 && alive.strong_count() != 0;
@@ -1210,7 +1240,24 @@ impl Net {
                 }
             });
         }
-        (self.http, self.api, self.post, self.img) = (http, api, post, img);
+        // Message GIFs can take as long as a normal download.
+        let (gifs, rx) = mpsc::channel::<ImgReq>();
+        let (h, alive) = (http.clone(), self.lifetime());
+        spawn("message GIF", move || {
+            let failed = PreviewFailures::default();
+            let wanted = || alive.strong_count() != 0;
+            while let Ok(req) = rx.recv() {
+                #[cfg(target_os = "android")]
+                crate::os::wait_picture();
+                if !wanted() {
+                    return;
+                }
+                let Some(preview) = req.gif_preview(&h) else { continue };
+                let (d, retry) = preview.fetch_message(&h, &failed, wanted);
+                tx(if retry { Ev::GifRetry(req.key(), d) } else { Ev::Image(req.key(), d) });
+            }
+        });
+        (self.http, self.api, self.post, self.img, self.gifs) = (http, api, post, img, gifs);
     }
 
     fn scoped(&self, f: impl FnOnce(&Http) -> Option<Ev> + Send + 'static) -> Job {
@@ -1241,7 +1288,11 @@ impl Net {
     }
     /// Whether anybody is there to fetch it. Before the server is known nobody is.
     pub fn image(&self, r: ImgReq) -> bool {
-        self.img.send(ImageJob::Picture(r)).is_ok()
+        if r.is_gif() {
+            self.gifs.send(r).is_ok()
+        } else {
+            self.img.send(ImageJob::Picture(r)).is_ok()
+        }
     }
 
     pub fn preview(&self, key: u64, r: Weak<PreviewReq>) -> bool {
@@ -2291,6 +2342,20 @@ mod tests {
         live.wanted.store(false, Relaxed);
         let tx: Tx = Arc::new(|_| panic!("nobody watches"));
         WATCHED.iter().for_each(|name| dispatch(name, d, &tx, &mut ses));
+    }
+
+    #[test]
+    fn message_gifs_use_their_own_image_queue() {
+        let mut net = Net::opening(Arc::new(|_| {}));
+        let (gifs, gif_jobs) = mpsc::channel();
+        let (pictures, picture_jobs) = mpsc::channel();
+        (net.gifs, net.img) = (gifs, pictures);
+        let gif = ImgReq::gif("/loop.gif", 80, 45);
+        let picture = ImgReq { url: "/photo.png".into(), w: 80, h: 45, animate: false };
+        assert!(net.image(gif.clone()));
+        assert!(net.image(picture.clone()));
+        assert!(matches!(gif_jobs.try_recv(), Ok(r) if r.key() == gif.key()));
+        assert!(matches!(picture_jobs.try_recv(), Ok(ImageJob::Picture(r)) if r.key() == picture.key()));
     }
 
     fn offline() -> Net {

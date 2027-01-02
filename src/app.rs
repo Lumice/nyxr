@@ -3843,6 +3843,10 @@ impl App {
                 let area = self.imgs.insert(key, img);
                 self.dirty = self.dirty.union(&area);
             }
+            Ev::GifRetry(key, img) => {
+                let area = self.imgs.insert_retry(key, img);
+                self.dirty = self.dirty.union(&area);
+            }
             Ev::Shrunk(key, req, img) => {
                 let area = self.imgs.insert_preview(key, req, img);
                 self.dirty = self.dirty.union(&area);
@@ -6545,6 +6549,7 @@ impl App {
             self.midnight,
             self.minute,
             self.translation_wake(),
+            (!self.voice.hidden).then(|| self.imgs.retry_at()).flatten(),
             self.pull_at,
             self.hush,
             self.notice_at,
@@ -6673,6 +6678,9 @@ impl App {
         self.slow_tick();
         self.notice_tick(now);
         self.translate_again(now);
+        if !self.voice.hidden {
+            self.dirty = self.dirty.union(&self.imgs.retry_area(now));
+        }
         if self.hush.is_some_and(|t| t <= now) {
             self.hush = None;
             self.all();

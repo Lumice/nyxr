@@ -11,7 +11,7 @@ use crate::net::{Http, Tx};
 use image::{
     codecs, imageops, AnimationDecoder, DynamicImage, Frames, GenericImageView, ImageDecoder, ImageFormat, Rgba,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{BufRead, BufReader, Cursor, Seek};
@@ -71,6 +71,10 @@ impl ImgReq {
 
     pub fn gif(url: &str, w: u32, h: u32) -> Self {
         Self { url: format!("{url}{GIF}"), w, h, animate: true }
+    }
+
+    pub(crate) fn is_gif(&self) -> bool {
+        self.url.ends_with(GIF)
     }
 
     pub(crate) fn gif_preview(&self, http: &Http) -> Option<PreviewReq> {
@@ -710,11 +714,17 @@ pub enum Pic {
     Anim(Box<Anim>),
 }
 
+enum Retry {
+    At(Instant),
+    Fetching,
+}
+
 struct Entry {
     pic: Pic,
     used: u64,
     area: Rect,
     size: (u32, u32),
+    retry: Option<Retry>,
 }
 
 /// Decoded pictures, dropped oldest first once they pass the budget.
@@ -722,6 +732,7 @@ struct Entry {
 pub struct Store {
     map: HashMap<u64, Entry>,
     previews: HashMap<u64, (bool, Arc<PreviewReq>)>,
+    retrying: HashSet<u64>,
     worker: Option<Box<Worker>>,
     pub frame: u64,
 }
@@ -754,12 +765,28 @@ impl Store {
 
     /// Returns where the picture was waiting, if still in view.
     pub fn insert(&mut self, key: u64, d: Option<Decoded>) -> Rect {
+        self.received(key, d, false)
+    }
+
+    pub(crate) fn insert_retry(&mut self, key: u64, d: Option<Decoded>) -> Rect {
+        self.received(key, d, true)
+    }
+
+    fn received(&mut self, key: u64, d: Option<Decoded>, retry: bool) -> Rect {
         let Some(e) = self.map.get_mut(&key) else { return Rect::default() };
-        e.pic = match d {
-            Some(Decoded::Still(i)) => Pic::Still(i),
-            Some(Decoded::Anim(m)) => Pic::Anim(Box::new(Anim::new(m, e.size.0, e.size.1))),
-            None => Pic::Failed(Instant::now()),
-        };
+        let now = Instant::now();
+        match d {
+            Some(Decoded::Still(i)) => e.pic = Pic::Still(i),
+            Some(Decoded::Anim(m)) => e.pic = Pic::Anim(Box::new(Anim::new(m, e.size.0, e.size.1))),
+            None if retry && matches!(e.pic, Pic::Still(_)) => {}
+            None => e.pic = Pic::Failed(now),
+        }
+        e.retry = retry.then_some(Retry::At(now + RETRY));
+        if retry {
+            self.retrying.insert(key);
+        } else {
+            self.retrying.remove(&key);
+        }
         if e.used == self.frame {
             e.area
         } else {
@@ -767,6 +794,32 @@ impl Store {
             self.evict();
             Rect::default()
         }
+    }
+
+    pub(crate) fn retry_at(&self) -> Option<Instant> {
+        self.retrying
+            .iter()
+            .filter_map(|k| {
+                let e = self.map.get(k)?;
+                match e.retry {
+                    Some(Retry::At(at)) if e.used == self.frame && !e.area.empty() => Some(at),
+                    _ => None,
+                }
+            })
+            .min()
+    }
+
+    pub(crate) fn retry_area(&mut self, now: Instant) -> Rect {
+        let mut area = Rect::default();
+        self.retrying.retain(|k| {
+            let Some(e) = self.map.get(k) else { return false };
+            if e.used == self.frame && !e.area.empty() && matches!(e.retry, Some(Retry::At(at)) if at <= now) {
+                area = area.union(&e.area);
+                return false;
+            }
+            true
+        });
+        area
     }
 
     #[cfg(test)]
@@ -786,9 +839,14 @@ impl Store {
         let mut fresh = false;
         let e = self.map.entry(key).or_insert_with(|| {
             fresh = true;
-            Entry { pic: Pic::Loading, used: 0, area: Rect::default(), size }
+            Entry { pic: Pic::Loading, used: 0, area: Rect::default(), size, retry: None }
         });
-        if matches!(e.pic, Pic::Failed(t) if t.elapsed() > RETRY) {
+        if matches!(e.retry, Some(Retry::At(at)) if at <= Instant::now()) {
+            e.retry = Some(Retry::Fetching);
+            self.retrying.remove(&key);
+            fresh = true;
+        }
+        if matches!(e.pic, Pic::Failed(t) if fresh || t.elapsed() > RETRY) {
             e.pic = Pic::Loading;
             fresh = true;
         }
@@ -839,14 +897,14 @@ impl Store {
     }
 
     pub fn forget(&mut self, key: u64) {
-        self.map.remove(&key);
+        self.discard(key);
         self.previews.remove(&key);
     }
 
     /// Takes over pictures that were on show, so that they don't blink.
     pub fn carry(&mut self, from: &mut Store, keys: &[u64]) {
         for key in keys {
-            if let Some(e) = from.map.remove(key).filter(|e| matches!(e.pic, Pic::Still(_))) {
+            if let Some(e) = from.map.remove(key).filter(|e| e.retry.is_none() && matches!(e.pic, Pic::Still(_))) {
                 self.map.insert(*key, Entry { used: self.frame, area: Rect::default(), ..e });
             }
         }
@@ -857,7 +915,7 @@ impl Store {
     pub fn stills(&mut self, except: &[u64]) -> Store {
         let (mut left, mut out) = (STILLS, Store::default());
         let frame = self.frame;
-        for (k, e) in self.map.extract_if(|k, e| e.used == frame && !except.contains(k)) {
+        for (k, e) in self.map.extract_if(|k, e| e.used == frame && e.retry.is_none() && !except.contains(k)) {
             if let Pic::Still(i) = &e.pic {
                 let size = i.px.len() * 4;
                 if size <= left {
@@ -1011,17 +1069,20 @@ impl Store {
                 break;
             }
             total -= self.map.remove(&k).map_or(0, |e| size(&e.pic));
+            self.retrying.remove(&k);
         }
     }
 
     pub(crate) fn discard(&mut self, key: u64) {
         self.map.remove(&key);
+        self.retrying.remove(&key);
     }
 
     pub fn clear(&mut self) {
         self.only(&[]);
         self.map.retain(|key, e| matches!(e.pic, Pic::Loading) && !self.previews.contains_key(key));
         self.previews.clear();
+        self.retrying.clear();
     }
 }
 
@@ -1194,7 +1255,7 @@ mod tests {
     }
 
     fn preview_server(
-        replies: Vec<(&'static str, Option<Vec<u8>>)>,
+        replies: Vec<(&'static str, &'static str, Vec<u8>)>,
     ) -> (Http, std::path::PathBuf, std::thread::JoinHandle<()>) {
         use std::io::Write;
         let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1202,7 +1263,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("nyxr-previews-{}-{}", std::process::id(), addr.port()));
         let http = Http::for_media_test(&format!("http://{addr}"));
         let join = std::thread::spawn(move || {
-            for (at, body) in replies {
+            for (at, status, body) in replies {
                 let (mut client, _) = server.accept().unwrap();
                 client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
                 let mut reader = BufReader::new(&client);
@@ -1214,7 +1275,6 @@ mod tests {
                         break;
                     }
                 }
-                let (status, body) = body.map_or(("404 Not Found", vec![]), |b| ("200 OK", b));
                 write!(client, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len())
                     .unwrap();
                 client.write_all(&body).unwrap();
@@ -1226,10 +1286,10 @@ mod tests {
     #[test]
     fn a_gif_preview_tries_the_original_and_other_formats() {
         let (http, dir, server) = preview_server(vec![
-            ("/broken.webp?format=webp&width=80&animated=true", None),
-            ("/broken.webp", None),
-            ("/good.gif?format=webp&width=80&animated=true", Some(b"not a picture".to_vec())),
-            ("/good.gif", Some(gif(3))),
+            ("/broken.webp?format=webp&width=80&animated=true", "404 Not Found", vec![]),
+            ("/broken.webp", "404 Not Found", vec![]),
+            ("/good.gif?format=webp&width=80&animated=true", "200 OK", b"not a picture".to_vec()),
+            ("/good.gif", "200 OK", gif(3)),
         ]);
         let g: crate::model::Gif = serde_json::from_value(serde_json::json!({"media": {
             "nanowebp": {"proxy_src": "", "width": 80},
@@ -1239,7 +1299,16 @@ mod tests {
         .unwrap();
         let req = PreviewReq { sources: PreviewSource::formats(&http, &g.media, 80), w: 80, h: 45, animate: true };
         let failed = PreviewFailures::default();
-        let fetch = || req.fetch_in(&http, &failed, || true, |url| dir.join(format!("{:x}", media_key(url))));
+        let fetch = || {
+            req.fetch_in(
+                &http,
+                &failed,
+                Some(Duration::from_secs(5)),
+                || true,
+                |url| dir.join(format!("{:x}", media_key(url))),
+            )
+            .0
+        };
         assert!(matches!(fetch(), Some(Decoded::Anim(_))));
         server.join().unwrap();
         // The rejected variants can be skipped even if the tile has left the store.
@@ -1252,9 +1321,9 @@ mod tests {
         let file = include_bytes!("../tests/film.mp4");
         let native = open(file, &req(80, 45, true));
         let playable = matches!(&native, Some(Decoded::Anim(_)));
-        let mut replies = vec![("/short", Some(file.to_vec()))];
+        let mut replies = vec![("/short", "200 OK", file.to_vec())];
         if native.is_none() {
-            replies.push(("/short?format=webp&width=80", Some(gif(1))));
+            replies.push(("/short?format=webp&width=80", "200 OK", gif(1)));
         }
         let (http, dir, server) = preview_server(replies);
         let g: crate::model::Gif = serde_json::from_value(serde_json::json!({"media": {
@@ -1262,11 +1331,53 @@ mod tests {
         }}))
         .unwrap();
         let req = PreviewReq { sources: PreviewSource::formats(&http, &g.media, 80), w: 80, h: 45, animate: true };
-        let d =
-            req.fetch_in(&http, &PreviewFailures::default(), || true, |url| dir.join(format!("{:x}", media_key(url))));
+        let d = req
+            .fetch_in(
+                &http,
+                &PreviewFailures::default(),
+                Some(Duration::from_secs(5)),
+                || true,
+                |url| dir.join(format!("{:x}", media_key(url))),
+            )
+            .0;
         assert!(d.is_some());
         assert_eq!(matches!(d, Some(Decoded::Anim(_))), playable);
         server.join().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_message_gif_retries_after_showing_a_still() {
+        let (http, dir, server) = preview_server(vec![
+            ("/loop.gif?format=webp&width=80&animated=true", "503 Service Unavailable", vec![]),
+            ("/loop.gif", "200 OK", gif(1)),
+        ]);
+        let img = ImgReq::gif("/loop.gif", 80, 45);
+        let req = img.gif_preview(&http).unwrap();
+        let (d, retry) = req.fetch_in(
+            &http,
+            &PreviewFailures::default(),
+            None,
+            || true,
+            |url| dir.join(format!("{:x}", media_key(url))),
+        );
+        server.join().unwrap();
+        assert!(matches!(d, Some(Decoded::Still(_))) && retry);
+
+        let mut store = Store::default();
+        let area = Rect::new(1, 2, 80, 45);
+        let (key, _, _) = store.at(&img, area);
+        store.insert_retry(key, d);
+        assert!(matches!(store.at(&img, area), (_, Pic::Still(_), false)));
+        let due = Instant::now();
+        store.map.get_mut(&key).unwrap().retry = Some(Retry::At(due));
+        assert_eq!(store.retry_at(), Some(due));
+        assert_eq!(store.retry_area(due), area);
+        assert_eq!(store.retry_at(), None);
+        assert!(matches!(store.at(&img, area), (_, Pic::Still(_), true)));
+        assert!(matches!(store.at(&img, area), (_, Pic::Still(_), false)));
+        store.insert(key, open(&gif(3), &img));
+        assert!(matches!(store.at(&img, area), (_, Pic::Anim(_), false)));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
