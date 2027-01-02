@@ -29,6 +29,8 @@
 - The tray icon is on from the start. If you have used nyxr before, turn it on in Settings,
   Desktop.
 - Mute and deafen stay as you left them after you close nyxr.
+- The tray icon shows when you are in a call, muted or deafened. Use its menu to set
+  mute and deafen before joining a call, even with the window hidden.
 
 ## 0.10.1
 

@@ -234,6 +234,10 @@ impl Voices {
     pub fn left(cfg: &crate::app::Config) -> Voices {
         Voices { muted: cfg.muted, deaf: cfg.deaf, ..Default::default() }
     }
+
+    pub fn self_muted(&self) -> bool {
+        self.muted || self.deaf
+    }
 }
 
 /// What a row about a voice channel stands for: the channel or someone in it.
@@ -350,11 +354,23 @@ fn refusal(code: &str) -> Option<&'static str> {
 }
 
 impl App {
+    pub fn call_audio(&self) -> Option<crate::os::tray::CallAudio> {
+        let c = self.voice.call.as_ref()?;
+        let own = self.d.voices.get(&c.conn).filter(|v| !c.conn.is_empty() && v.channel_id == c.chan);
+        Some(crate::os::tray::CallAudio {
+            server_mute: own.is_some_and(|v| v.mute),
+            server_deafen: own.is_some_and(|v| v.deaf),
+            listen_only: !self.d.can_in(c.chan, SPEAK)
+                || self.my_part().is_some_and(|p| p != crate::stage::Part::Speaks),
+            push_to_talk: self.must_hold(c.chan),
+        })
+    }
+
     pub fn tell_voice(&self) {
         let Some(c) = self.voice.call.as_ref().filter(|c| !c.moved) else { return };
         let guild = (c.guild != 0).then(|| c.guild.to_string());
         let mut d = json!({
-            "guild_id": guild, "channel_id": c.chan.to_string(), "self_mute": self.voice.muted || self.voice.deaf,
+            "guild_id": guild, "channel_id": c.chan.to_string(), "self_mute": self.voice.self_muted(),
             "self_deaf": self.voice.deaf, "self_video": c.video, "self_stream": c.sending, "is_mobile": false,
             "viewer_stream_keys": self.watch_keys(),
         });
@@ -1561,12 +1577,16 @@ impl App {
         let queued = c.queued.is_some();
         let part = self.my_part().filter(|p| *p != crate::stage::Part::Speaks);
         let (word, stage) = part.map(|p| self.stage_bar(p)).unwrap_or_default();
+        let audio = self.call_audio().unwrap_or_default();
         let state = match (live, broken) {
             _ if c.ringing() && !c.sending => "ringing".into(),
             (true, _) if c.sending && !c.viewers.is_empty() => format!("{} watching", c.viewers.len()),
             (true, _) if c.sending => "sharing".into(),
             (true, _) if c.share.is_some() => "choosing".into(),
+            (true, _) if audio.server_deafen => "deafened by a moderator".into(),
+            (true, _) if audio.server_mute => "muted by a moderator".into(),
             (true, _) if part.is_some() => word.into(),
+            (true, _) if audio.listen_only => "listen only".into(),
             (true, _) => {
                 let hint = self.hold_hint(id);
                 if hint.is_empty() {
@@ -1579,7 +1599,7 @@ impl App {
             _ if queued => "waiting in line".into(),
             _ => "connecting".into(),
         };
-        let (m, d) = (self.voice.muted || self.voice.deaf, self.voice.deaf);
+        let (m, d) = (self.voice.self_muted(), self.voice.deaf);
         // Listeners have nothing to mute.
         let mut acts = if part.is_some() { stage } else { Vec::new() };
         if self.area_side.w == 0 || self.touch.on {
@@ -1794,20 +1814,44 @@ mod tests {
     }
 
     #[test]
-    fn mute_and_deafen_are_kept_for_the_next_start() {
-        let (mut a, _sent) = sharing();
+    fn tray_mute_and_deafen_before_a_call_are_kept_for_the_next_start() {
+        use crate::os::tray::Command;
+
+        let (net, _, _) = crate::net::fake("http://127.0.0.1:1".into());
+        let mut cfg = crate::app::Config::from_table(Default::default());
+        cfg.settings_unreadable = true;
+        let mut a = App::new(net, cfg, 1.);
         let next = |a: &App| {
             let (net, _, _) = crate::net::fake("http://127.0.0.1:1".into());
-            let b = App::new(net, crate::app::Config::from_table(a.cfg.table()), 1.);
-            (b.voice.muted, b.voice.deaf)
+            App::new(net, crate::app::Config::from_table(a.cfg.table()), 1.)
         };
-        assert_eq!(next(&a), (false, false));
-        a.hush_self(false);
-        assert_eq!(next(&a), (true, false));
-        a.hush_self(true);
-        assert_eq!(next(&a), (true, true));
-        a.hush_self(false);
-        assert_eq!(next(&a), (false, false));
+        assert!(a.voice.call.is_none());
+        assert!(!a.voice.self_muted());
+        a.on_ev(Ev::Tray(Command::Mute));
+        assert!(next(&a).choice(1).muted);
+        a.on_ev(Ev::Tray(Command::Deafen));
+        let voice = next(&a).choice(1);
+        assert!(voice.muted && voice.deaf);
+        a.act(Act::Mute);
+        let voice = next(&a).choice(1);
+        assert!(!voice.muted && !voice.deaf);
+    }
+
+    #[test]
+    fn call_audio_tracks_the_channel_without_changing_saved_mute() {
+        let (mut a, _) = sharing();
+        a.cfg.push = true;
+        assert!(a.call_audio().unwrap().push_to_talk);
+        a.hold_key(&a.cfg.talk_key.clone(), true);
+        assert!(!a.voice.self_muted());
+        a.voice_state(VoiceState { mute: true, ..state("here", 1, 5) });
+        assert!(a.call_audio().unwrap().server_mute);
+        assert!(!a.voice.self_muted() && !a.cfg.muted);
+        a.d.channels.get_mut(&1).unwrap().kind = 13;
+        a.voice_state(VoiceState { suppress: true, ..state("here", 1, 6) });
+        let audio = a.call_audio().unwrap();
+        assert!(audio.listen_only && !audio.server_mute);
+        assert!(!a.voice.self_muted() && !a.cfg.muted);
     }
 
     #[test]

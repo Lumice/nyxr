@@ -95,14 +95,19 @@ fn data(window: HWND) -> NOTIFYICONDATAW {
 }
 
 impl Context {
-    fn install(&self, window: HWND, operation: u32) -> bool {
+    fn install(&self, window: HWND, operation: u32, icon: bool) -> bool {
         let state = self.state.get();
-        let Some(pixels) = super::pixels(state) else { return false };
         let mut n = data(window);
-        n.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+        n.uFlags = NIF_MESSAGE | NIF_TIP;
         n.uCallbackMessage = CLICK;
-        let tip = wide(if state.unread { "nyxr (unread)" } else { "nyxr" });
+        let tip = wide(state.tooltip());
         n.szTip[..tip.len()].copy_from_slice(&tip);
+        if !icon {
+            // SAFETY: the shell copies the data during the call.
+            return unsafe { Shell_NotifyIconW(operation, &n) != 0 };
+        }
+        let Some(pixels) = super::pixels(state, 32) else { return false };
+        n.uFlags |= NIF_ICON;
         // SAFETY: one 32-bit pixel per point and a 1-bit mask. The shell
         // copies the icon, so the original can go after the call.
         unsafe {
@@ -136,13 +141,13 @@ unsafe extern "system" fn hear(w: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
         let shell = Shell::watch(&ctx.tx);
         let watched = shell.is_some();
         ctx.shell.replace(shell);
-        ctx.set_ready(watched && ctx.install(w, NIM_ADD));
+        ctx.set_ready(watched && ctx.install(w, NIM_ADD, true));
         return 0;
     }
     if m == CLICK {
         let state = ctx.state.get();
         match lp as u32 {
-            WM_LBUTTONUP => state.click(1, &ctx.tx),
+            WM_LBUTTONUP => State::click(1, &ctx.tx),
             WM_RBUTTONUP => {
                 let menu = CreatePopupMenu();
                 if menu.is_null() {
@@ -157,7 +162,7 @@ unsafe extern "system" fn hear(w: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                 let id = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, w, null());
                 DestroyMenu(menu);
                 PostMessageW(w, WM_NULL, 0, 0);
-                state.click(id, &ctx.tx);
+                State::click(id, &ctx.tx);
             }
             _ => {}
         }
@@ -197,7 +202,7 @@ impl Item {
             let item = Self { window, context };
             SetWindowLongPtrW(window, GWLP_USERDATA, Rc::as_ptr(&item.context) as isize);
             if SetWindowLongPtrW(window, GWLP_WNDPROC, hear as *const () as isize) == 0
-                || !item.context.install(window, NIM_ADD)
+                || !item.context.install(window, NIM_ADD, true)
             {
                 return None;
             }
@@ -222,9 +227,11 @@ impl Item {
 
     pub fn update(&self, s: State) {
         let old = self.context.state.replace(s);
-        if (old.unread, old.color) != (s.unread, s.color) {
-            self.context
-                .set_ready(self.context.install(self.window, NIM_MODIFY) || self.context.install(self.window, NIM_ADD));
+        let icon = s.icon_changed(old);
+        if icon || old.tooltip() != s.tooltip() {
+            self.context.set_ready(
+                self.context.install(self.window, NIM_MODIFY, icon) || self.context.install(self.window, NIM_ADD, true),
+            );
         }
     }
 }

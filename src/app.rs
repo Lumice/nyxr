@@ -3766,10 +3766,8 @@ impl App {
                 use crate::os::tray::Command;
                 match command {
                     Command::Quit => self.quit = true,
-                    Command::Mute | Command::Deafen if self.voice.call.is_some() => {
-                        self.hush_self(command == Command::Deafen)
-                    }
-                    _ => {}
+                    Command::Mute | Command::Deafen => self.hush_self(command == Command::Deafen),
+                    Command::Open | Command::Changed => {}
                 }
             }
             Ev::Notice(n) => self.clicked_notice(n),

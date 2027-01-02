@@ -19,30 +19,73 @@ pub enum Command {
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
+pub struct CallAudio {
+    pub server_mute: bool,
+    pub server_deafen: bool,
+    pub listen_only: bool,
+    pub push_to_talk: bool,
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
 pub struct State {
-    pub call: Option<(bool, bool)>,
+    pub call: Option<CallAudio>,
+    pub muted: bool,
+    pub deafened: bool,
     pub unread: bool,
     pub color: u32,
 }
 
 impl State {
     fn menu(self) -> impl Iterator<Item = (i32, &'static str)> {
-        let (mute, deaf) = self.call.unwrap_or_default();
         [
             (1, "Open nyxr"),
-            (2, if mute || deaf { "Unmute" } else { "Mute" }),
-            (3, if deaf { "Undeafen" } else { "Deafen" }),
+            (2, if self.muted || self.deafened { "Unmute" } else { "Mute" }),
+            (3, if self.deafened { "Undeafen" } else { "Deafen" }),
             (4, "Quit"),
         ]
         .into_iter()
-        .filter(move |(n, _)| self.call.is_some() || !matches!(n, 2 | 3))
     }
 
-    fn click(self, id: i32, tx: &Tx) {
+    fn call_signs(self) -> Option<(bool, bool)> {
+        self.call.map(|c| (self.muted || c.server_mute || c.listen_only, self.deafened || c.server_deafen))
+    }
+
+    #[cfg(any(windows, all(unix, not(any(target_os = "macos", target_os = "android")))))]
+    fn icon_changed(self, old: Self) -> bool {
+        self.call_signs() != old.call_signs() || self.unread != old.unread || self.unread && self.color != old.color
+    }
+
+    fn tooltip(self) -> String {
+        let mut tip = String::from("nyxr");
+        let c = self.call.unwrap_or_default();
+        if self.call.is_some() {
+            tip.push_str(", in a call");
+        }
+        if c.server_mute {
+            tip.push_str(", muted by a moderator");
+        } else if c.listen_only {
+            tip.push_str(", listen only");
+        } else if self.muted {
+            tip.push_str(", muted");
+        } else if c.push_to_talk && !self.deafened && !c.server_deafen {
+            tip.push_str(", push to talk");
+        }
+        if c.server_deafen {
+            tip.push_str(", deafened by a moderator");
+        } else if self.deafened {
+            tip.push_str(", deafened");
+        }
+        if self.unread {
+            tip.push_str(", unread");
+        }
+        tip
+    }
+
+    fn click(id: i32, tx: &Tx) {
         let action = match id {
             1 => Command::Open,
-            2 if self.call.is_some() => Command::Mute,
-            3 if self.call.is_some() => Command::Deafen,
+            2 => Command::Mute,
+            3 => Command::Deafen,
             4 => Command::Quit,
             _ => return,
         };
@@ -88,49 +131,100 @@ impl Tray {
     }
 }
 
-/// The 32px entry in the bundled icon is already PNG. Both D-Bus and
-/// Windows want premultiplied pixels, in different byte orders.
-#[cfg(any(not(target_os = "macos"), test))]
-fn pixels(s: State) -> Option<Vec<u32>> {
-    let icon = include_bytes!("../../../assets/nyxr.ico");
-    let entry = icon[6..].as_chunks::<16>().0.iter().take(icon[4] as usize).find(|e| e[0] == 32 && e[1] == 32)?;
-    let len = u32::from_le_bytes(entry[8..12].try_into().ok()?) as usize;
-    let at = u32::from_le_bytes(entry[12..16].try_into().ok()?) as usize;
-    let rgba = image::load_from_memory(icon.get(at..at + len)?).ok()?.into_rgba8();
-    if rgba.dimensions() != (32, 32) {
-        return None;
-    }
-    Some(
-        rgba.enumerate_pixels()
-            .map(|(x, y, p)| {
-                let r = (x as i32 - 24).pow(2) + (y as i32 - 8).pow(2);
-                if s.unread && r <= 49 {
-                    return if r < 36 { s.color | 0xff000000 } else { 0xff100c18 };
-                }
-                let [red, green, blue, a] = p.0;
-                let part = |c: u8| (u32::from(c) * u32::from(a) / 255) as u8;
-                u32::from_be_bytes([a, part(red), part(green), part(blue)])
-            })
-            .collect(),
-    )
-}
+#[cfg(any(windows, all(unix, not(any(target_os = "macos", target_os = "android"))), test))]
+mod drawing;
+
+#[cfg(any(windows, all(unix, not(any(target_os = "macos", target_os = "android"))), test))]
+use drawing::pixels;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn tray_is_optional_and_call_controls_follow_the_call() {
-        let tray = Tray::default();
-        assert!(!tray.can_hide(true));
+    fn tray_is_optional_and_its_voice_menu_works_between_calls() {
+        use std::sync::{mpsc, Arc};
+
+        assert!(!Tray::default().can_hide(true));
+        let labels = |s: State| s.menu().map(|(_, label)| label).collect::<Vec<_>>();
         let mut state = State::default();
-        assert_eq!(state.menu().collect::<Vec<_>>(), [(1, "Open nyxr"), (4, "Quit")]);
-        let plain = pixels(state).unwrap();
-        state.unread = true;
-        state.color = 0xff993344;
-        let marked = pixels(state).unwrap();
-        assert_eq!(marked[8 * 32 + 24], state.color);
-        assert_ne!(plain, marked);
-        state.call = Some((false, true));
-        assert_eq!(state.menu().map(|(_, s)| s).collect::<Vec<_>>(), ["Open nyxr", "Unmute", "Undeafen", "Quit"]);
+        assert_eq!(labels(state), ["Open nyxr", "Mute", "Deafen", "Quit"]);
+        state.muted = true;
+        assert_eq!(labels(state), ["Open nyxr", "Unmute", "Deafen", "Quit"]);
+        state.muted = false;
+        state.deafened = true;
+        assert_eq!(labels(state), ["Open nyxr", "Unmute", "Undeafen", "Quit"]);
+        state.call = Some(CallAudio { server_mute: true, listen_only: true, ..Default::default() });
+        assert_eq!(labels(state), ["Open nyxr", "Unmute", "Undeafen", "Quit"]);
+        state.deafened = false;
+        assert_eq!(labels(state), ["Open nyxr", "Mute", "Deafen", "Quit"]);
+
+        let (send, events) = mpsc::channel();
+        let tx: Tx = Arc::new(move |e| drop(send.send(e)));
+        State::click(2, &tx);
+        State::click(3, &tx);
+        State::click(0, &tx);
+        assert!(matches!(events.try_recv(), Ok(Ev::Tray(Command::Mute))));
+        assert!(matches!(events.try_recv(), Ok(Ev::Tray(Command::Deafen))));
+        assert!(events.try_recv().is_err());
+    }
+
+    #[test]
+    fn tooltip_says_what_the_call_and_voice_controls_are_doing() {
+        let mut s = State::default();
+        assert_eq!(s.tooltip(), "nyxr");
+        s.muted = true;
+        assert_eq!(s.tooltip(), "nyxr, muted");
+        s.muted = false;
+        s.deafened = true;
+        s.unread = true;
+        assert_eq!(s.tooltip(), "nyxr, deafened, unread");
+        s.muted = true;
+        s.call = Some(CallAudio::default());
+        assert_eq!(s.tooltip(), "nyxr, in a call, muted, deafened, unread");
+
+        s = State { call: Some(CallAudio { push_to_talk: true, ..Default::default() }), ..Default::default() };
+        assert_eq!(s.tooltip(), "nyxr, in a call, push to talk");
+        assert_eq!(s.call_signs(), Some((false, false)));
+        s.call = Some(CallAudio { server_mute: true, server_deafen: true, ..Default::default() });
+        assert_eq!(s.tooltip(), "nyxr, in a call, muted by a moderator, deafened by a moderator");
+        assert_eq!(s.call_signs(), Some((true, true)));
+        s.call = Some(CallAudio { listen_only: true, push_to_talk: true, ..Default::default() });
+        assert_eq!(s.tooltip(), "nyxr, in a call, listen only");
+        assert_eq!(s.call_signs(), Some((true, false)));
+    }
+
+    #[test]
+    fn call_signs_fit_below_the_dot_and_are_all_distinct() {
+        for size in [16, 22, 32, 64] {
+            for unread in [false, true] {
+                let idle = State { unread, color: 0xffe85776, ..Default::default() };
+                let plain = pixels(idle, size).unwrap();
+                let width = size as usize;
+                let top = width * width / 2;
+                let mut seen = vec![plain.clone()];
+                for (muted, deafened) in [(false, false), (true, false), (false, true), (true, true)] {
+                    assert_eq!(pixels(State { muted, deafened, ..idle }, size).unwrap(), plain);
+                    let in_call = State { call: Some(CallAudio::default()), muted, deafened, ..idle };
+                    let marked = pixels(in_call, size).unwrap();
+                    assert_eq!(marked.len(), width * width);
+                    assert_eq!(marked[..top], plain[..top]);
+                    assert!(!seen.contains(&marked));
+                    if unread {
+                        assert_eq!(marked[width / 4 * width + 3 * width / 4], idle.color);
+                    }
+                    if !muted {
+                        for y in width / 2..width {
+                            let left = y * width;
+                            assert_eq!(marked[left..left + width / 2], plain[left..left + width / 2]);
+                        }
+                    }
+                    seen.push(marked);
+                }
+            }
+        }
+        let plain = pixels(State::default(), 32).unwrap();
+        let unread = pixels(State { unread: true, ..State::default() }, 32).unwrap();
+        assert_ne!(unread, plain);
     }
 }
