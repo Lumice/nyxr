@@ -720,11 +720,26 @@ impl App {
                 v.push(switch("Play GIFs, stickers and moving emoji", self.cfg.animate, Act::Flip(Flip::Animate)));
             }
             Page::Desktop => {
+                let desktop_switch = |text, on, flip, help: &str| {
+                    let line = hint(switch(text, on, Act::Flip(flip)), help);
+                    #[cfg(target_os = "linux")]
+                    if let Some((waiting, _)) = self.background_request {
+                        return hint(
+                            Line { main: None, ..line },
+                            if waiting == flip { "Waiting for the desktop…" } else { help },
+                        );
+                    }
+                    line
+                };
                 v.push(heading("Window"));
                 v.push(switch("Show a tray icon", self.cfg.tray, Act::Flip(Flip::Tray)));
                 if self.cfg.tray {
-                    let close = switch("Close to the tray", self.cfg.closes_to_tray(), Act::Flip(Flip::CloseToTray));
-                    v.push(hint(close, "Without a tray, closing the window quits nyxr."));
+                    v.push(desktop_switch(
+                        "Close to the tray",
+                        self.cfg.closes_to_tray(),
+                        Flip::CloseToTray,
+                        "Without a tray, closing the window quits nyxr.",
+                    ));
                 }
                 #[cfg(windows)]
                 v.push(row(
@@ -733,7 +748,7 @@ impl App {
                     vec![("Register nyxr", Act::Flip(Flip::RegisterLinks))],
                 ));
                 v.push(heading("Login"));
-                v.push(switch("Start nyxr when I sign in", self.cfg.autostart, Act::Flip(Flip::Autostart)));
+                v.push(desktop_switch("Start nyxr when I sign in", self.cfg.autostart, Flip::Autostart, ""));
                 if self.cfg.autostart && self.cfg.tray && self.cfg.background_allowed() {
                     v.push(switch("Start in the tray", self.cfg.start_hidden, Act::Flip(Flip::StartHidden)));
                 }
@@ -1262,6 +1277,31 @@ mod tests {
                 let font = if line.head { Face::Name } else { Face::Ui };
                 assert!(a.tw(&line.text, font) <= room);
             }
+        }
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod background_tests {
+    use super::*;
+
+    #[test]
+    fn background_switches_show_the_wait_and_can_be_used_after_an_error() {
+        let cfg = Config { tray: true, ..Default::default() };
+        let mut a = App::new(crate::net::Net::opening(std::sync::Arc::new(|_| {})), cfg, 1.0);
+        let switches = |a: &App| {
+            let (_, _, lines) = a.listing(Page::Desktop, "");
+            lines.into_iter().filter(|l| l.on.is_some() && l.text != "Show a tray icon").collect::<Vec<_>>()
+        };
+        for waiting in [Flip::CloseToTray, Flip::Autostart] {
+            a.background_request = Some((waiting, true));
+            let lines = switches(&a);
+            assert_eq!(lines.len(), 2);
+            assert!(lines.iter().all(|l| l.main.is_none()));
+            let index = usize::from(waiting == Flip::Autostart);
+            assert_eq!(lines[index].hint, "Waiting for the desktop…");
+            a.background_came(Err("The desktop took too long.".into()));
+            assert!(switches(&a).iter().all(|l| l.main.is_some()));
         }
     }
 }

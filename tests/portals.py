@@ -63,6 +63,7 @@ class Portal(dbus.service.Object):
             (0, True, True, True),
             (1, True, False, False),
             (0, False, False, True),
+            (None, True, False, False),
         ][self.background]
         assert bool(options["autostart"]) == requested
         assert options["reason"]

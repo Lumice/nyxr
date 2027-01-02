@@ -1,5 +1,6 @@
 use super::*;
 use crate::os::Wake;
+use std::time::{Duration, Instant};
 
 const CAMERA: Text = c"org.freedesktop.portal.Camera".as_ptr();
 const BACKGROUND: Text = c"org.freedesktop.portal.Background".as_ptr();
@@ -8,6 +9,13 @@ const DBUS: &CStr = c"org.freedesktop.DBus";
 const DBUS_PATH: &CStr = c"/org/freedesktop/DBus";
 const CAMERA_DENIED: &str = "Camera access was denied. Allow nyxr to use the camera in your system settings.";
 const BACKGROUND_FAILED: &str = "Couldn't change login or background settings through the desktop portal.";
+
+const BACKGROUND_TIMEOUT: &str = "The desktop took too long to answer the login or background request.";
+
+enum ResponseWait<'a> {
+    Cancel(&'a Wake),
+    Until(Instant),
+}
 
 pub struct Background {
     pub autostart: bool,
@@ -66,7 +74,7 @@ pub(in crate::os::capture) fn allow_camera(end: &Wake) -> Res<bool> {
             return Err(CAMERA_FAILED.into());
         }
     }
-    match p.response(&reply, Some(end), CAMERA_FAILED)? {
+    match p.response(&reply, ResponseWait::Cancel(end), CAMERA_FAILED)? {
         None => Ok(false),
         Some((0, _)) => Ok(true),
         Some((1, _)) => Err(CAMERA_DENIED.into()),
@@ -102,6 +110,10 @@ pub(in crate::os::capture) fn camera_remote() -> Res<OwnedFd> {
 }
 
 pub(crate) fn background(autostart: bool, reason: &CStr) -> Res<Background> {
+    background_until(autostart, reason, Instant::now() + Duration::from_secs(120))
+}
+
+fn background_until(autostart: bool, reason: &CStr, deadline: Instant) -> Res<Background> {
     let p = watch_portal(BACKGROUND_FAILED)?;
     let mut reply = Message(null_mut(), p.release);
     // SAFETY: RequestBackground takes a window string and a dictionary.
@@ -138,7 +150,8 @@ pub(crate) fn background(autostart: bool, reason: &CStr) -> Res<Background> {
             return Err(BACKGROUND_FAILED.into());
         }
     }
-    let (code, answer) = p.response(&reply, None, BACKGROUND_FAILED)?.ok_or(BACKGROUND_FAILED)?;
+    let (code, answer) =
+        p.response(&reply, ResponseWait::Until(deadline), BACKGROUND_FAILED)?.ok_or(BACKGROUND_FAILED)?;
     let notice = match code {
         0 => None,
         1 => Some("The desktop refused the request for login or background access."),
@@ -176,7 +189,7 @@ fn watch_portal(failed: &str) -> Res<Portal> {
 }
 
 impl Portal {
-    fn response(&self, reply: &Message, end: Option<&Wake>, failed: &str) -> Res<Option<(u32, Message)>> {
+    fn response(&self, reply: &Message, wait: ResponseWait<'_>, failed: &str) -> Res<Option<(u32, Message)>> {
         // SAFETY: the reply owns the path and sender. Only a response from the
         // same sender and request path can complete the request. The portal
         // sends Response directly to this private bus, even before we wait.
@@ -216,12 +229,21 @@ impl Portal {
                         }
                     }
                 }
-                if let Some(end) = end {
-                    if !super::super::wait(fd, end, None).map_err(|_| failed.to_string())? {
-                        return Ok(None);
+                match wait {
+                    ResponseWait::Cancel(end) => {
+                        if !super::super::wait(fd, end, None).map_err(|_| failed.to_string())? {
+                            return Ok(None);
+                        }
                     }
-                } else if (self.wait)(self.bus, u64::MAX) < 0 {
-                    return Err(failed.into());
+                    ResponseWait::Until(at) => {
+                        let left = at.saturating_duration_since(Instant::now());
+                        if left.is_zero() {
+                            return Err(BACKGROUND_TIMEOUT.into());
+                        }
+                        if (self.wait)(self.bus, left.as_nanos().div_ceil(1000) as u64) < 0 {
+                            return Err(failed.into());
+                        }
+                    }
                 }
             }
         }
@@ -275,5 +297,8 @@ mod tests {
         assert!(!refused.autostart && !refused.allowed && refused.notice.is_some());
         let disabled = background(false, c"Change login startup.").unwrap();
         assert!(!disabled.autostart && disabled.allowed);
+        let reason = c"Change login startup.";
+        let deadline = Instant::now() + Duration::from_millis(250);
+        assert!(matches!(background_until(true, reason, deadline), Err(e) if e == BACKGROUND_TIMEOUT));
     }
 }
