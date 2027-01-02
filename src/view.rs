@@ -2606,6 +2606,7 @@ impl App {
         let old = cv.push_clip(area);
         // Messages being sent sit under the newest one.
         let foot = self.pending_height(chan);
+        let before = log.scroll;
         let anchor = log.anchor.take().filter(|a| a.2 == log.scroll && log.scroll > 0.0);
         if let Some((j, offset)) = self.lay.jump.take() {
             if let Some(i) = log.msgs.iter().position(|m| m.id == j) {
@@ -2661,7 +2662,7 @@ impl App {
         let mut reading = None;
         let mut bar = None;
         let mut shown = Vec::new();
-        self.bar = self.bar.filter(|b| b.1 == log.scroll && log.msgs.iter().any(|m| m.id == b.0));
+        self.bar = self.bar.filter(|b| b.1 == before && log.msgs.iter().any(|m| m.id == b.0));
         for i in (0..log.msgs.len()).rev() {
             let h = self.height(&log, i, area.w);
             y -= h;
@@ -2676,7 +2677,14 @@ impl App {
             }
             if y < area.bottom() && y + h > self.area_msgs.y {
                 self.layout(&log, i, area.w);
-                shown.push(i);
+                let folded = self
+                    .lay
+                    .lays
+                    .get(&log.msgs[i].id)
+                    .is_some_and(|(_, lay, _)| lay.parts.iter().any(|p| matches!(p.act, Some(Act::ShowMore(_)))));
+                if !folded {
+                    shown.push(i);
+                }
                 let r = Rect::new(area.x, y, area.w, h);
                 if self.message_view(cv, &log.msgs[i], r, &t) {
                     bar = Some((i, r));
@@ -2705,11 +2713,10 @@ impl App {
             self.remember_reading(reading);
         }
         // Last, because it sticks out over the message above.
-        self.bar = None;
-        if let Some((i, r)) = bar {
+        self.bar = bar.map(|(i, r)| {
             let at = self.message_bar(cv, &log.msgs[i], r, &t);
-            self.bar = Some((log.msgs[i].id, log.scroll, at));
-        }
+            (log.msgs[i].id, log.scroll, at)
+        });
         let fy = area.bottom() - pad - down + log.scroll as i32 + self.px(6.0);
         let text = self.metrics().text;
         self.pending_view(cv, chan, area.x + self.px(text), fy, area.w - self.px(text + EDGE));
@@ -2930,6 +2937,11 @@ impl App {
             if self.shift && self.may_delete(m) {
                 acts.push((Sign::Delete, Act::Delete(m.id)));
             }
+            match self.translate_here_item(m) {
+                Some((_, a @ Act::Untranslate(_))) => acts.push((Sign::Untranslate, a)),
+                Some((_, a)) => acts.push((Sign::Translate, a)),
+                None => {}
+            }
             let react = self.may_react(m);
             if react {
                 acts.push((Sign::React, Act::Picker(Tab::Emoji, Some(m.id))));
@@ -2939,11 +2951,6 @@ impl App {
                 && !matches!(m.kind, 18 | 21 | 99)
             {
                 acts.push((Sign::Reply, Act::Reply(m.id)));
-            }
-            match self.translate_here_item(m) {
-                Some((_, a @ Act::Untranslate(_))) => acts.push((Sign::Untranslate, a)),
-                Some((_, a)) => acts.push((Sign::Translate, a)),
-                None => {}
             }
             acts.push((Sign::More, Act::MsgMenu(m.id)));
             // All but Delete are also in More. Never put invisible buttons over the rail.
@@ -2961,7 +2968,10 @@ impl App {
                 acts.retain(|(s, _)| *s != Sign::Delete);
             }
             let n = acts.len() as i32;
-            let y = (r.y - bh / 2).min(self.area_msgs.bottom() - bh).max(self.area_msgs.y + self.px(2.0));
+            // A translation may have grown under a button that is still in use.
+            let held = self.bar.filter(|b| b.0 == m.id && b.2.contains(self.mouse.0, self.mouse.1));
+            let y = held.map_or(r.y - bh / 2, |b| b.2.y);
+            let y = y.min(self.area_msgs.bottom() - bh).max(self.area_msgs.y + self.px(2.0));
             let x = r.right() - self.px(EDGE) - n * bw;
             let cell = self.px(32.0);
             let room = (x - r.x - self.px(EDGE)) / cell;

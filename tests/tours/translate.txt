@@ -12,6 +12,8 @@ key enter
 wait 1200
 shot translate-off.png
 press TranslateChannel
+translating before
+press StartTranslating
 wait 3500
 translating on
 shot translate-wired.png

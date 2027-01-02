@@ -497,6 +497,15 @@ impl Sign {
         self.row().1
     }
 
+    pub(crate) fn overflow(self, act: crate::app::Act, on: bool) -> Vec<(String, crate::app::Act)> {
+        if self == Sign::TranslateChannel {
+            let label = if on { "Stop translating" } else { "Translate visible messages" };
+            vec![(label.into(), act), ("Translation language".into(), crate::app::Act::TranslateMenu)]
+        } else {
+            vec![(self.words().into(), act)]
+        }
+    }
+
     fn row(self) -> (&'static str, &'static str, Option<Cmd>, &'static [S]) {
         match self {
             Sign::Notes => (
@@ -715,13 +724,13 @@ impl Sign {
             Sign::React => (":)", "React", None, SMILE),
             Sign::Delete => ("delete", "Delete without asking", None, BIN),
             Sign::Reply => ("reply", "Reply", None, REPLY),
-            Sign::Translate => ("translate", "Translate", None, TRANSLATE),
+            Sign::Translate => ("translate", "Translate with Google", None, TRANSLATE),
             Sign::Untranslate => ("original", "Hide translation", None, TRANSLATE),
             Sign::TranslateDraft => {
-                ("translate", "Translate what you wrote. Right-click for the language", None, TRANSLATE)
+                ("translate", "Translate draft with Google. Right-click for language", None, TRANSLATE)
             }
             Sign::TranslateChannel => {
-                ("translate", "Translate what is on screen here. Right-click for the language", None, TRANSLATE)
+                ("translate", "Translate visible messages with Google. Right-click for language", None, TRANSLATE)
             }
             Sign::CopyCode => ("copy", "Copy code", None, COPY),
             Sign::CopyText => ("copy", "Copy text", None, COPY),
@@ -877,7 +886,7 @@ impl App {
             keep -= 1;
             width -= self.sign_w(tools[keep].0) + gap;
         }
-        let items = tools.drain(keep..).map(|(s, a, _)| (s.row().1.to_string(), a)).collect();
+        let items = tools.drain(keep..).flat_map(|(s, a, on)| s.overflow(a, on)).collect();
         tools.push((Sign::More, crate::app::Act::More(items), false));
     }
 

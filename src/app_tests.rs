@@ -4048,3 +4048,80 @@ fn a_translation_cannot_drop_or_duplicate_part_of_a_draft() {
         assert_eq!(d.a.ed_text, original);
     }
 }
+
+#[test]
+fn translating_a_dm_takes_a_separate_choice() {
+    let mut d = desk();
+    d.a.d.channels.insert(300, from(json!({"id":"300","type":1,"recipients":[{"id":"2","username":"u2"}]})));
+    d.open(300, 990..1001);
+    d.a.log().msgs[10].content = "buenos días".into();
+    d.paint();
+    assert!(!d.a.translations.has(1000));
+    d.a.act(Act::TranslateChannel(300));
+    assert!(words(&d).iter().any(|s| s.contains("DMs") && s.contains("Google")));
+    assert!(!d.a.auto_translated(300));
+    d.a.act(Act::StartTranslating(300));
+    d.paint();
+    assert!(d.a.translations.has(1000));
+    d.a.act(Act::TranslateChannel(300));
+    assert!(!d.a.translations.has(1000));
+    assert!(!d.a.auto_translated(300));
+}
+
+#[test]
+fn a_phone_has_translation_in_the_message_menu_and_room_to_send() {
+    use winit::event::TouchPhase::*;
+    let mut d = desk();
+    d.a.touch.on = true;
+    d.a.touch.page = crate::touch::Page::Chat;
+    d.a.resize(360, 760, 1.);
+    d.open(GENERAL, 970..1001);
+    d.paint();
+    let (r, id, _) = d.a.texts[d.a.texts.len() / 2];
+    let at = (r.x + 2, r.y + r.h / 2);
+    d.a.finger(Started, 1, at);
+    d.a.finger_tick(Instant::now() + Duration::from_secs(2));
+    d.a.finger(Ended, 1, at);
+    assert!(matches!(&d.a.popup, Some(Popup::Menu { items, .. })
+        if items.iter().any(|i| matches!(i.1, Act::Translate(m) if m == id))));
+    d.a.act(Act::Close);
+    d.a.typed("ready");
+    for width in [320, 411] {
+        d.a.resize(width, 760, 1.);
+        d.paint();
+        let send = d.a.hits.iter().find(|h| matches!(h.act, Act::SendIt)).unwrap().r;
+        let tr = d.a.hits.iter().find(|h| matches!(h.act, Act::TranslateDraft)).unwrap();
+        assert!(tr.r.w >= 44 && tr.r.h >= 44 && tr.r.intersect(&send).empty());
+        assert!(tr.r.x >= d.a.area_ed.right());
+        assert!(matches!(tr.alt, Some(Act::DraftLangMenu)));
+        assert!(d.a.hits.iter().any(|h| matches!(&h.act, Act::More(items)
+            if items.iter().any(|i| matches!(i.1, Act::TranslateMenu)))));
+    }
+}
+
+#[test]
+fn a_translation_keeps_the_reader_and_the_hovered_button_in_place() {
+    let mut d = desk();
+    d.open(GENERAL, 910..1001);
+    d.a.log().scroll = 330.;
+    d.paint();
+    let (top, y, _) = d.a.log().anchor.unwrap();
+    let area = d.a.area_msgs;
+    d.a.pointer(area.x + 120, area.y + area.h / 2);
+    d.paint();
+    let (id, button) =
+        d.a.hits
+            .iter()
+            .find_map(|h| match h.act {
+                Act::Translate(id) => Some((id, h.r)),
+                _ => None,
+            })
+            .unwrap();
+    let at = (button.x + button.w / 2, button.y + button.h / 2);
+    d.a.pointer(at.0, at.1);
+    let ticket = d.a.translations.wait_for(id, false);
+    d.on(Ev::Translated(Some(id), ticket, Ok(("another line".into(), "de".into()))));
+    d.paint();
+    assert_eq!(d.a.log().anchor.map(|a| (a.0, a.1)), Some((top, y)));
+    assert!(matches!(d.a.hit(at.0, at.1).map(|h| &h.act), Some(Act::Untranslate(m)) if *m == id));
+}

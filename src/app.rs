@@ -188,6 +188,7 @@ pub enum Act {
     Untranslate(Id),
     /// Translates what is on screen in a channel, new messages too, or stops.
     TranslateChannel(Id),
+    StartTranslating(Id),
     /// Picks the language to read in.
     TranslateMenu,
     TranslateTo(String),
@@ -2055,6 +2056,9 @@ impl App {
 
     pub fn focus(&mut self, on: bool) {
         self.focused = on;
+        if !on {
+            self.translate_shown(Default::default());
+        }
         if !on {
             self.tab_interrupt();
         }
@@ -4707,6 +4711,7 @@ impl App {
             Act::Translate(id) => self.translate(id),
             Act::Untranslate(id) => self.untranslate(id),
             Act::TranslateChannel(chan) => self.translate_channel(chan),
+            Act::StartTranslating(chan) => self.start_translating(chan),
             Act::TranslateMenu => self.translate_menu(),
             Act::TranslateTo(lang) => self.translate_to(lang),
             Act::TranslateDraft => self.translate_draft(),

@@ -311,7 +311,7 @@ impl App {
             return Some(("Hide translation".into(), Act::Untranslate(m.id)));
         }
         self.translatable(m)?;
-        Some(("Translate".into(), Act::Translate(m.id)))
+        Some(("Translate with Google".into(), Act::Translate(m.id)))
     }
 
     /// Whether the channel is translated as messages arrive.
@@ -425,12 +425,21 @@ impl App {
             self.cfg.save();
             self.say("Translating off");
         } else {
-            // The next drawing translates what is on screen.
+            let dm = self.d.channels.get(&chan).is_some_and(|c| c.is_dm());
+            let what = if dm { "DMs" } else { "messages" };
+            let ask = format!("Send visible {what} here to Google until turned off");
+            let items = vec![(ask, Act::StartTranslating(chan)), ("Cancel".into(), Act::Close)];
+            self.popup = Some(Popup::Menu { x: self.mouse.0, y: self.mouse.1, items });
+        }
+        self.all();
+    }
+
+    pub fn start_translating(&mut self, chan: Id) {
+        if self.cfg.display.translate && chan == self.chan && self.d.channels.get(&chan).is_some_and(|c| c.has_text()) {
             self.cfg.translate_channels.insert(chan);
             self.cfg.save();
             self.say(format!("Translating into {}", language(&self.cfg.translate_to)));
         }
-        self.all();
     }
 
     /// The languages to read in, from right-clicking a button.
