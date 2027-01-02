@@ -67,6 +67,8 @@ def main():
         codes = tuple(c for c in (int(x, 16) for x in f.stem.split("-")) if c != 0xFE0F)
         if codes != (0xE50A,):  # The sign of a company, not an emoji.
             files[codes] = str(f)
+    if not files:
+        sys.exit("No Twemoji pictures in " + sys.argv[1])
     with Pool() as pool:
         pictures = dict(zip(files, pool.map(picture, files.values(), 32)))
 
@@ -105,11 +107,13 @@ def main():
     fb.setupHorizontalMetrics({g: (wide.get(g, WIDE), getattr(left[g], "xMin", 0)) for g in glyphs})
     fb.setupHorizontalHeader(ascent=UP, descent=DOWN)
     fb.setupOS2(sTypoAscender=UP, sTypoDescender=DOWN, usWinAscent=UP, usWinDescent=-DOWN)
+    licence = pathlib.Path(__file__).resolve().parents[1] / "assets" / "twemoji.LICENSE"
+    notices = [s for s in licence.read_text(encoding="utf-8").splitlines() if s.startswith("Copyright ")]
+    if not notices:
+        sys.exit("No copyright notice in " + str(licence))
     fb.setupNameTable({
         "familyName": "nyxr Twemoji", "styleName": "Regular", "psName": "nyxr-Twemoji", "version": "Version 17.0.2",
-        "copyright": "Copyright 2014-2021 Twitter, Inc and other contributors. "
-                     "Copyright 2022-present Jason Sofonia, Justine De Caires and other contributors. "
-                     "Turned into a font for nyxr.",
+        "copyright": ". ".join(notices) + ". Turned into a font for nyxr.",
         "licenseDescription": "Creative Commons Attribution 4.0 International (CC-BY-4.0)",
         "licenseInfoURL": "https://creativecommons.org/licenses/by/4.0/",
         "vendorURL": "https://github.com/jdecked/twemoji",
