@@ -18,8 +18,8 @@ use crate::model::{Id, Message, Snapshot};
 use crate::net::{Ev, Tx};
 use crate::view::{Face, Part, Pk};
 pub(crate) use plain::english;
-use std::collections::{HashMap, HashSet};
-use std::sync::{mpsc, Arc, Mutex, Weak};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 /// Never send a partial message or replace a draft with part of it.
@@ -30,6 +30,7 @@ const KEEP: usize = 600;
 const PACE: Duration = Duration::from_millis(300);
 /// How many can go at that pace, and how long until each may go again after that.
 const BURST: u32 = 12;
+const RESERVED: u32 = 3;
 const REFILL: Duration = Duration::from_secs(4);
 /// How long a message is on screen before it's asked about. What is scrolled past isn't.
 const SETTLE: Duration = Duration::from_millis(900);
@@ -41,15 +42,16 @@ struct Budget {
 
 impl Budget {
     /// Takes one, or says how long until there is one.
-    fn take(&mut self, now: Instant) -> Option<Duration> {
+    fn take(&mut self, now: Instant, manual: bool) -> Option<Duration> {
         while self.left < BURST && now.saturating_duration_since(self.at) >= REFILL {
             (self.left, self.at) = (self.left + 1, self.at + REFILL);
         }
         if self.left == BURST {
             self.at = now;
         }
-        if self.left == 0 {
-            return Some(REFILL.saturating_sub(now.saturating_duration_since(self.at)));
+        let reserve = if manual { 0 } else { RESERVED };
+        if self.left <= reserve {
+            return Some(REFILL * (reserve - self.left + 1) - now.saturating_duration_since(self.at));
         }
         self.left -= 1;
         None
@@ -138,10 +140,75 @@ struct Job {
     // Only the waiting message or draft owns this. Dropping it cancels the job.
     ticket: Weak<()>,
     id: Option<Id>,
-    text: String,
-    to: String,
+    ask: (String, String),
     /// When it was asked for. Those asked for by hand don't wait.
     quiet: Option<Instant>,
+}
+
+const QUEUED: usize = 64;
+const QUIET_QUEUED: usize = 56;
+
+#[derive(Default)]
+struct Pending {
+    closed: bool,
+    manual: VecDeque<Job>,
+    quiet: VecDeque<Job>,
+}
+
+#[derive(Default)]
+struct Jobs {
+    pending: Mutex<Pending>,
+    wake: Condvar,
+}
+
+impl Jobs {
+    fn put(&self, job: Job) -> Result<(), Job> {
+        let mut p = self.pending.lock().unwrap();
+        p.quiet.retain(|j| j.ticket.strong_count() != 0);
+        p.manual.retain(|j| j.ticket.strong_count() != 0);
+        if p.closed || p.manual.len() + p.quiet.len() >= QUEUED || job.quiet.is_some() && p.quiet.len() >= QUIET_QUEUED
+        {
+            return Err(job);
+        }
+        if job.quiet.is_some() {
+            p.quiet.push_back(job);
+        } else {
+            p.manual.push_back(job);
+        }
+        self.wake.notify_one();
+        Ok(())
+    }
+
+    fn next(&self, mut wait: impl FnMut(&Job) -> Option<Duration>) -> Option<Job> {
+        let mut p = self.pending.lock().unwrap();
+        while !p.closed {
+            let jobs = if p.manual.is_empty() { &mut p.quiet } else { &mut p.manual };
+            match jobs.front() {
+                Some(job) if job.ticket.strong_count() == 0 => {
+                    jobs.pop_front();
+                }
+                Some(job) => match wait(job) {
+                    None => return jobs.pop_front(),
+                    Some(delay) => p = self.wake.wait_timeout(p, delay).unwrap().0,
+                },
+                None => p = self.wake.wait(p).unwrap(),
+            }
+        }
+        None
+    }
+
+    fn close(&self) {
+        self.pending.lock().unwrap().closed = true;
+        self.wake.notify_one();
+    }
+}
+
+struct Queue(Arc<Jobs>);
+
+impl Drop for Queue {
+    fn drop(&mut self) {
+        self.0.close();
+    }
 }
 
 #[derive(Default)]
@@ -149,7 +216,7 @@ pub struct Translations {
     map: HashMap<Id, State>,
     order: Vec<Id>,
     /// One request at a time, including drafts.
-    queue: Option<mpsc::SyncSender<Job>>,
+    queue: Option<Queue>,
     hold: Arc<Mutex<Hold>>,
     /// Whether a quiet failure was already said, until the next success.
     said: bool,
@@ -199,57 +266,62 @@ impl Translations {
         self.hold.lock().unwrap_or_else(|e| e.into_inner()).left(Instant::now())
     }
 
-    fn queue(&mut self, tx: &Tx) -> &mpsc::SyncSender<Job> {
-        self.queue.get_or_insert_with(|| {
-            let (send, recv) = mpsc::sync_channel::<Job>(64);
-            let tx = tx.clone();
-            let hold = self.hold.clone();
-            crate::net::spawn("translate", move || {
-                let mut known: HashMap<_, (String, String)> = HashMap::new();
-                let mut budget = Budget { left: BURST, at: Instant::now() };
-                while let Ok(Job { id, text, to, quiet, ticket }) = recv.recv() {
-                    let gone = || ticket.strong_count() == 0;
-                    if gone() {
-                        continue;
-                    }
-                    if let Some(since) = quiet {
-                        std::thread::sleep(SETTLE.saturating_sub(since.elapsed()));
-                    }
-                    let ask = (text, to);
-                    if id.is_some() {
-                        if let Some(got) = known.get(&ask) {
-                            tx(Ev::Translated(id, ticket, Ok(got.clone())));
+    fn queue(&mut self, tx: &Tx) -> &Jobs {
+        &self
+            .queue
+            .get_or_insert_with(|| {
+                let jobs = Arc::new(Jobs::default());
+                let recv = jobs.clone();
+                let tx = tx.clone();
+                let hold = self.hold.clone();
+                if !crate::net::spawn("translate", move || {
+                    let mut known: HashMap<_, (String, String)> = HashMap::new();
+                    let mut pace = Instant::now();
+                    let mut budget = Budget { left: BURST, at: pace };
+                    let held = || hold.lock().unwrap_or_else(|e| e.into_inner()).left(Instant::now()).is_some();
+                    while let Some(Job { id, ask, ticket, .. }) = recv.next(|j| {
+                        let now = Instant::now();
+                        let at = j.quiet.map_or(pace, |since| pace.max(since + SETTLE));
+                        if at > now {
+                            return Some(at - now);
+                        }
+                        if j.id.is_some() && known.contains_key(&j.ask) || held() {
+                            return None;
+                        }
+                        budget.take(now, j.quiet.is_none())
+                    }) {
+                        if ticket.strong_count() == 0 {
                             continue;
                         }
-                    }
-                    let held = || hold.lock().unwrap_or_else(|e| e.into_inner()).left(Instant::now()).is_some();
-                    while !gone() && !held() {
-                        let Some(wait) = budget.take(Instant::now()) else { break };
-                        std::thread::sleep(wait.min(Duration::from_millis(500)));
-                    }
-                    if gone() {
-                        continue;
-                    }
-                    let got = if held() { Err(REFUSED.into()) } else { fetch(&ask.0, &ask.1) };
-                    if let Ok(t) = &got {
-                        *hold.lock().unwrap_or_else(|e| e.into_inner()) = Hold::default();
                         if id.is_some() {
-                            if known.len() >= KEEP {
-                                known.clear();
+                            if let Some(got) = known.get(&ask) {
+                                tx(Ev::Translated(id, ticket, Ok(got.clone())));
+                                continue;
                             }
-                            known.insert(ask, t.clone());
                         }
-                    } else if matches!(&got, Err(e) if e == REFUSED) {
-                        hold.lock().unwrap_or_else(|e| e.into_inner()).refused(Instant::now());
+                        let got = if held() { Err(REFUSED.into()) } else { fetch(&ask.0, &ask.1) };
+                        if let Ok(t) = &got {
+                            *hold.lock().unwrap_or_else(|e| e.into_inner()) = Hold::default();
+                            if id.is_some() {
+                                if known.len() >= KEEP {
+                                    known.clear();
+                                }
+                                known.insert(ask, t.clone());
+                            }
+                        } else if matches!(&got, Err(e) if e == REFUSED) {
+                            hold.lock().unwrap_or_else(|e| e.into_inner()).refused(Instant::now());
+                        }
+                        tx(Ev::Translated(id, ticket, got));
+                        if !held() {
+                            pace = Instant::now() + PACE;
+                        }
                     }
-                    tx(Ev::Translated(id, ticket, got));
-                    if !held() {
-                        std::thread::sleep(PACE);
-                    }
+                }) {
+                    jobs.close();
                 }
-            });
-            send
-        })
+                Queue(jobs)
+            })
+            .0
     }
 }
 
@@ -390,11 +462,8 @@ impl App {
             // Unit tests supply answers directly. Tours use the local server.
             return;
         }
-        let job = Job { id, ticket, text, to, quiet: quiet.then(Instant::now) };
-        if let Err(e) = self.translations.queue(&self.net.tx).try_send(job) {
-            let job = match e {
-                mpsc::TrySendError::Full(j) | mpsc::TrySendError::Disconnected(j) => j,
-            };
+        let job = Job { id, ticket, ask: (text, to), quiet: quiet.then(Instant::now) };
+        if let Err(job) = self.translations.queue(&self.net.tx).put(job) {
             self.translated(id, job.ticket, Err("The translation queue is busy. Try again.".into()));
         }
     }
@@ -776,12 +845,37 @@ mod tests {
     fn a_flood_becomes_a_trickle() {
         let t = Instant::now();
         let mut b = Budget { left: BURST, at: t };
-        assert_eq!((0..100).filter(|_| b.take(t).is_none()).count(), BURST as usize);
-        assert_eq!(b.take(t), Some(REFILL));
-        assert_eq!(b.take(t + REFILL), None);
+        assert_eq!((0..100).filter(|_| b.take(t, true).is_none()).count(), BURST as usize);
+        assert_eq!(b.take(t, true), Some(REFILL));
+        assert_eq!(b.take(t + REFILL, true), None);
         // A minute of nothing but messages.
-        let more = (0..600).filter(|i| b.take(t + REFILL + Duration::from_millis(i * 100)).is_none()).count();
+        let more = (0..600).filter(|i| b.take(t + REFILL + Duration::from_millis(i * 100), true).is_none()).count();
         assert!(more <= 15, "{more}");
+    }
+
+    #[test]
+    fn manual_requests_have_room_and_go_first() {
+        let jobs = Jobs::default();
+        let ticket = Arc::new(());
+        let now = Instant::now();
+        let job = |id, quiet| Job { id, ticket: Arc::downgrade(&ticket), ask: Default::default(), quiet };
+        for _ in 0..QUIET_QUEUED {
+            assert!(jobs.put(job(Some(1), Some(now))).is_ok());
+        }
+        assert!(jobs.put(job(Some(1), Some(now))).is_err());
+        assert!(jobs.put(job(None, None)).is_ok());
+        assert!(jobs.put(job(Some(2), None)).is_ok());
+        assert_eq!(jobs.next(|_| None).unwrap().id, None);
+        assert_eq!(jobs.next(|_| None).unwrap().id, Some(2));
+        assert_eq!(jobs.next(|_| None).unwrap().id, Some(1));
+
+        let mut b = Budget { left: BURST, at: now };
+        for _ in 0..BURST - RESERVED {
+            assert_eq!(b.take(now, false), None);
+        }
+        assert_eq!(b.take(now, false), Some(REFILL));
+        assert_eq!(b.take(now, true), None);
+        assert_eq!(b.take(now, false), Some(2 * REFILL));
     }
 
     #[test]
