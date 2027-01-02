@@ -5628,6 +5628,7 @@ impl App {
                 return emojis::get(n)
                     .or_else(|| emojis::get_by_shortcode(n))
                     .or_else(|| text::emoji_named(n).and_then(emojis::get))
+                    .filter(|e| text::has_picture(e))
                     .map(uni);
             }
             let id = crate::prefs::last_id(k)?;

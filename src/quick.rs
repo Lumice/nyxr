@@ -53,7 +53,7 @@ impl App {
                 let found = emojis::get_by_shortcode(name)
                     .or_else(|| emojis::get(name))
                     .or_else(|| crate::text::emoji_named(name).and_then(emojis::get));
-                let Some(e) = found else { continue };
+                let Some(e) = found.filter(|e| crate::text::has_picture(e)) else { continue };
                 Emoji { name: prefs.toned(e.as_str()).into(), ..Default::default() }
             } else {
                 let Some(id) = crate::prefs::last_id(key) else { continue };
